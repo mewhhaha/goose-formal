@@ -1,0 +1,112 @@
+function,module,limit_seconds,status,bytes,large,reason
+program_note_cache_probe,model.goose,4,timeout,0,False,inconclusive
+warn,model.goose,4,timeout,0,False,inconclusive
+type_reindex,model.goose,4,timeout,0,False,inconclusive
+lex_skip_body,lexer.goose,4,timeout,0,False,inconclusive
+source_embed_literal,sources.goose,4,search,0,False,a recursive query needs a condition on the rows that it visits
+parse_rewind,parser.goose,4,preflight,0,False,IR capture: expected an earlier loop over a table length (one statement at a time: expected a direct emission call)
+parse_deprecated,parser.goose,4,search,0,False,loop limits: the slice is not an input of the query
+parse_function_start,parser.goose,4,search,0,False,loop limits: the slice is not an input of the query
+parse_rebase_node,parser.goose,4,timeout,0,False,inconclusive
+check_list_at,checker.goose,4,timeout,0,False,inconclusive
+check_find_member,checker.goose,4,timeout,0,False,inconclusive
+check_names_storage,checker.goose,4,timeout,0,False,inconclusive
+check_effect_remove,checker.goose,4,timeout,0,False,inconclusive
+check_readonly,checker.goose,4,timeout,0,False,inconclusive
+check_borrow_readonly,checker.goose,4,timeout,0,False,inconclusive
+lin_append_where,checker.goose,4,preflight,0,False,Wasm capture: expected a part of a record's text
+watch_chk_end_build,checker.goose,120,timeout,0,False,inconclusive
+watch_chk_save_replay_marks,checker.goose,4,timeout,0,False,inconclusive
+wchk_add_mdep,checker.goose,4,timeout,251,False,inconclusive
+wchk_set_replay_key,checker.goose,4,timeout,0,False,inconclusive
+wchk_closed_sig_hash,checker.goose,4,timeout,0,False,inconclusive
+validation_value_type,checker_validation.goose,4,preflight,0,False,ends at an unproved call of diagnose
+validation_thread_call_target,checker_validation.goose,4,preflight,0,False,ends at an unproved call of diagnose
+validation_checkfree,checker_validation.goose,4,timeout,0,False,inconclusive
+thread_queue_declaration,thread_plan.goose,4,timeout,0,False,inconclusive
+life_tf_holds,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_holds,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_alt_hash_step,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_atom_hash,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_set_refs,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_fresh,checker_lifetimes.goose,4,preflight,0,False,IR capture: expected i64 locals in a loop over integers
+life_walk_set_has,checker_lifetimes.goose,120,search,0,False,"answers_start: no test decides False{} == True{}, after: Cmp.is_eq(Nat.cmp(S.rows(p0), 0n)) = False; S.safe(S.Minus{}, 63n, S.rows(p0), 1n) = True; Z.high(31n, B.low(64n, p1)) = True; Cmp.is_eq(Nat.cmp(B.extend(31n, 32n, B.low(32n, B.low(64"
+life_same_path,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_cycle_destination,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_root_relation,checker_lifetimes.goose,4,preflight,0,False,IR capture: expected a final counting loop
+life_class_frame,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+ws_life_clear,checker_lifetimes.goose,120,timeout,0,False,inconclusive
+life_watch_can_decode_lsyms,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_isl_cmp_fn,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_isl_write_val,checker_lifetimes.goose,4,timeout,403,False,inconclusive
+life_isl_watch_clear,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_isl_can_decode_set,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_isl_enc_root,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+life_par_enc_root,checker_lifetimes.goose,4,timeout,0,False,inconclusive
+cache_append_field,cache.goose,4,timeout,251,False,inconclusive
+cache_append_int_field,cache.goose,4,timeout,251,False,inconclusive
+cg_fail,codegen.goose,4,preflight,0,False,ends at an unproved call of diagnose
+cg_temporary,codegen.goose,4,timeout,0,False,inconclusive
+cg_signature_slot,codegen.goose,4,timeout,0,False,inconclusive
+cg_data_slot,codegen.goose,120,search,0,False,"answers_start: no test decides False{} == True{}, after: S.safe(S.Minus{}, 63n, S.rows(p1), 1n) = False;"
+cg_capture_pair_slot,codegen.goose,4,timeout,0,False,inconclusive
+cg_index_simple_local,codegen.goose,4,timeout,0,False,inconclusive
+cg_index_add_scaled,codegen.goose,4,timeout,0,False,inconclusive
+cg_vector_memory,codegen.goose,4,timeout,0,False,inconclusive
+cg_callback_expression,codegen.goose,4,timeout,0,False,inconclusive
+cg_sroa_has_padding,codegen.goose,4,timeout,0,False,inconclusive
+wB_slice_repoint,codegen.goose,4,timeout,0,False,inconclusive
+cg_publish_header,codegen.goose,4,timeout,0,False,inconclusive
+cg_named_result,codegen.goose,4,timeout,0,False,inconclusive
+cg_named_array_mode,codegen.goose,4,timeout,0,False,inconclusive
+cg_inline_argument,codegen.goose,4,timeout,0,False,inconclusive
+cg_hoist_find,codegen.goose,4,timeout,0,False,inconclusive
+cg_message_bytes,codegen.goose,4,timeout,0,False,inconclusive
+cg_wire_add_i64,codegen.goose,4,timeout,299,False,inconclusive
+cg_emit_in_span,codegen.goose,4,timeout,0,False,inconclusive
+cg_sp_slot_addr,codegen.goose,4,timeout,331,False,inconclusive
+cg_sp_resolve_params,codegen.goose,4,timeout,0,False,inconclusive
+cg_sp_call_fix,codegen.goose,4,timeout,0,False,inconclusive
+cg_sp_call_delete,codegen.goose,4,timeout,0,False,inconclusive
+cg_sp_call_2,codegen.goose,4,timeout,0,False,inconclusive
+cg_heap_type_can_grow,codegen.goose,4,search,0,False,a recursive query needs a condition on the rows that it visits
+cg_bundled_host_param,codegen.goose,4,timeout,0,False,inconclusive
+cg_watch_hash_prov,codegen.goose,4,timeout,0,False,inconclusive
+cg_watch_fn_prov_hash,codegen.goose,4,timeout,0,False,inconclusive
+cg_ws_push_ext_line,codegen.goose,4,search,0,False,IR capture: loops beside module variables
+cg_ws_check_res_invariance,codegen.goose,4,timeout,0,False,inconclusive
+cg_owner_read_capacity,codegen.goose,4,timeout,0,False,inconclusive
+cg_set_array_anchor,codegen.goose,4,timeout,0,False,inconclusive
+cg_frame_tail_destination,codegen.goose,4,timeout,0,False,inconclusive
+cg_copy_frame_prefix,codegen.goose,4,search,0,False,loop limits: expected a read-only query without another kind of loop
+cg_region_cursor_slot,codegen.goose,4,timeout,0,False,inconclusive
+cg_region_cursor,codegen.goose,4,timeout,0,False,inconclusive
+cg_region_publish_at,codegen.goose,4,timeout,0,False,inconclusive
+cg_region_publish,codegen.goose,4,timeout,0,False,inconclusive
+cg_resolve_pointer,codegen.goose,4,timeout,0,False,inconclusive
+cg_resolve_location,codegen.goose,4,timeout,0,False,inconclusive
+cg_forward_helper_body,codegen.goose,4,timeout,251,False,inconclusive
+region_diagnose,region_plan.goose,4,preflight,0,False,ends at an unproved call of diagnose
+region_sum,region_plan.goose,4,preflight,0,False,ends at an unproved call of diagnose
+cc_raw_array,codegen_c.goose,4,preflight,0,False,a call appends a slice of unknown length
+cc_run_bind,codegen_c.goose,4,preflight,0,False,a call appends a slice of unknown length
+cc_channel_target,codegen_c.goose,4,search,0,False,loop limits: expected a read-only query without another kind of loop
+cc_stage_caught,codegen_c.goose,4,timeout,235,False,inconclusive
+cc_fail,codegen_c.goose,4,preflight,0,False,ends at an unproved call of diagnose
+cc_parse_helper_id,codegen_c.goose,4,timeout,0,False,inconclusive
+cc_inline_argument,codegen_c.goose,4,timeout,0,False,inconclusive
+cc_emit_simple_while_leaf,codegen_c.goose,4,preflight,0,False,gooxedo: line 3037 (node kind 20): expected i64 writer operand
+cc_param,codegen_c.goose,4,preflight,0,False,gooxedo: line 5087 (node kind 10): expected two integer locals followed by a counting loop
+cc_compiler_parallel_used,codegen_c.goose,4,timeout,0,False,inconclusive
+cc_export_c_type,codegen_c.goose,4,timeout,283,False,inconclusive
+cc_empty_global_owner_init,codegen_c.goose,4,preflight,0,False,IR capture: expected one caller with a revised record and recursive queries
+cc_call_location,codegen_c.goose,4,preflight,0,False,IR capture: expected a final counting loop (one statement at a time: expected a loop that moves through a table)
+cc_storage_type,codegen_c_storage.goose,4,timeout,251,False,inconclusive
+ci_array_args,codegen_c_images.goose,4,timeout,251,False,inconclusive
+ci_emit_type_decls,codegen_c_images.goose,4,timeout,235,False,inconclusive
+cc_queue_declaration,codegen_c_threads.goose,4,timeout,0,False,inconclusive
+cc_queue_type,codegen_c_threads.goose,4,timeout,0,False,inconclusive
+cc_thread_emit_image,codegen_c_threads.goose,4,timeout,267,False,inconclusive
+cc_split_finish_u48,codegen_c_split.goose,4,preflight,0,False,gooxedo: line 84 (node kind 21): unknown cursor field
+cc_split_source_path,codegen_c_split.goose,4,timeout,0,False,inconclusive
+ws_fn_is_eligible,watch_session.goose,4,timeout,0,False,inconclusive

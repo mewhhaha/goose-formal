@@ -7,8 +7,6 @@
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "partial": true},
   {"function": "check_note_literal_use", "module": "checker.goose", "auto": true, "partial": true},
   {"function": "cc_has_capture", "module": "codegen_c.goose", "auto": true, "partial": true},
-  {"function": "cg_length_store", "module": "codegen.goose", "auto": true, "partial": true},
-  {"function": "cg_length_load", "module": "codegen.goose", "auto": true, "partial": true},
   {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "partial": true},
   {"function": "cg_canonical_address", "module": "codegen.goose", "auto": true, "partial": true},
   {"function": "cg_value_array_adaptation", "module": "codegen.goose", "auto": true, "partial": true},

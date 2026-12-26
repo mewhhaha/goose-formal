@@ -773,6 +773,7 @@ unsigned forms described elsewhere.
 | Source | Types | Meaning |
 | --- | --- | --- |
 | `a + b` | u8 | Sum modulo 2^8 |
+| `a * b` | Two i32 operands without coercions | Signed product, a fault on overflow under the exact policy |
 | `-a` | i32 | Zero minus the operand, a fault on overflow |
 | `~a` | u8, u16, i32 | Complement of the bits of that width |
 | `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
@@ -786,16 +787,24 @@ unsigned forms described elsewhere.
 The source capture also accepts `as` from i64 to i8 or i16, but the Wasm
 capture has no results of those types.
 
-An optimized build does not test a checked cast or a checked sum, so those
+An optimized build omits overflow checks on casts, sums and products, so those
 functions need a contract that excludes the failing inputs. The proof
 then covers only inputs that satisfy it. A [separate lemma](../src/NarrowSum.bend)
 shows that the low byte of a 32-bit sum is the 8-bit sum.
+
+For [i32 multiplication](../examples/integers/mul_i32/LAWS.bend),
+`outcome` also covers inputs outside the contract. The source faults when
+the product is below −2^31 or above 2^31 − 1. The
+[range proof](../src/Product.bend) compares the product of the magnitudes
+to the appropriate endpoint for each sign. Under
+`["defined", ["i32.mul", "a", "b"]]` the source succeeds and the low
+32 bits returned by `i32.mul` are the answer.
 
 [The test](../tests/integers.py) compares each compiled function with
 exact integers around every type boundary, changes the types and
 operators in the checked IR, and edits the compiled bytes. Every edit is
 valid Wasm and must fail in the execution proof. Forms outside the table
-remain unsupported, such as i32 multiplication, u8 shifts, i8 negation
+remain unsupported, such as u8 shifts, i8 negation
 and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64

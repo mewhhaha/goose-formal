@@ -875,6 +875,32 @@ Its condition is an `ends` for the start row and, joined by `&&`,
 the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
 has these lemmas.
 
+[`source_embed_literal`](../examples/paths/embed-literal.json) takes
+the left child of a cast or a unary `*`. At a name it can instead
+follow the symbol to its declaration and then the right child. The
+condition asks for a terminating path along those links from the given
+node. It allows negative links and leaves unrelated rows alone. It is
+conservative at a name, checking the whole route even when flags, the
+declaration kind or the depth cutoff would stop the query sooner.
+The [three row copies](wasm.md#record-tables) share one frame per call.
+
+For example, with a file called `payload.txt` next to this module,
+the checker resolves the argument `path` to an immutable global.
+Its declaration's right child is the string literal, so the query
+returns the token of `"payload.txt"` after one recursive call.
+
+```goose
+let path = "payload.txt";
+let data = embed_file(path);
+export fn length() -> i64 { return data.len; }
+```
+
+Check the compiler query itself with
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --only source_embed_literal --wasm -O2
+```
+
 The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
@@ -1373,8 +1399,15 @@ any number.
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
 | Source and calls | [FrameSource](../src/FrameSource.bend) follows the source with `cc_root_component_size` inside it, [FrameNested](../src/FrameNested.bend) its other queries, and [FrameRoot](../src/FrameRoot.bend) joins them to the captured tree |
 | Totality | [FrameTotal](../src/FrameTotal.bend) and [FrameCases](../src/FrameCases.bend) show that an admitted query answers within its weight |
+| Repeat lookup | [FrameReadback](../src/FrameReadback.bend) proves that a write sets the matching tag and bit 21 and stores the entire answer. [FrameRetry](../src/FrameRetry.bend) shows that a repeat leaves the returned program unchanged, even for stale hits. |
 | Linked body | [FrameLinked](../src/FrameLinked.bend) and [FrameHelper](../src/FrameHelper.bend) rebuild both functions around their calls |
 | Wasm | [FrameArms](../src/FrameArms.bend) joins the four loops, [FrameSearch](../src/FrameSearch.bend) follows one level, [FrameInduction](../src/FrameInduction.bend) the descent and [FrameExecution](../src/FrameExecution.bend) equates it with the source |
+
+For [open arrays](../examples/memo/frame_size/README.md#fresh-computation-for-open-arrays),
+clearing the requested row’s memo word and rerunning the query gives 24.
+A matching live frame therefore agrees with this computation if it holds
+24. No other row is consulted for its layout. The repeat law alone does
+not establish agreement for other kinds of type.
 
 The [receipt test](../tests/frame_size.py) compares all memory after each
 call of both functions with the same separate model as for the tails.
@@ -2328,6 +2361,15 @@ cannot express a test of the function, the tool asks for more than
 necessary and says so. Read the result for such a demand, or for one that
 no caller meets.
 
+The compiler functions [`cg_length_load`](../examples/step_writers/cg_length_load.json)
+and [`cg_length_store`](../examples/step_writers/cg_length_store.json) both
+read `p.types[id]` through [`cg_static_prefix`](../examples/tables/prefix/conditions.json).
+Each requires `id < len(p.types)` at entry and proves the same condition
+for the call. The comparison uses the unsigned magnitude of `id`, so
+a negative index cannot select a row in a Wasm32 table. The proofs split
+on the signed tests `count < 65536` and `count <= 4294967295`. The
+condition admits all counts in both address modes.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -2356,7 +2398,7 @@ a parameter or a JSON array with the operation first.
 | `["u64.add", x, y]` | The low 64 bits of an unsigned sum |
 | `["u64.mul", x, n]` | The low 64 bits of the product of an unsigned word and a constant from 1 to 2^64 − 1, as a hash multiplies. `signed` also accepts this product, such a sum, a cast and the shifts of an unsigned word |
 | `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
-| `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
+| `["i32.add", x, y]`, `["i32.sub", x, y]`, `["i32.mul", x, y]` | Signed i32 sum, difference or product, checked for overflow under the exact policy. One operand may be a nonnegative literal |
 | `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |

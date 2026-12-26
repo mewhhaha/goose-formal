@@ -28,6 +28,7 @@ const bool = { low: 0n, high: 1n, wrap: BigInt };
 const functions = {
   add_u8: [[u8, u8], u8, (a, b) => a + b],
   add_letter: [[u8], u8, a => a + 32n],
+  mul_i32: [[i32, i32], i32, (a, b) => a * b, "checked"],
   negate_i32: [[i32], i32, a => -a, "checked"],
   flip_i32: [[i32], i32, a => ~a],
   sign_i32: [[i32], i32, a => (a < 0n ? -1n : 0n)],
@@ -70,6 +71,10 @@ const [types, result, exact, checked] = functions[name];
 const interesting = [];
 for (const at of [0n, 2n, 32n, 1n << 7n, 1n << 8n, 1n << 15n, 1n << 16n, 1n << 31n, 1n << 32n, 1n << 63n, 1n << 64n, 70000n])
   for (const near of [-2n, -1n, 0n, 1n]) interesting.push(at + near, -at + near);
+if (name === "mul_i32") {
+  // Around sqrt(INT32_MAX) and the asymmetric signed endpoint.
+  for (const x of [46340n, 46341n, 1n << 30n]) interesting.push(x, -x);
+}
 const values = types.map(t => [...new Set(interesting)].filter(x => x >= t.low && x <= t.high));
 let count = 0;
 for (const a of values[0]) {

@@ -9,8 +9,7 @@ import ./RowSlot.bend as R
 import ./ListLinks.bend as L
 import ./FactRow.bend as Q
 
-# A stored word keeps its low 32 bits. The combined flags and the wrapped
-# sum already fit.
+# The combined flags and the wrapped sum already fit in a word.
 def small(n: Nat, +x: Nat, +f: Nat) -> Z.Below(B.value(B.union(B.digits(n,x),B.digits(n,f))),Z.weight(n)):
   match n:
     case 0n: Unit{}
@@ -61,37 +60,30 @@ def same(b: Bool, +v: S.Value) -> {checked(b,v) == S.within(b,v) : S.Value}:
     case True{}: {==}
     case False{}: {==}
 
+# The interpreter stores a Full32 directly, for both the flags and the sum.
 def counted(+ts: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +d: Nat) -> List<&2,List<&2,Nat>>:
-  S.replaced(ts,i,1n+c,B.low(32n,S.sum(32n,S.cell(S.row_at(ts,i),1n+c),d)))
-
-def marked(+ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +f: Nat) -> List<&2,List<&2,Nat>>:
-  S.replaced(ys,i,c,B.low(32n,Q.either(S.cell(S.row_at(ys,i),c),f)))
+  S.replaced(ts,i,1n+c,S.sum(32n,S.cell(S.row_at(ts,i),1n+c),d))
 
 def written(+ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +f: Nat, +d: Nat) -> S.Value:
-  +ts = marked(ys,i,c,f)
+  +ts = Q.flagged(ys,i,c,f)
   checked(Nat.is_lt(i,S.rows(ys)),checked(Nat.is_lt(i,S.rows(ts)),S.table(counted(ts,i,c,d))))
 
 def edit(+ts: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +d: Nat, +m: Nat) ->
   {checked(Nat.is_lt(i,S.rows(ts)),S.table(counted(ts,i,c,d))) == Q.stored(ts,i,1n+c,Q.added(ts,i,1n+c,d,S.Modulo{m})) : S.Value}:
   +s = S.sum(32n,S.cell(S.row_at(ts,i),1n+c),d)
   +end = Q.stored(ts,i,1n+c,Q.added(ts,i,1n+c,d,S.Modulo{m}))
-  %Equal.sym(Nat,B.low(32n,s),s,summed(S.cell(S.row_at(ts,i),1n+c),d)) : {checked(Nat.is_lt(i,S.rows(ts)),S.table(S.replaced(ts,i,1n+c,_))) == end : S.Value}
   %Equal.sym(S.Value,checked(Nat.is_lt(i,S.rows(ts)),S.table(S.replaced(ts,i,1n+c,s))),S.within(Nat.is_lt(i,S.rows(ts)),S.table(S.replaced(ts,i,1n+c,s))),
       same(Nat.is_lt(i,S.rows(ts)),S.table(S.replaced(ts,i,1n+c,s)))) : {_ == end : S.Value}
   Equal.sym(S.Value,S.set_row(ts,i,1n+c,s),S.within(Nat.is_lt(i,S.rows(ts)),S.table(S.replaced(ts,i,1n+c,s))),L.edit(ts,i,1n+c,s))
 
 def merged(+ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +f: Nat, +d: Nat, +m: Nat) ->
   {written(ys,i,c,f,d) == Q.merged(ys,i,c,f,d,S.Modulo{m}) : S.Value}:
-  +x = S.cell(S.row_at(ys,i),c)
   +ok = Nat.is_lt(i,S.rows(ys))
-  +ts = marked(ys,i,c,f)
-  +us = Q.flagged(ys,i,c,f)
+  +ts = Q.flagged(ys,i,c,f)
   +end = Q.merged(ys,i,c,f,d,S.Modulo{m})
   %Equal.sym(S.Value,checked(Nat.is_lt(i,S.rows(ts)),S.table(counted(ts,i,c,d))),Q.stored(ts,i,1n+c,Q.added(ts,i,1n+c,d,S.Modulo{m})),edit(ts,i,c,d,m)) :
     {checked(ok,_) == end : S.Value}
-  %Equal.sym(Nat,B.low(32n,Q.either(x,f)),Q.either(x,f),kept(x,f)) :
-    {checked(ok,(+vs => Q.stored(vs,i,1n+c,Q.added(vs,i,1n+c,d,S.Modulo{m})))(S.replaced(ys,i,c,_))) == end : S.Value}
-  same(ok,Q.stored(us,i,1n+c,Q.added(us,i,1n+c,d,S.Modulo{m})))
+  same(ok,Q.stored(ts,i,1n+c,Q.added(ts,i,1n+c,d,S.Modulo{m})))
 
 # Storing a checked table in the record.
 def lifted(b: Bool, c: Bool, +v: S.Value, +r: S.Value, +key: Nat) ->

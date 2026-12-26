@@ -1717,6 +1717,12 @@ class Projection(KnownCalls, GeneralLoops):
 
     def record(self, n):
         token = row(self.tokens, n["token"])
+        # A procedure can have the same body under a branch or a loop.
+        # Don't reinterpret one as the other on fallback. Some synthetic
+        # branches have no 'if' token, e.g. a lowered guard.
+        if self.steps and n["kind"] in (27, 28):
+            require((n["kind"], token["text"]) not in ((27, "while"), (28, "if")),
+                    "branch or loop differs from its keyword")
         # Validate signed literals before arithmetic dispatch. Otherwise a
         # stale stride can change a specialized scale into a generic product.
         # Negative constants folded onto a unary operator have no such token.
@@ -4195,8 +4201,12 @@ class Projection(KnownCalls, GeneralLoops):
 
         while pending:
             i = pending.pop()
-            # A changed tree can lead back to a node, and the walk has to end.
-            if i < 0 or i in seen:
+            if i < 0:
+                continue
+            # Each occurrence has its own syntax node. This walk follows
+            # body edges only, with a fresh set for each called function.
+            if i in seen:
+                require(not self.steps, "repeated node in a procedure body")
                 continue
             seen.add(i)
             n = row(self.nodes, i)
@@ -12968,12 +12978,15 @@ class Projection(KnownCalls, GeneralLoops):
             else:
                 op = "S.SignedDiv{False{}}" if quotient else "S.SignedRem{}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
-        if k == 19 and t["text"] == "*" and ty == 5:
+        if k == 19 and t["text"] == "*" and ty in (4, 5):
             factor, value = row(nodes, n["left"]), row(nodes, n["right"])
-            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == 23
-                    and factor["type_id"] == value["type_id"] == 5
+            require(n["aux"] == ty and sym == -1 and n["integer"] == t["kind"] == 23
+                    and factor["type_id"] == value["type_id"] == ty
                     and factor["coerced_type"] == value["coerced_type"] == -1,
-                    "expected an unconverted i64 product")
+                    "expected an unconverted signed product")
+            if ty == 4:
+                self.arithmetic = True
+                return f"G.Binary{{S.SignedMul32{{}}, {term(n['left'])}, {term(n['right'])}}}"
             owner = bindings.get(factor["symbol"], {}).get("owner")
             if (factor["kind"] == 17 and value["kind"] == 12 and value["integer"] in (4, 8)
                     and self.functions.get(owner, {}).get("writer")):

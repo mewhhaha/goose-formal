@@ -1,6 +1,7 @@
 """Check how the local gate shares verdicts and picks its quick checks."""
 
 import io
+import os
 from pathlib import Path
 import signal
 import sys
@@ -10,6 +11,9 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+import check
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -155,6 +159,18 @@ class Machines(unittest.TestCase):
         while stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
             self.assertLess(time.monotonic(), deadline, "a worker outlived the gate")
             time.sleep(0.01)
+
+
+class WorkerCounts(unittest.TestCase):
+    def test_local_limits_match_the_regression_workers(self):
+        for cpus, proofs, checks, rows in ((None, 1, 1, 1), (1, 1, 1, 1), (2, 2, 2, 2),
+                                           (4, 4, 4, 3), (5, 5, 4, 3), (32, 32, 4, 3)):
+            with self.subTest(cpus=cpus), patch.object(os, "cpu_count", return_value=cpus):
+                env = local_gate.environment()
+                self.assertEqual(env["GOOXEDO_JOBS"], str(proofs))
+                self.assertEqual(env["CI_ROW_JOBS"], str(rows))
+                with patch.dict(os.environ, env, clear=True):
+                    self.assertEqual(check.check_jobs(), checks)
 
 
 class QuickChecks(unittest.TestCase):

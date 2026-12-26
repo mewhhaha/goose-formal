@@ -9,11 +9,6 @@ import ./FactRowCells.bend as E
 import ./FactRowProbe.bend as P
 import ./FactRowVisit.bend as V
 
-# Arguments are stored as 32-bit words.
-def cut(k: Q.Sought) -> Q.Sought:
-  match k:
-    case Q.Sought{a,f,d}: Q.Sought{a,B.low(32n,f),B.low(32n,d)}
-
 def branches(past: Cmp, sign: Cmp, inside: Cmp, eq: Bool, +miss: S.Value, +more: S.Value, +hit: S.Value) ->
   {V.go(past,S.choose(S.bit(Cmp.is_lt(sign)),miss,E.checked(Cmp.is_lt(past),V.go(inside,S.choose(S.bit(Bool.not(eq)),more,hit))))) ==
    S.within(Cmp.is_lt(past),S.choose(S.bit(Cmp.is_ge(sign)),S.within(Cmp.is_lt(inside),S.choose(S.bit(eq),hit,more)),miss)) : S.Value}:
@@ -34,7 +29,7 @@ def hit(+t: Q.Facts, +k: Q.Sought, +i: Nat, +m: Nat) -> {V.matched(t,k,i) == Q.h
   match t k:
     case Q.Facts{+xs,+ys,+zs,+n,+o} Q.Sought{+a,+f,+d}:
       +j = Q.link(zs,i)
-      +ts = E.marked(ys,j,1n,f)
+      +ts = Q.flagged(ys,j,1n,f)
       +r = Q.record(Q.Facts{xs,ys,zs,n,o})
       +now = V.matched(Q.Facts{xs,ys,zs,n,o},Q.Sought{a,f,d},i)
       %E.merged(ys,j,1n,f,d,m) : {now == S.update(_,r,5n) : S.Value}
@@ -76,7 +71,7 @@ def raw(+t: Q.Facts, +k: Q.Sought, +i: Nat) -> S.Value:
         Q.record(Q.Facts{xs,ys,zs,n,True{}}))
 
 def stop(+t: Q.Facts, +mem: P.Memory, +k: Q.Sought, +mask: Nat, +i: Nat, +ls: W.Locals, +m: Nat, +v: Nat) ->
-  {V.fallen(t,mem,k,mask,i,ls,m,v) == raw(t,cut(k),i) : S.Value}:
+  {V.fallen(t,mem,k,mask,i,ls,m,v) == raw(t,k,i) : S.Value}:
   match t mem k:
     case Q.Facts{xs,ys,zs,n,o} P.At{r,d0,d1,d2} Q.Sought{a,f,d}: {==}
 
@@ -89,16 +84,16 @@ def inserted(+t: Q.Facts, +q: Q.Sought, +i: Nat, +m: Nat) -> {raw(t,q,i) == Q.in
 # The compiled loop finds the same slot as the specification, for any
 # table and any budget.
 def run(n: Nat, +t: Q.Facts, +mem: P.Memory, +k: Q.Sought, +mask: Nat, +i: Nat, +ls: W.Locals, +m: Nat, +v: Nat) ->
-  {P.rounds(n,t,mem,k,mask,i,ls,m,v) == Q.find(n,t,k,cut(k),mask,i,S.Modulo{m}) : S.Value}:
+  {P.rounds(n,t,mem,k,mask,i,ls,m,v) == Q.find(n,t,k,k,mask,i,S.Modulo{m}) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +j:
       +start = P.ready(P.owner(t,mem),k,mask,i,ls)
       +next = V.passed(t,mem,mask,i,start)
       +now = P.rounds(1n+j,t,mem,k,mask,i,ls,m,v)
-      +more = Q.find(j,t,k,cut(k),mask,Q.next(i,mask),S.Modulo{m})
-      %turned(t,k,cut(k),i,m,more) : {now == _ : S.Value}
-      %inserted(t,cut(k),i,m) : {now == V.turn(t,k,i,_,more) : S.Value}
+      +more = Q.find(j,t,k,k,mask,Q.next(i,mask),S.Modulo{m})
+      %turned(t,k,k,i,m,more) : {now == _ : S.Value}
+      %inserted(t,k,i,m) : {now == V.turn(t,k,i,_,more) : S.Value}
       %stop(t,mem,k,mask,i,ls,m,v) : {now == V.turn(t,k,i,_,more) : S.Value}
       %run(j,t,mem,k,mask,Q.next(i,mask),next,m,v) : {now == V.turn(t,k,i,V.fallen(t,mem,k,mask,i,ls,m,v),_) : S.Value}
       %V.advance(j,t,mem,k,mask,i,ls,m,v) : {now == _ : S.Value}

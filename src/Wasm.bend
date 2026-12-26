@@ -1841,14 +1841,25 @@ def block_load(n: Nat, src: Slot, state: State) -> Slot:
     case _:
       Unknown{}
 
-# The local copy profile permits one complete immutable row at frame
-# offset zero. The scratch area is disjoint from all input tables.
+# Projected cells are relative to the source row. Loads from the copy
+# use byte offsets relative to the start of the frame.
+def frame_cells(+base: Nat, cells: Slot) -> Slot:
+  match cells:
+    case Cell{at,value,rest}: Cell{Nat.add(base,at),value,frame_cells(base,rest)}
+    case _: Unknown{}
+
+# Keep only the last complete immutable row. Even when two copies
+# overlap, no byte of the old one can satisfy a load from the new one.
+# The scratch area is disjoint from all input tables.
 def copy_row(dst: Slot, +width: Nat, stride: Nat, data: Slot, ls: Locals, s: Stack,
              sp: Slot, +top: Nat) -> Flow:
   match dst:
     case Frame{0n}:
       ok = Bool.and(Nat.is_eq(width, stride), Nat.is_le(width, top))
       Fork{ok, Run{ls, s, Copying{sp, top, data}}, Trap{}}
+    case Frame{+base}:
+      ok = Bool.and(Nat.is_eq(width, stride), room(base, width, top))
+      Fork{ok, Run{ls, s, Copying{sp, top, frame_cells(base,data)}}, Trap{}}
     case _:
       Trap{}
 

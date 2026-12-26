@@ -274,6 +274,8 @@ def logic(
       Unit{}
     case S.SignedDiv{_} _:
       Unit{}
+    case S.SignedMul32{} _:
+      Unit{}
     case S.SignedMul{check} _:
       Unit{}
     case S.WrapAdd{width} _:
@@ -384,6 +386,8 @@ def arithmetic(
       refl(S.remainder(a,b))
     case S.SignedDiv{check}:
       refl(S.divide(check,a,b))
+    case S.SignedMul32{}:
+      decide(m,False{},S.product_fits_at(31n,a,b),S.multiply(32n,a,b))
     case S.SignedMul{check}:
       decide(m,check,S.product_fits(a,b),S.multiply(64n,a,b))
     case S.WrapAdd{width}:
