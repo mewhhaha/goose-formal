@@ -11,7 +11,54 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import memory
+from tools import ci_timing, memory
+
+
+class ProofMemory(unittest.TestCase):
+    def test_only_the_proofs_own_tree_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, parent, rss in [(1, 0, 100), (2, 1, 200), (3, 1, 300), (4, 2, 400), (5, 1, 500)]:
+                folder = proc / str(pid)
+                folder.mkdir()
+                (folder / "status").write_text(f"PPid: {parent}\nVmRSS:  {rss} kB\n")
+            (proc / "6").mkdir()  # Exited mid-sample.
+            task = proc / "children"
+            task.write_text("2 5")
+            # Another thread owns 3 and 5 predates the proof.
+            self.assertEqual(ci_timing.proof_rss(proc, 1, task, {5}), 600)
+            task.unlink()
+            self.assertEqual(ci_timing.proof_rss(proc, 1, task, {5}), 0)
+            with mock.patch.object(threading, "active_count", return_value=2):
+                self.assertEqual(ci_timing.proof_rss(proc, 1, None, {5}), 0)
+                self.assertEqual(ci_timing.proof_rss(proc, 1, None, {3, 5}), 600)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process accounting")
+    def test_flags_only_samples_above_the_estimate(self):
+        sampled = threading.Event()
+
+        def sample(*args):
+            sampled.set()
+            return 3_000_001
+
+        with tempfile.NamedTemporaryFile() as log, mock.patch.dict(os.environ, GOOXEDO_TIMING=log.name), \
+                mock.patch.object(ci_timing, "proof_rss", sample), mock.patch.object(ci_timing, "note") as note, \
+                mock.patch.object(memory, "USUAL", 3), mock.patch.object(memory, "LARGE", {"known": 4}):
+            for name in ("unknown", "known"):
+                sampled.clear()
+                with ci_timing.phase("bend", case=f"proof:{name}"):
+                    self.assertTrue(sampled.wait(5))
+            self.assertEqual(note.call_args_list, [
+                mock.call("tree-kb proof:unknown 3000001"),
+                mock.call("over-share-kb proof:unknown 3000001 estimate 3000000"),
+                mock.call("tree-kb proof:known 3000001"),
+            ])
+
+    def test_no_sampling_when_timing_is_disabled(self):
+        with mock.patch.dict(os.environ, GOOXEDO_TIMING=""), mock.patch.object(ci_timing, "observe_proof") as observe:
+            with ci_timing.phase("bend", case="proof:unknown"):
+                pass
+            observe.assert_not_called()
 
 
 class Shares(unittest.TestCase):
