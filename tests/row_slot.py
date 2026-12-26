@@ -26,7 +26,8 @@ ACCEPTED = {
     "raise": f"{SAFE} {LESS} p.used++;",
     "guarded": f"if a < 0 || p.used < 0 {{ return; }} {SAFE} {SAME} p.used += 1;",
 }
-REFUSED = {
+# These read one statement at a time, as programs of their own.
+OTHERS = {
     "past": f"{SAFE} if p.used <= p.rows.len {{ p.rows[p.used] = r; }} else {{ p.rows.push(r); }} p.used += 1;",
     "more": f"{SAFE} if p.used > p.rows.len {{ p.rows[p.used] = r; }} else {{ p.rows.push(r); }} p.used += 1;",
     "crossed": f"{SAFE} if p.used < p.rows.len {{ p.rows.push(r); }} else {{ p.rows[p.used] = r; }} p.used += 1;",
@@ -46,8 +47,10 @@ REFUSED = {
     "no_append": f"{SAFE} if p.used < p.rows.len {{ p.rows[p.used] = r; }} p.used += 1;",
     "two_pushes": f"{SAFE} if p.used < p.rows.len {{ p.rows[p.used] = r; }} else {{ p.rows.push(r); p.rows.push(r); }} p.used += 1;",
     "changed_row": f"var r = Row {{ a: a, b: b }}; r.a = 3; {LESS} p.used += 1;",
-    "row_of_table": f"let r = p.other[a]; {LESS} p.used += 1;",
     "shifted": f"{SAFE} if p.used < p.rows.len {{ p.rows[p.used + 0] = r; }} else {{ p.rows.push(r); }} p.used += 1;",
+}
+REFUSED = {
+    "row_of_table": f"let r = p.other[a]; {LESS} p.used += 1;",
 }
 
 
@@ -55,17 +58,24 @@ def shapes(compiler):
     """Only the exact statements may use this shape."""
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "rows.goose"
-        cases = {**ACCEPTED, **REFUSED}
+        cases = {**ACCEPTED, **OTHERS, **REFUSED}
         source.write_text(HEAD + "".join(f"fn {name}(p: Box&, a: i64, b: i64) {{ {body} }}\n" for name, body in cases.items())
                           + f"fn foreign(p: Box&, q: Box&, a: i64, b: i64) {{ {SAFE} {LESS} q.used += 1; }}\n"
                           + f"fn beside(p: Pair&, a: i64) {{ if p.more.len < 3 {{ return; }} let r = One {{ a: a as i32 }}; "
                           f"{LESS.replace('rows', 'ones')} p.used += 1; }}\n")
         ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
         roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3 and n["origin"] < 0}
+        read = {name: capture.capture_root(ir, roots[name]) for name in (*ACCEPTED, *OTHERS)}
         for name in ACCEPTED:
-            plan = capture.capture_root(ir, roots[name]).extension
+            plan = read[name].extension
             assert (plan["table"], plan["count"]) == (0, 1) and "row" in plan, (name, plan)
             subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
+        for name in OTHERS:
+            assert read[name].extension is None, f"accepted {name}: {read[name].extension}"
+            subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
+        # Only "raise" writes the same program as another case.
+        trees = {name: captured.modules()["Capture.bend"] for name, captured in read.items() if name != "raise"}
+        assert len(set(trees.values())) == len(trees), "two different programs have the same tree"
         for name in (*REFUSED, "foreign"):
             try:
                 found = capture.capture_root(ir, roots[name])
@@ -76,14 +86,10 @@ def shapes(compiler):
             # The generator of the model refuses the same functions.
             run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True)
             assert run.returncode, f"the generator accepted {name}"
-        # A compiled store does not say which table it changes.
-        try:
-            capture.capture_root(ir, roots["beside"])
-        except ValueError as e:
-            assert "second table" in str(e), e
-        else:
-            raise AssertionError("accepted a second table")
-    print("Accepted", len(ACCEPTED), "row slots and rejected", len(REFUSED) + 2, "other shapes")
+        # A compiled store of this shape does not say which table it changes.
+        assert capture.capture_root(ir, roots["beside"]).extension is None, "accepted a second table"
+    print("Accepted", len(ACCEPTED), "row slots, read", len(OTHERS) + 1, "other shapes statement by statement",
+          "and refused", len(REFUSED) + 1)
 
 
 def source_changes(folder):
