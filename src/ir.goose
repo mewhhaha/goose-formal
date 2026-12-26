@@ -31,9 +31,13 @@ let N_BREAK = 34;
 let N_CONTINUE = 35;
 let N_ASSIGN = 36;
 let N_TYPE_NAME = 38;
+let N_GUARD = 44;
 let N_CAST = 45;
 let N_RANGE = 46;
 let N_BINDING = 48;
+let N_RESULT = 58;
+let N_DEFER = 59;
+let N_YIELD = 62;
 
 let BOOL = 1;
 let I8 = 2;

@@ -63,7 +63,7 @@ def counted(module, output):
     archive = json.loads(module.read_bytes())
     entries, count = archive["functions"], len(json.loads(PLAN.read_text()))
     assert len(entries) == count and all(e["assumes"] == ["diagnose"] for e in entries)
-    assert "\nChecked 0/" in output and f"\n{count} more only up to an unproved call, not counted\n" in output, output[-600:]
+    assert "\nChecked 0/" in output and f"\n{count} more only for inputs that reach no unproved call, not counted\n" in output, output[-600:]
     assert output.count("Incomplete, holds only up to the call of diagnose") == count
     try:
         modulecheck.call_obligations(module.parent, archive, group=True)

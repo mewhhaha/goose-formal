@@ -309,6 +309,8 @@ REPORTERS = ("diagnose",)
 # A statement procedure ends at these calls too. Its theorem claims nothing about
 # inputs that lead there, and the evidence lists the functions under `stops`.
 STOPS = ("diagnose", "diagnose_at")
+# Return, guard, `?`, defer and yield. A function with one of these before its last statement may skip that statement.
+LEAVES_EARLY = (33, 44, 58, 59, 62)
 NO_REPORT = "G.Boolean{True{}}"
 
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
@@ -4227,7 +4229,7 @@ class Projection(KnownCalls, GeneralLoops):
             self.stopping[fn["id"]] = None
             first = row(self.nodes, fn["right"])["first"]
             body = list(chain(self.nodes, first)) if first >= 0 else []
-            if body and not any(m["kind"] == 33 for n in body[:-1] for m in self.below(n)):
+            if body and not any(m["kind"] in LEAVES_EARLY for n in body[:-1] for m in self.below(n)):
                 self.stopping[fn["id"]] = self.ends_claim(body[-1])
         return self.stopping[fn["id"]]
 

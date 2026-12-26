@@ -2250,6 +2250,35 @@ combined with a condition or a stated result, which would need the total
 statement. Recursive queries and functions that build a local record and hand
 it to a query don't support it yet.
 
+### Proofs that leave out error reports
+
+Many compiler functions report an error for some inputs. They pass it to
+`diagnose` or `diagnose_at`, which have no proof. A partial proof of a function
+that is read one statement at a time can end at such a call. The model takes
+an input that reaches the call as one without a result, so the theorem says
+nothing about it: not that the error is reported, and nothing about what the
+function does before or after. For the other inputs it is an ordinary
+[partial proof](#proofs-without-the-total-statement).
+
+A called function stands for its report if that is its last statement and
+nothing before it can end the function: no `return`, `guard`, `?`, `defer` or
+`yield`. So a caller of `parse_error` follows it, since it can return without a
+report, while `cg_fail` ends the claim. Both readers decide this from the
+source. The statements from such a call on are recorded and compared with the
+source text, but nothing in the proof depends on them.
+
+The evidence lists the reports under `stops` and the receipt under `assumes`. A
+plan entry needs `"partial": true` and `"assumes": "diagnose"`, with commas
+between several names. [`examples/reported.json`](../examples/reported.json)
+lists the compiler functions that are proved this way. They stand in no other
+plan and in no count. [The test](../tests/reported.py) forges and removes the
+mark, and changes the source and the code of
+[a small program](../examples/reported/cursor.goose).
+
+This differs from the functions of
+[`examples/open_calls.json`](wasm.md#errors-reported-to-an-unproved-function). Their theorems do say
+when the error is reported, and with which message.
+
 ### Read-only functions with any loops
 
 A function that only reads can have `while` loops, `for` loops over an

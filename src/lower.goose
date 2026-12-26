@@ -234,7 +234,7 @@ recursive fn stops_claim(ir: IR, f: Node, depth: i64) -> bool {
     var id = ir.nodes[f.right].first;
     if id < 0 { return false; }
     while ir.nodes[id].next >= 0 {
-        if returns_below(ir, id) { return false; }
+        if leaves_early(ir, id) { return false; }
         id = ir.nodes[id].next;
     }
     return ends_claim(ir, id, depth);
@@ -250,20 +250,10 @@ recursive fn ends_claim(ir: IR, id: i64, depth: i64) -> bool {
     return root >= 0 && stops_claim(ir, ir.nodes[root], depth - 1);
 }
 
-// Whether a return stands anywhere in a statement.
-recursive fn returns_below(ir: IR, id: i64) -> bool {
-    if id < 0 { return false; }
-    let n = ir.nodes[id];
-    if n.kind == N_RETURN { return true; }
-    if n.kind == N_IF { return returns_below(ir, n.right) || returns_below(ir, n.third); }
-    if n.kind == N_FOR || n.kind == N_WHILE || n.kind == N_LOOP { return returns_below(ir, n.right); }
-    if n.kind != N_BLOCK { return false; }
-    var inner = n.first;
-    while inner >= 0 {
-        if returns_below(ir, inner) { return true; }
-        inner = ir.nodes[inner].next;
-    }
-    return false;
+// Whether anything in a statement can leave the function early.
+fn leaves_early(ir: IR, id: i64) -> bool {
+    return contains_kind(ir, id, N_RETURN, N_RETURN) || contains_kind(ir, id, N_GUARD, N_GUARD)
+        || contains_kind(ir, id, N_RESULT, N_DEFER) || contains_kind(ir, id, N_YIELD, N_YIELD);
 }
 
 let CLAIM_DEPTH = 32;

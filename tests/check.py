@@ -4476,6 +4476,8 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import partial_proofs
     partial_proofs.check(work)
+    import reported
+    reported.check(work / "reported", GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
     import known_calls
