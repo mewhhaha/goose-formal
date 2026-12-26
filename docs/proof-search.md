@@ -42,6 +42,25 @@ produced a receipt.
   limit before writing either proof script. This run cannot attribute
   those timeouts to proof size.
 
+## Following up on the byte-table probes
+
+The [compiler plan](../examples/compiler.json) now supplies entry conditions
+for [`cg_signature_slot`](../examples/loops/cg_signature_slot.json) and
+[`cg_data_slot`](../examples/loops/cg_data_slot.json). The conditions
+start at the masked FNV-1a hash, bound each table lookup and byte range,
+and require the probe sequence to reach an empty slot. A matching row
+can stop the function earlier. Callers still have to establish these
+conditions.
+
+With the bounds in place, conversion of the initial hash loop exposed
+a second problem. Its empty-input branch widens the u32 offset basis
+`2166136261` to an i64. Comparing two evaluations can expand that value
+in unary before the input length is known. The model now keeps the
+seven-bit groups of the initializer behind a case split on the length.
+Both cases return the original groups. The generated proofs check that
+the source tree, condition and emitted instructions are unchanged in
+both cases before applying loop induction.
+
 ## Run the search
 
 Use the [pinned tools](../GUIDE.md#prove-a-standard-library-function)

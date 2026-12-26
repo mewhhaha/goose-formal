@@ -854,6 +854,15 @@ assigns it once per byte, and returns it as an i64. Its
 result and an incremental law. Processing a suffix with the prefix
 hash as its seed gives the same answer as processing the whole input.
 
+Use `["fnv1a32", "bytes"]` in a condition to compute the same hash
+of a byte slice parameter, zero-extended to i64. The
+[`cg_signature_slot`](examples/loops/cg_signature_slot.json) and
+[`cg_data_slot`](examples/loops/cg_data_slot.json) conditions use it
+to start a bounded walk at the hash masked by the last slot index.
+They require a nonempty slot table, safe arithmetic, valid byte spans
+for the occupied rows on that walk and a reachable free slot. The
+function may return earlier if it finds an exact byte match.
+
 The lifetime checker's [`life_hash_step`](examples/lifetimes/hash)
 uses a 64-bit multiplication and a final XOR with a logical right shift.
 Its [finalizer](examples/lifetimes/finish) mixes the high bits twice and

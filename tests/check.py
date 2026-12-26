@@ -720,6 +720,43 @@ def changed_token_start(work, folder):
     print("A re-encoded load of the token end in place of its start was rejected")
 
 
+def changed_slot_hash(work, folder):
+    from changes import reject_wasm
+    from trusted import contracts, kernel
+
+    args = {"bytes": ("bytes", 1), "number": ("i64", 0)}
+    for wrong in ([], ["missing"], ["number"], [1], ["bytes", "bytes"], [["len", "bytes"]]):
+        try:
+            contracts.condition(["fnv1a32", *wrong], args)
+        except ValueError as exc:
+            assert "byte slice parameter" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted malformed FNV-1a input {wrong!r}")
+
+    capture = json.loads((folder / "capture.json").read_bytes())
+    rules = contracts.read_contracts(folder / "contracts.json", capture)
+    proof = (folder / "Proof.bendtt").read_text()
+    encode = kernel.contract_nat, kernel.constructor
+    rules.audit(proof, *encode)
+    entry = contracts.render(rules.entry, encode)
+    # Pin the two constants independently of the contract translator.
+    for groups in ([69, 59, 114, 8, 8], [19, 3, 0, 8]):
+        value = kernel.vector(kernel.nat(x) for x in groups)
+        assert entry.count(value) == 1
+        altered = entry.replace(value, kernel.vector(kernel.nat(x) for x in [groups[0] ^ 1, *groups[1:]]))
+        try:
+            rules.audit(proof.replace(entry, altered), *encode)
+        except ValueError as exc:
+            assert "unexpected entry definition" in str(exc), exc
+        else:
+            raise AssertionError("accepted a changed FNV-1a contract")
+
+    record = json.loads((folder / "receipt.json").read_bytes())
+    # This is the execution proof's first equality against the emitted code.
+    reject_wasm(folder, record, [("change offset basis", "41c5bbf28878", "41c4bbf28878"),
+                                 ("change prime", "4193838008", "4192838008")], "BACKEND.initial_code_same")
+
+
 def changed_compiler_code(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_code"
@@ -1684,6 +1721,8 @@ COMPILER_CASES = (
     ("lin_scope_is_inside", unchecked_links),
     ("node_extra_slot", unchecked_probe),
     ("bytes_hash", changed_accumulator_type),
+    ("cg_signature_slot", changed_slot_hash),
+    ("cg_data_slot", changed_slot_hash),
     ("node_extra_bucket", oversized_decimal),
     ("wb_signature", changed_signature),
     ("wb_name", changed_scratch),

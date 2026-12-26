@@ -226,6 +226,8 @@
   {"function": "opt_mark_guard_pos", "module": "optimizer.goose", "contracts": "loops/opt_mark_guard_pos.json", "auto": true},
   {"function": "source_spmd_find_seen", "module": "sources.goose", "contracts": "loops/source_spmd_find_seen.json", "auto": true, "general": true},
   {"function": "ws_bytes_contain", "module": "watch_session.goose", "contracts": "loops/ws_bytes_contain.json", "auto": true, "general": true},
+  {"function": "cg_signature_slot", "module": "codegen.goose", "contracts": "loops/cg_signature_slot.json", "auto": true},
+  {"function": "cg_data_slot", "module": "codegen.goose", "contracts": "loops/cg_data_slot.json", "auto": true},
   {"function": "cg_slot_probe", "module": "codegen.goose", "contracts": "loops/cg_slot_probe.json", "auto": true},
   {"function": "cg_slot_at", "module": "codegen.goose", "contracts": "loops/cg_slot_at.json", "auto": true},
   {"function": "cg_has_yield", "module": "codegen.goose", "contracts": "loops/cg_has_yield.json", "auto": true},
