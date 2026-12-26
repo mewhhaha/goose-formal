@@ -21,6 +21,7 @@ USUAL = 3
 # Gigabytes of Bend and BendTT together. The job logs give the largest process
 # of each proof as `peak-kb`, and BendTT needs up to 2 more beside it.
 LARGE = {
+    "cg_branch": 10,
     "operation_reject_if": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only

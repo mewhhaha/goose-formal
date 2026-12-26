@@ -329,6 +329,12 @@ function addRow(book, key) {
   return BigInt(book.rows.push({next: -1n, key, on: 0n}) - 1);
 }
 
+// A function of examples/loop_writers/turns.goose that others call.
+function noteRow(book, next, key) {
+  book.rows.push({next, key});
+  book.count = word64(book.count + 1n);
+}
+
 const UPDATES = {
   cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
   cc_run_writer([f], header) {
@@ -524,6 +530,56 @@ const UPDATES = {
     return 1;
   },
   // The functions of examples/step_rows.
+  // The functions of examples/loop_writers/turns.goose. A chain that never ends gives no answer.
+  find([b], key) {
+    for (let i = BigInt(b.rows.length) - 1n; i >= 0n; i--) {
+      if (at(b.rows, i).key !== key) continue;
+      noteRow(b, i, key);
+      at(b.rows, i).next = b.count;
+      return 1;
+    }
+    b.open = 0n;
+    return 0;
+  },
+  chase([b], first, key) {
+    let i = first;
+    for (let round = 0; i >= 0n; round++) {
+      if (round > b.rows.length) throw new Fault();
+      b.count = i;
+      if (at(b.rows, i).key < 0n) { b.open = 1n; noteRow(b, i, key); return; }
+      i = at(b.rows, i).next;
+    }
+  },
+  renew([b], v, w) {
+    for (const row of b.rows) {
+      row.next = v;
+      if (row.key === v) { b.count = word64(b.count + 1n); b.open = 1n; }
+    }
+    noteRow(b, v, w);
+  },
+  paces([b], first, key) {
+    let i = first, taken = 0n;
+    for (; i >= 0n; i = at(b.rows, i).next) {
+      if (++taken > BigInt(b.rows.length)) throw new Fault();
+      if (at(b.rows, i).key < 0n) { noteRow(b, i, key); break; }
+    }
+    b.last = taken;
+  },
+  either([b], on) {
+    if (on) noteRow(b, 1n, 2n);
+    b.last = on ? word64(b.old.reduce((sum, x) => sum + x, 0n)) : 0n;
+  },
+  cg_branch([, f], label, conditional) {
+    const place = f.labels.lastIndexOf(label);
+    if (place < 0) {
+      if (!f.parallel) report();
+      f.failed = 1n;
+      return;
+    }
+    const depth = BigInt(f.labels.length - place - 1), opcode = conditional ? 0x0dn : 0x0cn;
+    if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: depth, opcode});
+    f.code.push(opcode, depth);
+  },
   // The functions of examples/two_writers.
   link([b, e, v]) {
     const id = BigInt(b.rows.length);
@@ -752,6 +808,10 @@ const FRAMES = {
 // A cursor of the parser in a list of up to four tokens.
 const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
 const COMMON = {
+  find: {arguments: [0n, 1n, 2n, 3n], key: [0n, 1n, 2n, 3n]},
+  chase: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
+  paces: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
+  cg_branch: {arguments: [0n, 1n, 2n], labels: [0n, 1n, 2n], parallel: [0n, 1n, 1n]},
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
   life_par_vis_mark: {
@@ -799,7 +859,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {

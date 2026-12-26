@@ -1213,7 +1213,7 @@ may be an assignment to a `var`, a loop, or an `if` around them, as the search f
 an earlier entry and the count of lines in `record_diagnostic`. The value
 holds the locals that change, and a flag with the answer if the statement
 can return. Both readers refuse a push or a call with an effect
-inside such a statement. The loops follow the [general rule](#read-only-functions-with-any-loops) and so
+in such an assignment or `if`. The loops follow the [general rule](#read-only-functions-with-any-loops) and so
 do the loops of the callees, also those that a loop calls in each round.
 
 Such a loop can also store to scalar fields and to existing rows of the
@@ -1224,6 +1224,22 @@ from the assignments in the loop. They refuse such a loop if the function writes
 records, or if the loop returns a value. A `for` loop over a table copies
 its row at the start of each round, so a store to that row does not
 change the copy.
+
+A round may also add rows, or call a function that writes to the record, as
+[`cg_branch`](../examples/reported.json) does when it finds its label. The value
+then holds the written records as a whole, and a return in a round leaves with the
+flag, the answer and the records. The evidence says -1 where a loop can add any
+number of rows. The theorem still names the free rows that it assumes, so it says
+nothing about a run that adds more. A called function that is known by its own proof
+must add a fixed number of rows.
+
+A compiled round can need several parts of the record, one after the other. The plan
+step `Turns` runs such a loop. It takes the copies of the body apart one by one and
+gives each round the same plan. Between two rounds no part is open, the operand
+stack is empty, and each local that the last part tied to the record is unknown or
+holds the record's address again. A loop of this kind can't run inside another one.
+A row that was held in the frame is unknown in the next round too, which can open the
+frame again. Too few copies, too few steps or a plan that doesn't fit the code fault.
 
 If the function pushed rows before the loop, as `life_depth_note` does, the
 limit of the loop is the length of the table at the start plus one for each
