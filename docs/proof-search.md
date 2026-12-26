@@ -1,0 +1,98 @@
+# Trying unplanned compiler functions
+
+[Issue #404](https://github.com/mewhhaha/goose-formal/issues/404) lists
+111 functions outside both plans. The [report](proof-search.csv) records
+the first obstacle in a **default** automatic proof of totality and Wasm
+agreement at `-O2`. No entry conditions, named callees, partial proofs or
+assumed calls were supplied. A function may need other options even to
+reach the search. These attempts add no compiler coverage.
+
+## Observations on 2026-12-26
+
+This run used Gooxedo `ea5279a`, goose-to-wasm `2ac9298`, the wtime
+extractor and Bend 2.0.41. The four-second survey ran in three groups
+on a shared machine. Four timeouts were retried with a two-minute
+limit. The report keeps the longer attempt for those functions.
+The `limit_seconds` column records the time budget.
+
+**26 functions had a specific diagnostic.** Seventeen stopped before
+proof search and nine returned errors before a proof script was written.
+The other 85 timed out, so the cause remains open. None of these runs
+produced a receipt.
+
+* `parse_deprecated` and `parse_function_start` both hit a loop limit
+  that depends on a slice outside the query's inputs.
+* `source_embed_literal` and `cg_heap_type_can_grow` both need a condition
+  on the rows visited by a recursive query.
+* `cg_copy_frame_prefix` and `cc_channel_target` need a loop rule for
+  a callee. The search expected a read-only query with no other kind of loop.
+* `cc_raw_array` and `cc_run_bind` call a function that appends a slice
+  of unknown length.
+* Six captures end at `diagnose`, including `validation_value_type`,
+  `validation_thread_call_target` and `region_sum` in addition to the
+  three listed in the issue.
+* With more time, `life_walk_set_has` stopped at `answers_start` on
+  a branch where the table is nonempty and the initial masked slot
+  has its high bit set. `cg_data_slot` stopped at the same goal on a
+  branch where the signed subtraction of one from the slot count
+  fails its safety test. This attempt did not reach a reported overflow
+  in the hash constant. The search did not establish that either branch
+  is reachable.
+* `ws_life_clear` and `watch_chk_end_build` both hit the two-minute
+  limit before writing either proof script. This run cannot attribute
+  those timeouts to proof size.
+
+## Run the search
+
+Use the [pinned tools](../GUIDE.md#prove-a-standard-library-function)
+and a fresh output directory. Set `SELFHOST` if the compiler isn't next to
+this repository. The tool uses one proof worker at a time and requires
+POSIX process groups and Python's `fork` support.
+
+```sh
+mkdir -p build
+python3 tools/try_proofs.py docs/proof-search.csv --out build/search --seconds 4 \
+  --isolate cc_emit_simple_while_leaf --isolate cc_param \
+  --isolate cc_split_finish_u48 --isolate cc_split_source_path 2>build/search-errors.log
+python3 tools/try_proofs.py docs/proof-search.csv --out build/longer \
+  --only life_walk_set_has --only cg_data_slot \
+  --only ws_life_clear --only watch_chk_end_build --seconds 120
+```
+
+Only `function` and `module` are read from the CSV. Use one row per name
+and paths relative to `SELFHOST`. The process exits with status 1 if any
+request lacks a receipt. It flushes each result to `report.csv` in input
+order. Keep stderr for extractor diagnostics. For each verification
+attempt see `FUNCTION/log` and the generated files in
+`FUNCTION/function-ROOT/`. The report shows only the first line
+of each reason, up to 240 characters.
+
+The time limit (default 120 seconds) starts **after extraction** and
+includes proof generation, elaboration, kernel checking and auditing.
+Four seconds is a short diagnostic run. A timeout can happen before
+the verifier has even written a candidate, and says nothing about whether
+the theorem holds. Try a longer limit on the functions of interest.
+
+| Status | Observation |
+| --- | --- |
+| `preflight` | Python capture, Wasm decoding or a separate Goose extractor check failed, or the capture ends at an unproved call. This function did not reach proof search. |
+| `extract` | The ordinary extraction failed for this request alone. |
+| `search` | The verifier reported an error before writing a proof script. |
+| `check` | The verifier reported an error after writing a proof script. See the log for the exact stage and diagnostic. |
+| `timeout` | The time limit expired. The result is inconclusive. |
+| `error` | The worker exited unexpectedly or left no result. |
+| `receipt` | The ordinary verifier returned successfully and left a receipt. Review and replay it before proposing a plan change. |
+
+To avoid recompiling the entire compiler once per refusal, a multi-row
+run first screens the requests with the Python capture and Wasm decoder.
+It then runs ordinary extraction on the remaining requests, splitting
+a failed group until the rejected members are isolated. Use `--isolate`
+to try the Goose extractor separately on a suspected failure before
+batching. Every survivor still goes through ordinary extraction. A single
+request without `--isolate` goes directly to ordinary extraction.
+
+The `bytes` column sums `PROOF.bend` and `BACKEND.bend` as left on disk.
+A zero means no script bytes were observed. The `large` flag uses
+[Gooxedo's threshold](../gooxedo) for running Bend and BendTT separately.
+It measures generated text only. It cannot diagnose an out-of-memory
+failure or measure the size of the elaborated proof.
