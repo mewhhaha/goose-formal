@@ -1,0 +1,1 @@
+[{"function": "to_i16", "requires": ["==", ["i64.shr", ["i64.shl", "a", 48], 48], "a"]}]

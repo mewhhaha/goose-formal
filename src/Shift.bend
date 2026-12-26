@@ -52,6 +52,16 @@ def low(n,x):
   %A.right_zero(lo) : R.Cong(m,B.join(n,lo,hi),_)
   R.left(m,lo,B.shift(n,hi),0n,periods(n,hi))
 
+# Reducing the shift count and then the result implements a modular
+# left shift. The instantiations use 2^bits = width.
+def masked_left(+width: Nat, +bits: Nat, +x: Nat, +n: Nat) ->
+  {B.low(width,B.shift(B.low(bits,n),x)) ==
+   Nat.mod(B.shift(Nat.mod(n,Z.weight(bits)),x),Z.weight(width)) : Nat}:
+  %low(bits,n) :
+    {B.low(width,B.shift(_,x)) == Nat.mod(B.shift(Nat.mod(n,Z.weight(bits)),x),Z.weight(width)) : Nat}
+  +v = B.shift(Nat.mod(n,Z.weight(bits)),x)
+  Equal.sym(Nat,Nat.mod(v,Z.weight(width)),B.low(width,v),low(width,v))
+
 # Congruence modulo a machine word survives restricting the comparison
 # to the low bits consumed by a shift instruction.
 def restrict(+bits: Nat, +extra: Nat, +x: Nat, +y: Nat,

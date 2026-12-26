@@ -3956,6 +3956,10 @@ def result(stack: Stack) -> S.Value:
       S.word(shifted_value(x,n))
     case Push{Offset{x}, EmptyStack{}}:
       S.word(B.low(32n,x))
+    case Push{Signed8{x}, EmptyStack{}}:
+      S.i8(x)
+    case Push{Signed16{x}, EmptyStack{}}:
+      S.i16(x)
     case Push{Half{x}, EmptyStack{}}:
       S.word(x)
     case Push{Extended{x}, EmptyStack{}}:

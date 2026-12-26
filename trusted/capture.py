@@ -12886,7 +12886,7 @@ class Projection(KnownCalls, GeneralLoops):
         if k == 19 and t["text"] in ("<<", ">>"):
             amount = row(nodes, n["right"])
             shl = t["text"] == "<<"
-            require(ty in ((5, 8, 9) if shl else (5, 6, 7, 8, 9))
+            require(ty in ((5, 6, 8, 9) if shl else (5, 6, 7, 8, 9))
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"]
                     and n["first"] == n["third"] == -1
                     and sym == -1 and n["integer"] == t["kind"] == (43 if shl else 44),
@@ -12899,8 +12899,11 @@ class Projection(KnownCalls, GeneralLoops):
                 require(amount["type_id"] == 5 and 0 <= amount["integer"] < width,
                         "expected an in-range constant shift")
             else:
-                require(ty in (5, 8, 9) and (count_ty == ty or (ty, count_ty) == (9, 5)),
-                        "expected matching word shift count or an i64 count on u64")
+                require((ty in (5, 8, 9) and (count_ty == ty or (ty, count_ty) == (9, 5)))
+                        or (shl and (ty, count_ty) in ((6, 6), (5, 4))),
+                        "unsupported shift count type")
+                if count_ty == 4:
+                    count = f"G.Widen32{{{count}}}"
                 if count_ty == 5:
                     count = f"G.CheckedSigned{{6n, {count}}}"
                 count = f"G.Narrow{{{width.bit_length() - 1}n, {count}}}"

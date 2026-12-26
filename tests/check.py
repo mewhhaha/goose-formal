@@ -1663,6 +1663,7 @@ def word_operators():
 def narrow_integers():
     import integers
     directory = ROOT / "examples/integers"
+    integers.refused_shifts(GOOSEW)
     folders = batch(directory / "integers.goose", directory / "plan.json")
     integers.conditions(folders["or_i32"])
     for folder in folders.values():

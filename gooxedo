@@ -95,7 +95,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "SpongeStart.bend", "SpongeStore.bend", "SpongePrepare.bend", "SpongeLast.bend", "SpongeFold.bend",
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SpongeReply.bend", "SpongeWindow.bend", "SpongeModel.bend",
-                     "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
+                     "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "NarrowCast.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
                      "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend", "SteadyJoin.bend", "Stages.bend",
                      "LiveState.bend", "LiveSource.bend", "LiveTie.bend", "LiveFields.bend", "LiveSteps.bend", "LiveUpdate.bend", "LiveEntry.bend", "LiveSummary.bend", "LiveCalls.bend", "LiveCallsTie.bend",

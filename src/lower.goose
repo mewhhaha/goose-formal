@@ -2266,23 +2266,26 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let constant = amount.kind == N_INTEGER;
         let left = n.integer == 43;
         let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
-        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty != I64 && n.ty < U32) ||
+        let byte_left = left && n.ty == U8;
+        let widen_count = left && n.ty == I64 && amount.ty == I32;
+        let matching = amount.ty == n.ty && (byte_left || n.ty == I64 || n.ty >= U32);
+        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty == U16) ||
            n.first >= 0 || n.third >= 0 ||
            (constant && (amount.ty != I64 || amount.integer < 0 || amount.integer >= width)) ||
-           (!constant && ((amount.ty != n.ty && !(n.ty == U64 && amount.ty == I64)) ||
-                          (n.ty != I64 && n.ty < U32))) {
+           (!constant && !matching && !widen_count && !(n.ty == U64 && amount.ty == I64)) {
             reject(ir, n, "expected an in-range literal or matching word shift");
         }
         if left { out.append(str("S.binary(S.ShiftLeft{", width, "n}, S.Exact{}, ")); }
         else { out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " }); }
         expr(c, n.left, work, out); out.append(", ");
         if !constant {
-            let bits = if width == 64 { 6 } else { 5 };
+            let bits = if byte_left { 3 } else if width == 64 { 6 } else { 5 };
             out.append(str("S.apply(~S.narrow, S.word(", bits, "n), "));
             if amount.ty == I64 { out.append("S.checked_signed(S.Exact{}, 6n, "); }
+            if widen_count { out.append("S.widen32("); }
         }
         expr(c, n.right, work, out, false, amount.ty == U64);
-        if !constant { out.append(if amount.ty == I64 { "))" } else { ")" }); }
+        if !constant { out.append(if amount.ty == I64 || widen_count { "))" } else { ")" }); }
         out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 24 || n.integer == 25) &&
               (n.ty == I64 || n.ty == U64) && n.aux == n.ty && n.symbol < 0 &&

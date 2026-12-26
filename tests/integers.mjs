@@ -33,6 +33,11 @@ const functions = {
   flip_i32: [[i32], i32, a => ~a],
   sign_i32: [[i32], i32, a => (a < 0n ? -1n : 0n)],
   shift_i32: [[i32], i32, a => a * 16n],
+  shift_u8: [[u8, u8], u8, (a, n) => a << (n % 8n)],
+  shift_u8_4: [[u8], u8, a => a * 16n],
+  shift_i64_32: [[i64, i32], i64, (a, n) => a << BigInt.asUintN(6, n)],
+  to_i8: [[i64], i8, a => a, "checked"],
+  to_i16: [[i64], i16, a => a, "checked"],
   or_i32: [[i32, i32], i32, (a, b) => a | b],
   xor_i32: [[i32, i32], i32, (a, b) => a ^ b],
   xor_i64: [[i64, i64], i64, (a, b) => a ^ b],
@@ -71,6 +76,10 @@ const [types, result, exact, checked] = functions[name];
 const interesting = [];
 for (const at of [0n, 2n, 32n, 1n << 7n, 1n << 8n, 1n << 15n, 1n << 16n, 1n << 31n, 1n << 32n, 1n << 63n, 1n << 64n, 70000n])
   for (const near of [-2n, -1n, 0n, 1n]) interesting.push(at + near, -at + near);
+if (name === "shift_u8" || name === "shift_u8_4" || name === "to_i8" || name === "to_i16")
+  for (let x = result.low; x <= result.high; x++) interesting.push(x);
+if (name === "shift_i64_32")
+  for (let x = 63n; x <= 65n; x++) interesting.push(x, -x);
 if (name === "mul_i32") {
   // Around sqrt(INT32_MAX) and the asymmetric signed endpoint.
   for (const x of [46340n, 46341n, 1n << 30n]) interesting.push(x, -x);
@@ -83,7 +92,10 @@ for (const a of values[0]) {
     const answer = BigInt(exact(...args));
     if (checked && (answer < result.low || answer > result.high)) continue;
     const passed = args.map((x, i) => (types[i] === i64 || types[i] === u64 ? BigInt.asIntN(64, x) : Number(x)));
-    assert.equal(result.wrap(BigInt(call(...passed))), result.wrap(answer), `${name}(${args})`);
+    const raw = BigInt(call(...passed));
+    // Check the whole i32 slot for a narrow result, including the extension bits.
+    const actual = [u8, i8, i16].includes(result) ? raw : result.wrap(raw);
+    assert.equal(actual, result.wrap(answer), `${name}(${args})`);
     count++;
   }
 }
