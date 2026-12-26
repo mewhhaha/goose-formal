@@ -837,6 +837,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
   const links = {first: 0, previous: 0};
+  const literalUses = {first: 0, later: 0, appended: 0};
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -932,6 +933,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         links[last < 0n ? "first" : "previous"]++;
       }
     }
+    if (name === "check_note_literal_use") {
+      const match = model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
+      literalUses[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -963,7 +968,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
-  const total = ["check_push_type_chain", "cg_value_array_adaptation"].includes(name);
+  if (name === "check_note_literal_use") {
+    assert(Object.values(literalUses).every(n => n > 0), "expected an append and both early and late matches");
+  }
+  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);

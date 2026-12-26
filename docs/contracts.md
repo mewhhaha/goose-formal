@@ -2377,6 +2377,13 @@ outside the table is a defined input.
 
 ### Appending a row
 
+[`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)
+scans the table for an exact pair of symbol and type. Each checked i64
+increment happens strictly below the length, so the length must be
+nonnegative as a signed i64. A match can stop the scan at any row.
+Only a miss needs space for one more row. No bound on either stored
+word is needed.
+
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)
 and [`check_interval_push`](../examples/step_writers/check_interval_push.json)
 increment `list.count` and append to the corresponding work table. The

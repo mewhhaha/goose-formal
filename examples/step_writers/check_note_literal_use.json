@@ -1,0 +1,1 @@
+[{"function":"check_note_literal_use","requires":["signed>=",["len",["field","c","literal_uses"]],0]}]

@@ -15,7 +15,15 @@ def rows(*items):
 
 
 def cases(name):
-    if name == "opt_watch_dependency":
+    if name == "check_note_literal_use":
+        # Stop on the first or the last match, or scan the whole table
+        # when only one field at a time agrees. Both fields are i64.
+        table = rows(rows(3, 5), rows(MINUS_ONE, MAX_COUNT), rows(3, 7))
+        yield (rows(), 0, MINUS_ONE), True, True
+        for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
+                           (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
+            yield (table, symbol, ty), True, True
+    elif name == "opt_watch_dependency":
         head = rows(rows(0))
         watch = rows(rows(3, MINUS_ONE))
         # A new head, a repeated summary and a distinct summary.
