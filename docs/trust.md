@@ -2135,7 +2135,7 @@ growing byte array and whose others are numbers. `cc_run_writer` calls
 `cc_number` 19 times this way. The question then holds all bytes that the
 buffer has at the call, through `G.Filled`, and the answer (`S.Octets`) is
 the whole buffer after it. The caller lends the free bytes that the writer's
-own proof asks for (`LendBytes`), and the machine traps if it has fewer left,
+own proof asks for (`LendAnswer`), and the machine traps if it has fewer left,
 if the writer wants a field or a row, or if the buffer isn't open. A writer
 that needs as many free bytes as a text is long has no such form yet.
 

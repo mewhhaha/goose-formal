@@ -9567,6 +9567,7 @@ type Plan is Data:
   LendSaved{want: List<&2,Nat>, room: Nat, rest: Plan}
   LendLocal{locals: Nat, rest: Plan}
   LendBytes{room: Nat, rest: Plan}
+  LendAnswer{room: Nat, rest: Plan}
   LendConstant{room: Nat, rest: Plan}
   LendChoice{rest: Plan}
   # A callee of the same kind. It also gets a number of free rows for
@@ -10617,7 +10618,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
     case LendLocal{+locals,rest} Call{i,+n,fn,tail}:
       result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
-    case LendBytes{+k,rest} Call{i,+n,Step{Known{places,S.Octets{},slot,needs},End{}},tail}:
+    case LendAnswer{+k,rest} Call{i,+n,Step{Known{places,S.Octets{},slot,needs},End{}},tail}:
       input = known_buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls))
       result = S.within(only_room(needs,k),known_result(places,S.Octets{},slot,input))
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
@@ -10678,6 +10679,7 @@ def lent_room(plan: Plan) -> Nat:
     case LendEvents{want,k,rest}: k
     case LendSaved{want,k,rest}: k
     case LendBytes{k,rest}: k
+    case LendAnswer{k,rest}: k
     case LendConstant{k,rest}: k
     case LendChoice{rest}: 11n
     case LendWhole{want,keys,free,k,plan,rest}: k
@@ -10781,6 +10783,7 @@ def plan_size(plan: Plan) -> Nat:
     case LendSaved{want,k,rest}: 4n+plan_size(rest)
     case LendLocal{locals,rest}: 4n+plan_size(rest)
     case LendBytes{k,rest}: 4n+plan_size(rest)
+    case LendAnswer{k,rest}: 4n+plan_size(rest)
     case LendConstant{k,rest}: 4n+plan_size(rest)
     case LendChoice{rest}: 4n+plan_size(rest)
     case LendWhole{want,keys,free,k,plan,rest}: 4n+plan_size(rest)

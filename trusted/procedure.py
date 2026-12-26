@@ -774,7 +774,7 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         """A call of a function with its own proof, which needs the free bytes and rows that its proof assumes."""
         known = located[index][1]["known"]
         if "writer" in callee:
-            return {"name": "LendBytes", "operands": [natural(known["room"])], "rows": {}, "results": 0}, known["stack"]
+            return {"name": "LendAnswer", "operands": [natural(known["room"])], "rows": {}, "results": 0}, known["stack"]
         if item["kind"] != "whole":
             raise Unplanned("a called function with its own proof changes only one kind of field")
         if item["fields"] != known["keys"]:

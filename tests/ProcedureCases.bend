@@ -1095,13 +1095,16 @@ def two_bytes(xs: List<&2,Nat>) -> S.Atom:
 def one_answer() -> S.Atom:
   S.Pair{S.Pair{S.Pair{two_bytes([8n,9n]),S.Pair{S.Word{5n},S.EmptyRecord{}}},two_bytes([8n,9n,53n])},S.EmptyRecord{}}
 
-def told_writer(shape: S.Shape, needs: W.Needs, lent: Nat, given: Nat, plan: W.Plan) -> S.Value:
+def told_call(shape: S.Shape, needs: W.Needs, given: Nat, plan: W.Plan) -> S.Value:
   W.run_procedure(0n,
     steps([W.Get{0n},W.Load32{0n},W.Const64{given}],
       W.Call{W.Groups{0n,0n},2n,alone([W.Known{W.Given{0n,W.Given{1n,W.Complete{}}},shape,0n,needs}]),W.End{}}),
     W.SetAt{0n,W.Record{1000n,0n,W.Cell{0n,W.Header{2000n,W.Packed{3000n,2n,[8n,9n]}},W.Unknown{}}},
       W.AnswersAt{0n,one_answer(),W.BaseLocals{}}},0n,
-    W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{lent,plan}}},[0n],8n,48n)
+    W.Switch{W.Buffer{},W.Keep{3n,plan}},[0n],8n,48n)
+
+def told_writer(shape: S.Shape, needs: W.Needs, lent: Nat, given: Nat, plan: W.Plan) -> S.Value:
+  told_call(shape,needs,given,W.LendAnswer{lent,plan})
 
 def told_room(room: Nat, stack: Nat) -> W.Needs:
   W.Needed{Nil{},Nil{},Nil{},room,stack}
@@ -1128,6 +1131,11 @@ def told_rows_refused() -> {told_writer(S.Octets{},W.Needed{Nil{},Nil{},[1n],6n,
 
 # An answer of another form doesn't stand for a buffer.
 def told_form_refused() -> {told_writer(S.Numeral{},told_room(6n,0n),6n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# The step for a writer that runs takes no answer in its place.
+def told_step_refused() ->
+  {told_call(S.Octets{},told_room(6n,0n),5n,W.LendBytes{6n,W.Arrived{}}) == S.Fault{} : S.Value}:
   {==}
 
 # The answer belongs to its argument.
