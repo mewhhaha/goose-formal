@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 
@@ -43,6 +44,17 @@ def phase(name, *, proof=None, case=None):
             pass
 
 
+def lowest_memory(stop, found):
+    """Note the least memory that was available, so that a machine near its limit shows."""
+    while not stop.wait(2):
+        try:
+            text = Path("/proc/meminfo").read_text()
+        except OSError:
+            return
+        if match := re.search(r"^MemAvailable:\s+(\d+) kB$", text, re.M):
+            found.append(min([int(match[1]), *found[-1:]]))
+
+
 def main(stage, *command):
     import resource
 
@@ -51,7 +63,10 @@ def main(stage, *command):
     totals = Counter()
     with tempfile.NamedTemporaryFile() as data:
         start = time.monotonic()
+        stop, least = threading.Event(), []
+        threading.Thread(target=lowest_memory, args=(stop, least), daemon=True).start()
         result = subprocess.run(command, env=dict(os.environ, GOOXEDO_TIMING=data.name))
+        stop.set()
         elapsed = time.monotonic() - start
         # On Linux this is the highest individual process RSS in the command.
         rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
@@ -60,6 +75,8 @@ def main(stage, *command):
             if match:
                 totals[match[1].decode()] += int(match[2])
     report = f"{stage} took {elapsed:.3f} s wall, peak process RSS {rss} KiB."
+    if least:
+        report += f" Least available memory {least[-1]} KiB."
     if totals:
         report += " Overlapping worker seconds (approximate Bend split) " + ", ".join(
             f"{name} {ns / 1e9:.3f}" for name, ns in sorted(totals.items()))
