@@ -1,7 +1,7 @@
 """Measure an existing CI stage without recording its arguments or input."""
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -21,6 +21,95 @@ def note(line):
             pass
 
 
+def process_tree(proc):
+    """Snapshot parent relationships and RSS in KiB. Processes can exit mid-read."""
+    children, rss = {}, {}
+    try:
+        for folder in proc.iterdir():
+            if not folder.name.isdecimal():
+                continue
+            try:
+                status = (folder / "status").read_text(errors="replace")
+            except OSError:
+                continue
+            pid = int(folder.name)
+            if parent := re.search(r"^PPid:\s+(\d+)$", status, re.M):
+                children.setdefault(int(parent[1]), set()).add(pid)
+            if size := re.search(r"^VmRSS:\s+(\d+) kB$", status, re.M):
+                rss[pid] = int(size[1])
+    except OSError:
+        pass
+    return children, rss
+
+
+def tree_rss(children, rss, root):
+    pending, seen = {root}, set()
+    while pending:
+        pid = pending.pop()
+        seen.add(pid)
+        pending.update(children.get(pid, set()) - seen)
+    return sum(rss.get(pid, 0) for pid in seen)
+
+
+def proof_rss(proc, worker, task, existing):
+    children, rss = process_tree(proc)
+    roots = children.get(worker, set()) - existing
+    if task is not None:
+        try:
+            roots.intersection_update(map(int, task.read_text().split()))
+        except (OSError, ValueError):
+            return 0
+    elif threading.active_count() != 2:  # Worker and this sampler.
+        return 0
+    return tree_rss(children, rss, roots.pop()) if len(roots) == 1 else 0
+
+
+@contextmanager
+def observe_proof(case):
+    """Sample Bend and its descendants together, never summing separate peaks."""
+    from tools import memory
+
+    proc = Path("/proc")
+    worker = os.getpid()
+    task = proc / str(worker) / "task" / str(threading.get_native_id()) / "children"
+    # Without per-thread child lists, only a lone worker can identify its proof.
+    try:
+        existing = set(map(int, task.read_text().split()))
+    except (OSError, ValueError):
+        if threading.active_count() != 1:
+            yield
+            return
+        task = None
+        existing = process_tree(proc)[0].get(worker, set())
+    stop = threading.Event()
+    peak = 0
+
+    def sample():
+        nonlocal peak
+        while not stop.wait(0.5):
+            peak = max(peak, proof_rss(proc, worker, task, existing))
+
+    sampler = threading.Thread(target=sample, daemon=True)
+    try:
+        sampler.start()
+    except RuntimeError:
+        # A shortage of threads must not prevent a proof.
+        yield
+        return
+    try:
+        yield
+    finally:
+        stop.set()
+        sampler.join()
+        if peak:
+            # A sample can miss brief peaks and count shared pages twice.
+            # Use this only to flag estimates for review.
+            estimate = memory.LARGE.get(case.removeprefix("proof:"), memory.USUAL) * 1_000_000
+            note(f"tree-kb {case} {peak}")
+            if peak > estimate:
+                note(f"over-share-kb {case} {peak} estimate {estimate}")
+
+
 @contextmanager
 def phase(name, *, proof=None, case=None):
     """Record one short append per worker, even if an expected rejection occurs."""
@@ -31,8 +120,10 @@ def phase(name, *, proof=None, case=None):
     start = time.monotonic_ns()
     if proof is not None:
         wall = time.time_ns()
+    observe = name == "bend" and case and case.startswith("proof:") and sys.platform == "linux"
     try:
-        yield
+        with observe_proof(case) if observe else nullcontext():
+            yield
     finally:
         elapsed = time.monotonic_ns() - start
         try:
