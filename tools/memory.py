@@ -1,9 +1,7 @@
 """Share the machine's memory among proofs that run at the same time.
 
-Most proofs need 2 to 3 GB, a few need 4 to 10, and those grow for minutes.
-Free memory at the start of a proof says little about them, so each takes its
-known size from a common budget first. Four large ones at once took a 16 GB
-runner down, together with the proofs that had already passed.
+Reservations estimate growth. The active lock preserves exclusivity
+even when the number of usable slots changes between admissions.
 """
 
 from contextlib import contextmanager
@@ -16,7 +14,8 @@ import tempfile
 import time
 
 FOLDER = Path(__file__).resolve().parents[1] / "build" / "memory"
-# Gigabytes that stay free for the workers, which audit proofs in Python.
+# Units of 1,000,000 KiB to match the proof logs. Leave room for audits.
+UNIT = 1_000_000 * 1024
 SPARE = 3
 USUAL = 3
 # Gigabytes of Bend and BendTT together. The job logs give the largest process
@@ -41,35 +40,112 @@ LARGE = {
 }
 
 
-def budget():
-    """Gigabytes for proofs, or None where the size of the machine is unknown."""
+def _mount_path(value):
+    return Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), value))
+
+
+def _constraints():
+    """Yield visible (limit, usage) pairs, walking this process's memory hierarchy."""
+    groups = {}
+    for line in Path("/proc/self/cgroup").read_text().splitlines():
+        ident, controllers, group = line.split(":", 2)
+        if "memory" in controllers.split(","):
+            groups["cgroup"] = Path(group)
+        elif ident == "0" and not controllers:
+            groups["cgroup2"] = Path(group)
+    if not groups:
+        return
+    kind = "cgroup" if "cgroup" in groups else "cgroup2"
+    group = groups[kind]
+    if not group.is_absolute() or ".." in group.parts:
+        raise ValueError("unresolved cgroup")
+    limit, usage = (("memory.max", "memory.current") if kind == "cgroup2"
+                    else ("memory.limit_in_bytes", "memory.usage_in_bytes"))
+    resolved = False
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        left, right = line.split(" - ", 1)
+        fs, _, options = right.split()[:3]
+        if fs != kind or (fs == "cgroup" and "memory" not in options.split(",")):
+            continue
+        root, mount = map(_mount_path, left.split()[3:5])
+        if not group.is_relative_to(root):
+            continue
+        leaf = mount / group.relative_to(root)
+        if not leaf.is_dir():
+            continue
+        resolved = True
+        here = leaf
+        while True:
+            try:
+                raw = (here / limit).read_text().strip()
+            except FileNotFoundError:
+                # The hierarchy root and nodes without the controller may lack the file.
+                raw = "max"
+            if raw != "max":
+                yield int(raw), int((here / usage).read_text())
+            if here == mount:
+                break
+            here = here.parent
+    if not resolved:
+        raise ValueError("unmapped cgroup")
+
+
+def capacity():
+    """Return physical ceiling and current headroom in bytes. Unknown means serialize."""
     try:
-        found = re.search(r"^MemTotal:\s+(\d+) kB$", Path("/proc/meminfo").read_text(), re.M)
-    except OSError:
-        return None
-    return max(1, round(int(found[1]) / 1e6) - SPARE) if found else None
+        info = Path("/proc/meminfo").read_text()
+        fields = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB$", info, re.M))
+        total = int(fields["MemTotal"]) * 1024
+        free = int(fields["MemAvailable"]) * 1024
+        for limit, used in _constraints():
+            total = min(total, limit)
+            free = min(free, max(0, limit - used))
+        return total, free
+    except (OSError, KeyError, ValueError):
+        return 0, 0
+
+
+def budget():
+    # Limit the prefix of available slots under pressure. This can count
+    # resident work twice, deliberately favoring headroom over throughput.
+    total, free = capacity()
+    return max(1, min(total // UNIT - SPARE, free // UNIT - 1))
+
+
+@contextmanager
+def _queue(owner):
+    with open(FOLDER / "next", "a") as queue:
+        fcntl.flock(queue, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            # A fork during collection may still hold the open description.
+            if os.getpid() == owner:
+                fcntl.flock(queue, fcntl.LOCK_UN)
 
 
 @contextmanager
 def share(name, alone=False):
-    """Hold the memory of a proof while it runs. A proof larger than the budget takes all of it."""
-    total = budget() if int(os.environ.get("GOOXEDO_JOBS", "1")) > 1 else None
-    if total is None:
-        yield
+    """Serialize admission. Keep the queue lock out of the child process."""
+    if int(os.environ.get("GOOXEDO_JOBS", "1")) <= 1:
+        yield ()
         return
-    wanted = total if alone else min(total, LARGE.get(name, USUAL))
     FOLDER.mkdir(parents=True, exist_ok=True)
+    owner = os.getpid()
     held = []
     try:
-        # One proof at a time collects its share, so a large one gets its turn.
-        # The system drops all locks when their process ends, however it ends.
-        with open(FOLDER / "next", "a") as queue:
-            fcntl.flock(queue, fcntl.LOCK_EX)
-            free = set(range(total))
-            while len(held) < wanted:
+        with _queue(owner):
+            total = budget()
+            wanted = LARGE.get(name, USUAL)
+            # Drain participating work before one oversized attempt.
+            exclusive = alone or wanted >= total
+            active = open(FOLDER / "active", "a")
+            held.append(active)
+            fcntl.flock(active, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            remaining = 0 if exclusive else wanted
+            free = set(range(total)) if remaining else set()
+            while remaining:
                 for i in sorted(free):
-                    if len(held) == wanted:
-                        break
                     part = open(FOLDER / f"{i}", "a")
                     try:
                         fcntl.flock(part, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -78,20 +154,29 @@ def share(name, alone=False):
                     else:
                         held.append(part)
                         free.remove(i)
-                if len(held) < wanted:
+                        remaining -= 1
+                        if not remaining:
+                            break
+                if remaining:
                     time.sleep(0.5)
-        yield
+        yield tuple(part.fileno() for part in held)
     finally:
-        for part in held:
-            fcntl.flock(part, fcntl.LOCK_UN)  # Also for a process forked meanwhile.
+        for part in reversed(held):
+            if os.getpid() == owner:
+                fcntl.flock(part, fcntl.LOCK_UN)
             part.close()
 
 
-def run(command, *, cwd, env):
+def run(command, *, cwd, env, pass_fds=()):
     """Run a command like subprocess.run, and return the size of its largest process in kilobytes too."""
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=out, stderr=err)
-        _, status, usage = os.wait4(process.pid, 0)
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=out, stderr=err, pass_fds=pass_fds)
+        try:
+            _, status, usage = os.wait4(process.pid, 0)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
         process.returncode = os.waitstatus_to_exitcode(status)
         out.seek(0)
         err.seek(0)
