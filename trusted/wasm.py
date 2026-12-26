@@ -239,7 +239,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
             return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
         if 128 <= n < 8192:
             return f"Extended64{{{groups(n)}}}"
-        # A constant used directly by i64.and is a mask, and one that is
+        # A power of two used directly by i64.and is a mask, and one that is
         # compared is a number. Neither is an address.
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] in (b"\x83", *(bytes([op]) for op in range(0x51, 0x5b)))
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:

@@ -5,11 +5,11 @@
 GOOSEW and SELFHOST name the compiler and its sources, as for the tests. For
 each function in examples/compiler.json, examples/agreed.json and examples/reported.json this decodes the Wasm code, the plan of
 a procedure, the inputs and the call of the interpreter in both checkouts. It
+compares the source program that each of the two readers gives. It
 also runs the part of the replay check that derives the used fields, columns
 and changes of each record from the captured source, which can refuse a proof
-that was fine before. It proves nothing and takes about a minute. A
-change that should only add functions
-leaves all of these as they are. A difference tells which older proofs to run
+that was fine before. It proves nothing and takes about a minute. A change that
+should only add functions leaves all of these as they are. A difference tells which older proofs to run
 before a push. Changes of the machine itself or of the proof search don't show.
 """
 
@@ -42,11 +42,14 @@ def audited(capture, record):
 
 requests = [r for path in plans for r in gooxedo.read_plan(path, source) if not names or r.function in names]
 records = {}
-for request, (_, captured, _, _) in zip(requests, gooxedo.extract_many(source, requests, 2), strict=True):
+programs = {}
+for request, (model, captured, _, _) in zip(requests, gooxedo.extract_many(source, requests, 2), strict=True):
     capture = json.loads(json.dumps(captured.evidence))
     records[request.function] = [audited(capture, record) for record in kernel.projected_records(capture["functions"][0])]
+    programs[request.function] = [repr(sorted(captured.modules().items())), repr(model)]
 for f in found:
     f["records in the replay check"] = records[f["name"]]
+    f["source program"], f["source program of the Goose reader"] = programs[f["name"]]
 Path(sys.argv[2]).write_text(json.dumps({f["name"]: f for f in found}, sort_keys=True))
 """
 

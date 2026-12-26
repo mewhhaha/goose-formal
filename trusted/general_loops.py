@@ -432,7 +432,7 @@ class GeneralLoops:
         inner, held = scope.copy(), []
         inside = [*self.below(body)]
         # The names of the enclosing scope that a round can change.
-        targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
+        targets = {self.assigned(m) for m in inside if m["kind"] == 36}
         targets |= {self.node(m["first"])["symbol"] for m in inside if self.is_push(m)}
         changed = {self.bindings[s]["slot"] for s in targets if s in scope}
         moving = targets & scope

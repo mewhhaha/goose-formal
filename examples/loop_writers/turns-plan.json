@@ -1,5 +1,7 @@
 [
   {"function": "find", "auto": true, "partial": true},
   {"function": "chase", "auto": true, "partial": true},
-  {"function": "renew", "auto": true, "partial": true}
+  {"function": "renew", "auto": true, "partial": true},
+  {"function": "paces", "auto": true, "partial": true},
+  {"function": "either", "auto": true, "partial": true}
 ]

@@ -4334,6 +4334,7 @@ def core_checks(work):
         (loop_writers.refused, work, GOOSEW),
         (loop_turns.verify,),
         (loop_turns.check_readers, work, GOOSEW),
+        (loop_turns.machine, work),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),

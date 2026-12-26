@@ -11169,6 +11169,28 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
 def plan_turns(+plan: Plan) -> Nat:
   Nat.mul(4n,plan_size(plan))
 
+# Round marks a place that only the machine can reach, between two rounds. In a
+# given plan it would run a copy of the body where the code does something else.
+def without_rounds(plan: Plan) -> Bool:
+  match plan:
+    case Arrived{}: True{}
+    case Round{inside}: False{}
+    case Keep{n,rest}: without_rounds(rest)
+    case Switch{part,rest}: without_rounds(rest)
+    case Rebind{part,i,at,rest}: without_rounds(rest)
+    case Within{inside,rest}: Bool.and(without_rounds(inside),without_rounds(rest))
+    case Turns{inside}: without_rounds(inside)
+    case Between{yes,no,rest}: Bool.and(without_rounds(yes),Bool.and(without_rounds(no),without_rounds(rest)))
+    case LendEvents{want,k,rest}: without_rounds(rest)
+    case LendSaved{want,k,rest}: without_rounds(rest)
+    case LendLocal{locals,rest}: without_rounds(rest)
+    case LendBytes{k,rest}: without_rounds(rest)
+    case LendAnswer{k,rest}: without_rounds(rest)
+    case LendConstant{k,rest}: without_rounds(rest)
+    case LendChoice{rest}: without_rounds(rest)
+    case LendWhole{want,keys,free,k,own,rest}: Bool.and(without_rounds(own),without_rounds(rest))
+    case LendSlices{slices,call}: without_rounds(call)
+
 # Whether a loop that runs by a plan is still open.
 def between_rounds(more: List<&2,Route>) -> Bool:
   match more:
@@ -11176,10 +11198,23 @@ def between_rounds(more: List<&2,Route>) -> Bool:
     case Route{_,Round{_},_} <> rest: True{}
     case _ <> rest: between_rounds(rest)
 
+# A later round can open the frame again and write over a row that is held
+# there, so no local leads to it any more.
+def without_held(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,free_held(v),without_held(old)}
+    case VariablesAt{places,v,old}: VariablesAt{places,v,without_held(old)}
+    case GlobalView{x,y,z,xs,old}: GlobalView{x,y,z,xs,without_held(old)}
+    case ImageAt{x,y,z,ptr,xs,old}: ImageAt{x,y,z,ptr,xs,without_held(old)}
+    case FlagAt{x,y,z,bit,old}: FlagAt{x,y,z,bit,without_held(old)}
+    case AnswersAt{i,answers,old}: AnswersAt{i,answers,without_held(old)}
+    case BaseLocals{}: BaseLocals{}
+    case EmptyPages{}: EmptyPages{}
+
 # The locals between two rounds. Which part ran last must not matter to the
 # next round, so they lose what that part showed of the record.
 def settled_round(r: Nat, +width: Nat, ls: Locals) -> Locals:
-  opened_locals(new_round(width,ls),Record{r,0n,Unknown{}},Unknown{})
+  opened_locals(without_held(new_round(width,ls)),Record{r,0n,Unknown{}},Unknown{})
 
 # The same for a function with loops. A choice inside a part costs no turn
 # here: a loop can make one in each round, and no number of turns that
@@ -11241,7 +11276,7 @@ def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat,
     case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
       +size = Nat.add(code_size(code),plan_size(plan))
-      S.within(Nat.is_le(stack_need(code),limit),
+      S.within(Bool.and(without_rounds(plan),Nat.is_le(stack_need(code),limit)),
         looped_run(depth,plan_size(plan),End{},size,Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},size,r,fields,keys,m,limit))
     case _: S.Fault{}
 

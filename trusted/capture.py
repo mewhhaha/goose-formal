@@ -4800,6 +4800,11 @@ class Projection(KnownCalls, GeneralLoops):
         name = row(self.nodes, field["left"]) if field["kind"] == 21 else field
         return field["kind"] == 21 and name["kind"] == 17 and self.value_parameter(name["type_id"])
 
+    def assigned(self, n):
+        """The name that an assignment changes, also through a field of a local record."""
+        target = row(self.nodes, n["left"])
+        return row(self.nodes, target["left"])["symbol"] if self.steps and self.sets_field(n) else target["symbol"]
+
     def copies_row(self, n):
         """Whether an immutable local starts as a copy of a row."""
         return (row(self.types, n["type_id"])["kind"] == 8 and n["right"] >= 0 and row(self.nodes, n["right"])["kind"] == 22
@@ -4826,8 +4831,8 @@ class Projection(KnownCalls, GeneralLoops):
         or those parts. The statements behind it are read once.
         """
         inside = [*self.below(n)]
-        changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
-                          if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
+        names = {self.assigned(m) for m in inside if m["kind"] == 36}
+        changed = sorted(self.bindings[s]["slot"] for s in names if s in scope)
         returns = any(m["kind"] == 33 for m in inside)
         require(final or not returns, "return inside a nested branch")
         if "loops" not in entry:
@@ -4909,7 +4914,15 @@ class Projection(KnownCalls, GeneralLoops):
     def sets_local(self, statements):
         """Whether a path through these statements changes a local."""
         return any(n["kind"] == 36 and (self.changes_local(n) or self.steps and self.sets_field(n))
-                   or n["kind"] == 27 and any(map(self.sets_local, self.branch_arms(n))) for n in statements)
+                   or n["kind"] == 27 and any(map(self.sets_local, self.branch_arms(n)))
+                   or n["kind"] in (28, 29, 30) and self.steps and self.loop_sets_local(n) for n in statements)
+
+    def loop_sets_local(self, n):
+        """Whether a loop changes a local that it doesn't declare itself."""
+        inside = [*self.below(n)]
+        own = {m["symbol"] for m in inside if m["kind"] == 10}
+        return any(m["kind"] == 36 and (self.changes_local(m) or self.sets_field(m)) and self.assigned(m) not in own
+                   for m in inside)
 
     def always_returns(self, statements):
         """Whether every path through these statements ends the function."""

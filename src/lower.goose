@@ -10339,7 +10339,7 @@ recursive fn loop_targets(ir: IR, id: i64, bindings: const Binding[:], written: 
         let base = stored_base(ir, n.left);
         if base >= 0 && ir.nodes[base].kind == N_NAME {
             let slot = latest(bindings, ir.nodes[base].symbol);
-            if slot >= 0 && (base == n.left || slot == written) { targets |= 1 << slot; }
+            if slot >= 0 && (base == n.left || slot == written || sets_field(ir, n)) { targets |= 1 << slot; }
         }
     }
     if n.kind == N_CALL && n.first >= 0 && growing_local(ir, ir.nodes[n.first]) && push_builtin(ir, n) {
@@ -12046,6 +12046,22 @@ fn changes_local(ir: IR, n: Node) -> bool {
            ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind != 7;
 }
 
+// Whether a loop changes a local that it doesn't declare itself.
+recursive fn loop_sets_local(ir: IR, id: i64, loop_id: i64) -> bool {
+    let n = ir.nodes[id];
+    if changes_local(ir, n) || sets_field(ir, n) {
+        let name = if changes_local(ir, n) { n.left } else { ir.nodes[n.left].left };
+        if declared_inside(ir, loop_id, ir.nodes[name].symbol) < 0 { return true; }
+    }
+    for part in [n.left, n.right, n.third] { if part >= 0 && loop_sets_local(ir, part, loop_id) { return true; } }
+    var child = n.first;
+    while child >= 0 {
+        if loop_sets_local(ir, child, loop_id) { return true; }
+        child = ir.nodes[child].next;
+    }
+    return false;
+}
+
 // Whether a path through an arm of an if changes a local. The statements
 // after the if then belong to both arms, as they do after a return.
 recursive fn sets_local(ir: IR, arm: i64) -> bool {
@@ -12053,6 +12069,7 @@ recursive fn sets_local(ir: IR, arm: i64) -> bool {
     let n = ir.nodes[arm];
     if changes_local(ir, n) || sets_field(ir, n) { return true; }
     if n.kind == N_IF { return sets_local(ir, n.right) || sets_local(ir, n.third); }
+    if n.kind == N_WHILE || n.kind == N_FOR || n.kind == N_LOOP { return ir.steps && loop_sets_local(ir, arm, arm); }
     if n.kind != N_BLOCK { return false; }
     var id = n.first;
     while id >= 0 { if sets_local(ir, id) { return true; } id = ir.nodes[id].next; }
@@ -12589,9 +12606,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if cell < 0 { reject(ir, n, "expected a local record"); }
             out.append("S.chain(");
             draft_change(ir, f, cell, bindings, at, work, out);
-            out.append(str(", +v", bindings.len, " => "));
-            let next = bindings[cell];
-            bindings.push(next);
+            out.append(str(", +v", cell, " => "));
             close++;
         } else if changes_local(ir, n) {
             out.append("S.chain(");

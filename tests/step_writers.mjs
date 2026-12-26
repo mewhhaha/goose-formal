@@ -557,6 +557,18 @@ const UPDATES = {
     }
     noteRow(b, v, w);
   },
+  paces([b], first, key) {
+    let i = first, taken = 0n;
+    for (; i >= 0n; i = at(b.rows, i).next) {
+      if (++taken > BigInt(b.rows.length)) throw new Fault();
+      if (at(b.rows, i).key < 0n) { noteRow(b, i, key); break; }
+    }
+    b.last = taken;
+  },
+  either([b], on) {
+    if (on) noteRow(b, 1n, 2n);
+    b.last = on ? word64(b.old.reduce((sum, x) => sum + x, 0n)) : 0n;
+  },
   cg_branch([, f], label, conditional) {
     const place = f.labels.lastIndexOf(label);
     if (place < 0) {
@@ -798,6 +810,7 @@ const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 
 const COMMON = {
   find: {arguments: [0n, 1n, 2n, 3n], key: [0n, 1n, 2n, 3n]},
   chase: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
+  paces: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
   cg_branch: {arguments: [0n, 1n, 2n], labels: [0n, 1n, 2n], parallel: [0n, 1n, 1n]},
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
@@ -846,7 +859,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {chase: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {

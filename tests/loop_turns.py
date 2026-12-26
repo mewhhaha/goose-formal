@@ -3,6 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,55 @@ WASM = {
         ("count two", "42017c2105200820053703", "42027c2105200820053703"),
         ("skip a row", "200342017c21030c000b0b", "200342027c21030c000b0b"),
         ("add a row with another key", "200121032002210402", "200121032001210402")],
+    "paces": [
+        ("count two", "200342017c2103", "200342027c2103"),
+        ("follow the key", "6a29030021040c00", "6a29030821040c00")],
+    "either": [
+        ("skip an element", "200942017c21090c000b0b", "200942027c21090c000b0b"),
+        ("store the sum in another field", "20022008370308", "20022008370300")],
 }
+# Two bodies that the machine once ran with a wrong answer. `once` leaves its loop in the first round, and
+# only a plan with the machine's own mark could run it again. `held` opens a frame in every round, and the
+# code behind the loop reads the frame through the address of the round before.
+MACHINE = """import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
+  match xs:
+    case Nil{}: tail
+    case x <> rest: W.Step{x,steps(rest,tail)}
+
+def run(code: W.Code, plan: W.Plan) -> S.Value:
+  W.run_looped(0n,0n,code,W.SetAt{0n,W.Record{1000n,0n,W.Cell{0n,W.Long{7n},W.Unknown{}}},W.BaseLocals{}},0n,plan,[0n],0n,1000n,5n,
+    W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+def good(n: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{n},S.EmptyRecord{}}}
+
+def once() -> W.Code:
+  body : W.Code = steps([W.Get{0n},W.Get{0n},W.Load64{},W.Const64{1n},W.Add64{},W.Store64{},W.Br{1n},W.Br{0n}],W.End{})
+  W.Block{W.Block{W.Loop{body,W.End{}},W.End{}},W.End{}}
+def add() -> W.Plan:
+  W.Switch{W.Scalars{},W.Keep{8n,W.Arrived{}}}
+def leaves(last: W.Plan) -> W.Plan:
+  W.Within{W.Within{W.Turns{add()},W.Within{W.Arrived{},last}},W.Within{W.Arrived{},W.Arrived{}}}
+def path0() -> {run(once(),leaves(W.Arrived{})) == good(8n) : S.Value}:
+  {==}
+def path1() -> {run(once(),leaves(W.Round{add()})) == S.Fault{} : S.Value}:
+  {==}
+
+def held() -> W.Code:
+  body : W.Code = steps([W.Get{3n},W.Set{4n},W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},
+    W.Get{2n},W.Get{1n},W.Store64{},W.Get{2n},W.Set{3n},W.Get{2n},W.WriteFrame{},
+    W.Get{1n},W.Const64{1n},W.Add64{},W.Set{1n},W.Get{1n},W.Const64{2n},W.Eq64{},W.BrIf{1n},W.Br{0n}],W.End{})
+  steps([W.Const64{0n},W.Set{1n},W.Small32{1n},W.Set{3n}],
+    W.Block{W.Loop{body,W.End{}},steps([W.Get{0n},W.Get{4n},W.Load64{},W.Store64{}],W.End{})})
+def frames() -> W.Plan:
+  round : W.Plan = W.Switch{W.Holding{},W.Keep{12n,W.Switch{W.Reading{},W.Keep{11n,W.Arrived{}}}}}
+  W.Switch{W.Scalars{},W.Keep{4n,W.Within{W.Turns{round},W.Switch{W.Scalars{},W.Keep{4n,W.Arrived{}}}}}}
+def path2() -> {run(held(),frames()) == S.Fault{} : S.Value}:
+  {==}
+"""
 READ = """
 struct Row { next: i64, key: i64 }
 struct Book { count: i64, last: i64, rows: Row[>..]&, old: i64[>..]& }
@@ -62,7 +111,7 @@ def forged(folder, receipt):
     name, archived, signature = receipt["function"], json.loads((folder / "capture.json").read_bytes()), receipt["signature"]
     text = (folder / "Proof.bendtt").read_text()
     [[field, rows]] = signature["emission"]["rows"]
-    assert rows == (1 if name == "renew" else capture.UNLIMITED)
+    assert rows == (1 if name in ("renew", "either") else capture.UNLIMITED)
 
     def audit(change=lambda emission, target: None):
         cap, sig, target = (copy.deepcopy(x) for x in (archived, signature, receipt["wasm"]))
@@ -105,6 +154,22 @@ def check_readers(work, compiler):
     print("Read two loops that add a row in every round, and refused five other loops")
 
 
+def machine(work):
+    """The machine gives no answer where a plan or a frame would mislead it."""
+    folder = work / "turns"
+    folder.mkdir()
+    for path in (ROOT / "src").glob("*.bend"):
+        shutil.copy(path, folder)
+    source = folder / "Rounds.bend"
+    for text, valid in ((MACHINE, True), (MACHINE.replace("== S.Fault{}", "== good(9n)", 1), False),
+                        (MACHINE.replace("held(),frames()) == S.Fault{}", "held(),frames()) == good(0n)"), False)):
+        source.write_text(text)
+        run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
+        if valid != (run.returncode == 0) or not valid and "Location: path" not in run.stdout + run.stderr:
+            raise AssertionError((run.stdout + run.stderr)[-600:])
+    print("A plan can't name the point between two rounds, and no round reads what an earlier one held in its frame")
+
+
 def verify():
     output = subprocess.check_output(
         [ROOT / "gooxedo", "batch", FOLDER / "turns.goose", FOLDER / "turns-plan.json", "--wasm", "-O2"], text=True)
@@ -124,3 +189,4 @@ if __name__ == "__main__":
     verify()
     with tempfile.TemporaryDirectory() as temporary:
         check_readers(Path(temporary), os.environ["GOOSEW"])
+        machine(Path(temporary))

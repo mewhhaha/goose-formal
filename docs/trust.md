@@ -1229,7 +1229,8 @@ step `Turns` runs such a loop. It takes the copies of the body apart one by one 
 gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
-Too few copies, too few steps or a plan that doesn't fit the code fault.
+A row that was held in the frame is unknown in the next round too, which can open the
+frame again. Too few copies, too few steps or a plan that doesn't fit the code fault.
 
 If the function pushed rows before the loop, as `life_depth_note` does, the
 limit of the loop is the length of the table at the start plus one for each

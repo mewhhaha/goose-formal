@@ -1683,8 +1683,8 @@ compiled code and the source program stand in this law as variables, each with a
 equation that says what it is. A proof about one round then compares only what the
 round changed, and never runs the rest of the function.
 
-A constant of 64 bits that is compared at once is a number for the decoder, even
-if it has the form of an address in the module's data.
+A power of two of 64 bits that is compared at once is a number for the decoder,
+even if it has the form of the address of an empty view.
 
 [Small functions](../examples/loop_writers/turns.goose) add a row in the last round,
 follow a chain, and change a table and a field in every round. The
