@@ -240,12 +240,18 @@ recursive fn stops_claim(ir: IR, f: Node, depth: i64) -> bool {
     return ends_claim(ir, id, depth);
 }
 
-// Whether a statement is such a call, also as the value of a return.
+// Whether a statement is such a call, also as the value of a return. The
+// arguments hold no call and nothing that ends a loop or a function.
 recursive fn ends_claim(ir: IR, id: i64, depth: i64) -> bool {
     var at = id;
     if ir.nodes[at].kind == N_RETURN && ir.nodes[at].first >= 0 { at = ir.nodes[at].first; }
     let n = ir.nodes[at];
     if !ir.steps || n.kind != N_CALL || n.symbol < 0 { return false; }
+    var arg = n.first;
+    while arg >= 0 {
+        if leaves_early(ir, arg) || contains_kind(ir, arg, N_CALL, N_CALL) || contains_kind(ir, arg, N_BREAK, N_CONTINUE) { return false; }
+        arg = ir.nodes[arg].next;
+    }
     let root = ir.symbols[n.symbol].declaration;
     return root >= 0 && stops_claim(ir, ir.nodes[root], depth - 1);
 }

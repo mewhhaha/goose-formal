@@ -306,8 +306,9 @@ def record_slots(function):
 # Functions that store an error message and are not proved yet. A theorem
 # about a caller ends at the call, so the caller does not count as proved.
 REPORTERS = ("diagnose",)
-# A statement procedure ends at these calls too. Its theorem claims nothing about
-# inputs that lead there, and the evidence lists the functions under `stops`.
+# A statement procedure ends at the calls of these functions, and of those that end
+# in one. Its theorem claims nothing about inputs that lead there, and the evidence
+# lists the called functions under `stops`.
 STOPS = ("diagnose", "diagnose_at")
 # Return, guard, `?`, defer and yield. A function with one of these before its last statement may skip that statement.
 LEAVES_EARLY = (33, 44, 58, 59, 62)
@@ -4216,31 +4217,38 @@ class Projection(KnownCalls, GeneralLoops):
         return found
 
     def stops(self, fn):
-        """The reporter that this function always ends in, such as `diagnose` for `cg_fail`.
+        """Whether this function always ends in an error report, such as `cg_fail` in `diagnose`.
 
         A statement procedure claims nothing about inputs that lead to its call.
+        This only decides where a proof may end. The evidence names the called
+        function itself, so no claim depends on what its body does.
         """
         if not self.steps or fn["kind"] != 3 or fn["right"] < 0:
-            return None
-        name = row(self.tokens, fn["token"])["text"]
-        if name in STOPS:
-            return name
+            return False
+        if row(self.tokens, fn["token"])["text"] in STOPS:
+            return True
         if fn["id"] not in self.stopping:
-            self.stopping[fn["id"]] = None
+            self.stopping[fn["id"]] = False
             first = row(self.nodes, fn["right"])["first"]
             body = list(chain(self.nodes, first)) if first >= 0 else []
             if body and not any(m["kind"] in LEAVES_EARLY for n in body[:-1] for m in self.below(n)):
-                self.stopping[fn["id"]] = self.ends_claim(body[-1])
+                self.stopping[fn["id"]] = self.ends_claim(body[-1]) is not None
         return self.stopping[fn["id"]]
 
     def ends_claim(self, n):
-        """The reporter that a statement ends in, if it is such a call or returns its value."""
+        """The function that reports an error for this statement, if it is such a call or returns its value.
+
+        The arguments can't leave the statement on their own: they hold no call and nothing that ends a loop or a function.
+        """
         if n["kind"] == 33 and n["first"] >= 0:
             n = row(self.nodes, n["first"])
         if not self.steps or n["kind"] != 20 or n["symbol"] < 0:
             return None
         fn = row(self.symbols, n["symbol"])["node"]
-        return self.stops(row(self.nodes, fn)) if fn >= 0 else None
+        if fn < 0 or not self.stops(row(self.nodes, fn)) or any(
+                m["kind"] in (20, 34, 35, *LEAVES_EARLY) for m in self.below(n) if m is not n):
+            return None
+        return row(self.tokens, row(self.nodes, fn)["token"])["text"]
 
     def stop(self, reporter, unread):
         """End the claim here, and note at whose call. The replay still compares the unread statements with the source."""
@@ -13352,6 +13360,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         require(any("loops" in f for f in project.functions.values()), "expected a loop")
         evidence["general"] = True
     if project.stopped:
+        require(not project.stops(row(project.nodes, root)), "a function that always ends in an error report")
         evidence["stops"] = sorted(project.stopped)
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     if records := projected_records(fn):

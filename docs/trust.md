@@ -2253,23 +2253,30 @@ it to a query don't support it yet.
 ### Proofs that leave out error reports
 
 Many compiler functions report an error for some inputs. They pass it to
-`diagnose` or `diagnose_at`, which have no proof. A partial proof of a function
-that is read one statement at a time can end at such a call. The model takes
-an input that reaches the call as one without a result, so the theorem says
+`diagnose` or `diagnose_at`, which have no proof, or to a function such as
+`cg_fail` that always ends in one of these. A partial proof of a function that
+is read one statement at a time can end at such a call. The model takes an
+input that reaches the call as one without a result, so the theorem says
 nothing about it: not that the error is reported, and nothing about what the
 function does before or after. For the other inputs it is an ordinary
 [partial proof](#proofs-without-the-total-statement).
 
-A called function stands for its report if that is its last statement and
-nothing before it can end the function: no `return`, `guard`, `?`, `defer` or
-`yield`. So a caller of `parse_error` follows it, since it can return without a
-report, while `cg_fail` ends the claim. Both readers decide this from the
-source. The statements from such a call on are recorded and compared with the
-source text, but nothing in the proof depends on them.
+The receipt names each function that is called there, so `cg_fail` and not
+`diagnose`, and its statement doesn't depend on what that function does. The
+arguments of the call hold no other call and nothing that ends a loop or a
+function, so an input that reaches the statement reaches the call unless it
+faults. The statements from the call on are compared with the source text.
 
-The evidence lists the reports under `stops` and the receipt under `assumes`. A
-plan entry needs `"partial": true` and `"assumes": "diagnose"`, with commas
-between several names. [`examples/reported.json`](../examples/reported.json)
+Both readers choose the calls in the same way: `diagnose`, `diagnose_at`, and
+functions whose last statement is such a call and that hold no `return`,
+`guard`, `?`, `defer` or `yield` before it. So the reader follows
+`parse_error`, which can return without a report, while a proof ends at
+`cg_fail`. A mistake in this choice can end a proof too early, but the receipt
+still names the call.
+
+The evidence lists these functions under `stops` and the receipt under
+`assumes`. A plan entry needs `"partial": true` and, for example,
+`"assumes": "diagnose"`, with commas between several names. [`examples/reported.json`](../examples/reported.json)
 lists the compiler functions that are proved this way. They stand in no other
 plan and in no count. [The test](../tests/reported.py) forges and removes the
 mark, and changes the source and the code of

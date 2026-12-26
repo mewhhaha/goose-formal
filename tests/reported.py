@@ -50,7 +50,7 @@ def readers(compiler):
         evidence = capture.capture_root(ir, roots[name]["id"]).evidence
         return [f["function"] for f in evidence["functions"]], evidence.get("stops")
 
-    assert read("expect") == (["expect"], ["diagnose"])
+    assert read("expect") == (["expect"], ["fail"])
     # `complain` may return first, so its caller follows it to the report.
     assert read("close") == (["close", "complain"], ["diagnose"])
     nodes = {n["id"]: i for i, n in enumerate(ir["nodes"])}
@@ -62,15 +62,24 @@ def readers(compiler):
         reject(f"kind {kind} before a report", lambda: read("expect", changed))
         rows = json.dumps(changed).encode()
         assert shaped_model(rows, "expect", roots["expect"]["id"]).returncode, f"the second reader accepts kind {kind} before a report"
+    # An argument of the report may not leave the function either, or call something that does.
+    report = next(n for n in ir["nodes"] if n["kind"] == 20 and n["symbol"] == roots["fail"]["symbol"])
+    for kind in (20, 34, 35, *capture.LEAVES_EARLY):
+        changed = copy.deepcopy(ir)
+        changed["nodes"][nodes[report["first"]]]["kind"] = kind
+        reject(f"kind {kind} in a report", lambda: read("expect", changed))
+        rows = json.dumps(changed).encode()
+        assert shaped_model(rows, "expect", roots["expect"]["id"]).returncode, f"the second reader accepts kind {kind} in a report"
+    reject("a function that only reports", lambda: read("fail"))
     print("Followed a function that may return before its report, and refused", len(capture.LEAVES_EARLY), "early ends")
 
 
 def requests():
     """The request has to name the report, and only a partial proof can end there."""
     verify = (CLI, "verify", "--library", SOURCE, "expect", *FLAGS)
-    refuse("is proved only up to its call of diagnose", *verify, "--partial")
-    refuse("is proved only up to its call of diagnose", *verify, "--partial", "--assumes", "diagnose_at")
-    refuse("only a partial proof can end there", *verify, "--assumes", "diagnose")
+    refuse("is proved only up to its call of fail", *verify, "--partial")
+    refuse("is proved only up to its call of fail", *verify, "--partial", "--assumes", "diagnose")
+    refuse("only a partial proof can end there", *verify, "--assumes", "fail")
     print("Rejected requests that hide the report")
 
 
@@ -79,8 +88,8 @@ def forged(folder, receipt, work):
     evidence = json.loads((folder / "capture.json").read_bytes())
     text = (folder / "Capture.bend").read_text()
     kernel.audit_stops(evidence, text, True)
-    for label, stops in {"no report": [], "another function": ["fail"], "a repeated report": ["diagnose", "diagnose"],
-                         "another order": ["diagnose_at", "diagnose"], "a name alone": "diagnose"}.items():
+    for label, stops in {"no report": [], "another function": ["diagnose"], "the function itself": ["expect"], "a repeated report": ["fail", "fail"],
+                         "a name alone": "fail"}.items():
         reject(label, lambda: kernel.audit_stops({**evidence, "stops": stops}, text, True))
     reject("a full proof", lambda: kernel.audit_stops(evidence, text, False))
     reject("a report that ends nothing", lambda: kernel.audit_stops(evidence, text.replace("G.Abort{}", "G.Skip{}"), True))
@@ -105,11 +114,11 @@ def forged(folder, receipt, work):
 def check(work, compiler):
     readers(compiler)
     requests()
-    output = subprocess.check_output([CLI, "verify", "--library", SOURCE, "expect", *FLAGS, "--partial", "--assumes", "diagnose"], text=True)
-    assert "Incomplete, says nothing about inputs that reach a call of diagnose\n" in output, output[-600:]
+    output = subprocess.check_output([CLI, "verify", "--library", SOURCE, "expect", *FLAGS, "--partial", "--assumes", "fail"], text=True)
+    assert "Incomplete, says nothing about inputs that reach a call of fail\n" in output, output[-600:]
     path = Path(next(line for line in output.splitlines() if line.endswith("/receipt.json")))
     receipt = json.loads(path.read_bytes())
-    assert receipt["assumes"] == ["diagnose"] and any("reach a call of diagnose, which has no proof" in a for a in receipt["assumptions"])
+    assert receipt["assumes"] == ["fail"] and any("reach a call of fail, which has no proof" in a for a in receipt["assumptions"])
     subprocess.run([CLI, "replay", path, "--require-current"], check=True)
     forged(path.parent, receipt, work)
     ir, root, _ = checked_rows(path.parent)
