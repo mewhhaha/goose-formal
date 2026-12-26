@@ -19,7 +19,7 @@ FOLDER = ROOT / "examples/two_writers"
 # The place of each written record among the records, then the number of fields before it and where its bytes start.
 JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)],
           "attach": [(0, 0, 0), (1, 3, 40)], "append_first": [(0, 0, 0), (1, 3, 40)], "seek": [(0, 0, 0), (1, 3, 40)],
-          "pass_on": [(0, 0, 0), (1, 3, 24), (2, 5, 56)]}
+          "pass_on": [(0, 0, 0), (1, 3, 24), (2, 5, 56)], "tally": [(0, 0, 0), (1, 3, 40)], "enlist": [(0, 0, 0), (1, 3, 24)]}
 WASM = {
     "link": [
         ("store the first number as the last one", "2009210a2003200a3703000c01", "2009210a2003200a3703080c01"),
@@ -52,6 +52,14 @@ WASM = {
         ("stop at another key", "290308200251450d00", "290308200252450d00"),
         ("skip a row", "200542017c21050c00", "200542027c21050c00"),
         ("store the place as the first number", "20052104200a2004370308", "20052104200a2004370300")],
+    "tally": [
+        ("store the number as the first one", "200320043703082000", "200320043703002000"),
+        ("lend the wrong record", "200020021012", "200120021012"),
+        ("store the count as the last number", "21032000290300210420032004370300", "21032000290300210420032004370308")],
+    "enlist": [
+        ("lend the wrong record", "200120021012", "200020021012"),
+        ("read the first number of the wrong record", "200129030021042003", "200029030021042003"),
+        ("store the count as the last number", "200320043703000b0b", "200320043703080b0b")],
 }
 # The address of an earlier record and the offset that the machine gives to a field of a later one.
 CROSSED = {
@@ -62,6 +70,8 @@ CROSSED = {
     "append_first": ("200129030021032008", "200029032821032008"),
     "pass_on": ("2001220929030020002903087c", "2000220929031820002903087c"),
     "seek": ("2001210a20052104200a2004370308", "2000210a20052104200a2004370330"),
+    "tally": ("200121032000290300210420032004370300", "200021032000290300210420032004370328"),
+    "enlist": ("2001290300210420032004", "2000290318210420032004"),
 }
 REFUSED = """
 struct Row { next: i64, key: i64, on: bool }

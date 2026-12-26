@@ -548,6 +548,15 @@ const UPDATES = {
     e.last = id;
     return id;
   },
+  count_in([b], k) {
+    if (k > b.count) { b.count = k; b.open = true; }
+    if (k === BigInt(b.rows.length)) b.count = word64(b.count * 2n - 5n);
+    b.count = word64(b.count + 1n);
+    if (b.count > 30n) { b.count = 0n; b.open = !b.open; return; }
+    b.count = word64(b.count * 2n + k);
+  },
+  tally([b, e], k) { e.last = k; UPDATES.count_in([b], k); e.first = b.count; },
+  enlist([e, b], k) { UPDATES.tally([b, e], k); },
   exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
   restart([b], i, key) {
     if (at(b.flags, i)) return;

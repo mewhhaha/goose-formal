@@ -60,6 +60,17 @@ fn seek(b: Book&, e: Ends&, key: i64) -> i64 {
     return at;
 }
 
+// Too large to be compiled into its callers.
+fn count_in(b: Book&, k: i64) {
+    if k > b.count { b.count = k; b.open = true; }
+    if k == b.rows.len { b.count = b.count * 2 - 5; }
+    b.count += 1;
+    if b.count > 30 { b.count = 0; b.open = !b.open; return; }
+    b.count = b.count * 2 + k;
+}
+fn tally(b: Book&, e: Ends&, k: i64) { e.last = k; count_in(b, k); e.first = b.count; }
+fn enlist(e: Ends&, b: Book&, k: i64) { e.last = k; count_in(b, k); e.first = b.count; }
+
 fn main() {
     var b = Book { count: 0, open: false, rows: [] };
     var g = Log { last: 0, marks: [] };
@@ -69,6 +80,7 @@ fn main() {
     link(b, e, v); link(b, e, Row { next: 6, key: 5, on: false });
     if enter(e, b, v) + enter(e, b, v) != 5 { print(-1); }
     g.marks.push(v); g.marks.push(v);
+    tally(b, e, 4); enlist(e, b, 7); count_in(b, 3); count_in(b, 9);
     trade(b, m, e, g, 0); trade(b, m, e, g, 1);
     print(b.count + e.first + e.last + e.count + g.last + g.marks[1].key + b.rows[0].next);
     let n = attach(b, e, 9);

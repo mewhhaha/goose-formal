@@ -5,5 +5,7 @@
   {"function": "attach", "auto": true, "partial": true},
   {"function": "append_first", "auto": true, "partial": true},
   {"function": "pass_on", "auto": true, "partial": true},
-  {"function": "seek", "auto": true, "partial": true}
+  {"function": "seek", "auto": true, "partial": true},
+  {"function": "tally", "auto": true, "partial": true},
+  {"function": "enlist", "auto": true, "partial": true}
 ]
