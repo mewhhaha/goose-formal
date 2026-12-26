@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from tools import extractor
-from trusted import bend as elaborator, capture, kernel, reference, wasm
+from trusted import bend as elaborator, capture, kernel, reference, syntax, wasm
 from trusted.layout import Reader
 
 # The characters of changed bodies that Bend elaborates in one run.
@@ -67,6 +67,29 @@ def tell_apart(ir, root, original, changes):
             other = None
         assert other != original.modules()["Capture.bend"], f"missed a changed source at {node['id']}.{key}"
         node[key] = prior
+
+
+def reject_stale_source(folder, ir, root, original, changes):
+    """A different procedure may be readable, but cannot reuse the original source."""
+    data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+    syntax.check_syntax(original.evidence, original.checked_rows, data)
+    saved = original.modules()["Capture.bend"]
+    for node, key, wrong in changes:
+        prior = node[key]
+        assert prior != wrong
+        node[key] = wrong
+        try:
+            other = capture.capture_root(ir, root)
+            assert other.reading == "=" and other.modules()["Capture.bend"] != saved
+            try:
+                syntax.check_syntax(other.evidence, other.checked_rows, data)
+            except ValueError as exc:
+                assert f"{original.evidence['function']} differs from checked syntax" in str(exc), exc
+            else:
+                raise AssertionError(f"accepted stale source at {node['id']}.{key}")
+        finally:
+            node[key] = prior
+    print("Rejected stale source for", len(changes), "different procedures")
 
 
 def reject_ir(ir, root, changes):

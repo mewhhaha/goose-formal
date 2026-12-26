@@ -1717,6 +1717,12 @@ class Projection(KnownCalls, GeneralLoops):
 
     def record(self, n):
         token = row(self.tokens, n["token"])
+        # A procedure can have the same body under a branch or a loop.
+        # Don't reinterpret one as the other on fallback. Some synthetic
+        # branches have no 'if' token, e.g. a lowered guard.
+        if self.steps and n["kind"] in (27, 28):
+            require((n["kind"], token["text"]) not in ((27, "while"), (28, "if")),
+                    "branch or loop differs from its keyword")
         # Validate signed literals before arithmetic dispatch. Otherwise a
         # stale stride can change a specialized scale into a generic product.
         # Negative constants folded onto a unary operator have no such token.
@@ -4195,8 +4201,12 @@ class Projection(KnownCalls, GeneralLoops):
 
         while pending:
             i = pending.pop()
-            # A changed tree can lead back to a node, and the walk has to end.
-            if i < 0 or i in seen:
+            if i < 0:
+                continue
+            # Each occurrence has its own syntax node. This walk follows
+            # body edges only, with a fresh set for each called function.
+            if i in seen:
+                require(not self.steps, "repeated node in a procedure body")
                 continue
             seen.add(i)
             n = row(self.nodes, i)
