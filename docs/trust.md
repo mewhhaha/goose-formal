@@ -445,8 +445,9 @@ the row, moves the cursor to an i32 link column of that row, and ends with
 one update of the exclusive receiver that does not read the cursor. The
 [meaning](../src/Goose.bend) reads the scalars and the link before the
 update and passes the updated receiver to the next visit. It faults after
-one visit more than the table had rows when the loop began. Code
-after the loop cannot read the cursor, because the walk does not return it.
+one visit more than the table had rows when the loop began. This walk
+returns only the receiver. A later use of the cursor needs the separate
+statement rule, which returns both the receiver and the updated cursor.
 
 The interpreter uses the matching rule for a loop that starts by leaving
 on a negative cursor and also writes memory or calls a function that does.
