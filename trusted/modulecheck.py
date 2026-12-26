@@ -182,10 +182,10 @@ def inventory(folder, wasm, tree=None, complete=True):
             entry["partial"] = True
         if called:
             entry["known"] = sorted(called)
-        reporter = projected.reporter if projected.report is not None else None
-        same(receipt.get("assumes"), [reporter] if reporter else None, "unproved call")
-        if reporter:
-            entry["assumes"] = [reporter]
+        reporters = unproved_calls(projected.evidence)
+        same(receipt.get("assumes"), reporters, "unproved call")
+        if reporters:
+            entry["assumes"] = reporters
         if tree is not None:
             entry["module"] = str(module)
         if wasm:
@@ -298,7 +298,9 @@ def match_known(proofs):
 
 
 def unproved_calls(capture):
-    """The function at whose call a proof of this captured source ends."""
+    """The functions at whose calls a proof of this captured source ends."""
+    if "stops" in capture:
+        return capture["stops"]
     if "report" not in capture["functions"][0]:
         return None
     node = next(n for n in capture["nodes"] if n["id"] == capture["functions"][0]["report"])
@@ -308,7 +310,7 @@ def unproved_calls(capture):
 def summarize(archive):
     # A proof that ends at an unproved call does not count, nor does one that
     # leaves open when there is an answer.
-    agreed = sum("partial" in entry for entry in archive["functions"])
+    agreed = sum("partial" in entry and "assumes" not in entry for entry in archive["functions"])
     functions = [entry for entry in archive["functions"] if "assumes" not in entry and "partial" not in entry]
     partial = len(archive["functions"]) - len(functions)
     # Nor does a proof that uses the answers of a function without a full proof here.
@@ -328,7 +330,7 @@ def summarize(archive):
     print(f"Checked {count}/{total} implemented top-level functions in {scope}{target}")
     print(f"{count - conditional} without and {conditional} with entry preconditions")
     if partial > agreed:
-        print(f"{partial - agreed} more only up to an unproved call, not counted")
+        print(f"{partial - agreed} more only for inputs that reach no unproved call, not counted")
     if loose + waiting:
         print(f"{loose + waiting} more use the answers of a function without a full proof here, not counted")
     if any("known" in entry for entry in archive["functions"]):

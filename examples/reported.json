@@ -1,0 +1,5 @@
+[
+  {"function": "parse_angle_end", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"},
+  {"function": "parse_error", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"},
+  {"function": "parse_expect", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"}
+]

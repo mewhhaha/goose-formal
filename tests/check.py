@@ -89,7 +89,7 @@ def batch(source, plan, only=None, options=(), jobs=None):
         raise AssertionError(result.stdout + result.stderr)
     # Keep the sizes of the proofs in the job's log, for tools/memory.py.
     for line in result.stderr.splitlines():
-        if line.startswith("peak-kb "):
+        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ")):
             print(line, file=sys.stderr)
     output = result.stdout
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
@@ -4476,6 +4476,8 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import partial_proofs
     partial_proofs.check(work)
+    import reported
+    reported.check(work / "reported", GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
     import known_calls
@@ -4508,9 +4510,12 @@ def row_push(work):
 
 def agreed(work):
     """Prove the compiler functions of examples/agreed.json, whose code gives every answer
-    that the source reaches within its loop limits. Nothing says when there is one."""
+    that the source reaches within its loop limits. Nothing says when there is one. The
+    theorems about those of examples/reported.json also leave out each input that leads to
+    an error report."""
     requests = json.loads((ROOT / "examples/agreed.json").read_text())
-    names = [request["function"] for request in requests]
+    reported = json.loads((ROOT / "examples/reported.json").read_text())
+    names = [request["function"] for request in [*requests, *reported]]
     compiler = {request["function"]: request for request in json.loads(COMPILER_PLAN.read_text())}
     if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
@@ -4521,7 +4526,7 @@ def agreed(work):
     linked = [request for request in requests if "known" in request] + [
         {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]
     folders = {}
-    for part, jobs in (([request for request in requests if "known" not in request], None), (linked, 2)):
+    for part, jobs in (([request for request in requests if "known" not in request], None), (linked, 2), (reported, None)):
         plan = work / "agreed.json"
         plan.write_text(json.dumps(part))
         folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
@@ -4536,7 +4541,11 @@ def agreed(work):
     import known_calls
     pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
     print(f"Calls of a writer with its own proof: {pairs} mismatched pairs and {receipts} forged receipts refused")
-    print(len(names), "more compiler functions give every answer that their source reaches within its loop limits")
+    for request in reported:
+        if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
+            raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")
+    print(len(requests), "more compiler functions give every answer that their source reaches within its loop limits")
+    print(len(reported), "more do so for inputs without an error report")
 
 
 def wasm_functions(work):
