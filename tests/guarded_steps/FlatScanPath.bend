@@ -21,9 +21,10 @@ def owner(+h: R.ABI,xs: List<&2,List<&2,Nat>>) -> W.Slot:
   W.Record{R.addr(h,0n),0n,W.Cell{16n,W.Header{R.addr(h,2n),links(h,xs)},
     W.Cell{20n,W.Header{R.addr(h,4n),table(h)},W.Unknown{}}}}
 
-def regs(p: W.Slot,i: Nat,j: Nat,b: Bool,ls: W.Locals) -> W.Locals:
+def regs(p: W.Slot,i: Nat,j: Nat,b: Bool,+ls: W.Locals) -> W.Locals:
   W.SetAt{8n,W.Flag{False{}},W.SetAt{7n,W.Flag{True{}},W.SetAt{6n,W.Flag{b},
-    W.SetAt{5n,W.Full32{j},W.SetAt{1n,W.Long{i},W.SetAt{0n,p,ls}}}}}}
+    W.SetAt{5n,W.Full32{j},W.SetAt{4n,W.get(ls,4n),W.SetAt{3n,W.get(ls,3n),
+    W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.Long{i},W.SetAt{0n,p,ls}}}}}}}}}
 
 def row(xs: List<&2,List<&2,Nat>>,j: Nat) -> List<&2,Nat>:
   S.row_at(xs,S.link(True{},j))

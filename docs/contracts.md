@@ -2093,12 +2093,14 @@ miss and negative image reply.
 
 ### Conditional execution of the other guarded loops
 
-After replaying the group, use the same module archive for two separate
-checks. Neither issues a compiler receipt.
+After replaying the group, use the same module archive for the following
+checks. The step and mutation checks need the `cc_image_type` member to
+bind the resolver and projection. These checks do not issue compiler receipts.
 
 ```sh
 python3 tests/guarded_dependencies.py "$dir/module.json"
 python3 tests/guarded_steps.py "$dir/module.json"
+python3 tests/guarded_flat.py "$dir/module.json"
 ```
 
 The [dependency check](../tests/guarded_dependencies.py) matches 69
@@ -2133,6 +2135,52 @@ mode.
 
 The variable-prefix scan has no step check, because
 [its whole function](../examples/memo/prefix_frame/LAWS.bend) is proved.
+
+#### The flat loop in #159
+
+The [flat rule](../tests/guarded_steps/FlatScanRule.bend) specifies
+`cc_flat_relative_image`, including the size guard, cache hits at bit 6
+and publication on a miss. It uses the existing rules for the four child
+queries on the rows returned by each preceding call. Padding advances
+without looking up a type. Invalid fields break with `ok` cleared, so
+the outer predicate can still write the negative result.
+
+The [induction](../tests/guarded_steps/FlatScanRounds.bend) proves the
+loop part for any fuel using `W.rounds`. Its conclusion retains the
+owner, key, advanced cursor, relative flag, ok flag, saved alias and
+complete mutable state. A further backedge at zero fuel traps. Only
+the selected path needs [child execution premises](../tests/guarded_steps/FlatScanCalls.bend).
+These require the actual interpreter result and returned rows for each
+reached child, and the same table extent at each turn and the frame
+comparison. The [result proof](../tests/guarded_steps/FlatScanFinish.bend)
+executes the next 17 bytes at offset 1449. A normal loop exit puts
+`ok && relative` in local 3 and preserves the owner, key and returned rows.
+
+The [examples](../tests/guarded_steps/FlatScanExamples.bend) instantiate
+the loop and result theorem for an array miss in the actual linked
+`cc_image_type` body, followed by a scalar and a break. The result is
+false, and bit 3 set by the child survives in the final table. The three
+unselected bodies trap. A separate witness checks
+the four-call execution premises on a fixed trace with simple bodies.
+
+The [mutation check](../tests/guarded_flat.py) validates and re-encodes
+three edited Wasm bodies. BendTT rejects exiting on padding, returning
+from the function instead of breaking, and leaving the relative flag
+false. It rejects a replacement child returning the same positive image
+answer with unchanged rows, and a rule that discards the frame call's
+returned rows. The checker first accepts the original proofs with the
+same dependencies.
+
+The loop theorem still needs proofs of the actual linked child bodies
+in this execution mode, and of the surrounding entry and writeback code.
+The rule is independent of the two source readers. On Goosew `2ac9298`
+at `-O2`, the eight historical flat callers still yield zero complete
+projections and zero receipts. At the flat root (713586, Wasm index 2806)
+the Python reader rejects a receiver update outside a binding. The Goose
+reader expects a scan exit on line 187. Both readers need a scan step
+that evaluates the effectful guard once and carries its revised table.
+The separate [runtime test](../tests/guarded_layout.py) exercised 32 flat
+calls with full memory comparison and rejected four edits.
 
 ## Specify the return value
 
