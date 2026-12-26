@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools import manifest
 from trusted import capture, kernel, names
 
 SOURCE = """struct Token { kind: u8, at: i64 }
@@ -98,6 +99,8 @@ def check(goosew):
         # The rows of a slice can lie in the table that changes.
         assert "beside a table that changes" in refused(
             capture.capture_root, names.with_fields(ir, roots["beside"]), roots["beside"])
+        # The coverage report repeats the reading that was refused last.
+        assert manifest.diagnose(ir, roots["beside"], {})[1] == roots["beside"]
     print(f"Read {len(READ)} functions with names for slices, kept {len(KEPT)} names as they are")
 
 
