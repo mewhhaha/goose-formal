@@ -119,9 +119,25 @@ def instances(ir, members, origins):
     return errors
 
 
+def dependencies(members, origins):
+    """Use the same nested calls and instance origins as the condition check."""
+    graph = {}
+    for caller in members.values():
+        targets = set()
+        for call in caller["calls"]:
+            root = call["root"]
+            if root not in members:
+                root = origins.get(root)
+            if root in members:
+                targets.add(members[root]["function"])
+        graph[caller["function"]] = sorted(targets)
+    return graph
+
+
 def main(args):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("function", nargs="*", help="only report calls made by these functions")
+    parser.add_argument("--dependencies", type=Path, help="write the checked caller to callee map for CI")
     parser.add_argument("--plan", type=Path, default=ROOT / "examples/compiler.json")
     parser.add_argument("--selfhost", type=Path,
                         default=Path(os.environ.get("SELFHOST", ROOT.parent / "goose-to-wasm/selfhost")))
@@ -159,6 +175,10 @@ def main(args):
     print(f"Checked {sum(len(m['calls']) for m in members.values())} calls made by {len(members)} planned functions.")
     if unplanned:
         print(f"Not checked here: {len(unplanned)} callees without a plan entry ({', '.join(sorted(unplanned)[:20])})")
+    if options.dependencies:
+        if options.function:
+            raise ValueError("the dependency map needs the complete plan")
+        options.dependencies.write_text(json.dumps(dependencies(members, origins)))
     return 0
 
 

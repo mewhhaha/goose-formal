@@ -126,9 +126,10 @@ def partition(names):
 
     They follow the proofs and look up their verdicts, so balance both costs.
     """
-    costs = {name: (cost(name), RUNTIME_SECONDS.get(name, 2)) for name in names}
-    whole = [sum(column) for column in zip(*costs.values())]
-    share = {name: [part / total for part, total in zip(costs[name], whole)] for name in names}
+    # The plan has about 20 runtime seconds per proof cost unit. Scaling
+    # by the totals of each new plan moved hundreds of unchanged members
+    # between shards when just one ordinary function was appended.
+    share = {name: (20 * cost(name), RUNTIME_SECONDS.get(name, 2)) for name in names}
     loads = [[0, 0] for _ in range(SHARDS)]
     owner = {}
     for name in sorted(names, key=lambda name: max(share[name]), reverse=True):
@@ -335,3 +336,34 @@ def replay(report, path, index, requests, snapshots, source, folder):
         del fresh
         if any(file.read_bytes() != data for file, data in snapshots.items()):
             raise ValueError("receipt changed during replay")
+
+
+def inherited(names, previous, destination):
+    """Validate the old replay and copy only members still in this shard."""
+    source, old_names, result, same = previous
+    validate(old_names, result)
+    keep = set(names) & same & set(old_names)
+    if not keep:
+        return None
+    entries = [item for item in result["entries"] if item["function"] in keep]
+    ci_members.copy_subset(source / "members", destination, entries, result["identity"]["wasm_sha256"])
+    return dict(identity=result["identity"], entries=entries,
+                reproduced={name: result["reproduced"][name] for name in keep})
+
+
+def complete(names, output, saved, members):
+    """A fresh batch and its full replay contain only the remaining requests."""
+    missing = [name for name in names if name not in saved["reproduced"]]
+    if missing:
+        fresh = prove(missing, output)
+        cli.compare(saved["identity"], fresh["identity"], "base and new compiler inputs")
+        saved["entries"].extend(fresh["entries"])
+        saved["reproduced"].update(fresh["reproduced"])
+        # Blobs with the same digest are shared by independent members.
+        for blob in members.iterdir():
+            if not (output / blob.name).exists():
+                blob.rename(output / blob.name)
+    else:
+        members.rename(output)
+    validate(names, saved)
+    return saved
