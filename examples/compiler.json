@@ -103,6 +103,7 @@
   {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
   {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},
   {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},
+  {"function": "source_embed_literal", "module": "sources.goose", "auto": true, "contracts": "paths/embed-literal.json"},
   {"function": "pop_instantiation", "module": "model.goose", "proofs": "records/pop"},
   {"function": "life_mask_has", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mask", "contracts": "lifetimes/mask/conditions.json"},
   {"function": "life_mark_set", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark"},

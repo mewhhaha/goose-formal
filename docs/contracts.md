@@ -875,6 +875,32 @@ Its condition is an `ends` for the start row and, joined by `&&`,
 the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
 has these lemmas.
 
+[`source_embed_literal`](../examples/paths/embed-literal.json) takes
+the left child of a cast or a unary `*`. At a name it can instead
+follow the symbol to its declaration and then the right child. The
+condition asks for a terminating path along those links from the given
+node. It allows negative links and leaves unrelated rows alone. It is
+conservative at a name, checking the whole route even when flags, the
+declaration kind or the depth cutoff would stop the query sooner.
+The [three row copies](wasm.md#record-tables) share one frame per call.
+
+For example, with a file called `payload.txt` next to this module,
+the checker resolves the argument `path` to an immutable global.
+Its declaration's right child is the string literal, so the query
+returns the token of `"payload.txt"` after one recursive call.
+
+```goose
+let path = "payload.txt";
+let data = embed_file(path);
+export fn length() -> i64 { return data.len; }
+```
+
+Check the compiler query itself with
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --only source_embed_literal --wasm -O2
+```
+
 The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
