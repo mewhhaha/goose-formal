@@ -1,6 +1,6 @@
 """Share the machine's memory among proofs that run at the same time.
 
-Most proofs need at most 2 GB, a few need 3 to 8, and those grow for minutes.
+Most proofs need 2 to 3 GB, a few need 4 to 10, and those grow for minutes.
 Free memory at the start of a proof says little about them, so each takes its
 known size from a common budget first. Four large ones at once took a 16 GB
 runner down, together with the proofs that had already passed.
@@ -18,19 +18,24 @@ import time
 FOLDER = Path(__file__).resolve().parents[1] / "build" / "memory"
 # Gigabytes that stay free for the workers, which audit proofs in Python.
 SPARE = 3
-USUAL = 2
-# Gigabytes of Bend and BendTT together, from the peaks in the job logs.
+USUAL = 3
+# Gigabytes of Bend and BendTT together. The job logs give the largest process
+# of each proof as `peak-kb`, and BendTT needs up to 2 more beside it.
 LARGE = {
-    "record_diagnostic": 8, "node_extra_index": 8,
-    **dict.fromkeys((
-        "life_set_live", "cc_frame_size", "cc_root_component_size", "cg_resolver_body", "cg_wire_advance",
-        "opt_has_len_min_raw", "cg_float_wrap_body", "cc_relative_tail_struct", "warn_at", "cg_sp_dropnode",
-        "cc_place_type", "cg_prefix_mapping_body", "cc_undef", "cg_header_publish_body", "life_fpw_field_ord",
-        "cc_ref_start", "cc_stage_kind", "cache_sp_bytes"), 5),
-    **dict.fromkeys((
-        "cc_variable_prefix_frame", "cc_array_value_ref", "life_holds_walk", "check_float_literal_tree",
-        "opt_len_target_into", "cc_needs_clone", "cg_frame_address", "cc_type", "life_holds_scan",
-        "check_resolve_component", "cc_region_argument", "parse_find_ns_alias", "cc_alias_symbol"), 3),
+    "life_depth_note": 10,
+    **dict.fromkeys("""
+        cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
+        opt_kill_sym_only record_diagnostic warn_at
+    """.split(), 8),
+    **dict.fromkeys("""
+        cc_relative_tail_struct life_isl_clear_dec_tables life_set_live node_extra_index
+    """.split(), 6),
+    **dict.fromkeys("""
+        cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
+        cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body cg_sp_call_newnode
+        cg_sp_dropnode cg_ws_clear_pending life_body_or_globals life_isl_key_hash_i32
+        life_isl_key_hash_i64 opt_kill_eq_mutable_only
+    """.split(), 5),
 }
 
 
@@ -76,6 +81,7 @@ def share(name, alone=False):
         yield
     finally:
         for part in held:
+            fcntl.flock(part, fcntl.LOCK_UN)  # Also for a process forked meanwhile.
             part.close()
 
 

@@ -21,6 +21,7 @@ class Shares(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         for patch in (mock.patch.object(memory, "FOLDER", Path(temp.name)),
                       mock.patch.object(memory, "budget", lambda: 10),
+                      mock.patch.object(memory, "USUAL", 2),
                       mock.patch.object(memory, "LARGE", {"large": 7, "huge": 99}),
                       mock.patch.object(memory.time, "sleep", lambda seconds, sleep=time.sleep: sleep(0.01)),
                       mock.patch.dict(os.environ, GOOXEDO_JOBS="4")):
