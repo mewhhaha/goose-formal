@@ -1,0 +1,7 @@
+[
+  {"function": "stamp", "auto": true, "partial": true},
+  {"function": "stamp_both", "auto": true, "partial": true, "known": ["stamp"]},
+  {"function": "stamp_four", "auto": true, "partial": true, "known": ["stamp", "stamp_both"]},
+  {"function": "claim", "auto": true, "partial": true, "assumes": "diagnose"},
+  {"function": "claim_both", "auto": true, "partial": true, "assumes": "diagnose", "known": ["claim"]}
+]

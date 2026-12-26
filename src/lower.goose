@@ -2839,8 +2839,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     // Convert the signed argument before binding its bit
                     // pattern at a bounded loop entry. A widened i32 is
                     // already a bit pattern, and an index within a record
-                    // loop is a word already.
-                    let bits = !widen && !(recursive_edge && work.deep) && (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0;
+                    // loop is a word already. A callee with its own proof has
+                    // no loop here, and its question names the number itself.
+                    let bits = !widen && !(recursive_edge && work.deep) && (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0 &&
+                               known_reading(ir, s.declaration) < 0;
                     if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
                     let compact = !bits && !widen && ir.nodes[arg_id].kind == N_INTEGER &&
                                   wrapped_input(ir, f, ir.nodes[param_id]);
@@ -14587,16 +14589,17 @@ fn lower(ir: IR, target: i64, selected: const u8[:], general: bool, out: u8[>..]
     var facts = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
     var draft: u8[>..] = [];
     var uses: Detail[>..] = [];
-    for callee in ir.known {
-        // The callee's own model says which fields and flags it uses.
+    for callee, position in ir.known {
+        // The callee's own model says which fields and flags it uses. Its proof can use
+        // the proofs of functions that stand before it in the list.
         var own = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
         var model: u8[>..] = [];
         let view = IR { nodes: ir.nodes, tokens: ir.tokens, symbols: ir.symbols, types: ir.types, literals: ir.literals, reports: ir.reports,
-                        steps: callee.steps, known: ir.known[..0], same: ir.same };
+                        steps: callee.steps, known: ir.known[..position], same: ir.same };
         if same_position(view, ir.nodes[callee.function]) >= 0 {
             reject(ir, ir.nodes[callee.function], "a called function has a form without an answer");
         }
-        emit_graph(view, callee.function, [], callee.general, [], own, model);
+        emit_graph(view, callee.function, [], callee.general, uses, own, model);
         for value in own.flags { uses.push(Detail { callee.function, READS_FLAG, value }); }
         for value in own.fields { uses.push(Detail { callee.function, USES_FIELD, value }); }
         for value in own.cleared_bytes { uses.push(Detail { callee.function, CLEARS_BYTES, value }); }
@@ -15164,7 +15167,13 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
                 if found.len > 0 {
                     if written >= 0 { reject(ir, f, "a called function changes no single record"); }
                     written = count;
-                    changed.append(found);
+                    for k in found {
+                        // One statement at a time, a proof doesn't look at a field that only changes
+                        // behind an error report. Such an input has no answer.
+                        if callee.steps && item.kind == 8 && !has_use(uses, callee.function, USES_FIELD, member_at(ir, item, k)) { continue; }
+                        changed.push(k);
+                    }
+                    if changed.len == 0 { reject(ir, f, "a called function changes an unknown field"); }
                 }
             }
         } else {
@@ -15237,12 +15246,18 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
 // The numbers that such a function may take and return.
 fn answer_number(ty: i64) -> bool { return ty == BOOL || (ty >= I32 && ty <= U64); }
 
+// The declaration of a record's field at a position.
+fn member_at(ir: IR, item: Type, wanted: i64) -> i64 {
+    var field = item.first;
+    for k in wanted { field = ir.nodes[field].next; }
+    return field;
+}
+
 // The form of one changed field in an answer.
 fn answer_shape(ir: IR, f: Node, record: i64, wanted: i64, uses: const Detail[:]) -> const u8[:] {
     let item = ir.types[record];
     if item.kind != 8 { return if item.kind == 5 { "S.Listing{}" } else if record == BOOL { "S.Truth{}" } else { "S.Numeral{}" }; }
-    var field = item.first;
-    for k in wanted { field = ir.nodes[field].next; }
+    let field = member_at(ir, item, wanted);
     let root = ir.symbols[f.symbol].declaration;
     if !has_use(uses, root, USES_FIELD, field) { reject(ir, f, "a called function changes an unknown field"); }
     if has_use(uses, root, WRITES_BYTES, field) { return "S.Octets{}"; }

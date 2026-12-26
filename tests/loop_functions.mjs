@@ -163,6 +163,21 @@ const heldAnswers = {...heldKinds, "type_holds.value": [0, 0, 4, 1, 2, 7]};
 
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
+// A root among the alternatives of a set, which a short set keeps in any order.
+function findRoot(sets, alts, set, root) {
+  const {first, count} = at(sets, set);
+  if (count < 8) {
+    for (let i = first; i < first + count; i++) if (at(alts, i).root === root) return i;
+    return -1;
+  }
+  for (let low = first, high = first + count; low < high;) {
+    const middle = low + Math.floor((high - low) / 2), found = at(alts, middle).root;
+    if (found === root) return middle;
+    if (found < root) low = middle + 1; else high = middle;
+  }
+  return -1;
+}
+
 export const loopFunctions = {
   life_holds_scan: {list: true, columns: heldKinds, answer: holdsScan},
   life_holds_walk: {list: true, columns: heldAnswers, answer: holdsWalk},
@@ -456,6 +471,27 @@ export const loopFunctions = {
   node_named_results: extraField("named_results"),
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
+  thread_queue_declaration: {
+    columns: {...extraColumns, kind: [0, 0, 0, 1], origin: [-1, -1, 0, 1, 2, 3, 4]},
+    answer(tables, declaration) {
+      const step = limited(), kind = id => at(tables.nodes, id).kind;
+      let node = declaration;
+      for (let next; node >= 0 && (next = extra(tables, node, "origin")) >= 0 && kind(next) === kind(node); node = next) step();
+      return node;
+    },
+  },
+  life_root_relation: {
+    columns: {first: [0, 0, 1, 2, 3], count: [0, 1, 1, 2, 2, 3], next: [-1, 1, 2, 3, 4], root: [0, 1, 2, 3, 4]},
+    answer({sets, alts}, a, b) {
+      const step = limited();
+      let shared = 0;
+      for (let i = at(sets, a).first; i >= 0; i = alts[i].next) {
+        step();
+        if (findRoot(sets, alts, b, at(alts, i).root) >= 0) shared++;
+      }
+      return shared === sets[a].count && shared === at(sets, b).count ? 2 : shared > 0 ? 1 : 0;
+    },
+  },
   cc_slice_type: {
     columns: {kind: [TYPE_SLICE, TYPE_SLICE, TYPE_ARRAY], element: [-1, 0, 1, 2, 3, 4, 5, 6]}, total: true,
     answer: ({types}, element) => types.findIndex(t => t.kind === TYPE_SLICE && t.element === element),

@@ -32,6 +32,16 @@ def require(condition, message):
         raise ValueError("IR capture: " + message)
 
 
+def before(known, root):
+    """The callees that stand before a function in the order of the list. Its own proof can use only their proofs."""
+    found = {}
+    for key, general in known.items():
+        if key == root:
+            break
+        found[key] = general
+    return found
+
+
 # What the check of a compiled function records about its code. Anything else is an
 # assumption about memory that a call of the function doesn't state.
 BINDINGS = {"body_offset", "callees", "calls", "cursor", "descent", "emission_sites", "empty_channels", "end_offset",
@@ -48,7 +58,8 @@ def known_needs(entry, own, target):
     free bytes, the stack and whether the runtime may forward addresses.
     `own` and `target` are the evidence and the compiled facts of that proof.
     """
-    extra = target.keys() - BINDINGS
+    # A push to the array of local types needs one free row there, like any other table.
+    extra = target.keys() - BINDINGS - {"reserved_local_bytes"}
     require(not extra, f"the proof of {entry['function']} assumes more than a call can state ({', '.join(sorted(extra))})")
     # Its stack has one size, and only global 10 limits it.
     require("scratch_bytes" not in target or not target.get("recursive") and target.get("frame_limits", 1) == 1,
@@ -69,6 +80,9 @@ def known_needs(entry, own, target):
     else:
         rows = {f["offset"]: target.get("reserved_rows", 1) for f in fields
                 if "reserved_row_bytes" in target and f.get("table", {}).get("append")}
+        for f in fields:
+            if "reserved_local_bytes" in target and f["ordinal"] == own["functions"][0]["emission"].get("locals"):
+                rows[f["offset"]] = 1
     return {**needs, "offsets": [f["offset"] for f in fields], "keys": [f["ordinal"] for f in fields],
             "rows": [rows.get(f["offset"], 0) for f in fields], "room": target.get("spare_bytes", 0)}
 
@@ -145,6 +159,8 @@ class KnownCalls:
         require(writer is None or root["params"][:1] == [writer["id"]] and not records_of(root) and not root["results"]
                 and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS and not own.evidence.get("globals"),
                 "a called function has a form without an answer")
+        # Where its proof ends at an error report, this one does too.
+        self.stopped |= set(own.evidence.get("stops", ()))
         extra = root.keys() - READING - WRITING - {"writer"}
         require(not extra and root["reference"] is None and len(root["results"]) < 2,
                 "a called function has a form without an answer")
@@ -301,6 +317,9 @@ class KnownCalls:
         position = entry["params"].index(output["id"])
         fields = {f["ordinal"]: f for f in output["observed"]}
         changed = sorted(self.written_fields(fn, position))
+        if "stops" in own.evidence:
+            # Its proof doesn't look at a field that only changes behind an error report. Such an input has no answer.
+            changed = [k for k in changed if k in fields]
         # The syntax says which fields change. The terms themselves have to agree.
         assigned = {int(k) for body in definitions for k in UPDATE.findall(body)}
         require(changed and assigned <= set(changed) <= fields.keys(), "a called function changes an unknown field")

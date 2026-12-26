@@ -26,7 +26,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
-from trusted.capture import Selector, by_value, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
+from trusted.capture import Selector, before, by_value, capture_callee, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -431,12 +431,40 @@ def known_roots(tables, names):
         if len(roots) != 1:
             raise ValueError(f"expected exactly one function {name.lstrip('+')}")
         found[roots[0]] = name.startswith("+")
-    return found
+    if len(found) < 2:
+        return found
+    # The proof of one can use another's proof, which has to be read first.
+    order = [root for root in callees_first(tables, found) if root in found]
+    return {root: found[root] for root in order}
+
+
+def callees_first(tables, roots):
+    """Every function that these reach, each after those that it calls. A cycle has no such order, and the readers refuse it."""
+    nodes, order, seen = tables["nodes"], [], set()
+    pending = [(root, False) for root in roots]
+    while pending:
+        root, left = pending.pop()
+        if left:
+            order.append(root)
+            continue
+        if root in seen:
+            continue
+        seen.add(root)
+        pending.append((root, True))
+        body = [nodes[root]["right"]]
+        while body:
+            n = nodes[body.pop()]
+            body += [n[k] for k in ("next", "left", "right", "third", "first") if n[k] >= 0]
+            called = tables["symbols"][n["symbol"]]["node"] if n["kind"] == 20 and n["symbol"] >= 0 else -1
+            if called >= 0 and nodes[called]["kind"] == 3:
+                pending.append((called, False))
+    return order
 
 
 def known_parts(tables, captured):
     """The part of the extractor's selector that names the callees with their own proof."""
-    return [f":{capture_root(tables, root, general=general).reading}{root}" for root, general, _ in captured.known]
+    order = dict(captured.order)
+    return [f":{capture_callee(tables, root, general, before(order, root)).reading}{root}" for root, general in order.items()]
 
 
 def read_plan(plan, source):
@@ -466,7 +494,8 @@ def read_plan(plan, source):
 
 
 def keep_apart(requests):
-    if len({r.assumes is None for r in requests}) > 1:
+    # A proof that says itself when it claims nothing can stand beside others, which it may use.
+    if len({r.assumes is None or r.partial for r in requests}) > 1:
         raise ValueError("a plan of complete proofs cannot list one that assumes an unproved call")
     return requests
 
@@ -591,7 +620,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                              if reporter else f"{request.function} does not call {request.assumes}")
         if "stops" in captured.evidence and not request.partial:
             raise ValueError(f"{request.function} has no result where it calls {reporter}, so only a partial proof can end there")
-        if len(captured.known) != len(request.known):
+        if len(captured.order) != len(request.known):
             raise ValueError(f"{request.function} does not call every function that its plan entry calls known")
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:

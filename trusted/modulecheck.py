@@ -157,12 +157,13 @@ def inventory(folder, wasm, tree=None, complete=True):
         for filename, sha in receipt["artifacts_sha256"].items():
             if filename.endswith(".bend") and filename not in local:
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
-        called = known_calls(json.loads((path.parent / "capture.json").read_bytes()))
-        names = sorted(("+" if general else "") + text for text, general in called.values())
+        saved = json.loads((path.parent / "capture.json").read_bytes())
+        called, order = known_calls(saved), known_order(saved)
+        names = sorted((name for _, name in order), key=lambda n: n.lstrip("+"))
         same(receipt.get("known", []), names, "list of called functions")
         unique_names(ir, {text for text, _ in called.values()})
         projected = lookup.read(name, receipt.get("params"), index, "general" in receipt,
-                                {key: general for key, (_, general) in called.items()})
+                                {key: name.startswith("+") for key, name in order})
         same(projected.evidence["root"], root, "overload")
         if receipt["format"] >= 7:
             same(list(receipt["sources_sha256"]), ir["sources"], "source file order")
@@ -246,11 +247,22 @@ def known_obligations(folder, archive):
     """Compare only the calls that use a function's own proof, also those of partial proofs.
 
     A full proof shows for all inputs that the code gives every answer of its
-    source. A partial proof of a caller needs no more than that, so nothing
-    is said here about entry conditions.
+    source, and a partial proof shows it wherever that source has an answer.
+    A partial proof of a caller only speaks about inputs for which every call
+    in its source has one, so it needs no more than that. Nothing is said
+    here about entry conditions.
     """
     proofs = {item["root"]: member_proof(folder, item)[1:] for item in archive["functions"]}
     return [f"Compared {match_known(proofs)} calls with the called function's own proof. Entry conditions of calls were not checked."]
+
+
+def known_order(capture):
+    """These callees and those that their own proofs use in turn, with the names that a request has for them."""
+    nodes, tokens = {n["id"]: n for n in capture["nodes"]}, {t["id"]: t["text"] for t in capture["tokens"]}
+    order = capture.get("order", [[root, general] for root, general, _ in capture.get("known", [])])
+    if any(root not in nodes or nodes[root]["token"] not in tokens for root, _ in order):
+        raise ValueError("the list of called functions names one that the capture does not have")
+    return [(root, ("+" if general else "") + tokens[nodes[root]["token"]]) for root, general in order]
 
 
 def match_known(proofs):
@@ -268,8 +280,12 @@ def match_known(proofs):
             if key not in proofs:
                 raise ValueError(f"{label} has no member proof")
             theirs, own = proofs[key]
-            if theirs.keys() & {"partial", "assumes"}:
+            # A partial caller only speaks about inputs for which the source gives an answer. Its callees' sources
+            # then gave theirs, and that is all that a partial proof needs. A full caller needs the answers to exist.
+            if theirs.keys() & {"partial", "assumes"} and not ("partial" in receipt and "partial" in theirs):
                 raise ValueError(f"{label} uses an incomplete proof")
+            if not set(theirs.get("assumes", ())) <= set(receipt.get("assumes", ())):
+                raise ValueError(f"{label} hides an error report at which the called function's proof ends")
             same("general" in theirs, general, f"the reading of {label}")
             same("wasm" in theirs, "wasm" in receipt, f"the proof mode of {label}")
             entry = next(f for f in capture["functions"] if f["root"] == key)
@@ -319,9 +335,11 @@ def summarize(archive):
         loose += len(missing)
         functions = [entry for entry in functions if entry not in missing]
         full = {entry["root"] for entry in functions}
-    # The same holds for a proof that leaves open when there is an answer.
-    waiting = sum("partial" in entry and "assumes" not in entry and not full.issuperset(entry.get("known", ()))
-                  for entry in archive["functions"])
+    # A proof that leaves open when there is an answer can also use another one like it.
+    enough = [entry for entry in archive["functions"] if "partial" in entry and "assumes" not in entry]
+    while missing := [entry for entry in enough if not (full | {e["root"] for e in enough}).issuperset(entry.get("known", ()))]:
+        enough = [entry for entry in enough if entry not in missing]
+    waiting = agreed - len(enough)
     count = len(functions)
     conditional = sum(entry["requires"] is not None for entry in functions)
     target = f" and Wasm32 -O{archive['optimization']}" if archive["wasm"] else ""
