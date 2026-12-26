@@ -1554,6 +1554,24 @@ proof, since its receipt would say nothing about these pools. The receipt names 
 the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
 else. `tests/FitCases.bend` lists wrong bodies that have to fault.
 
+[`life_mark_root_read`](../examples/lifetimes/mark-root-read) requires a root index in bounds
+and both the roots and the read marks to have fewer than 2³² rows. Under these conditions
+the proof gives the entire projected record on return. A positive activity, a clear dirty
+flag and a positive root enable the update if either the frame or the class frame matches
+the island. When the mark is missing, the table grows to the number of roots with zeroes
+in the new rows. The update then stores the activity at the selected index. Every other
+mark is preserved. The witness for the entry conditions starts with two roots and no marks
+and takes the growth path.
+
+For these stepwise procedures with a resize, a manual source proof can leave
+`BACKEND.bend` to the path search. In the root mark proof the search groups the turns
+of the procedure up to the next stretch of instructions in the plan. Each lemma leaves
+the remaining fuel as a variable, so the kernel stops there. The proof joins the lemmas
+with the actual fuel, checks the staged code against the quoted body and shares the
+intermediate results across branches. The target equality still covers inputs outside
+the source entry conditions. Full replay regenerates the proof and checks its digest
+when there is no supplied backend.
+
 A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
 that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
 The code copies a row of eight bytes from the stack with one load and one store of eight bytes at any alignment.

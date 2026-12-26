@@ -508,6 +508,13 @@ const UPDATES = {
     if (BigInt(l.cell_read_act.length) <= cell) resize(l.cell_read_act, BigInt(l.cells.length), 0n);
     l.cell_read_act[Number(cell)] = l.cls_act;
   },
+  life_mark_root_read([l], root) {
+    if (l.cls_act <= 0n || l.cls_self_dirty || root <= 0n) return;
+    const row = at(l.roots, root);
+    if (row.frame !== l.island && row.class_frame !== l.island) return;
+    if (BigInt(l.root_read_act.length) <= root) resize(l.root_read_act, BigInt(l.roots.length), 0n);
+    l.root_read_act[Number(root)] = l.cls_act;
+  },
   // The marks lie in blocks of 1024, which are added when they are needed.
   life_par_vis_mark([st], node) {
     const chunk = node >> 10n;
@@ -754,6 +761,10 @@ const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 
 const COMMON = {
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
+  life_mark_root_read: {
+    arguments: [-1n, 0n, 1n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], cls_self_dirty: [0n, 0n, 0n, 1n],
+    frame: [0n, 1n, -1n], class_frame: [0n, 1n, -1n], island: [0n, 1n, -1n],
+  },
   life_par_vis_mark: {
     arguments: [0n, 0n, 1n, 2n, 3n, 1023n, 1024n, 3072n, 5121n], vis_keys: [-1n, -1n, 0n, 1n, 2n], vis_gen: [0n, 1n, 2n], vis_cur: [0n, 1n, 2n],
   },
@@ -855,6 +866,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   };
   const resized = signature.emission?.fits ?? [];
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
+  const rootMarks = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -948,6 +960,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -973,12 +986,21 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
+    if (oldMarks !== undefined && model[0].root_read_act.length > oldMarks) {
+      const {roots, island} = model[0];
+      const {frame, class_frame} = roots[Number(args[0])];
+      if (frame !== class_frame) rootMarks.add(frame === island ? "frame" : "class_frame");
+    }
     if (stack) assert.equal(instance.exports.s.value, frame);
     counts.returns++;
   }
   // Keep the length writers' previous coverage and exercise their index check too.
   const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
   if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
+  if (name === "life_mark_root_read") {
+    assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");
+    assert(counts.returns > 15000 && counts.faults > 2000, "exercise both valid and out-of-range root indices");
+  }
   const least = partial || lengthWriter ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);

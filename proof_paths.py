@@ -20,7 +20,7 @@ import proof_answers
 import proof_callees
 import proof_search
 from proof_export import exported
-from proof_stages import Named, Stages
+from proof_stages import Named, Sections, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
 from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, walk_parameter
 from trusted.contracts import shape_term
@@ -225,8 +225,9 @@ def differing(*data):
 
 
 class Search:
-    def __init__(self, book, params, prefix, predicate=False, remember=False):
+    def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False):
         self.path = []
+        self.share_records = share_records
         # A store can bring back a test that the path has already
         # decided. Such a test keeps the evidence of its outcome.
         self.remember = remember
@@ -275,7 +276,10 @@ class Search:
         compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
         # The question of each later call repeats the bytes of all calls before it.
         answer = term.name == "Semantics_3a_answer__bytes"
-        if self.uses.get(term) != 2 and not answer:
+        # A resize followed by a row store repeats the intermediate record
+        # in different branches, even if a single branch uses it once.
+        record = self.share_records and term.name == ".Semantics_3a_Good" and term.args[0].name == ".Semantics_3a_Field"
+        if self.uses.get(term) != 2 and not (answer or record):
             return compact
         result = {
             "Semantics_3a_cell": "Nat",
@@ -1060,6 +1064,11 @@ def stepwise(capture):
     return bool(capture.emission and capture.emission.get("procedure"))
 
 
+def fits_table(emission):
+    """A stepwise procedure that can give a table another length."""
+    return bool(emission and emission.get("procedure") and emission.get("steps") and emission.get("fits"))
+
+
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if capture.report is not None:
@@ -1168,7 +1177,7 @@ def named_numbers(script, last="def ran("):
     return "\n".join([*lines[:start], *numbers, body, *lines[end:]])
 
 
-def execution(book, capture, wasm, target):
+def execution(book, capture, wasm, target, *, compact=False):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -1182,14 +1191,15 @@ def execution(book, capture, wasm, target):
         # The goal also names the address of every slice, wherever it stands.
         vs = re.findall(r"(\w+): ", stated[1])
     ps = [*vs, "m"]
-    machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate, remember=writes_record(capture))
+    machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
+                     remember=writes_record(capture), share_records=compact)
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
     if proof_callees.applies(capture, wasm):
         return called(book, capture, wasm, target, machine, names, vs)
     if stepwise(capture):
-        compiled, run = started(book, capture, wasm, vs)
+        compiled, run = started(book, capture, wasm, vs, sections=compact)
     elif edits_table(capture) and capture.resized:
         compiled = book.invoke("Wasm_3a_run__resizes", (code, locals_, modulus))
     elif edits_table(capture):
@@ -1212,11 +1222,12 @@ def execution(book, capture, wasm, target):
     term = machine.obligation("Target.execution", book.quote(compiled), source_value)
     if stepwise(capture):
         try:
-            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
+            stages = Sections(book, machine.params) if compact else None
+            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run, stages=stages)
         except Unsupported:
             # A test in a called function decides which code runs next. The
             # goal is split at each test, so the run is followed in one go.
-            if run[-1] is None or clears_many(capture):
+            if run[-1] is None or clears_many(capture) or compact:
                 raise
             helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run[:-1], None)
         machine.helpers.extend(helpers)
@@ -1248,6 +1259,8 @@ def execution(book, capture, wasm, target):
         start += "import ./ConstantCall.bend as Constant\n"
     script = "\n\n".join([start, *machine.definitions, *machine.helpers,
                           f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
+    if compact:
+        return named_numbers(script, "def begins(")
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
 
 
@@ -1434,7 +1447,7 @@ def clears_many(capture):
     return len((capture.emission or {}).get("clears", ())) > 6
 
 
-def started(book, capture, wasm, names):
+def started(book, capture, wasm, names, *, sections=False):
     """The run of a procedure below its stack check, and the arguments of the lemma that joins the two."""
     how = wasm["procedure"]
     keys, place, record, fields, parts = opened(book, capture, names)
@@ -1447,7 +1460,7 @@ def started(book, capture, wasm, names):
         natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
         room, natural(how["stack"]), book.unquote(record), book.unquote(fields)))
     # Many tables that are cleared one by one take too long in one go.
-    split = how["depth"] or "steps" not in capture.emission or clears_many(capture)
+    split = sections or how["depth"] or "steps" not in capture.emission or clears_many(capture)
     if sizes := joined_sizes(capture.evidence["functions"][0]):
         begun = book.invoke("Wasm_3a_split__records", (naturals(sizes), begun))
     return begun, (keys, place, record, fields, parts if split else None)
@@ -1705,7 +1718,7 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
         if stages is None and clears_many(capture):
             stages = Named(book, types)
         # The callable proof names what it needs of the result.
-        named = isinstance(stages, Named) and not callable(run)
+        named = isinstance(stages, Named) and not isinstance(stages, Sections) and not callable(run)
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
         if named:
             lemmas, run = statements(book, types, result, Term(".Semantics_3a_Modulo", (abstract("m"),)))
@@ -1818,7 +1831,14 @@ def outgrown(error):
 def backend(bend, run, source, modules, capture, wasm):
     """Propose the target agreement alone, beside a manual proof of the source laws."""
     book = inspect(bend, run, source, modules, None)
-    return bounded(lambda: execution(book, capture, wasm, modules.get("Target.bend")))
+    sizing = fits_table(capture.emission)
+    if sizing:
+        # Use the same sequential reduction as in agreement(). The target
+        # equality still covers faults outside the source entry condition.
+        book.sequential = True
+        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
+    sections = sizing and not wasm["procedure"]["depth"] and not clears_many(capture)
+    return bounded(lambda: execution(book, capture, wasm, modules.get("Target.bend"), compact=sections))
 
 
 def bounded(search):

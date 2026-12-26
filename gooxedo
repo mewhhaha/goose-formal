@@ -841,8 +841,10 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
         backend = proof_search.backend(captured, quoted) if generate and not split else None
-        # The path search relates an error report to the source on its own.
-        derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
+        # A manual source proof can leave a report or stepwise resize to
+        # the same execution search as an automatic proof.
+        derived = (not generate and (captured.report is not None or proof_paths.fits_table(captured.emission))
+                   and not (proofs / "BACKEND.bend").is_file())
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts, captured.placed))
         imports = "import ./Target.bend as Target\n"
@@ -1661,7 +1663,8 @@ def original_request(receipt):
     elif proofs is not None:
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
-                if name == "BACKEND.bend" and "assumes" in receipt and not (proofs / name).is_file():
+                if (name == "BACKEND.bend" and not (proofs / name).is_file()
+                        and ("assumes" in receipt or proof_paths.fits_table(receipt["signature"].get("emission")))):
                     # Derived by the path search. reproduce() derives it again
                     # and compares the hash, so a deleted file still fails.
                     continue
