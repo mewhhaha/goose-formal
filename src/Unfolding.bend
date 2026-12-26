@@ -1,6 +1,17 @@
 import Base
 import ./Semantics.bend as S
+import ./Arithmetic.bend as Arithmetic
+import ./Bits.bend as B
+import ./Bounds.bend as Bounds
+import ./Countdown.bend as Count
+import ./Falling.bend as F
 import ./Goose.bend as G
+import ./Groups.bend as Groups
+import ./Leb.bend as Leb
+import ./Recursion.bend as Rec
+import ./Signed.bend as Z
+import ./Threshold.bend as T
+import ./Wasm.bend as W
 
 # Unfold the loops of a tree one binding at a time.
 #
@@ -153,6 +164,18 @@ def inverted(+body: G.Expr, +env: G.Env, +to: G.Expr, inside: {unfold(body,env) 
     {G.Not{_} == G.Not{to} : G.Expr}
   {==}
 
+def updated(+slot: Nat, +field: Nat, +body: G.Expr, +env: G.Env, +to: G.Expr, inside: {unfold(body,env) == to : G.Expr}) ->
+  {unfold(G.Update{slot,field,body},env) == G.Update{slot,field,to} : G.Expr}:
+  %Equal.sym(G.Expr,unfold(body,env),to,inside) :
+    {G.Update{slot,field,_} == G.Update{slot,field,to} : G.Expr}
+  {==}
+
+def settled(+body: G.Expr, +env: G.Env, +to: G.Expr, inside: {unfold(body,env) == to : G.Expr}) ->
+  {unfold(G.Settle{body},env) == G.Settle{to} : G.Expr}:
+  %Equal.sym(G.Expr,unfold(body,env),to,inside) :
+    {G.Settle{_} == G.Settle{to} : G.Expr}
+  {==}
+
 # What follows a value that is there, and what follows a fault.
 def passes(+value: S.Atom, +rest: S.Value) -> {S.seq(S.Good{value},rest) == rest : S.Value}:
   {==}
@@ -279,3 +302,114 @@ def room(+x: Nat, +y: Nat) -> {Cmp.is_le(Nat.cmp(x,Nat.add(x,y))) == True{} : Bo
         case 0n: {==}
         case 1n+n: {==}
     case 1n+i: room(i,y)
+
+def unset(+high: Bool, ok: {Bool.not(high) == True{} : Bool}) -> {high == False{} : Bool}:
+  match high:
+    case False{}: {==}
+    case True{}: Empty.absurd({True{} == False{} : Bool},Rec.never(ok))
+
+# A number up to a bound of at most k bits has at most k bits too. A test compared both.
+def inside(+k: Nat, +x: Nat, +bound: Nat, +c: Cmp, clear: {Z.high(k,bound) == False{} : Bool}, upto: {Cmp.is_le(c) == True{} : Bool},
+           order: {Nat.cmp(x,bound) == c : Cmp}) -> Z.Below(x,Z.weight(k)):
+  most : {Cmp.is_le(Nat.cmp(x,bound)) == True{} : Bool} = %Equal.sym(Cmp,Nat.cmp(x,bound),c,order) : {Cmp.is_le(_) == True{} : Bool} upto
+  T.grow(x,1n+bound,Z.weight(k),F.most(x,bound,most),F.small(k,bound,clear))
+
+# A digit of a number with the mark that another one follows: it is below 256.
+def mark(+x: Nat) -> Nat:
+  B.disjoin(64n,B.masked(64n,x,127n),128n)
+
+def marked(+x: Nat) -> {mark(x) == 128n+B.low(7n,x) : Nat}:
+  %Equal.sym(Nat,mark(x),Groups.combine(64n,B.masked(64n,x,127n),128n),B.word_or_bits(64n,B.masked(64n,x,127n),128n)) :
+    {_ == 128n+B.low(7n,x) : Nat}
+  Groups.set(x)
+
+def byte(+x: Nat) -> Z.Below(mark(x),Z.weight(8n)):
+  %Equal.sym(Nat,mark(x),128n+B.low(7n,x),marked(x)) : Z.Below(_,Z.weight(8n))
+  Groups.high8(x)
+
+def digit(+k: Nat, +x: Nat, +v: Nat, same: {mark(x) == v : Nat}, clear: {Z.high(k,255n) == False{} : Bool}) -> Z.Below(v,Z.weight(k)):
+  %same : Z.Below(_,Z.weight(k))
+  T.grow(mark(x),256n,Z.weight(k),byte(x),F.small(k,255n,clear))
+
+# A length above zero as an i64 has a clear sign bit, so it is a word too.
+def positive(+x: Nat, order: {GT{} == Z.compare(x,0n) : Cmp}) -> {Z.high(63n,x) == False{} : Bool}:
+  Count.sign(x,%order : {Cmp.is_ge(_) == True{} : Bool} {==})
+
+def wider(+k: Nat, +more: Nat, +all: Nat, +x: Nat, clear: {Z.high(k,x) == False{} : Bool}, sum: {Nat.add(k,more) == all : Nat}) -> Z.Below(x,Z.weight(all)):
+  %sum : Z.Below(x,Z.weight(_))
+  Bounds.filled(False{},k,more,x,F.small(k,x,clear))
+
+def word(+x: Nat, clear: {Z.high(63n,x) == False{} : Bool}) -> Z.Below(x,Z.weight(64n)):
+  wider(63n,1n,64n,x,clear,{==})
+
+def taken(+a: Nat, b: Nat, +x: Nat, same: {S.difference(64n,a,b) == x : Nat}, fit: Z.Below(a,Z.weight(64n))) -> Z.Below(x,Z.weight(64n)):
+  %same : Z.Below(_,Z.weight(64n))
+  Arithmetic.subtract_fits(64n,a,b,fit)
+
+# A number below 2^64 has at most ten groups of seven bits.
+def regrouped(+n: Nat, +a: Nat, +b: Nat, same: {a == b : Nat}, fit: Leb.Fits(n,a)) -> Leb.Fits(n,b):
+  %same : Leb.Fits(n,_)
+  fit
+
+def groups(+x: Nat, fit: Z.Below(x,Z.weight(64n))) -> Leb.Fits(10n,x):
+  regrouped(10n,B.low(64n,x),x,B.recover(64n,x,fit),Leb.word(x))
+
+# Bytes behind a text that already grew are one more part of it.
+def beyond(xs: List<&2,Nat>, +ys: List<&2,Nat>, +zs: List<&2,Nat>) ->
+  {S.concat(xs,S.concat(ys,zs)) == S.concat(S.concat(xs,ys),zs) : List<&2,Nat>}:
+  match xs:
+    case Nil{}: {==}
+    case x <> t:
+      %beyond(t,ys,zs) : {x <> S.concat(t,S.concat(ys,zs)) == x <> _ : List<&2,Nat>}
+      {==}
+
+def nothing(xs: List<&2,Nat>) -> {xs == S.concat(xs,Nil{}) : List<&2,Nat>}:
+  match xs:
+    case Nil{}: {==}
+    case x <> t:
+      %nothing(t) : {x <> t == x <> _ : List<&2,Nat>}
+      {==}
+
+def joined(+xs: List<&2,Nat>, +ys: List<&2,Nat>, zs: List<&2,Nat>) ->
+  {S.concat(xs,S.concat(ys,zs)) == S.joined(S.concat(xs,ys),zs) : List<&2,Nat>}:
+  match zs:
+    case Nil{}:
+      %nothing(ys) : {S.concat(xs,_) == S.concat(xs,ys) : List<&2,Nat>}
+      {==}
+    case +z <> +t: beyond(xs,ys,z <> t)
+
+# A number that a shift to the right leaves is as much smaller.
+def shifted(+n: Nat, +k: Nat, +all: Nat, +x: Nat, sum: {all == Nat.add(n,k) : Nat}, fit: Z.Below(x,Z.weight(all))) -> Z.Below(B.high(n,x),Z.weight(k)):
+  Leb.quotient(n,k,x,%sum : Z.Below(x,Z.weight(_)) fit)
+
+def clear(+k: Nat, +x: Nat, fit: Z.Below(x,Z.weight(k))) -> {False{} == Z.high(k,x) : Bool}:
+  Equal.sym(Bool,Z.high(k,x),False{},unset(Z.high(k,x),F.fits(x,k,fit)))
+
+def kept(+k: Nat, +x: Nat, fit: Z.Below(x,Z.weight(k))) -> {x == B.low(k,x) : Nat}:
+  Equal.sym(Nat,B.low(k,x),x,B.recover(k,x,fit))
+
+# A shift of a number without a sign fills nothing in.
+def unsigned(+width: Nat, +extra: Nat, +x: Nat) -> {x == B.fill(False{},width,extra,x) : Nat}:
+  {==}
+
+# A program in another form.
+def same_code(+a: W.Code, +b: W.Code, same: {a == b : W.Code}) -> {a == b : W.Code}:
+  same
+
+def same_tree(+a: G.Expr, +b: G.Expr, same: {a == b : G.Expr}) -> {a == b : G.Expr}:
+  same
+
+# The stack that a program needs, from that of the program it equals.
+def stack(+a: W.Code, +b: W.Code, +to: W.Frames, same: {a == b : W.Code}, need: {to == W.stack_use(b) : W.Frames}) -> {to == W.stack_use(a) : W.Frames}:
+  %Equal.sym(W.Code,a,b,same) : {to == W.stack_use(_) : W.Frames}
+  need
+
+# Evaluate the sides of an equality one at a time. The kernel has a limit for each proof.
+def evaluated_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a == c : S.Value}, right: {b == d : S.Value}, rest: {c == d : S.Value}) ->
+  {a == b : S.Value}:
+  %Equal.sym(S.Value,a,c,left) : {_ == b : S.Value}
+  %Equal.sym(S.Value,b,d,right) : {c == _ : S.Value}
+  rest
+
+def same_number(+a: Nat, +b: Nat, same: {a == b : Nat}) -> {a == b : Nat}:
+  same

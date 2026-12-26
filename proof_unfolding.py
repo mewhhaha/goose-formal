@@ -10,7 +10,7 @@ from proof_terms import Term, Unsupported
 
 LET, BIND = ".Goose_3a_Let", ".Goose_3a_Bind"
 WRAPPERS = {".Goose_3a_Block": "block", ".Goose_3a_Return": "returned", ".Goose_3a_Share": "shared",
-            ".Goose_3a_Not": "inverted"}
+            ".Goose_3a_Not": "inverted", ".Goose_3a_Settle": "settled"}
 
 
 class ChangedLimit(Unsupported):
@@ -63,7 +63,7 @@ class Unfolding:
             slot, first, rest = tree.args
             _, value, after = to.args
             begun = self.lemma(first, env, value)()
-            if rest == after:
+            if rest == after or self.normal(Term("Goose_3a_needs__expansion", (rest, Term(".False")))) == Term(".False"):
                 return self.law("let_last", (slot, first, rest, env, value, after), "{==}", begun, self.lemma(rest, env, after)())
             if value.name == ".Goose_3a_Name":
                 known = self.looked(env, number(value.args[0]))
@@ -93,6 +93,9 @@ class Unfolding:
             return self.law("paired", (*tree.args, env, *to.args), *(self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)))
         if tree.name in WRAPPERS and same:
             return self.law(WRAPPERS[tree.name], (*tree.args, env, *to.args), self.lemma(tree.args[0], env, to.args[0])())
+        if tree.name == ".Goose_3a_Update" and same:
+            body = tree.args[2]
+            return self.law("updated", (*tree.args, env, to.args[2]), self.lemma(body, env, to.args[2])())
         if tree.name == ".Goose_3a_Call" and same:
             index, body = tree.args
             return self.law("called", (index, body, env, to.args[1]), self.lemma(body, env, to.args[1])())
@@ -107,6 +110,8 @@ class Unfolding:
                 raise ChangedLimit("a loop whose limit depends on a changed local")
             return self.law("rows" if len(slots) == 2 else "elements", (*slots, body, env, after, size), "{==}",
                             self.lemma(body, env, after)())
+        if tree.name in (".Goose_3a_Loop", ".Goose_3a_Rounds"):
+            return "{==}"  # A number in the tree limits the rounds, whatever the locals hold.
         raise Unsupported(f"no law that unfolds {tree.name}")
 
 

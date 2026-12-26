@@ -1536,6 +1536,13 @@ def room_word(descriptor: Slot, offset: Nat) -> Slot:
     case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Spare{False{}}}}},xs}} 12n: Append{SpaceLeft{key}}
     case _ _: Unknown{}
 
+# An embedded header owns the words behind it. Any other address of the
+# record names the field that starts at the offset.
+def room_or_field(at: Slot, offset: Nat, normal: Slot) -> Slot:
+  match at:
+    case Inline{rows}: room_word(Inline{rows},offset)
+    case _: loaded32(normal)
+
 # The arena cursor is the end of the payload, where the free row starts.
 def free_row(descriptor: Slot, +key: Nat) -> Slot:
   match descriptor:
@@ -1574,18 +1581,14 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
       loaded32(field(fields,at))
     case 0n Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded32(field(fields,at))
-    case 4n Mutable{ptr, at, initial} Editing{sp, fields}:
-      room_word(field(fields,at),4n)
-    case 8n Mutable{ptr, at, initial} Editing{sp, fields}:
-      room_word(field(fields,at),8n)
-    case 12n Mutable{ptr, at, initial} Editing{sp, fields}:
-      room_word(field(fields,at),12n)
     case 0n Append{Control{+key}} Editing{sp, fields}:
       free_row(field(fields,key),key)
     case 8n Append{Control{key}} Editing{sp, fields}:
       Append{LowEnd{key}}
     case 20n Mutable{ptr, +at, initial} Editing{sp, +fields}:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
+    case +n Mutable{ptr, +at, initial} Editing{sp, +fields}:
+      room_or_field(field(fields, at), n, field(fields, Nat.add(at, n)))
     case 20n Record{ptr, +at, +fields} _:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case +i Record{ptr,+at,+fields} st:
@@ -3351,6 +3354,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       match state:
         case Editing{sp,+fields}:
           load_field(slice_cell(fields,cols,i,at),False{},ls,s,Editing{sp,fields})
+        case _: Trap{}
+    case LoadField{wide,off} Push{Existing{i,RowData{stride,cols},at},s}:
+      match state:
+        case Editing{sp,+fields}:
+          load_field(slice_cell(fields,cols,i,Nat.add(at,number(off))),wide,ls,s,Editing{sp,fields})
         case _: Trap{}
     case Load8{} Push{Record{ptr, at, fields}, s}:
       load_field(field(fields, at), False{}, ls, s, state)
@@ -9651,6 +9659,10 @@ type Plan is Data:
   # parameter then sees the header as the new part shows it.
   Rebind{part: Section, param: Nat, at: Nat, rest: Plan}
   Within{inside: Plan, rest: Plan}
+  # Run each round of a loop by this plan. The code after the loop is never
+  # reached, so nothing follows. Round is the same between two rounds.
+  Turns{inside: Plan}
+  Round{inside: Plan}
   # Both arms of a condition, each with a plan of its own.
   Between{yes: Plan, no: Plan, rest: Plan}
   # Run a callee alone, on the fields that it borrows. The room is the
@@ -11156,6 +11168,8 @@ def plan_size(plan: Plan) -> Nat:
     case Rebind{part,i,at,rest}: 4n+plan_size(rest)
     case LendSlices{slices,call}: plan_size(call)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
+    case Turns{inside}: 4n+plan_size(inside)
+    case Round{inside}: 4n+plan_size(inside)
     case Between{yes,no,rest}: 4n+Nat.add(plan_size(yes),Nat.add(plan_size(no),plan_size(rest)))
     case LendEvents{want,k,rest}: 4n+plan_size(rest)
     case LendSaved{want,k,rest}: 4n+plan_size(rest)
@@ -11206,42 +11220,102 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
 def plan_turns(+plan: Plan) -> Nat:
   Nat.mul(4n,plan_size(plan))
 
+# Round marks a place that only the machine can reach, between two rounds. In a
+# given plan it would run a copy of the body where the code does something else.
+def without_rounds(plan: Plan) -> Bool:
+  match plan:
+    case Arrived{}: True{}
+    case Round{inside}: False{}
+    case Keep{n,rest}: without_rounds(rest)
+    case Switch{part,rest}: without_rounds(rest)
+    case Rebind{part,i,at,rest}: without_rounds(rest)
+    case Within{inside,rest}: Bool.and(without_rounds(inside),without_rounds(rest))
+    case Turns{inside}: without_rounds(inside)
+    case Between{yes,no,rest}: Bool.and(without_rounds(yes),Bool.and(without_rounds(no),without_rounds(rest)))
+    case LendEvents{want,k,rest}: without_rounds(rest)
+    case LendSaved{want,k,rest}: without_rounds(rest)
+    case LendLocal{locals,rest}: without_rounds(rest)
+    case LendBytes{k,rest}: without_rounds(rest)
+    case LendAnswer{k,rest}: without_rounds(rest)
+    case LendConstant{k,rest}: without_rounds(rest)
+    case LendChoice{rest}: without_rounds(rest)
+    case LendWhole{want,keys,free,k,own,rest}: Bool.and(without_rounds(own),without_rounds(rest))
+    case LendSlices{slices,call}: without_rounds(call)
+
+# Whether a loop that runs by a plan is still open.
+def between_rounds(more: List<&2,Route>) -> Bool:
+  match more:
+    case Nil{}: False{}
+    case Route{_,Round{_},_} <> rest: True{}
+    case _ <> rest: between_rounds(rest)
+
+# A later round can open the frame again and write over a row that is held
+# there, so no local leads to it any more.
+def without_held(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,free_held(v),without_held(old)}
+    case VariablesAt{places,v,old}: VariablesAt{places,v,without_held(old)}
+    case GlobalView{x,y,z,xs,old}: GlobalView{x,y,z,xs,without_held(old)}
+    case ImageAt{x,y,z,ptr,xs,old}: ImageAt{x,y,z,ptr,xs,without_held(old)}
+    case FlagAt{x,y,z,bit,old}: FlagAt{x,y,z,bit,without_held(old)}
+    case AnswersAt{i,answers,old}: AnswersAt{i,answers,without_held(old)}
+    case BaseLocals{}: BaseLocals{}
+    case EmptyPages{}: EmptyPages{}
+
+# The locals between two rounds. Which part ran last must not matter to the
+# next round, so they lose what that part showed of the record.
+def settled_round(r: Nat, +width: Nat, ls: Locals) -> Locals:
+  opened_locals(without_held(new_round(width,ls)),Record{r,0n,Unknown{}},Unknown{})
+
 # The same for a function with loops. A choice inside a part costs no turn
 # here: a loop can make one in each round, and no number of turns that
 # follows from the code covers them all.
-def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
-  match depth fuel walk:
-    case _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
-    case +depth +n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
-      S.choose(S.bit(b),looped_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
-        looped_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
-    case +depth 1n++n Walk{Deciding{b,no,other,+ls,+st,+part,+top,+room},yes,plan,+rest}:
-      S.choose(S.bit(b),looped_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},yes,plan,rest},r,fields,keys,m,limit),
-        looped_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},no,other,rest},r,fields,keys,m,limit))
-    case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
-      looped_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
-    case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
-      looped_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m,limit)
-    case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
-      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
-    case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
-      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
-    case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
-      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
-    case depth 1n+n Walk{Settling{HeldRow{at,data,top,room},part,s,ls},code,plan,rest}:
-      looped_run(depth,n,hold_frame(at,data,top,room,s,ls,code,plan,rest),r,fields,keys,m,limit)
-    case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
-      looped_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
-    case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
-      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
-    case depth 1n+n Walk{Starting{LendWhole{+want,+inner,+free,+k,Arrived{},_},Step{Known{places,shape,slot,needs},End{}},input,s,ls,top,room},code,after,rest}:
+# A loop that needs several parts in a round follows a plan, Turns. The
+# copies of its body are then taken apart one by one: `copies` holds the ones
+# that are left, and each round starts with all turns again. The mark before a
+# copy goes first, so only the start of a round waits for the copies. Only one such
+# loop is open at a time, because an inner one would replace the copies.
+def looped_run(depth: Nat, turns: Nat, copies: Code, fuel: Nat, walk: Walk, +full: Nat, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
+  match depth turns copies fuel walk:
+    case _ _ _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
+    case +depth +turns +copies +n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
+      S.choose(S.bit(b),looped_run(depth,turns,copies,n,Walk{Active{yes,part,top,room},code,plan,rest},full,r,fields,keys,m,limit),
+        looped_run(depth,turns,copies,n,Walk{Active{no,part,top,room},code,plan,rest},full,r,fields,keys,m,limit))
+    case +depth +turns +copies 1n++n Walk{Deciding{b,no,other,+ls,+st,+part,+top,+room},yes,plan,+rest}:
+      S.choose(S.bit(b),looped_run(depth,turns,copies,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},yes,plan,rest},full,r,fields,keys,m,limit),
+        looped_run(depth,turns,copies,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},no,other,rest},full,r,fields,keys,m,limit))
+    case depth turns copies 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
+      looped_run(depth,turns,copies,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),full,r,fields,keys,m,limit)
+    case depth turns copies 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
+      looped_run(depth,turns,copies,n,active_jump(d,rest,part,ls,st,top,room),full,r,fields,keys,m,limit)
+    case depth turns copies 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,settled_fields(part,fields,a),keys,m,limit)
+    case depth turns copies 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,settled_entries(part,fields,entries),keys,m,limit)
+    case depth turns copies 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,fields,keys,m,limit)
+    case depth turns copies 1n+n Walk{Settling{HeldRow{at,data,top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,turns,copies,n,hold_frame(at,data,top,room,s,ls,code,plan,rest),full,r,fields,keys,m,limit)
+    case depth 1n+turns _ 1n+n Walk{Resting{EmptyStack{},ls,top,room},+code,Turns{inside},+rest}:
+      Bool.pick(S.Value,between_rounds(rest),S.Fault{},
+        looped_run(depth,turns,code,n,Walk{Resting{EmptyStack{},ls,top,room},End{},Round{inside},rest},full,r,fields,keys,m,limit))
+    case depth turns Loop{Step{Get{width},End{}},next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{inside},rest}:
+      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},settled_round(r,width,ls),top,room},End{},Round{inside},rest},full,r,fields,keys,m,limit)
+    case depth turns Block{body,next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{+inside},rest}:
+      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},ls,top,room},body,inside,Route{End{},Round{inside},EmptyStack{}} <> rest},
+        full,r,fields,keys,m,limit)
+    case depth turns copies 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
+      looped_run(depth,turns,copies,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),full,r,fields,keys,m,limit)
+    case depth turns copies 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
+      looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,new,keys,m,limit)
+    case depth turns copies 1n+n Walk{Starting{LendWhole{+want,+inner,+free,+k,Arrived{},_},Step{Known{places,shape,slot,needs},End{}},input,s,ls,top,room},code,after,rest}:
       result = S.within(lends(needs,want,inner,free,k),known_result(places,shape,slot,input))
-      looped_run(depth,n,Walk{Back{land_known(result,fields,want,inner,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
-    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
-      result = looped_run(depth,plan_turns(plan),
-        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
-      looped_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
-    case _ _ _: S.Fault{}
+      looped_run(depth,turns,copies,n,Walk{Back{land_known(result,fields,want,inner,free,s),ls,top,room},code,after,rest},full,r,fields,keys,m,limit)
+    case 1n++depth +turns +copies 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
+      result = looped_run(depth,plan_size(plan),End{},plan_turns(plan),
+        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},plan_turns(plan),r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
+      looped_run(1n+depth,turns,copies,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},full,r,fields,keys,m,limit)
+    case _ _ _ _ _: S.Fault{}
 
 # Loops that only read run inside one part, copied as often as their limits
 # say. The stack and the number of turns are those of the original code,
@@ -11252,8 +11326,9 @@ def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat,
     case Record{_,0n,RowData{_,_}}: S.Fault{}
     case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
-      S.within(Nat.is_le(stack_need(code),limit),
-        looped_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
+      +size = Nat.add(code_size(code),plan_size(plan))
+      S.within(Bool.and(without_rounds(plan),Nat.is_le(stack_need(code),limit)),
+        looped_run(depth,plan_size(plan),End{},size,Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},size,r,fields,keys,m,limit))
     case _: S.Fault{}
 
 def run_looped(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,

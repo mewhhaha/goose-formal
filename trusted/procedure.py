@@ -165,7 +165,9 @@ class Trace:
                 if self.tables[field] == "code":
                     writes.append(BYTES)
                 else:
-                    writes.append(("Dropping" if value and value[0] == "at" and value[2] else "Growing", field))
+                    # A smaller length goes to the header. A new row can hold any number.
+                    shorter = value and value[0] == "at" and value[2] and not (self.rows and address[3:])
+                    writes.append(("Dropping" if shorter else "Growing", field))
 
         def taken(source):
             if self.rows and source and source[0] == "frame":
@@ -344,7 +346,9 @@ class Planner:
         self.trace = Trace(tables, callees, place, rows, variables, inline)
         self.quiet = CELLS if rows else BYTES
         # The part for a use of the frame alone. The record may have no buffer.
-        self.idle = READING if looped else BYTES
+        self.idle = READING if looped and "code" not in tables.values() else BYTES
+        # Whether the current steps belong to a loop with several parts.
+        self.turning = False
         self.callees = callees
         self.opened, self.stored = {}, set()
         # The array whose new length is not stored yet.
@@ -412,7 +416,7 @@ class Planner:
                 # The part of all existing rows also copies one row over another.
                 parts = [CELLS]
             elif lent is None and (len(parts) > 1 or resizes or self.calls(node) or self.grows_behind_loop(node, parts)):
-                if node[0] not in ("Block", "IfVoid", "IfElse", "If32"):
+                if node[0] not in ("Block", "Loop", "IfVoid", "IfElse", "If32"):
                     raise Unplanned(f"a {node[0]} writes several parts")
                 # The body is followed again, from the state before the node.
                 trace.locals, trace.stack = before
@@ -440,11 +444,14 @@ class Planner:
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
-                          "headers": headers, "rows": rows, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node))})
+                          "headers": headers, "rows": rows, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node)),
+                          "turns": node[0] == "Loop" and inside is not None})
+            if found[-1]["turns"]:
+                return found  # The code behind a loop is never reached.
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
             found.append({"height": len(self.trace.stack), "parts": [], "uses": set(), "inside": None, "lent": None,
-                          "headers": {}, "rows": set(), "published": None, "loaded": False, "mentions": []})
+                          "headers": {}, "rows": set(), "published": None, "loaded": False, "mentions": [], "turns": False})
         return found
 
     def place_frame(self, items, following):
@@ -471,6 +478,11 @@ class Planner:
             if item["lent"]:
                 return None
         return None
+
+    @staticmethod
+    def turns(item):
+        """Whether an item is or holds a loop with several parts."""
+        return item["turns"] or any(map(Planner.turns, item["inside"] or ()))
 
     @staticmethod
     def field(part, code):
@@ -564,6 +576,9 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
+                        if following and following[0] == "Growing" and (self.turning or any(map(self.turns, items[j:]))):
+                            # Opening an array to a new row uses that row up, and not every round adds one.
+                            following = None
                         part = following or self.quiet
                         held = self.header(items[i + k:], list(after), part, code)
                         if not following and held and held[1] == code and held[0] in items[i + k]["stored"]:
@@ -616,6 +631,12 @@ class Planner:
                     steps.append(["Lend", item["lent"]])
                     for field, n in item["lent"]["rows"].items():
                         self.opened[field] = self.opened.get(field, 0) + n
+                elif item["turns"]:
+                    # No part stays open between two rounds, and the next round reads the locals again.
+                    outer, self.turning = self.turning, True
+                    steps.append(["Turns", self.steps(item["inside"], None, code, [*item["mentions"], *after])[0]])
+                    self.turning = outer
+                    return steps, None
                 elif item["arms"]:
                     # Only an open part decides. Both arms start with it.
                     if part is None:
@@ -664,6 +685,8 @@ def term(steps):
             out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
         elif kind == "Within":
             out = f"W.Within{{{term(value)}, {out}}}"
+        elif kind == "Turns":
+            out = f"W.Turns{{{term(value)}}}"
         elif kind == "Between":
             out = f"W.Between{{{term(value[0])}, {term(value[1])}, {out}}}"
         else:

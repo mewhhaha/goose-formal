@@ -4301,6 +4301,7 @@ def core_checks(work):
     import fixed_writers
     import conditional_pair
     import loop_writers
+    import loop_turns
     overlapping(work, [
         (wasm_immediates.check, work),
         (wasm_control.check, work),
@@ -4341,6 +4342,9 @@ def core_checks(work):
         (loop_writers.swaps,),
         (loop_writers.beside,),
         (loop_writers.refused, work, GOOSEW),
+        (loop_turns.verify,),
+        (loop_turns.check_readers, work, GOOSEW),
+        (loop_turns.machine, work),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
