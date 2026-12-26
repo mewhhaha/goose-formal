@@ -348,9 +348,10 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "FrameTurns.bend", "FrameWasm.bend",
                      "FrameAgree.bend", "FrameBody.bend", "FrameCache.bend", "FrameCacheSource.bend",
                      "FrameCalls.bend", "FrameCases.bend", "FrameCode.bend", "FrameFields.bend",
-                     "FrameForMachine.bend", "FrameForSource.bend", "FrameGraph.bend", "FrameHistory.bend",
+                     "FrameForMachine.bend", "FrameForSource.bend", "FrameFresh.bend", "FrameGraph.bend", "FrameHistory.bend",
                      "FrameMagnitude.bend", "FrameNested.bend", "FrameOutcome.bend", "FramePlain.bend",
-                     "FrameProbe.bend", "FrameQueries.bend", "FrameRoot.bend", "FrameRows.bend", "FrameRule.bend",
+                     "FrameProbe.bend", "FrameQueries.bend", "FrameReadback.bend", "FrameRetry.bend",
+                     "FrameRoot.bend", "FrameRows.bend", "FrameRule.bend",
                      "FrameShape.bend", "FrameSource.bend", "FrameTotal.bend", "FrameVisit.bend", "FrameWalk.bend",
                      "FrameWrite.bend", "TailAnswer.bend", "TailLater.bend",
                      "FieldWords.bend", "FieldReads.bend", "FieldViews.bend", "FieldBytes.bend",
@@ -862,7 +863,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Remainder.bend as Remainder\n" + modules["Verify.bend"]
         if "S.SignedDiv{" in modules["Capture.bend"]:
             modules["Verify.bend"] = "import ./Divide.bend as Divide\n" + modules["Verify.bend"]
-        if "S.SignedMul{" in modules["Capture.bend"]:
+        if "S.SignedMul{" in modules["Capture.bend"] or "S.SignedMul32{" in modules["Capture.bend"]:
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:

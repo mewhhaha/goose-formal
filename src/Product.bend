@@ -52,16 +52,19 @@ def shifted_factor(+x: Nat,+count: Nat) ->
     residue(x,k,factor(x,k)),shifted(64n,k,x))
 
 # The exact product is +n or -n. The nonnegative range ends at
-# 2^63 - 1 while the negative range includes -2^63.
+# 2^bits - 1 while the negative range includes -2^bits.
 def range(bits: Nat,negative: Bool,n: Nat) -> Bool:
   match negative:
     case True{}: Bool.not(Nat.is_ge(n,1n+Z.weight(bits)))
     case False{}: Bool.not(Nat.is_ge(n,Z.weight(bits)))
 
-def exact(+x: Nat,+y: Nat) -> Bool:
-  +a = Z.high(63n,x)
-  +b = Z.high(63n,y)
-  range(63n,Bool.xor(a,b),Nat.mul(S.absolute(a,x),S.absolute(b,y)))
+def exact_at(+k: Nat,+x: Nat,+y: Nat) -> Bool:
+  +a = Z.high(k,x)
+  +b = Z.high(k,y)
+  range(k,Bool.xor(a,b),Nat.mul(S.absolute_at(k,a,x),S.absolute_at(k,b,y)))
+
+def exact(x: Nat,y: Nat) -> Bool:
+  exact_at(63n,x,y)
 
 def same(n: Nat) -> {Nat.sub(n,0n) == n : Nat}:
   match n:
@@ -112,20 +115,35 @@ def left_factor(+width: Nat,+x: Nat,+bits: Nat) ->
     case 0n: ({==},zero_left(width,bits))
     case 1n++i: same_left(width,1n+i,Z.weight(bits),S.factor(1n+i,bits),{==})
 
-def fits(+x: Nat,+y: Nat) -> {S.product_fits(x,y) == exact(x,y) : Bool}:
+def magnitude_zero(k: Nat) -> {S.absolute_at(k,Z.high(k,0n),0n) == 0n : Nat}:
+  match k:
+    case 0n: {==}
+    case 1n+i: {==}
+
+def fits_at(+k: Nat,+x: Nat,+y: Nat) -> {S.product_fits_at(k,x,y) == exact_at(k,x,y) : Bool}:
   match x y:
-    case 0n 0n: {==}
-    case 0n 1n++j: zero(63n,Bool.xor(False{},Z.high(63n,1n+j)))
+    case 0n +j:
+      +right = Z.high(k,j)
+      +sign = Bool.xor(Z.high(k,0n),right)
+      %Equal.sym(Nat,S.absolute_at(k,Z.high(k,0n),0n),0n,magnitude_zero(k)) :
+        {True{} == range(k,sign,Nat.mul(_,S.absolute_at(k,right,j))) : Bool}
+      zero(k,sign)
     case 1n++i 0n:
-      +left = Z.high(63n,1n+i)
-      +sign = Bool.xor(left,False{})
-      %Equal.sym(Nat,Nat.mul(S.absolute(left,1n+i),0n),0n,H.times_zero(S.absolute(left,1n+i))) :
-        {True{} == range(63n,sign,_) : Bool}
-      zero(63n,sign)
+      +left = Z.high(k,1n+i)
+      +sign = Bool.xor(left,Z.high(k,0n))
+      +v = S.absolute_at(k,left,1n+i)
+      %Equal.sym(Nat,S.absolute_at(k,Z.high(k,0n),0n),0n,magnitude_zero(k)) :
+        {True{} == range(k,sign,Nat.mul(v,_)) : Bool}
+      %Equal.sym(Nat,Nat.mul(v,0n),0n,H.times_zero(v)) :
+        {True{} == range(k,sign,_) : Bool}
+      zero(k,sign)
     case 1n++i 1n++j:
-      +left = Z.high(63n,1n+i)
-      +right = Z.high(63n,1n+j)
-      bound(Bool.xor(left,right),Nat.mul(S.absolute(left,1n+i),S.absolute(right,1n+j)))
+      +left = Z.high(k,1n+i)
+      +right = Z.high(k,1n+j)
+      check(k,Bool.xor(left,right),Nat.mul(S.absolute_at(k,left,1n+i),S.absolute_at(k,right,1n+j)))
+
+def fits(+x: Nat,+y: Nat) -> {S.product_fits(x,y) == exact(x,y) : Bool}:
+  fits_at(63n,x,y)
 
 # The compiler uses a checked multiply and add to build a hash key
 # or a stamp. Check the second operation only when the first succeeds.

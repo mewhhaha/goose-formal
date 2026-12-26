@@ -949,8 +949,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (stack) assert.equal(instance.exports.s.value, frame);
     counts.returns++;
   }
-  // Nothing else shows that the model of a partial proof stops too often.
-  const least = partial ? LEAST[name] ?? 19000 : 500;
+  // Keep the length writers' previous coverage and exercise their index check too.
+  const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
+  if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
+  const least = partial || lengthWriter ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);
 }

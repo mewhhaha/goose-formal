@@ -1,0 +1,4 @@
+[
+  {"function": "cg_length_load", "requires": ["<", "id", ["len", ["field", "p", "types"]]]},
+  {"function": "cg_static_prefix", "requires": ["<", "id", ["len", ["field", "p", "types"]]]}
+]

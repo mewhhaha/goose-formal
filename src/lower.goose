@@ -2322,11 +2322,12 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.calculate(S.Plus{}, False{}, S.Exact{}, ");
         expr(c, n.right, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
-              ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
+    } else if n.kind == N_BINARY && n.integer == 23 && (n.ty == I32 || n.ty == I64) && n.aux == n.ty && n.symbol < 0 &&
+              ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty &&
               ir.nodes[n.left].coerced < 0 && ir.nodes[n.right].coerced < 0 {
         work.arithmetic = true;
-        out.append("S.binary(S.SignedMul{False{}}, S.Exact{}, ");
+        out.append(if n.ty == I32 { "S.binary(S.SignedMul32{}, S.Exact{}, " }
+                   else { "S.binary(S.SignedMul{False{}}, S.Exact{}, " });
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 51 || n.integer == 23) &&
