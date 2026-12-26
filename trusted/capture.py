@@ -4004,8 +4004,9 @@ class Projection(KnownCalls, GeneralLoops):
             decl = row(self.nodes, field)
             self.check_type(decl["type_id"])
             require(self.observe_field(decl, table) == ordinal, "wrong column order")
-            for user in self.active:
-                self.field_uses[user].add((ref["element"], ordinal))
+            if item["symbol"] not in self.drafts:
+                for user in self.active:
+                    self.field_uses[user].add((ref["element"], ordinal))
             info = {"ordinal": ordinal, "type": decl["type_id"], "name": self.record(decl)["text"], "offset": decl["integer"]}
             if info not in ref["observed"]:
                 ref["observed"].append(info)
@@ -4511,6 +4512,14 @@ class Projection(KnownCalls, GeneralLoops):
                 entry["emission"]["revises"].append(shift + int(key[1]))
                 steps.append(f"G.Let{{{receiver}n, G.Share{{{action}}}, ")
                 continue
+            if n["kind"] == 36 and self.steps and self.changes_kept(n):
+                # Goose loads the old value of `+=` before the right side runs.
+                require(n["right"] >= 0 and (token["text"] == "=" or not self.emits(row(self.nodes, n["right"]))),
+                        "effect in a compound assignment")
+                self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
+                slot = self.bindings[row(self.nodes, row(self.nodes, n["left"])["left"])["symbol"]]["slot"]
+                steps.append(f"G.Let{{{slot}n, G.Share{{{self.draft_change(fn, n, scope, slot)}}}, ")
+                continue
             if n["kind"] == 36 and self.steps and self.changes_local(n):
                 require(n["right"] < 0 or not self.emits(row(self.nodes, n["right"])), "effect in an assignment to a local")
                 slot, term = self.local_assign(n, scope)
@@ -4592,6 +4601,10 @@ class Projection(KnownCalls, GeneralLoops):
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
                 continue
             call, bound = n, None
+            if n["kind"] == 10 and self.steps and self.keeps_record(n):
+                self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
+                steps.extend(self.keep_record(fn, n, scope, entry))
+                continue
             if n["kind"] == 10 and self.steps and self.copies_row(n):
                 # The copy stays as it is when its table changes.
                 slot, line = self.bind_row(fn, n, scope)
@@ -4629,6 +4642,55 @@ class Projection(KnownCalls, GeneralLoops):
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def keeps_record(self, n):
+        """Whether a local holds a record of its own: a new one or a changeable copy."""
+        value = row(self.nodes, n["right"]) if n["right"] >= 0 else None
+        return (value is not None and self.value_parameter(n["type_id"]) and not n["flags"] & (1 << 23)
+                and (value["kind"] == 26 or n["flags"] & 1 and value["kind"] in (17, 22)))
+
+    def keep_record(self, fn, n, scope, entry):
+        """Bind such a local. Every change of a field makes its next version."""
+        value, ty = row(self.nodes, n["right"]), n["type_id"]
+        require(n["left"] == n["first"] == n["third"] == -1 and value["type_id"] == ty
+                and value["coerced_type"] == value["captures"] == -1, "conversion of a local record")
+        layout = self.built.get(ty) or self.built_record(ty)
+        self.built[ty] = layout
+        steps = []
+        if value["kind"] == 22:
+            # The columns of the row become the fields of the record.
+            tab, table = self.row_index(value, scope)
+            source = self.hidden_slot(fn, -1 - n["id"], n)
+            steps.append(f"G.Let{{{source}n, G.Share{{G.Index{{{tab}, {self.row_key(value, scope)}}}}}, ")
+            start = "G.EmptyFields{}"
+            for i, (field, kind) in reversed(list(enumerate(zip(layout["fields"], layout["types"], strict=True)))):
+                require(self.observe_field(row(self.nodes, field), table) == i, "wrong column order")
+                start = f"G.Fields{{{i}n, {self.column_value(kind, f'G.Member{{{source}n, {i}n}}')}, {start}}}"
+        else:
+            start = self.term(value["id"], scope)
+            if value["kind"] == 26:
+                made = layout["literals"].pop()
+                if made not in entry.setdefault("packed_constructors", []):
+                    entry["packed_constructors"].append(made)
+        slot = self.bind(fn, n, 10, scope, {"name": layout["name"]}, mutable=bool(n["flags"] & 1))
+        widths = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
+        self.drafts.setdefault(n["symbol"], {
+            "id": ty, "name": layout["name"], "element": ty, "fields": layout["fields"],
+            "sizes": [widths[t] for t in layout["types"]], "observed": []})
+        steps.append(f"G.Let{{{slot}n, G.Share{{{start}}}, ")
+        return steps
+
+    def changes_kept(self, n):
+        """Whether an assignment changes a field of a local record."""
+        field = row(self.nodes, n["left"])
+        name = row(self.nodes, field["left"]) if field["kind"] == 21 else field
+        return field["kind"] == 21 and name["kind"] == 17 and name["symbol"] in self.drafts
+
+    def sets_field(self, n):
+        """The same for a statement that is not read yet. The local has the type of a plain record."""
+        field = row(self.nodes, n["left"])
+        name = row(self.nodes, field["left"]) if field["kind"] == 21 else field
+        return field["kind"] == 21 and name["kind"] == 17 and self.value_parameter(name["type_id"])
 
     def copies_row(self, n):
         """Whether an immutable local starts as a copy of a row."""
@@ -4718,7 +4780,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def sets_local(self, statements):
         """Whether a path through these statements changes a local."""
-        return any(n["kind"] == 36 and self.changes_local(n)
+        return any(n["kind"] == 36 and (self.changes_local(n) or self.steps and self.sets_field(n))
                    or n["kind"] == 27 and any(map(self.sets_local, self.branch_arms(n))) for n in statements)
 
     def always_returns(self, statements):

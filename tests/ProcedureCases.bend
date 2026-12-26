@@ -612,6 +612,83 @@ def held_store_reading_refused() -> {held_store(W.Reading{}) == S.Fault{} : S.Va
 def held_store_holding_refused() -> {held_store(W.Holding{}) == S.Fault{} : S.Value}:
   {==}
 
+# Stores into the row that the frame holds, before its part closes. The row has
+# one column of eight bytes and the frame has sixteen.
+def kept_change(body: List<&2,W.Instr>, count: Nat) -> S.Value:
+  W.run_procedure(0n,alone(app(framing(),app(body,app([W.Get{1n},W.Load64{}],close_held())))),with_table(W.Unknown{}),0n,
+    W.Switch{W.Holding{},W.Keep{Nat.add(19n,count),then_read(4n)}},[0n,1n],8n,48n)
+
+def kept_answer(x: Nat) -> S.Value:
+  S.Good{S.Pair{S.Word{x},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}}
+
+def kept_change_honest() -> {kept_change([W.Get{1n},W.Const64{9n},W.Store64{}],3n) == kept_answer(9n) : S.Value}:
+  {==}
+
+# A column behind the row makes the row longer, and the rest stays as it was.
+def kept_longer_honest() -> {kept_change([W.Get{1n},W.Const64{9n},W.StoreField{True{},W.Groups{8n,0n}}],3n) == kept_answer(42n) : S.Value}:
+  {==}
+
+def kept_half_column_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.Store32{0n}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def kept_inside_column_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.Store32{4n}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def kept_byte_of_column_refused() -> {kept_change([W.Get{1n},W.True32{},W.StoreByte{}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+# The instruction for a byte with a constant offset writes one byte. It must not
+# count as a store of the whole column behind the row.
+def kept_byte_behind_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.StoreField{False{},W.Groups{8n,0n}}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def kept_flag_behind_honest() -> {kept_change([W.Get{1n},W.True32{},W.StoreField{False{},W.Groups{8n,0n}}],3n) == kept_answer(42n) : S.Value}:
+  {==}
+
+def kept_gap_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.Store32{12n}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def kept_over_frame_refused() -> {kept_change([W.Get{1n},W.Const64{9n},W.StoreField{True{},W.Groups{16n,0n}}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+# The last column has to end in the frame, not only start there.
+def kept_across_frame_refused() ->
+  {kept_change([W.Get{1n},W.Small32{9n},W.Store32{8n},W.Get{1n},W.Const64{9n},W.StoreField{True{},W.Groups{12n,0n}}],6n) == S.Fault{} : S.Value}:
+  {==}
+
+# The copy of a kept row into a table takes all columns in order and nothing else.
+def pair_columns() -> W.Slot:
+  W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Dword{},W.Unknown{}}}
+
+def kept_cells(first: Nat, second: Nat) -> W.Slot:
+  W.Cell{first,W.Long{5n},W.Cell{second,W.Full32{6n},W.Unknown{}}}
+
+def kept_fits_honest() -> {W.held_fits(pair_columns(),kept_cells(16n,24n),16n,0n,0n,12n) == True{} : Bool}:
+  {==}
+
+def kept_other_start_refused() -> {W.held_fits(pair_columns(),kept_cells(16n,24n),0n,0n,0n,12n) == False{} : Bool}:
+  {==}
+
+def kept_shifted_refused() -> {W.held_fits(pair_columns(),kept_cells(16n,28n),16n,0n,0n,12n) == False{} : Bool}:
+  {==}
+
+def kept_longer_table_refused() -> {W.held_fits(pair_columns(),kept_cells(16n,24n),16n,0n,0n,16n) == False{} : Bool}:
+  {==}
+
+def kept_missing_column_refused() -> {W.held_fits(pair_columns(),W.Cell{16n,W.Long{5n},W.Unknown{}},16n,0n,0n,12n) == False{} : Bool}:
+  {==}
+
+def kept_wrong_width_refused() ->
+  {W.held_fits(pair_columns(),W.Cell{16n,W.Long{5n},W.Cell{24n,W.Long{6n},W.Unknown{}}},16n,0n,0n,12n) == False{} : Bool}:
+  {==}
+
+# A record passed by value has to fill the copied bytes.
+def given_size_honest() -> {W.packed_size(kept_cells(0n,8n),0n) == 12n : Nat}:
+  {==}
+
+def given_size_gap_refused() -> {W.packed_size(kept_cells(0n,12n),0n) == 0n : Nat}:
+  {==}
+
 # The copy takes one whole row, from the start of a row.
 def held_copy(source: List<&2,W.Instr>, size: Nat, count: Nat) -> S.Value:
   start : List<&2,W.Instr> = [W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n}]

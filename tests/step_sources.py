@@ -67,6 +67,25 @@ class Gen:
         return (f"Row {{ key: {r.choice([*nums, 'b.n', 'b.m', '0'])}, small: {r.choice([*names('i32'), r.choice(nums) + ' as i32', '0'])}, "
                 f"on: {r.choice([*names('flag'), 'true', 'false'])}, byte: {r.choice(['0', r.choice(nums) + ' as u8'])} }}")
 
+    def record(self, s):
+        """A local record, or a change of one that a branch may skip."""
+        r = self.rng
+        names = s.setdefault("changed", [])
+        if names and r.random() < 0.7:
+            n = r.choice(names)
+            return r.choice([f"{n}.key {r.choice(['=', '+='])} {self.value(s)};", f"{n}.small = {self.small(s)};",
+                             f"{n}.on = {self.flag(s)};", f"{n}.byte = {self.cell('byte')};"])
+        n = self.name()
+        start = r.choice([f"b.{r.choice(['rows', 'others'])}[{self.at()}]", "v", self.row(s), *names])
+        word = "let" if start.startswith("Row") and r.random() < 0.3 else "var"
+        s.setdefault("kept", []).append(n)
+        if word == "var":
+            names.append(n)
+        s["num"] += [f"{n}.key"] * 2
+        s["i32"].append(f"{n}.small")
+        s["flag"].append(f"{n}.on")
+        return f"{word} {n} = {start};"
+
     def flag(self, s):
         r = self.rng
         k = r.random()
@@ -94,7 +113,7 @@ class Gen:
             field, value = {"num": ("nums", self.small), "wide": ("wide", self.value), "bit": ("marks", self.flag)}[kind]
             return f"b.{field}[{self.at()}] = {value(s)};"
         if kind in ("whole", "given"):
-            row = "v" if kind == "given" else self.row(s)
+            row = r.choice(["v", *s.get("kept", []) * 2]) if kind == "given" else self.row(s)
             return f"b.{r.choice(['rows', 'others'])}[{self.at()}] = {row};"
         if kind == "low":
             return f"{r.choice(['b.n', 'b.m'])} = {r.choice(['-1', '-2'])};"
@@ -106,8 +125,8 @@ class Gen:
         r, out = self.rng, []
         s = {k: list(v) for k, v in s.items()}
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
-            if kind == "store" and r.random() < 0.3:
+            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 4, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
+            if kind == "store" and r.random() < 0.2:
                 # A local that a branch may change and that is read after it.
                 if not s["var"] or r.random() < 0.3:
                     n = self.name()
@@ -116,6 +135,8 @@ class Gen:
                     s["num"] += [n] * 2
                 else:
                     out.append(f"{r.choice(s['var'])} = {self.value(s)};")
+            elif kind == "store" and r.random() < 0.3:
+                out.append(self.record(s))
             elif kind == "store":
                 out.append(self.store(s, rows))
             elif kind == "let" and r.random() < 0.55:
@@ -124,7 +145,7 @@ class Gen:
                 if pick == "push":
                     where = r.choice(["rows", "others", "nums", "wide"])
                     what = {"nums": lambda: r.choice([*s["i32"], "i as i32"]), "wide": lambda: self.value(s)}.get(
-                        where, lambda: r.choice(["v", self.row(s)]))()
+                        where, lambda: r.choice(["v", self.row(s), *s.get("kept", []) * 2]))()
                     out.append(f"b.{where}.push({what});")
                 elif pick == "row":
                     out.append(f"let {n}: const Row& = b.{r.choice(['rows', 'others'])}[{self.at()}];")
@@ -362,6 +383,7 @@ fn getglob() -> i64 { return glob; }
 fn noisy(v: i64) -> i64 { print(v); return v; }
 fn setboth(b: Book&, v: i64, w: i64) { b.n = v; b.m = w; }
 fn retset(b: Book&) -> i64 { b.rows[0].key += 1; return b.rows[0].key; }
+fn rekey(x: Row&) { x.key = 5; }
 fn change(x: i64&) { x = 4; }
 """
 # Another name for the record, a row or a global, a push or store after a
@@ -399,6 +421,15 @@ REFUSED = [
     ("b: Book&", "var z = 0; for i in 0..b.rows.len { z += bump(b); } addr(b); b.m = z;"),
     ("b: Book&", "var z = 0; change(z); addr(b); b.m = z;"),
     ("b: Book&", "b.rows[0].byte += 200; addr(b);"),
+    ("b: Book&", "var x = b.rows[0]; change(x.key); b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; rekey(x); b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; let y: Row& = x; y.key = 3; b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; let y: i64& = x.key; y = 3; b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; let y: const Row& = x; x.key = 3; b.n = y.key;"),
+    ("b: Book&", "var x = b.rows[0]; for i in 0..b.rows.len { x.key += 1; } b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; x.key += bump(b); b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; x = b.rows[1]; b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; defer { x.key = 3; } b.rows.push(x);"),
 ]
 # Their order of evaluation was read in the model once.
 ACCEPTED = [
@@ -425,6 +456,11 @@ ACCEPTED = [
     ("b: Book&", "for i in 0..b.rows.len { if b.rows[i].on { return; } } addr(b);"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
     ("b: Book&", "let r = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
+    ("b: Book&", "var x = b.rows[0]; x.key = 3; b.rows.push(x); b.m = b.rows[0].key;"),
+    ("b: Book&", "var x = b.rows[0]; var y = x; x.key = 3; b.rows.push(y); b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; if b.seen { x.key = 3; } b.rows.push(x);"),
+    ("b: Book&", "let x = Row { key: b.n, small: 0, on: true, byte: 0 }; b.n = 2; b.rows[0] = x; b.rows.push(x);"),
+    ("b: Book&", "var x = b.rows[0]; x.key = bump(b); b.rows.push(x);"),
 ]
 
 

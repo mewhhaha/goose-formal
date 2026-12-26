@@ -1130,6 +1130,24 @@ frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
 and its tables.
 
+A local variable can hold a new row too, as in
+[`life_summary_insert`](../examples/agreed.json): `let x = Row { ... }`, or a
+`var` copy of a row whose fields the function sets later. All fields have to
+be numbers. Goose packs the fields of a row, and the readers refuse one with a
+gap. A branch that sets a field takes the rest of the function with it, so
+each path has its own values. Both readers refuse a second assignment to the
+whole variable, a change of a field with `&=` or `^=`, a change
+inside a loop, a reference to the variable and a call that takes it.
+
+The compiled code builds such a row in its stack frame, or changes the copy
+there. `Holding` takes these stores as well. A store has to hit exactly one
+column of the kept row, with the width of that column, and gives a new list
+of values. When the row is copied to a table, the runner reads the values
+from this list, only if the copy starts at the first byte of the kept row,
+has its full size, and every column has been stored before. The replay check
+derives again that each such copy names a local with a row of that type. Which
+one it is follows from the source model, which both readers have to agree on.
+
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one
 existing row, with the width of that column. The length of a table and the
@@ -2152,8 +2170,8 @@ the model equals the captured tree for all inputs. The receipt carries
 `"partial": true`, and the replay check compares the statements with that
 mark, so neither kind of proof passes for the other. The option can't be
 combined with a condition or a stated result, which would need the total
-statement. Recursive queries and functions that build a local record don't
-support it yet.
+statement. Recursive queries and functions that build a local record and hand
+it to a query don't support it yet.
 
 ### Read-only functions with any loops
 
