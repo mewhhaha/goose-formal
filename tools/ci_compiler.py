@@ -22,17 +22,25 @@ BUILD = ROOT / "build"
 cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
 SHARDS = 12
 
-# Coarse scheduling hints, never proof inputs. Both hosted runs saw these
-# long dispatch-to-receipt intervals. Logging happens in request order, so
-# this includes time behind earlier work. Unknown names take the base cost.
+# Coarse scheduling hints, never proof inputs. For longer jobs use the
+# per-function Bend timings, independent of receipt order. Most very
+# slow proofs take at least five minutes. Two new writers also keep the
+# kernel busy on multi-megabyte scripts. Unknown names take the base cost.
+VERY_SLOW = {
+    "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
+    "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
+    "cg_mark_regions", "cg_sp_load64",
+}
 SLOW = {
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
     "parse_find_ns_alias", "life_fpw_hash_type", "cc_fixed_storage", "cc_stage_kind", "cc_relative_fields",
-    "cc_relative_tail_struct", "cc_frame_size", "cc_root_component_size",
     "cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
-    "cg_resolver_body",
+    "cache_sp_bytes", "cc_place_type", "cc_ref_start", "cc_ref_temp", "cc_region_width", "cc_set",
+    "cc_undef", "cc_variable_prefix_frame", "cg_frame_address", "cg_sp_call_newnode", "cg_wire_advance",
+    "check_resolve_component", "format_token_location", "life_fpw_field_ord", "opt_has_len_min_raw",
+    "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
@@ -118,6 +126,8 @@ RUNTIME_SECONDS = {
 
 
 def cost(name):
+    if name in VERY_SLOW:
+        return 15
     return 6 if name in SLOW else 3 if name in MEDIUM else 1
 
 

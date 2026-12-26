@@ -19,10 +19,11 @@ FOLDER = Path(__file__).resolve().parents[1] / "build" / "memory"
 # Gigabytes that stay free for the workers, which audit proofs in Python.
 SPARE = 3
 USUAL = 3
-# Gigabytes of Bend and BendTT together. The job logs give the largest process
-# of each proof as `peak-kb`, and BendTT needs up to 2 more beside it.
+# Gigabytes for whichever phases overlap. The job log reports the
+# largest process as `peak-kb`. Large scripts run BendTT separately.
 LARGE = {
     "operation_reject_if": 10,
+    "cg_mark_regions": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn_at
@@ -32,9 +33,9 @@ LARGE = {
     """.split(), 6),
     **dict.fromkeys("""
         cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
-        cg_heap_expr_has_call_or_mut cg_mark_regions cg_prefix_mapping_body cg_resolver_body
-        cg_sp_call_newnode cg_sp_dropnode cg_ws_clear_pending life_body_or_globals life_depth_note
-        life_isl_key_hash_i32 life_isl_key_hash_i64 opt_kill_eq_mutable_only parse_accept
+        cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body
+        cg_sp_call_newnode cg_sp_dropnode cg_sp_slot_addr cg_ws_clear_pending life_body_or_globals life_depth_note
+        life_isl_key_hash_i32 life_isl_key_hash_i64 opt_kill_eq_mutable_only parse_accept ws_pack
     """.split(), 5),
     "life_par_vis_mark": 4,
     "parse_next": 4,
