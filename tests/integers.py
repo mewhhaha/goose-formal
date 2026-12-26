@@ -5,7 +5,8 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, shaped_model
+from trusted import capture
 from trusted.contracts import condition, render
 
 # Each edit keeps the body valid Wasm, so only the proof can reject it.
@@ -17,6 +18,12 @@ CASES = {
     "flip_i32": [("leave the low bit", "417f73", "417e73"), ("OR", "417f73", "417f72")],
     "sign_i32": [("shift by 30", "421fa775", "421ea775"), ("logical shift", "421fa775", "421fa776")],
     "shift_i32": [("shift by five", "4204a774", "4205a774")],
+    "shift_u8": [("lose a count bit", "41077174", "41067174"), ("shift right", "41077174", "41077176"),
+                 ("drop a result bit", "7441ff0171", "7441fe0171")],
+    "shift_u8_4": [("shift by five", "4204a7", "4205a7")],
+    "shift_i64_32": [("shift right", "ac86", "ac87"), ("add", "ac86", "ac7c")],
+    "to_i8": [("extend 16 bits", "a7c0", "a7c1"), ("return zero", "2000a7c0", "4200a7c0")],
+    "to_i16": [("extend eight bits", "a7c1", "a7c0"), ("return zero", "2000a7c1", "4200a7c1")],
     "or_i32": [("AND", "2000200172", "2000200171")],
     "xor_i32": [("OR", "2000200173", "2000200172")],
     "xor_i64": [("OR", "2000200185", "2000200184")],
@@ -73,7 +80,34 @@ VALUES = [
 ]
 
 # The source text of a cast decides whether it is checked.
-CASTS = {"wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+CASTS = {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+
+
+def refused_shifts(goosew):
+    """Both readers must reject other widths and directions accepted by Goose."""
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "shifts.goose"
+        source.write_text("""fn byte_wide(a: u8, n: i32) -> u8 { return a << n; }
+fn byte_right(a: u8, n: u8) -> u8 { return a >> n; }
+fn half_left(a: u16, n: u16) -> u16 { return a << n; }
+fn signed_right(a: i64, n: i32) -> i64 { return a >> n; }
+fn large_literal(a: u8) -> u8 { return a << 8; }
+""")
+        dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
+    ir = json.loads(dump)
+    words = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    assert len(roots) == 5
+    for name, root in roots.items():
+        try:
+            capture.capture_root(ir, root)
+        except ValueError as exc:
+            assert "shift" in str(exc), exc
+        else:
+            raise AssertionError(f"captured {name}")
+        model = shaped_model(dump, name, root)
+        assert model.returncode and b"word shift" in model.stderr, model
+    print("Both readers rejected", len(roots), "unsupported shifts")
 
 
 def check(folder):
@@ -85,6 +119,8 @@ def check(folder):
     if name in CASTS:
         cast, = [n for n in nodes.values() if n["kind"] == 45]
         changes = [(cast, "type_id", 1), (cast, "symbol", other), (nodes[cast["left"]], "type_id", 1)]
+        if name in ("to_i8", "to_i16"):
+            changes.extend([(cast, "flags", cast["flags"] ^ 512), (nodes[cast["left"]], "coerced_type", 4)])
     else:
         binary = [n for n in nodes.values() if n["kind"] == 19]
         if binary:
@@ -93,14 +129,17 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
-        if name == "mul_i32":
+        if name in ("shift_u8", "shift_i64_32", "shift_u8_4"):
+            changes.append((nodes[node["right"]], "type_id", 10))
+        if name == "shift_u8_4":
+            changes.extend((nodes[node["right"]], "integer", n) for n in (-1, 8))
+        if name in ("mul_i32", "shift_u8", "shift_i64_32", "shift_u8_4"):
             changes.extend((nodes[node[side]], "coerced_type", 5) for side in ("left", "right"))
         changes.extend([(node, "symbol", other), (node, "type_id", 10)])
     reject_ir(ir, root, changes)
     subprocess.run(["node", Path(__file__).with_name("integers.mjs"), folder], check=True)
     if name in CASES:
-        # Only the two u8 additions have their own Wasm proof.
-        goal = "Target.execution" if name in ("add_u8", "add_letter") else "execution"
+        goal = "Target.execution" if (folder / "BACKEND.bend").exists() else "execution"
         reject_wasm(folder, record, CASES[name], goal)
 
 

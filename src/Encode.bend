@@ -410,6 +410,30 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       136n <> tail
     case W.Sub64{}:
       125n <> tail
+    case W.FEq32{}:
+      91n <> tail
+    case W.FNe32{}:
+      92n <> tail
+    case W.FLt32{}:
+      93n <> tail
+    case W.FGt32{}:
+      94n <> tail
+    case W.FLe32{}:
+      95n <> tail
+    case W.FGe32{}:
+      96n <> tail
+    case W.FEq64{}:
+      97n <> tail
+    case W.FNe64{}:
+      98n <> tail
+    case W.FLt64{}:
+      99n <> tail
+    case W.FGt64{}:
+      100n <> tail
+    case W.FLe64{}:
+      101n <> tail
+    case W.FGe64{}:
+      102n <> tail
     case W.Eq32{}:
       70n <> tail
     case W.Ne32{}:

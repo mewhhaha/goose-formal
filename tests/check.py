@@ -1660,9 +1660,19 @@ def word_operators():
         word_ops.check(folder)
 
 
+def float_comparisons(work):
+    import float_compare
+    directory = ROOT / "examples/floats/compare"
+    float_compare.unsupported(work, GOOSEW)
+    float_compare.laws(work)
+    folders = batch(directory / "compare.goose", directory / "plan.json")
+    float_compare.check_all(work, folders.values())
+
+
 def narrow_integers():
     import integers
     directory = ROOT / "examples/integers"
+    integers.refused_shifts(GOOSEW)
     folders = batch(directory / "integers.goose", directory / "plan.json")
     integers.conditions(folders["or_i32"])
     for folder in folders.values():
@@ -4355,7 +4365,7 @@ def core_checks(work):
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
-                     bitmap_scans, local_updates, word_operators, narrow_integers, signed_index, signed_math,
+                     bitmap_scans, local_updates, word_operators, narrow_integers, float_comparisons, signed_index, signed_math,
                      automatic_conditions)
 
 

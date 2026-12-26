@@ -107,7 +107,35 @@ def reject_ir(ir, root, changes):
     print("Rejected", len(changes), "changes to checked IR")
 
 
-def execution_probe(folder, case, goal):
+def elaborate_bodies(case, sources):
+    """Elaborate changed bodies in one run, since loading the machine takes most of it."""
+    env = os.environ.copy()
+    command = elaborator.command("bend", case, env)
+    modules = [f"Changed{i}" for i in range(len(sources))]
+    for module, source in zip(modules, sources):
+        # The program and encoding precede linkage. All callee bodies,
+        # inputs and interpreter definitions stay fixed in the proof.
+        prefix, sep, _ = source.partition("law linkage:")
+        assert sep
+        (case / f"{module}.bend").write_text(prefix)
+    (case / "Check.bend").write_text(
+        "import Base\n" + "".join(f"import ./{module}.bend as {module}\n" for module in modules)
+        + "import ./Wasm.bend as W\n"
+        + "".join(f"\ndef check{i}() -> W.Code:\n  {module}.code()\n" for i, module in enumerate(modules)))
+    subprocess.run([*command, "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
+                   check=True, stdout=subprocess.DEVNULL)
+    book = reference.declarations((case / "Body.bendtt").read_text())
+    found = [{} for _ in modules]
+    for name, text in book.items():
+        module, sep, rest = name.partition("_3a_")
+        if sep and module in modules:
+            original = re.sub(rf"(?<!\w){module}_3a_", "Target_3a_", text)
+            assert not re.search(r"(?<!\w)Changed\d+_3a_", original), name
+            found[modules.index(module)]["Target_3a_" + rest] = original
+    return book, dict(zip(sources, found, strict=True))
+
+
+def execution_probe(folder, case, goal, *, group=None):
     """Check a linked execution theorem or one of its lemmas with a new body.
 
     Bend's front end can spend minutes printing the normal form of an
@@ -154,33 +182,14 @@ def execution_probe(folder, case, goal):
             if dep in pieces and dep not in executable:
                 executable.append(dep)
     terms = {name: text for name, text in proof.items() if name in seen}
-    env = os.environ.copy()
-    command = elaborator.command("bend", case, env)
     checker = kernel.kernel_path()
 
     def elaborate(sources):
-        """Elaborate changed bodies in one run, since loading the machine takes most of it."""
-        modules = [f"Changed{i}" for i in range(len(sources))]
-        for module, source in zip(modules, sources):
-            # The program and encoding precede linkage. All callee bodies,
-            # inputs and interpreter definitions stay fixed in the proof.
-            prefix, sep, _ = source.partition("law linkage:")
-            assert sep
-            (case / f"{module}.bend").write_text(prefix)
-        (case / "Check.bend").write_text(
-            "import Base\n" + "".join(f"import ./{module}.bend as {module}\n" for module in modules)
-            + "import ./Wasm.bend as W\n"
-            + "".join(f"\ndef check{i}() -> W.Code:\n  {module}.code()\n" for i, module in enumerate(modules)))
-        subprocess.run([*command, "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
-                       check=True, stdout=subprocess.DEVNULL)
-        book = reference.declarations((case / "Body.bendtt").read_text())
-        found = [{} for _ in modules]
-        for name, text in book.items():
-            module, sep, rest = name.partition("_3a_")
-            if sep and module in modules:
-                original = re.sub(rf"(?<!\w){module}_3a_", "Target_3a_", text)
-                assert not re.search(r"(?<!\w)Changed\d+_3a_", original), name
-                found[modules.index(module)]["Target_3a_" + rest] = original
+        # A group can share one elaboration across several receipts when
+        # their bodies are each other's mutations. Match the entire fresh
+        # quotation, including the byte encoding, for every lookup.
+        book, bodies = elaborate_bodies(case, sources) if group is None else group
+        found = [bodies[source] for source in sources]
         # A definition from outside must be the one in the saved proof.
         for changed in found:
             for name in pieces | {encoding}:
@@ -258,7 +267,7 @@ def quoting(folder, record, target, callee=None):
     return body, quote
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, group=None):
     target = record["wasm"]
     data = (folder / "Module.wasm").read_bytes()
     selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
@@ -272,7 +281,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
         source = path.read_text()
         # The probe requotes only the body itself, so a changed callee needs
         # a whole run of Bend.
-        probe = execution_probe(folder, case, goal) if callee is None else None
+        probe = execution_probe(folder, case, goal, group=group) if callee is None else None
         original = quote(body)
         assert source.count(original) == 1
         changed = []
