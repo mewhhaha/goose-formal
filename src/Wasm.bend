@@ -115,6 +115,18 @@ type Instr is Data:
   To64{}
   Demote{}
   Promote{}
+  FEq32{}
+  FNe32{}
+  FLt32{}
+  FGt32{}
+  FLe32{}
+  FGe32{}
+  FEq64{}
+  FNe64{}
+  FLt64{}
+  FGt64{}
+  FLe64{}
+  FGe64{}
   Count64{}
   Const64{value: Nat}
   Extended64{value: Immediate}
@@ -2409,6 +2421,24 @@ def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
         case other: Pattern{B.expand(other,32n)}
     case _: Pattern{B.expand(groups,32n)}
 
+# Comparison instructions share the bit-pattern order with the source.
+# The result is a flag. Of the six opcodes, only ne accepts unordered inputs.
+def float_relation(op: Instr, wide: Bool, ordered: Bool, c: Cmp) -> Slot:
+  match op wide:
+    case FEq32{} False{}: Flag{Bool.and(ordered,Cmp.is_eq(c))}
+    case FNe32{} False{}: Flag{Bool.not(Bool.and(ordered,Cmp.is_eq(c)))}
+    case FLt32{} False{}: Flag{Bool.and(ordered,Cmp.is_lt(c))}
+    case FGt32{} False{}: Flag{Bool.and(ordered,Cmp.is_gt(c))}
+    case FLe32{} False{}: Flag{Bool.and(ordered,Cmp.is_le(c))}
+    case FGe32{} False{}: Flag{Bool.and(ordered,Cmp.is_ge(c))}
+    case FEq64{} True{}: Flag{Bool.and(ordered,Cmp.is_eq(c))}
+    case FNe64{} True{}: Flag{Bool.not(Bool.and(ordered,Cmp.is_eq(c)))}
+    case FLt64{} True{}: Flag{Bool.and(ordered,Cmp.is_lt(c))}
+    case FGt64{} True{}: Flag{Bool.and(ordered,Cmp.is_gt(c))}
+    case FLe64{} True{}: Flag{Bool.and(ordered,Cmp.is_le(c))}
+    case FGe64{} True{}: Flag{Bool.and(ordered,Cmp.is_ge(c))}
+    case _ _: Unknown{}
+
 # Every comparison that needs no other rule. Matching the two operands
 # here keeps their cases out of the branch of each instruction below.
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
@@ -3468,6 +3498,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       host_write(target, bytes, ls, s, state)
     # List the right operands. A rule for every slot would make one-operand
     # instructions such as i32.wrap_i64 wait for a second operand.
+    case op Push{Float32{+b}, Push{Float32{+a}, s}}:
+      order = S.float_order(31n,B.digits(32n,a),B.digits(32n,b))
+      push(float_relation(op,False{},Bool.and(S.ordered32(a),S.ordered32(b)),order),ls,s,state)
+    case op Push{Float64{+b}, Push{Float64{+a}, s}}:
+      order = S.float_order(63n,B.digits(64n,a),B.digits(64n,b))
+      push(float_relation(op,True{},Bool.and(S.ordered64(a),S.ordered64(b)),order),ls,s,state)
     case op Push{Small{b}, Push{a, s}}:
       push(compare_slots(op, Small{b}, a, m), ls, s, state)
     case op Push{Flag{b}, Push{a, s}}:

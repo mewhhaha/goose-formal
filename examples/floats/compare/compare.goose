@@ -1,0 +1,12 @@
+fn eq_f32(a: f32, b: f32) -> bool { return a == b; }
+fn ne_f32(a: f32, b: f32) -> bool { return a != b; }
+fn lt_f32(a: f32, b: f32) -> bool { return a < b; }
+fn gt_f32(a: f32, b: f32) -> bool { return a > b; }
+fn le_f32(a: f32, b: f32) -> bool { return a <= b; }
+fn ge_f32(a: f32, b: f32) -> bool { return a >= b; }
+fn eq_f64(a: f64, b: f64) -> bool { return a == b; }
+fn ne_f64(a: f64, b: f64) -> bool { return a != b; }
+fn lt_f64(a: f64, b: f64) -> bool { return a < b; }
+fn gt_f64(a: f64, b: f64) -> bool { return a > b; }
+fn le_f64(a: f64, b: f64) -> bool { return a <= b; }
+fn ge_f64(a: f64, b: f64) -> bool { return a >= b; }

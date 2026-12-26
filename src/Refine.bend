@@ -530,6 +530,15 @@ def from_power(mul: Bool,+op: S.Op,+m: Nat,+bits: Nat,+x: S.Value,+y: S.Value,q:
           left_product(op,m,bits,S.pattern(v))
     case False{}: combine(op,B.unit64(bits),x,y,q)
 
+def float_compare(op: S.Op, width: Nat, bits: Nat, x: S.Value, y: S.Value, q: Refines(x,y)) ->
+  Refines(S.float_compare(x,op,width,bits), S.float_compare(y,op,width,bits)):
+  match x:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{v}:
+      %q : Refines(S.float_compare(S.Good{v},op,width,bits), S.float_compare(_,op,width,bits))
+      refl(S.float_compare(S.Good{v},op,width,bits))
+
 def binary(
   op: S.Op, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
   p: Refines(a, b), q: Refines(x, y)
@@ -546,7 +555,8 @@ def binary(
     case S.Good{S.Int{width, bits}}:
       Unit{}
     case S.Good{S.Float{width, bits}}:
-      Unit{}
+      %p : Refines(S.float_compare(x,op,width,bits), S.binary(op,S.Modulo{m},_,y))
+      float_compare(op,width,bits,x,y,q)
     case S.Good{S.Limit{low,bits}}:
       %p : Refines(S.from_boundary(x,low,op,bits), S.binary(op,S.Modulo{m},_,y))
       from_boundary(low,op,bits,x,y,q)

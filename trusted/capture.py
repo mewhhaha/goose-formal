@@ -13061,6 +13061,13 @@ class Projection(KnownCalls, GeneralLoops):
                         and magnitude["kind"] == 12 and 0 < magnitude["integer"] <= 1 << 31,
                         "expected an in-range i32 lower bound")
                 return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{term(n['left'])}}}, {term(n['right'])}}}"
+            if left in (10, 11) or right in (10, 11):
+                comparisons = ("==", "!=", "<", ">", "<=", ">=")
+                require(ty == 1 and left == right == n["aux"]
+                        and sym == n["first"] == n["third"] == -1 and op in comparisons
+                        and n["integer"] == t["kind"] == 37 + comparisons.index(op),
+                        "expected equal-width floating-point comparison")
+                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
             bits = op in ("==", "!=") and left == right == 1
             if bits:
                 require(n["aux"] == -1 and t["kind"] == (37 if op == "==" else 38),

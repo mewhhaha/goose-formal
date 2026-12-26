@@ -828,6 +828,39 @@ Every edit is valid Wasm and must fail in the execution proof. Forms
 outside the table remain unsupported, such as u8 shifts with an i32
 count, i8 negation and i8 or i16 comparisons with a negated literal.
 
+### Floating-point comparisons
+
+The [comparison examples](../examples/floats/compare/compare.goose) cover
+`==`, `!=`, `<`, `>`, `<=` and `>=` on two f32 or two f64 operands.
+The readers require the checked comparison width to agree with both
+operands. Mixed precision, implicit conversions and floating-point
+arithmetic remain outside these rules.
+
+For an ordered pair, the biased exponent and fraction together give
+the magnitude order. This includes subnormals, the transition to normal
+numbers and infinity. Two negative numbers use the reverse order. Of
+opposite signs, the negative number is smaller unless both magnitudes
+are zero. Positive and negative zero compare equal. A NaN in either
+position makes only `!=` true, including comparisons with itself.
+
+The source and Wasm interpreters share the NaN classification and the
+order of bit patterns. Each reads its own comparison operator. The
+[order proof](../tests/float_compare.bend) shows that the bit-list
+comparison agrees with unsigned comparison of the encoded magnitudes
+for any two equally wide fields. It also connects the bit-list tests
+with the actual operations on both widths. The
+[model tests](../tests/float_compare.py) check all six answers on
+ordered and unordered inputs against the host. The
+[Wasm tests](../tests/float_compare.mjs) pass integer bits through
+a Wasm adapter so the host cannot change the payload of a signaling
+or quiet NaN before it reaches the comparison.
+
+The pinned compiler's [`cg_numeric_opcode`](https://github.com/mewhhaha/goose-to-wasm/blob/2ac92981326333b71a1e6b3c911c69171c149cca/selfhost/codegen.goose#L926-L935)
+emits opcodes `0x5b` through `0x60` for f32 and `0x61` through `0x66`
+for f64 in the order above. The mutation checks replace each opcode
+with another valid comparison of the same width. The kernel must
+accept the original body and reject every changed execution proof.
+
 ### Conversions between f32 and f64
 
 `as f32` or `as! f32` on an f64 and `as f64` on an f32 act on bit lists in

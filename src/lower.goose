@@ -1535,7 +1535,9 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
         if n.integer == 37 { return "S.Eq{}"; }
         if n.integer == 38 { return "S.Ne{}"; }
     }
-    if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
+    // Floating comparisons require equal widths and produce a Boolean.
+    let floating = (a == F32 || a == F64) && n.ty == BOOL;
+    if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32 || floating) && b == a && n.aux == a {
         if n.integer == 21 && n.ty == a && n.symbol < 0 {
             if a == U32 { return "S.WrapAdd{32n}"; }
             if a == U64 { return "S.WrapAdd{64n}"; }
