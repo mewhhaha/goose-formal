@@ -266,6 +266,7 @@ codegen.goose,cg_begin,full,changed,same,changed
 codegen.goose,cg_binding_head,full,same,not emitted,not emitted
 codegen.goose,cg_binding_result_type,full,same,not emitted,not emitted
 codegen.goose,cg_borrowed_sequence,full,same,same,changed
+codegen.goose,cg_branch,reported,changed,same,changed
 codegen.goose,cg_byte_record,full,same,same,changed
 codegen.goose,cg_call_sroa_return,full,same,same,changed
 codegen.goose,cg_canonical_address,partial,same,same,changed
