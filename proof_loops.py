@@ -606,6 +606,12 @@ class Loop(Search):
             return f"excluded({self.text.show(left.args[0])})"
         if left.name == UNLESS and a.name == ".True":
             return self.memo.setdefault((left, right), "{==}")
+        if (left.name == right.name == "Semantics_3a_choose" and left.args[0] == right.args[0]
+                and self.params.get(self.last(left.args[0]).name[1:]) == "S.Atom"):
+            # Nothing is known of what an earlier loop left, but both sides ask the same of it.
+            pairs = list(zip(left.args[1:], right.args[1:]))
+            shown = [self.text.show(x) for x in (left.args[0], *left.args[1:], *right.args[1:])]
+            return call("Unfold.branches", *shown, *("{==}" if x == y else self.prove(x, y) for x, y in pairs))
         ends = [self.last(t) for t in (a, b) if not (t.name.startswith(".") and not t.args)]
         if self.plan.alone and len(ends) == 2 and ends[0] == ends[1] and is_loop(ends[0]):
             # Both sides wait for the same loop, so they differ in what follows it.
@@ -839,8 +845,7 @@ class Loop(Search):
     def opposite(self, side):
         """A test that an earlier one of the same numbers decided."""
         for test in self.chain(side):
-            other, lemma = {"Cmp.is__lt": ("Cmp.is__ge", "not_below"),
-                            "Cmp.is__ge": ("Cmp.is__lt", "not_from")}.get(test.name, (None, None))
+            other, lemma = OPPOSITES.get(test.name, (None, None))
             if other and (known := self.seen.get(Term(other, test.args))):
                 fact, case, _ = known
                 return (test, Term(".False" if case == "True" else ".True"),
@@ -1342,6 +1347,8 @@ class Loop(Search):
                 if t.name.startswith(RUN) and t.args[0] == Term(".Wasm_3a_End") and self.last(t) in loops:
                     fact = f"Frames.ended({', '.join(map(self.text.show, (t.args[1], t.args[2], t.args[5])))})"
                     return self.rewrite(left, right, t, t.args[1], fact)
+        if grown := self.pushed_limit([t.args[0] for t in loops]):
+            return self.rewrite(left, right, *grown)
         rounds = loops[0].args[0]
         loops = [t for t in loops if t.args[0] == rounds]
         # A model loop and a path have arguments that change from round to round.
@@ -1359,6 +1366,15 @@ class Loop(Search):
             for index in self.settled:
                 below = Term("Cmp.is__lt", (Term("Signed_3a_compare", (index, Term("#", (0,)))),))
                 ended = [replace(t, below, Term(".False")) for t in ended]
+            if ended != begun and not any(FUEL in terms(self.simplify(t)) for t in ended):
+                return self.prove(*(self.simplify(replace(t, FUEL, rounds.args[0])) for t in begun))
+        if rounds.name == ".Succ" and self.around and Term(".Semantics_3a_Fault") in (left, right):
+            # A fault behind the loop came first in the other program. Its tests also end this loop.
+            begun = [self.plan.normal(substitute(t, {FUEL.name[1:]: Term(".Succ", (FUEL,))})) for t in sides]
+            ended = begun
+            for test in {t for side in begun for t in terms(side) if t.name in OPPOSITES}:
+                if known := self.seen.get(Term(OPPOSITES[test.name][0], test.args)):
+                    ended = [replace(t, test, Term(".False" if known[1] == "True" else ".True")) for t in ended]
             if ended != begun and not any(FUEL in terms(self.simplify(t)) for t in ended):
                 return self.prove(*(self.simplify(replace(t, FUEL, rounds.args[0])) for t in begun))
         # The rounds that are left in a statement's own proof belong to that statement.
@@ -1389,6 +1405,18 @@ class Loop(Search):
             self.uncounted(sizes(self.by_index)[clear.index(None)])
         return call(lemma.name, self.text.show(rounds), *map(self.text.show, args), *clear, *self.given.values(), *facts)
 
+    def pushed_limit(self, limits):
+        """The compiled loop counts from the rows at the start, the source loop from those after a push."""
+        for whole in limits:
+            limit = whole
+            while limit.name == ".Succ":
+                limit, = limit.args
+            if limit.name == "Semantics_3a_rows" and (table := limit.args[0]).name == "Semantics_3a_extend__cells":
+                before = Term(".Succ", (Term(limit.name, table.args[:1]),))
+                if any(t != whole and replace(t, before, limit) == whole for t in limits):
+                    return before, limit, call("Unfold.longer", *map(self.text.show, table.args))
+        return None
+
     def alone(self, left, right, ends):
         """The value of a loop of the source tree, if the proof can compare it without the rest of the function."""
         fault = Term(".Semantics_3a_Fault")
@@ -1403,6 +1431,11 @@ class Loop(Search):
                 free = variables(ends[0]) | variables(value)
                 return value if (left, right) != (ends[0], value) and free <= set(self.params) else None
         return None
+
+    def under(self, atoms):
+        """The same search for programs that also use these values."""
+        self.params = {**{p: t for p, t in self.params.items() if t != "S.Atom"}, **dict.fromkeys(atoms, "S.Atom")}
+        return self
 
     def behind(self, left, right):
         """The first smallest values on which two programs differ."""
@@ -1430,7 +1463,7 @@ class Loop(Search):
         while left != right:
             # The last loop of a writer can be all that is left, because the function ends in it.
             if not (parts := self.behind(left, right)) or parts == (left, right) and not (found and is_loop(left)):
-                raise Unsupported("two programs that differ outside of their loops")
+                raise Apart("two programs that differ outside of their loops")
             x, y = parts
             name = f"u{len(found)}"
             found.append((name, x, y, self.prove(self.simplify(x), self.simplify(y))))
@@ -1709,12 +1742,13 @@ def induct(plan, name, params, left, right, kind, source=None):
         plan.given = {**given, Term("fact", (plan.callee.whole(plan.local),)): "whole"}
     facts = [t for t in plan.given if t.name != "fact"] if not plan.callee else []
     lemmas, texts, fresh, numbers = {}, {}, count(), count()
-    branched = Branched.before_loops(plan, params, left, source) if plan.alone and source == whole[1] else None
+    branched, beyond = Branched.before_loops(plan, params, left, source) if plan.alone and source == whole[1] else None, False
     for _ in range(200):
         try:
             search = Loop(plan, params, name + "_start", kind, lemmas)
             if plan.alone:
-                proof = [search.pieces(*parts.ends) for parts in branched.leaves()] if branched else search.pieces(left, right)
+                proof = [search.under(parts.atoms).pieces(*parts.ends) for parts in branched.leaves()] \
+                    if branched else search.pieces(left, right)
             else:
                 proof = search.prove(left, right)
             order, waiting = [], list(search.used)
@@ -1736,6 +1770,13 @@ def induct(plan, name, params, left, right, kind, source=None):
                 if error:
                     raise error
             break
+        except Apart:
+            deeper = Branched.before_loops(plan, params, left, source, True) if plan.alone and source == whole[1] and not beyond else None
+            if not deeper:
+                raise
+            branched, beyond = deeper, True
+            lemmas.clear()
+            texts.clear()
         except Widen as widen:
             key, sides, known, size = widen.args
             old = lemmas.get(key)
@@ -1916,15 +1957,26 @@ def found_value(value):
     return None
 
 
+# The test that is false whenever this one is true, and the lemma.
+OPPOSITES = {"Cmp.is__lt": ("Cmp.is__ge", "not_below"), "Cmp.is__ge": ("Cmp.is__lt", "not_from"),
+             "Cmp.is__gt": ("Cmp.is__le", "not_above"), "Cmp.is__le": ("Cmp.is__gt", "not_upto")}
+
+
+class Apart(Unsupported):
+    """Two programs that differ outside of their loops."""
+
+
 class Branched:
     """The tests and rows that a source tree reads before its first loop.
 
     Each path to a loop gets a statement of its own. `ends` holds the model and the
     evaluated tree on this path, and `tree` and `env` the rest of the source tree.
+    With `beyond`, a path goes on behind each loop and every other value that both
+    programs bind. What follows is then compared for any such value, which `atoms` names.
     """
 
-    def __init__(self, plan, left, tree, env, policy, steps=()):
-        self.steps, self.kind, self.parts = list(steps), "leaf", []
+    def __init__(self, plan, left, tree, env, policy, beyond=False, atoms=()):
+        self.steps, self.kind, self.parts, self.atoms = [], "leaf", [], atoms
         while True:
             if tree.name in proof_unfolding.INSIDE and tree.name != ".Goose_3a_Call":
                 self.steps.append((proof_unfolding.INSIDE[tree.name], (*tree.args, env, policy)))
@@ -1940,26 +1992,46 @@ class Branched:
             break
         self.left, self.tree, self.env, self.policy = left, tree, env, policy
         self.ends = left, plan.normal(Term("Goose_3a_execute", (tree, env, policy)))
-        if not any(t.name == "Goose_3a_descend" for t in terms(tree)):
+        # Behind its loops, a program can still differ in how it binds a value.
+        if not any(t.name == "Goose_3a_descend" for t in terms(tree)) and (not beyond or self.ends[0] == self.ends[1]):
             return
         if tree.name == ".Goose_3a_If" and left.name == "Semantics_3a_choose" and left.args[0] == self.ends[1].args[0]:
             self.kind = "test"
-            self.parts = [Branched(plan, x, t, env, policy) for x, t in zip(left.args[1:], tree.args[1:])]
+            self.parts = [Branched(plan, x, t, env, policy, beyond, atoms) for x, t in zip(left.args[1:], tree.args[1:])]
         elif tree.name == proof_unfolding.LET and not proof_unfolding.calls_first(tree) and (good := found_value(value)) \
                 and left.name == "Semantics_3a_chain" and left.args[0] == value:
             bound, after = left.args[1].args
             self.kind, self.row, self.bound, self.after = "row", value, bound, after
             here = Term(proof_unfolding.BIND, (slot, good, env))
-            self.parts = [Branched(plan, numbered(plan.normal(replace(after, bound, good))), rest, here, policy)]
+            self.parts = [Branched(plan, numbered(plan.normal(replace(after, bound, good))), rest, here, policy, beyond, atoms)]
+        elif beyond and tree.name == proof_unfolding.LET and not proof_unfolding.calls_first(tree) \
+                and left.name in ("Semantics_3a_chain", "Semantics_3a_seq"):
+            model, bound = left.args[0], var("held")
+            looped = any(t.name == "Goose_3a_descend" for t in terms(value))
+            if left.name == "Semantics_3a_chain":
+                bound, after = left.args[1].args
+            else:
+                after = replace(left.args[1], model, bound)
+            if not looped and model != value:
+                return
+            atom = f"a{len(atoms)}"
+            good = Term(".Semantics_3a_Good", (var(atom),))
+            self.kind, self.bound, self.after, self.binder = "value", bound, after, "S.chain" if left.name[-5:] == "chain" else "S.bind"
+            # What the two programs bind, if a loop makes it.
+            self.ends, self.value, self.looped = (model, value), value, looped
+            here = Term(proof_unfolding.BIND, (slot, good, env))
+            self.parts = [Branched(plan, numbered(plan.normal(replace(after, bound, good))), rest, here, policy, beyond, (*atoms, atom))]
 
     @classmethod
-    def before_loops(cls, plan, params, left, source):
+    def before_loops(cls, plan, params, left, source, beyond=False):
         tree, inputs, policy = source.args
-        found = cls(plan, left, plan.normal(Term("Goose_3a_prepare", (tree, inputs))), plan.normal(inputs), policy)
+        found = cls(plan, left, plan.normal(Term("Goose_3a_prepare", (tree, inputs))), plan.normal(inputs), policy, beyond)
         return found if found.kind != "leaf" else None
 
     def leaves(self):
-        return [self] if self.kind == "leaf" else [x for part in self.parts for x in part.leaves()]
+        """The parts that compare loops, in the order of `parted`."""
+        inside = [x for part in self.parts for x in part.leaves()]
+        return [self] if self.kind == "leaf" else [self, *inside] if self.kind == "value" and self.looped else inside
 
 
 def parted(plan, name, params, whole, source, branched, proofs):
@@ -1978,13 +2050,15 @@ def parted(plan, name, params, whole, source, branched, proofs):
     def visit(part):
         """The model on this path, and the check that it agrees with the tree from its first step."""
         index = next(numbers)
+        known = {**params, **dict.fromkeys(part.atoms, "S.Atom")}
+        formal, given = ", ".join(f"+{p}: {t}" for p, t in known.items()), ", ".join(known)
         case, start = f"{name}_case{index}", (part.steps[0][1] if part.steps else None)
         end = show(run(part.tree, part.env))
         if part.kind == "leaf":
             model = f"{name}_left{index}({given})"
             before.append(f"def {name}_left{index}({formal}) -> S.Value:\n  {show(part.left)}")
             whole_ = part.left, run(part.tree, part.env)
-            _, laws, proof = joined(plan, case, params, whole_, part.ends[1], "S.Value", whole_[1], next(proofs), model)
+            _, laws, proof = joined(plan, case, known, whole_, part.ends[1], "S.Value", whole_[1], next(proofs), model)
             before.extend(laws)
         elif part.kind == "test":
             test = show(part.left.args[0])
@@ -1994,6 +2068,38 @@ def parted(plan, name, params, whole, source, branched, proofs):
             law = call("Unfold.chosen", *map(show, (*part.tree.args, part.env, part.policy)), test, *starts, after, *["{==}"] * 4)
             proof = (f"%Equal.sym(S.Value,{end},{after},{law}) :\n    {equal(model, '_')}\n"
                      f"  {call('Unfold.branches', test, *models, *starts, *checks)}")
+        elif part.kind == "value":
+            (inner,), (slot, first, rest) = part.parts, part.tree.args
+            here, policy, bound = show(part.env), show(part.policy), part.bound.name[1:]
+            before.append(f"def {name}_follow{index}({formal}, +{bound}: S.Value) -> S.Value:\n  {show(part.after)}")
+            ran = f"+v => G.execute({show(rest)},G.Bind{{{show(slot)},v,{here}}},{policy})"
+            again = show(plan.normal(Term("Goose_3a_replaces", (slot, first))))
+            sides = lambda value: (f"{part.binder}({value}, +v => {name}_follow{index}({given}, v))", f"S.stage({again},{value},{ran})")
+            value = running = show(part.value)
+            if part.looped:
+                value, running = f"{name}_left{index}({given})", show(run(first, part.env))
+                before.append(f"def {name}_left{index}({formal}) -> S.Value:\n  {show(part.ends[0])}")
+                whole_ = part.ends[0], run(first, part.env)
+                _, laws, same = joined(plan, f"{case}_bound", known, whole_, part.ends[1], "S.Value", whole_[1], next(proofs), value)
+                before.extend([*laws, f"def {case}_same({formal}) ->\n  {equal(value, running)}:\n  {same}"])
+            inside, begun, check = visit(inner)
+            atom = inner.atoms[-1]
+            good, (model, _) = sides(f"S.Good{{{atom}}}"), sides(value)
+            after = sides(running)[1]
+            before.append(
+                f"def {name}_there{index}({formal}, +there: S.Value) ->\n  {equal(*sides('there'))}:\n  match there:\n"
+                f"    case S.Fault{{}}: {{==}}\n    case S.Good{{+{atom}}}:\n"
+                f"      %Equal.sym(S.Value,{good[1]},{begun},Unfold.bound({again},{atom},{show(slot)},{show(rest)},{here},{policy})) :\n"
+                f"        {equal(good[0], '_')}\n"
+                f"      %Equal.sym(S.Value,{good[0]},{inside},{name}_followed{index}({given}, {atom})) :\n        {equal('_', begun)}\n"
+                f"      {check}")
+            before.insert(-1, f"def {name}_followed{index}({formal}, +{atom}: S.Atom) ->\n  {equal(good[0], inside)}:\n  {{==}}")
+            law = call("Unfold.let_open", *map(show, (slot, first, rest, part.env, part.policy)), running, after, "{==}", "{==}")
+            proof = f"{name}_there{index}({given}, {running})"
+            if part.looped:
+                proof = (f"%Equal.sym(S.Value,{value},{running},{case}_same({given})) :\n"
+                         f"    {equal(sides('_')[0], after)}\n  {proof}")
+            proof = f"%Equal.sym(S.Value,{end},{after},{law}) :\n    {equal(model, '_')}\n  {proof}"
         else:
             (inner,), (slot, first, rest) = part.parts, part.tree.args
             there, value = map(show, part.row.args)

@@ -864,6 +864,107 @@ def value_place_refused(b: Bool) -> {fits(pushed_value(given(9n,W.Full32{6n},fla
 def value_field_missing() -> {fits(pushed_value(given(8n,W.Full32{6n},W.Unknown{}),13n)) == False{} : Bool}:
   {==}
 
+# A constructor writes the columns of a new row in place, one after the
+# other. Each store has to hit the next column with its width.
+def when(b: Bool, f: W.Flow) -> W.Flow:
+  match b:
+    case True{}: f
+    case False{}: W.Trap{}
+
+def placed(at: Nat, size: Nat, value: W.Slot, f: W.Flow) -> W.Flow:
+  match f:
+    case W.Fork{b,W.Run{ls,s,state},no}: when(b,W.fresh_column(at,size,value,ls,s,state))
+    case W.Run{ls,s,state}: W.fresh_column(at,size,value,ls,s,state)
+    case _: W.Trap{}
+
+def reserved_rows(stride: Nat, room: Nat) -> W.Flow:
+  W.Run{W.BaseLocals{},W.EmptyStack{},
+    W.Writing{W.Saved{},Nil{},Nil{},0n,0n,room,W.Area{0n,W.BaseLocals{},W.Building{stride,1n,row_columns(),row_columns(),Nil{},Nil{},False{},Nil{}}}}}
+
+def first_placed(stride: Nat, room: Nat) -> W.Flow:
+  placed(0n,8n,W.Long{5n},reserved_rows(stride,room))
+
+def second_placed() -> W.Flow:
+  placed(8n,4n,W.Full32{6n},first_placed(13n,13n))
+
+# The columns of the finished row, the last one first.
+def new_cells(f: W.Flow) -> List<&2,S.Cell>:
+  match f:
+    case W.Fork{True{},W.Run{ls,s,W.Writing{sp,a,b,n,pos,cap,W.Area{top,mem,W.Building{stride,rows,layout,cols,xs,cells,True{},data}}}},no}: cells
+    case _: Nil{}
+
+def placed_honest(b: Bool) ->
+  {new_cells(placed(12n,1n,W.Flag{b},second_placed()))
+    == [S.Scalar{Bool.pick(Nat,b,1n,0n)},S.Scalar{6n},S.Scalar{5n}] : List<&2,S.Cell>}:
+  {==}
+
+# The row does not count as written before its last column.
+def placed_unfinished() -> {new_cells(second_placed()) == Nil{} : List<&2,S.Cell>}:
+  {==}
+
+def placed_order_refused() -> {fits(placed(8n,4n,W.Full32{6n},reserved_rows(13n,13n))) == False{} : Bool}:
+  {==}
+
+def placed_gap_refused(b: Bool) -> {fits(placed(12n,1n,W.Flag{b},first_placed(13n,13n))) == False{} : Bool}:
+  {==}
+
+def placed_twice_refused() -> {fits(placed(0n,8n,W.Long{6n},first_placed(13n,13n))) == False{} : Bool}:
+  {==}
+
+def placed_width_refused() -> {fits(placed(8n,8n,W.Long{6n},first_placed(13n,13n))) == False{} : Bool}:
+  {==}
+
+def placed_value_refused() -> {fits(placed(8n,4n,W.Long{6n},first_placed(13n,13n))) == False{} : Bool}:
+  {==}
+
+# A push that reserved less than a row, and a row with bytes behind its
+# last column.
+def placed_room_refused() -> {fits(first_placed(13n,12n)) == False{} : Bool}:
+  {==}
+
+def placed_end_refused(b: Bool) ->
+  {fits(placed(12n,1n,W.Flag{b},placed(8n,4n,W.Full32{6n},first_placed(14n,14n)))) == False{} : Bool}:
+  {==}
+
+# A row that was begun in place takes no copy over its first columns.
+def copied_over(f: W.Flow, fields: W.Slot) -> W.Flow:
+  match f:
+    case W.Fork{b,yes,no}: when(b,copied_over(yes,fields))
+    case W.Run{ls,s,state}: W.transfer(W.Record{1000n,0n,W.ReadOnly{fields}},state,13n,W.Frontier{0n,13n},ls,s)
+    case _: W.Trap{}
+
+def copied_over_honest(b: Bool) ->
+  {fits(copied_over(reserved_rows(13n,13n),given(8n,W.Full32{6n},flag_last(b)))) == True{} : Bool}:
+  {==}
+
+def copied_over_refused(b: Bool) ->
+  {fits(copied_over(first_placed(13n,13n),given(8n,W.Full32{6n},flag_last(b)))) == False{} : Bool}:
+  {==}
+
+# A store with a constant offset hits the column that lies there. One that
+# leaves the row, or that is narrower than the column, faults.
+def pair_table() -> W.Locals:
+  receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,W.Header{2000n,W.Rows{3000n,16n,
+    W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}},[[41n,42n],[43n,44n]]}},W.Unknown{}}})
+
+def beside_start(store: W.Instr) -> S.Value:
+  W.run_procedure(0n,
+    alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{4n},W.Shl32{},W.Add32{},W.Const64{9n},store]),
+    pair_table(),0n,opened(13n,W.Arrived{}),[0n,1n],8n,0n)
+
+def beside_start_honest() ->
+  {beside_start(W.StoreNext64{}) == S.Good{S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[41n,9n],[43n,44n]]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+def beside_start_row_refused() -> {beside_start(W.StoreField{True{},W.Groups{16n,0n}}) == S.Fault{} : S.Value}:
+  {==}
+
+def beside_start_middle_refused() -> {beside_start(W.StoreField{True{},W.Groups{4n,0n}}) == S.Fault{} : S.Value}:
+  {==}
+
+def beside_start_byte_refused() -> {beside_start(W.StoreField{False{},W.Groups{8n,0n}}) == S.Fault{} : S.Value}:
+  {==}
+
 # Both arms of a condition have a plan of their own. Here only the first
 # arm calls. The test is a parameter, so both answers count.
 def tested(b: Bool, fields: W.Slot) -> W.Locals:

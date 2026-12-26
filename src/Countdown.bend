@@ -461,6 +461,26 @@ def not_from(+c: Cmp, +b: Bool, known: {b == Cmp.is_lt(c) : Bool}) -> {Bool.not(
   %Equal.sym(Bool,b,Cmp.is_lt(c),known) : {Bool.not(_) == Cmp.is_ge(c) : Bool}
   straight(c)
 
+def upright(c: Cmp) -> {Bool.not(Cmp.is_le(c)) == Cmp.is_gt(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def upturned(c: Cmp) -> {Bool.not(Cmp.is_gt(c)) == Cmp.is_le(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def not_above(+c: Cmp, +b: Bool, known: {b == Cmp.is_le(c) : Bool}) -> {Bool.not(b) == Cmp.is_gt(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_le(c),known) : {Bool.not(_) == Cmp.is_gt(c) : Bool}
+  upright(c)
+
+def not_upto(+c: Cmp, +b: Bool, known: {b == Cmp.is_gt(c) : Bool}) -> {Bool.not(b) == Cmp.is_le(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_gt(c),known) : {Bool.not(_) == Cmp.is_le(c) : Bool}
+  upturned(c)
+
 # A number compared with itself.
 def level(n: Nat) -> {Nat.cmp(n,n) == EQ{} : Cmp}:
   E.same(n)

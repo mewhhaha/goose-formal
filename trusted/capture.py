@@ -4698,22 +4698,19 @@ class Projection(KnownCalls, GeneralLoops):
                 and not n["flags"] & (1 | 1 << 23))
 
     def only_computes(self, n):
-        """Whether a statement with a loop changes nothing but locals."""
+        """Whether a statement with a loop changes only locals, scalar fields and existing rows."""
         if n["kind"] not in (27, 28, 29, 36):
             return False
         inside = [*self.below(n)]
-        changes = [m for m in inside if m["kind"] == 36]
-        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
-                m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
+        if any(m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
             return False
         return any(m["kind"] in (28, 29) for m in inside)
 
     def compute_locals(self, fn, n, scope, entry, steps, answer, final):
-        """Run such a statement as one value: the locals that it changes.
+        """Run such a statement as one value: the locals that it changes, and the changed fields of the record.
 
         If it can return, the value is a pair of a flag and either the answer
-        or those locals. The record stays as it is, and the statements behind
-        it are read once.
+        or those parts. The statements behind it are read once.
         """
         inside = [*self.below(n)]
         changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
@@ -4722,19 +4719,30 @@ class Projection(KnownCalls, GeneralLoops):
         require(final or not returns, "return inside a nested branch")
         if "loops" not in entry:
             self.start_loops(fn)
-        done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
+        receiver, written = record_slots(entry)[record_output(entry)], None
+        state, parts = general_loops.state(changed), lambda value: general_loops.parts(changed, value)
+        if self.written_parts(inside, receiver)[1]:
+            require(not returns or not entry["results"], "a loop that changes the record and returns a value")
+            require(not joined_records(entry), "a loop that changes one of several written records")
+            written, fields = receiver, self.changed_fields(inside, receiver, scope)
+            changed = sorted({*changed, receiver})
+            state = general_loops.state(changed)
+            if fields is not None:
+                state = general_loops.field_state(changed, receiver, fields)
+                parts = lambda value: general_loops.field_parts(changed, receiver, fields, value)
+        done = f"G.Pair{{G.Boolean{{False{{}}}}, {state}}}" if returns else state
         # The sentinel in place of an enclosing loop gives a loop found here a value.
         tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
-            entry["results"], entry["loops"], end=done, loop=n, valued=returns))
+            entry["results"], entry["loops"], end=done, loop=n, valued=returns, written=written))
         self.open_loops[fn["id"]] = entry["loops"]
         slot = self.hidden_slot(fn, -1 - n["left"], n)
         steps.append(f"G.Let{{{slot}n, {tree}, ")
         value = f"G.Name{{{slot}n}}"
         if returns:
             value = f"G.Second{{{value}}}"
-            result = answer(value if entry["results"] else None)
+            result = value if written is not None else answer(value if entry["results"] else None)
             steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
-        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(changed, value))
+        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in parts(value))
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
@@ -6845,8 +6853,8 @@ class Projection(KnownCalls, GeneralLoops):
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         receiver, key, _ = self.table_field(owner, scope)
-        if item["kind"] == 22 and self.loop_writers:
-            self.copied_row = True
+        if item["kind"] == 22 and (self.loop_writers or self.steps):
+            self.copied_row = not self.steps
             return self.copy_row(action, token, index, item, scope, slot)
         require(slot in self.editable and (self.steps or "stores" in entry and "row_constructor" not in entry)
                 and token["text"] == "=" and action["integer"] == 36 and action["symbol"] == -1

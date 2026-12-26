@@ -1153,7 +1153,15 @@ tables at once, as the part `Cells`. A store has to hit one column of one
 existing row, with the width of that column. The length of a table and the
 address of its rows cannot change while this part is open. The model
 assumes that scalar fields, headers, rows and allocator metadata are
-pairwise disjoint, and the receipt lists this.
+pairwise disjoint, and the receipt lists this. A store with a constant offset
+counts from the address on the stack, and the sum has to be the start of a column.
+
+A push can write the columns of a new row directly into the space that it
+reserved, without a copy in the stack frame. The runner takes these stores only in
+the order of the columns, each with the width of its column. The last one has
+to end where the row ends, and the row counts only after it. Once the first
+column is stored this way, the runner refuses a copy into the same row and
+a column of it in the frame.
 
 A condition whose arms call or change different parts has a plan for each arm.
 The [open part](../examples/known/calls.goose) decides the condition, as in
@@ -1195,9 +1203,23 @@ A statement that writes nothing but changes locals is read as one value. It
 may be an assignment to a `var`, a loop, or an `if` around them, as the search for
 an earlier entry and the count of lines in `record_diagnostic`. The value
 holds the locals that change, and a flag with the answer if the statement
-can return. Both readers refuse a store, a push or a call with an effect
+can return. Both readers refuse a push or a call with an effect
 inside such a statement. The loops follow the [general rule](#read-only-functions-with-any-loops) and so
 do the loops of the callees, also those that a loop calls in each round.
+
+Such a loop can also store to scalar fields and to existing rows of the
+written record, as in [`life_fp_map_clear`](../examples/agreed.json). The
+value then holds the changed fields too, each one apart, so what the loop
+leaves alone is the same behind it. Both readers derive that list of fields
+from the assignments in the loop. They refuse such a loop if the function writes several
+records, or if the loop returns a value. A `for` loop over a table copies
+its row at the start of each round, so a store to that row does not
+change the copy.
+
+If the function pushed rows before the loop, as `life_depth_note` does, the
+limit of the loop is the length of the table at the start plus one for each
+push statement in front of it. The compiled loop is given the same
+sum, because its limits are read before the run starts.
 
 `W.run_looped` runs the compiled body. It copies each loop as often as its
 limit says before the run starts. The limits of the stack and of the runner's own turns

@@ -255,6 +255,14 @@ def branches(+test: S.Value, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value,
     {S.choose(test,c,_) == S.choose(test,c,d) : S.Value}
   {==}
 
+# A pushed row makes a table one row longer.
+def longer(xs: List<&2,List<&2,Nat>>, +a: List<&2,S.Cell>) -> {S.rows(S.extend_cells(xs,a)) == 1n+S.rows(xs) : Nat}:
+  match xs:
+    case Nil{}: {==}
+    case x <> t:
+      %longer(t,a) : {1n+S.rows(S.extend_cells(t,a)) == 1n+_ : Nat}
+      {==}
+
 # What follows a row that is there.
 def found(+again: Bool, +a: S.Atom, +slot: Nat, +rest: G.Expr, +env: G.Env, +policy: S.Policy) ->
   {S.stage(again,S.within(True{},S.Good{a}),+v => G.execute(rest,G.Bind{slot,v,env},policy)) ==
