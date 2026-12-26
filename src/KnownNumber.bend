@@ -1,6 +1,8 @@
 import Base
 import ./Bits.bend as B
 import ./ConstantWrap.bend as Wrap
+import ./Mask.bend as Mask
+import ./Positive.bend as Positive
 import ./ProbeTable.bend as T
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -34,6 +36,10 @@ def order(~f: Nat -> Cmp, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> 
   %equal(x,k,h) : {f(k) == f(_) : Cmp}
   {==}
 
+# A test of literals only.
+def closed(+a: Bool, +b: Bool, same: {a == b : Bool}) -> {a == b : Bool}:
+  same
+
 # A number with a bit from 2^k on is greater than every smaller literal.
 def over(x: Nat, a: Nat, b: Nat, h: {True{} == Nat.is_ge(x,b) : Bool}, lt: {Nat.is_lt(a,b) == True{} : Bool}) ->
   {GT{} == Nat.cmp(x,a) : Cmp}:
@@ -50,6 +56,14 @@ def wide(+x: Nat, +a: Nat, +k: Nat, h: {True{} == Z.high(k,x) : Bool}, lt: {Nat.
   {GT{} == Nat.cmp(x,a) : Cmp}:
   over(x,a,Z.weight(k),
     %Z.sign_threshold(k,x) : {True{} == _ : Bool} h,lt)
+
+# A mask of the lowest n bits leaves no more than n bits.
+def masked(+n: Nat, +rest: Nat, +more: Nat, +all: Nat, +x: Nat, +v: Nat, same: {B.masked(Nat.add(n,rest),x,Z.mask(n)) == v : Nat},
+           sum: {Nat.add(more,n) == all : Nat}) -> Z.Below(v,Z.weight(all)):
+  %sum : Z.Below(v,Z.weight(_))
+  %same : Z.Below(_,Z.weight(Nat.add(more,n)))
+  %Equal.sym(Nat,B.masked(Nat.add(n,rest),x,Z.mask(n)),B.low(n,x),Mask.low_mask(n,rest,x)) : Z.Below(_,Z.weight(Nat.add(more,n)))
+  Positive.widen(more,n,B.low(n,x),B.low_fits(n,x))
 
 # `(1 << n) - 1` does not overflow. The kernel would write out the power of
 # two if it had to evaluate this test.

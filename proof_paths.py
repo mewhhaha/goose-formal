@@ -71,6 +71,41 @@ def closed_bits(t):
     return None
 
 
+def closed_value(t):
+    """The bits of a literal or of an operation on literals, as a number and a width, or None."""
+    if t.name == "Bits_3a_expand" and t.args[1].name == "#":
+        value, shift, groups = 0, 0, t.args[0]
+        while groups.name == ".Con" and groups.args[0].name == "#":
+            value |= groups.args[0].args[0] << shift
+            shift, groups = shift + 7, groups.args[1]
+        width = t.args[1].args[0]
+        return (value & (1 << width) - 1, width) if groups.name == ".Nil" else None
+    if t.name == "Bits_3a_digits" and all(a.name == "#" for a in t.args):
+        width, value = (a.args[0] for a in t.args)
+        return value & (1 << width) - 1, width
+    if t.name in ("Bits_3a_intersect", "Bits_3a_union"):
+        parts = [closed_value(a) for a in t.args]
+        if None in parts or parts[0][1] != parts[1][1]:
+            return None
+        (a, width), (b, _) = parts
+        return a & b if t.name == "Bits_3a_intersect" else a | b, width
+    return closed_bits(t)
+
+
+def closed_test(t):
+    """The outcome of a test of literals, or None."""
+    if t.name == "Signed_3a_high" and t.args[0].name == "#" and t.args[1].name == "Bits_3a_value":
+        known = closed_value(t.args[1].args[0])
+        # The kernel writes out the number.
+        return known and known[0] < 256 and (known[0] >> t.args[0].args[0]) > 0
+    if t.name == "Bits_3a_fits__above" and t.args[0].name == "#" and (known := closed_value(t.args[1])) and known[1] == 64:
+        return not known[0] >> 63 or (known[0] >> t.args[0].args[0]) == (1 << 64 - t.args[0].args[0]) - 1
+    if (t.name == "Bits_3a_fits__below" and t.args[0].name == t.args[1].name == "#" and (known := closed_value(t.args[2]))
+            and t.args[0].args[0] < known[1]):
+        return bool(known[0] >> t.args[0].args[0] & 1) or not known[0] >> t.args[1].args[0]
+    return None
+
+
 def constant_bits(value, width):
     """A closed bit list in the compact spelling that compiled constants use."""
     groups = Term(".Nil")
@@ -98,6 +133,8 @@ def full_width(t):
     if t.name == "Bits_3a_truncate" and (bits := closed_bits(t)):
         value, width = bits
         return constant_bits(value, width)
+    if t.name == "Wasm_3a_same__literal" and all(known := [closed_value(a) for a in t.args]):
+        return Term(f".{known[0] == known[1]}")
     if (t.name == "Signed_3a_high" and t.args[0].name == t.args[1].name == "#"
             and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
         return Term(".False")
@@ -882,6 +919,14 @@ class Search:
         digit = Term("Bits_3a_disjoin", value.args) if value.name == "Bits_3a_word__or" else value
         if width >= 8 and (digit := proof_digits.marked(digit)):
             return f"Unfold.digit({width}n, {digit.pretty()}, {value.pretty()}, {{==}}, {{==}})"
+        if value.name == "Bits_3a_masked" and value.args[0].name == value.args[2].name == "#":
+            whole, mask = value.args[0].args[0], value.args[2].args[0]
+            bits = mask.bit_length()
+            # The kernel writes the mask in unary.
+            if mask == (1 << bits) - 1 and bits <= min(width, whole, 8):
+                self.used_guards.add("literal")
+                return (f"Literal.masked({bits}n, {whole - bits}n, {width - bits}n, {width}n, "
+                        f"{value.args[1].pretty()}, {value.pretty()}, {{==}}, {{==}})")
         if shift := proof_digits.shifted(value):
             count, whole = shift.args[0].args[0], shift.args[1]
             fact = self.few_bits(count + width, whole)
@@ -915,6 +960,9 @@ class Search:
             return None
         if step := self.unfilled(terms(pivot)):
             return step
+        if (outcome := closed_test(pivot)) is not None:
+            self.used_guards.add("literal")
+            return pivot, Term(f".{outcome}"), f"Literal.closed({outcome}{{}}, {pivot.pretty()}, {{==}})"
         if pivot.name == "Signed_3a_high" and pivot.args[0].name == "#":
             if fact := self.few_bits(pivot.args[0].args[0], pivot.args[1]):
                 self.used_guards.add("unfold")
