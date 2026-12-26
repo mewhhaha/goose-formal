@@ -347,6 +347,7 @@ class KnownCalls:
             rows[emission["locals"]] = 1
         if "append_field" in root:
             rows = {root["append_field"]: root.get("append_count", 1)}
+        require(all(n > 0 for n in rows.values()), "a called function adds an unknown number of rows")
         bytes_ = [k for k in tables if fields[k]["table"]["row"] == 6 and k not in rows]
         require(len(bytes_) < 2 and (not bytes_ or emission.get("code") == bytes_[0]),
                 "a called function has a form without an answer")

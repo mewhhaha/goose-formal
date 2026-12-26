@@ -53,7 +53,7 @@ and Wasm checks. Of those, 200 require callers to satisfy preconditions.
 The [current plan](examples/compiler.json) lists 690 functions (24.6%).
 For 47 more, [listed separately](examples/agreed.json), the code gives every
 answer that the source reaches within its loop limits, but nothing says when
-there is one. The theorems about 3 others, [in a list of their own](examples/reported.json),
+there is one. The theorems about 4 others, [in a list of their own](examples/reported.json),
 also say nothing about inputs that make the compiler report an error.
 The checks of each change prove those that it can affect.
 The full compiler remains unverified.

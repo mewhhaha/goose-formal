@@ -4571,6 +4571,7 @@ class Projection(KnownCalls, GeneralLoops):
                     # does one that changes a local, which the rest then reads.
                     require(final and (value is None or not rest), "return inside a nested branch")
                     require(not (all(leaves) and rest), "unreachable statements")
+                    require(not place or value is None, "return of a branch that returns")
                     trees, before = [], self.spent
                     for arm, leaf in zip(arms, leaves):
                         self.spent = set(before)

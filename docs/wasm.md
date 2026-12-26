@@ -1669,6 +1669,28 @@ symbol. The
 and its compiled code with one changed instruction. They also change the
 recorded source of a row copy and check that the replay refuses it.
 
+### Rounds with several parts
+
+`looped_run` in [`Wasm.bend`](../src/Wasm.bend) runs a function that is read one
+statement at a time. The plan step `Turns` lets each round of a loop open several
+parts of the record. `Round` marks the point between two rounds. There the machine takes the
+next copy of the body from its list and starts to count its own steps again, so only
+the number of copies limits the rounds. `settled_round` drops what the locals showed
+of the last part.
+
+The [generator](../proof_loops.py) proves a law about the rounds that are left. The
+compiled code and the source program stand in this law as variables, each with an
+equation that says what it is. A proof about one round then compares only what the
+round changed, and never runs the rest of the function.
+
+A constant of 64 bits that is compared at once is a number for the decoder, even
+if it has the form of an address in the module's data.
+
+[Small functions](../examples/loop_writers/turns.goose) add a row in the last round,
+follow a chain, and change a table and a field in every round. The
+[tests](../tests/loop_turns.py) run them on random records and change the compiled
+code and the recorded numbers of new rows.
+
 ### Several written records
 
 A function that is read one statement at a time may write several records,

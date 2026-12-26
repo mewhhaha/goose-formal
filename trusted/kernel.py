@@ -2917,6 +2917,7 @@ def audit_procedure(capture, root, emission, groups, target):
         raise ValueError("invalid written record of an emission procedure")
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
+        # A loop can add any number of rows, which is -1 in `rows`. The proof still names the free rows that it assumes.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         fitted = [k for k, t in tables.items() if fitted_array(members[k], t["mode"], t["row"], nodes, tokens, {})]
@@ -2940,7 +2941,7 @@ def audit_procedure(capture, root, emission, groups, target):
                 or code in emptied
                 or any(t["row"] == 6 for k, t in tables.items() if k in changed)
                 or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
-                or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
+                or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 and n != -1 for k, n in emission["rows"])
                 or grown != [k for k, t in tables.items() if t.get("append")]
                 or sorted(set(emission["revises"])) != [k for k, t in tables.items() if t.get("revise")]
                 or any(t.get(k) for t in tables.values() for k in ("grow", "push"))
