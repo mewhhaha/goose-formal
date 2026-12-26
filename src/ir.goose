@@ -84,8 +84,8 @@ struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[
             // The callees that have their own proof.
             known: const Known[:] = [],
             same: const Same[:] = [] }
-// A function with its own proof, and how that proof reads it.
-struct Known { function: i64, general: bool, steps: bool }
+// A function with its own proof, and how that proof reads it. Alone, it reads the bodies of all functions that it calls.
+struct Known { function: i64, general: bool, steps: bool, alone: bool }
 // A parameter that gets a field of the record passed beside it, as the first
 // call of its function in the program says.
 struct Same { function: i64, position: i64, field: i64 }

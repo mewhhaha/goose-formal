@@ -483,6 +483,7 @@ const UPDATES = {
     constant(f, bytes, wide);
     op(f, 0x10n, m.prefix_helper);
   },
+  cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
   cg_forward_span([, m, f], original, bytes, replacement) {
     if (m.forward_helper < 0n) return;
     for (const slot of [original, bytes, replacement]) get(f, slot);

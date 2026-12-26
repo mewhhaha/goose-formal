@@ -14591,11 +14591,12 @@ fn lower(ir: IR, target: i64, selected: const u8[:], general: bool, out: u8[>..]
     var uses: Detail[>..] = [];
     for callee, position in ir.known {
         // The callee's own model says which fields and flags it uses. Its proof can use
-        // the proofs of functions that stand before it in the list.
+        // the proofs of functions that stand before it in the list, unless it reads all bodies.
+        let earlier = if callee.alone { ir.known[..0] } else { ir.known[..position] };
         var own = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
         var model: u8[>..] = [];
         let view = IR { nodes: ir.nodes, tokens: ir.tokens, symbols: ir.symbols, types: ir.types, literals: ir.literals, reports: ir.reports,
-                        steps: callee.steps, known: ir.known[..position], same: ir.same };
+                        steps: callee.steps, known: earlier, same: ir.same };
         if same_position(view, ir.nodes[callee.function]) >= 0 {
             reject(ir, ir.nodes[callee.function], "a called function has a form without an answer");
         }
@@ -15013,6 +15014,7 @@ fn takes_bytes(ir: IR, f: Node) -> bool {
 }
 
 // Read `12:+34:=56`: the selected function, then each callee with its own proof.
+// An exclamation mark comes first when that proof uses no other one.
 fn read_known(names: const u8[:], known: Known[>..]&) -> const u8[:] {
     var first = names.len;
     var start = 0;
@@ -15022,6 +15024,8 @@ fn read_known(names: const u8[:], known: Known[>..]&) -> const u8[:] {
             first = i;
         } else {
             var at = start;
+            let alone = at < i && names[at] == '!';
+            if alone { at += 1; }
             let general = at < i && names[at] == '+';
             let steps = at < i && names[at] == '=';
             if general || steps { at += 1; }
@@ -15032,7 +15036,7 @@ fn read_known(names: const u8[:], known: Known[>..]&) -> const u8[:] {
                 id = id * 10 + (names[at] - '0') as i64;
                 at += 1;
             }
-            known.push(Known { id, general, steps });
+            known.push(Known { id, general, steps, alone });
         }
         start = i + 1;
     }

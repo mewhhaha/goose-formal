@@ -247,8 +247,10 @@ def known_obligations(folder, archive):
     """Compare only the calls that use a function's own proof, also those of partial proofs.
 
     A full proof shows for all inputs that the code gives every answer of its
-    source. A partial proof of a caller needs no more than that, so nothing
-    is said here about entry conditions.
+    source, and a partial proof shows it wherever that source has an answer.
+    A partial proof of a caller only speaks about inputs for which every call
+    in its source has one, so it needs no more than that. Nothing is said
+    here about entry conditions.
     """
     proofs = {item["root"]: member_proof(folder, item)[1:] for item in archive["functions"]}
     return [f"Compared {match_known(proofs)} calls with the called function's own proof. Entry conditions of calls were not checked."]
@@ -258,6 +260,8 @@ def known_order(capture):
     """These callees and those that their own proofs use in turn, with the names that a request has for them."""
     nodes, tokens = {n["id"]: n for n in capture["nodes"]}, {t["id"]: t["text"] for t in capture["tokens"]}
     order = capture.get("order", [[root, general] for root, general, _ in capture.get("known", [])])
+    if any(root not in nodes or nodes[root]["token"] not in tokens for root, _ in order):
+        raise ValueError("the list of called functions names one that the capture does not have")
     return [(root, ("+" if general else "") + tokens[nodes[root]["token"]]) for root, general in order]
 
 

@@ -1724,8 +1724,7 @@ class Projection(KnownCalls, GeneralLoops):
         order of `known`, so each reading only looks at the ones before it.
         """
         tables = {name: getattr(self, name) for name in TABLES}
-        return capture_root(dict(tables, pointer_bytes=self.pointer_bytes), root, general=general,
-                            known=before(self.known, root))
+        return capture_callee(dict(tables, pointer_bytes=self.pointer_bytes), root, general, before(self.known, root))[0]
 
     def record(self, n):
         token = row(self.tokens, n["token"])
@@ -13378,6 +13377,19 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
             if str(second) == "IR capture: expected one written record":
                 raise first
             raise ValueError(f"{first} (one statement at a time: {str(second).removeprefix('IR capture: ')})") from first
+
+
+def capture_callee(ir, root, general, known):
+    """Read a callee with its own proof, and say whether that proof reads all bodies.
+
+    It can use the proofs of the functions in `known`. Where that has no reading, it doesn't use them.
+    """
+    try:
+        return capture_root(ir, root, general=general, known=known), False
+    except ValueError:
+        if not known:
+            raise
+        return capture_root(ir, root, general=general), True
 
 
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, storing=True, known=()):

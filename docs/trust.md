@@ -2156,8 +2156,8 @@ function without the query.
 
 A caller's proof normally runs the body of every function that it calls. A
 plan entry with `"known": ["cg_field_defaults"]`, or the option `--known`,
-leaves such a body out. The function needs a full proof of its own in the
-same archive. A name with a leading `+` says that this proof reads loops
+leaves such a body out. The function needs a proof of its own in the same
+archive, and a full one unless the caller's proof is partial too. A name with a leading `+` says that this proof reads loops
 with the general rule.
 
 The caller's theorem then has one more input for each such function, a list
@@ -2179,7 +2179,8 @@ same call:
 - The caller proves the function's entry condition at every call, also
   behind a query that returns a row.
 - `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a
-  missing or partial proof, one with other assumptions, and a cycle.
+  missing proof, a partial one for a caller with a full proof, one with other
+  assumptions, and a cycle.
 - The function's own proof takes its records to be apart. The reader refuses
   a call where another argument could show the changed record, such as a
   record inside it or a view of bytes.
@@ -2189,7 +2190,8 @@ same call:
 A single receipt with such a call says so, and claims nothing until
 `--check-calls`, `--check-group` or the compiler's module check has compared
 the two proofs. The summary doesn't count a caller whose function has no
-full proof in the archive.
+proof in the archive, or only a partial one while the caller claims a full
+proof.
 
 A [partial proof](#proofs-without-the-total-statement) can use another
 function's full proof too. That proof shows for all inputs that the code
@@ -2212,9 +2214,13 @@ that leaves it out. A field that the function only changes behind the report
 isn't part of its proof, and the answer doesn't have it.
 
 A proof that is used this way can use further proofs. The caller's plan entry
-names those too, although it doesn't call them itself, because both readers
-then read each function as its own proof does. `order` in the capture lists
-them, each after the ones that it calls. Every proof is still compared with
+names those too, although it doesn't call them itself, so that both readers
+read each function as its own proof does. Where a named function has
+no reading with the names before it, both readers read it without them.
+Nothing enforces that an entry is complete. The readers
+follow the body of a function that the entry leaves out, and what the caller
+assumes is compared with the receipt in both cases. `order` in the capture
+lists the named ones, each after the ones that it calls. Every proof is still compared with
 those that it uses directly, and a cycle is refused.
 [`partial.goose`](../examples/known/partial.goose) has an example of each.
 
