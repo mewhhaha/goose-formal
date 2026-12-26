@@ -19,6 +19,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_drafts
+import proof_format
 import proof_paths
 import proof_loops
 import proof_recursion
@@ -303,6 +304,8 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "TypeChains.bend", "TypeSyncChains.bend", "TypeSyncSource.bend", "TypeSyncShape.bend", "TypeFind.bend",
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "InlineDigits.bend", "InlineRun.bend", "InlineTail.bend", "InlineStart.bend", "InlineBytes.bend",
+                     "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
@@ -875,6 +878,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
     split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
+    formatted = None
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -901,7 +905,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
-        backend = proof_search.backend(captured, quoted) if generate and not split else None
+        backend = None
+        if generate and not split:
+            if not supplied_laws and not contracts and post is None:
+                formatted = proof_format.tagged(captured, quoted)
+            backend = formatted[1] if formatted else proof_search.backend(captured, quoted)
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
@@ -961,6 +969,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
 
         if backend is not None:
             modules["BACKEND.bend"] = backend
+    elif formatted:
+        proof = formatted[0]
     elif not generate:
         proof = (proofs / "PROOF.bend").read_text()
     else:

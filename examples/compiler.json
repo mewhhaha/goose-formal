@@ -339,6 +339,7 @@
   {"function": "cc_array_value_ref", "module": "codegen_c.goose", "proofs": "emission/field/array-ref", "contracts": "emission/field/array-ref/conditions.json"},
   {"function": "cc_restore", "module": "codegen_c.goose", "proofs": "emission/field/restore", "contracts": "emission/field/restore/conditions.json"},
   {"function": "cc_region_call", "module": "codegen_c.goose", "proofs": "row_push/region_call"},
+  {"function": "cache_append_int_field", "module": "cache.goose", "auto": true},
   {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},
   {"function": "cache_rotl64", "module": "cache.goose", "proofs": "cache/rotl64"},
   {"function": "cache_sip_round", "module": "cache.goose", "proofs": "cache/round"},
