@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 const IMPORT = 1, FUNCTION = 3, STRUCT = 5, ENUM = 7, ALIAS = 9, VARIABLE = 10, BLOCK = 11, INTEGER = 12,
   FLOATING = 13, STRING = 14, BOOLEAN = 15, NULL = 16, NAME = 17, UNARY = 18, CALL = 20, MEMBER = 21, INDEX = 22, ARRAY = 24, FILL = 25, IF = 27,
   WHILE = 28, FOR = 29, LOOP = 30, MATCH = 31, ARM = 32, RETURN = 33, BREAK = 34, CONTINUE = 35, ASSIGN = 36,
-  FUNCTION_VALUE = 43, EMPTY = 47, MULTIPLE = 51, DEFER = 59, YIELD = 62, RANGE = 46, CONST_FOR = 53, CONST_IF = 60, MINUS = 22;
+  FUNCTION_VALUE = 43, CAST = 45, EMPTY = 47, MULTIPLE = 51, DEFER = 59, YIELD = 62, RANGE = 46, CONST_FOR = 53, CONST_IF = 60, MINUS = 22;
 const PLAIN = [INTEGER, FLOATING, STRING, BOOLEAN, NULL, EMPTY];
 const STAR = 23, REFERENCE = 49, TAIL = 64, DEFAULT = 1 << 24, SLICE = 6, REF = 7, OPTIONAL = 2;
 const EARLY = 1 << 25, DIVERGES = 2 ** 36, BUILTIN = 64, LINEAR = 8, TYPE_ARRAY = 5, TYPE_STRUCT = 8;
-const VOID = 1, BOOL = 2, INT = 3, FLOAT = 4, TYPE_ENUM = 9, UNSIGNED = 1, BOUND = 1 << 28, GLOBAL = 2, CAPTURE = 128;
+const VOID = 1, BOOL = 2, INT = 3, FLOAT = 4, TYPE_ENUM = 9, UNSIGNED = 1, BOUND = 1 << 28, GLOBAL = 2, MUTABLE = 8, CAPTURE = 128;
 const TYPE_FN = 10, TYPE_TUPLE = 13, PAD = 1 << 19, ROOT = 2 ** 43;
 const LINKS = ["first", "last", "next", "left", "right", "third"];
 
@@ -65,6 +65,27 @@ export const recursiveQueries = {
       if (n.kind === NAME || n.kind === INTEGER) return true;
       if (n.kind === MEMBER || n.kind === UNARY) return replay({nodes}, n.left);
       return n.kind === INDEX && replay({nodes}, n.left) && replay({nodes}, n.right);
+    },
+  },
+  source_embed_literal: {
+    kinds: [STRING, CAST, UNARY, NAME, NAME, VARIABLE], flags: [0],
+    symbols: [{node: 0, flags: GLOBAL}, {node: 0, flags: GLOBAL | MUTABLE}, {node: -1, flags: GLOBAL}, {node: 0}],
+    columns: below => ({token: below(100000)}),
+    numbers: i => [[i, 0], [i, 127], [i, 128], [i, 129]],
+    path: [{kind: STRING, token: 43}, {kind: CAST}, "left"],
+    // Make the successful path through all three frame copies explicit.
+    example: [{kind: VARIABLE, right: 1}, {kind: STRING, token: 79}, {kind: NAME, symbol: 0},
+              {kind: UNARY, integer: STAR, left: 2}, {kind: CAST, left: 3}, {kind: NAME, symbol: 1}],
+    answer: function literal(tables, i, depth) {
+      if (i < 0 || depth > 128) return -1;
+      const n = at(tables.nodes, i);
+      if (n.kind === STRING) return n.token;
+      if (n.kind === CAST || n.kind === UNARY && n.integer === STAR) return literal(tables, n.left, depth + 1);
+      if (n.kind !== NAME || n.symbol < 0) return -1;
+      const s = at(tables.symbols, n.symbol);
+      if (!(s.flags & GLOBAL) || s.flags & MUTABLE || s.node < 0) return -1;
+      const decl = at(tables.nodes, s.node);
+      return decl.kind === VARIABLE ? literal(tables, decl.right, depth + 1) : -1;
     },
   },
   opt_diverges: {
@@ -557,6 +578,7 @@ export function recursiveQuery(name, call, programTables, frame = {size: 0, most
     }, frame.size * (nodes.length + 1));
   }
 
+  if (recursiveQueries[name].example) check(recursiveQueries[name].example);
   // Every link leads to an earlier row, is absent, or leaves the table. A
   // query that follows many links gets fewer of them in each row.
   for (let round = 0; round < (loop ? 400 : 60); round++) {

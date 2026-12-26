@@ -1136,8 +1136,8 @@ corresponding little-endian bit patterns in the live allocation.
 
 A by-value binding can instead use `memory.copy`. For
 `cc_physical_cell_width` and `ci_index_global` the prologue reserves
-184 bytes at global 0. The destination must be the frame base and
-the copy must fit and span exactly one complete 180-byte type row.
+184 bytes at global 0. These bodies copy to the frame base.
+The copy must fit and span exactly one complete 180-byte type row.
 The machine keeps the observed fields of that row until it restores
 the stack pointer. It faults on a load before the copy, an unknown
 field or a partial copy. The [`copied_load` theorem](../src/Tables.bend)
@@ -1146,6 +1146,17 @@ row address plus the field offset. As with other frames, scratch space
 must be writable, disjoint from inputs and below both global 10 and
 the memory limit. Runtime checks compare the full row and check the
 four unused bytes separately.
+
+[`source_embed_literal`](../examples/paths/embed-literal.json) can copy
+a 64-byte node, a 112-byte symbol and a 64-byte declaration into one
+240-byte frame. The destinations start at offsets 0, 64 and 176.
+`W.copy_row` checks that the destination is eight-byte aligned and
+the whole row fits in the frame. It keeps only the last copy's fields,
+so a load from a previous row faults unless the new copy supplies the
+requested field. [`shifted_lookup`](../src/Tables.bend) proves that each
+projected column appears at the destination offset plus its original
+byte offset. The depth test permits at most 130 active calls, requiring
+31,200 bytes of scratch space for the full bound.
 
 For [life_alt_type](../examples/lifetimes/alt-type), `Lifetimes.roots`
 uses a header embedded at byte 64 of a 5048-byte root frame. Its type

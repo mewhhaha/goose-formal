@@ -135,6 +135,36 @@ def lookup(prefix: Prefix, +at: Nat, key: Nat, +width: W.Width, tail: W.Slot,
          W.column_value(width,S.cell(row,key)) : W.Slot}
       lookup(t,at,key,width,tail,row,more)
 
+def shared_offset(n: Nat, +i: Nat, +at: Nat) ->
+  {Nat.is_eq(Nat.add(n,i),Nat.add(n,at)) == Nat.is_eq(i,at) : Bool}:
+  match n:
+    case 0n: {==}
+    case 1n+m: shared_offset(m,i,at)
+
+# Moving the projected fields by the base of a frame copy preserves
+# every declared column at its new byte offset. As in lookup, no
+# earlier column may occupy that position.
+def shifted_lookup(+base: Nat, prefix: Prefix, +at: Nat, +key: Nat, +width: W.Width, +tail: W.Slot,
+                   +row: List<&2,Nat>, apart: Apart(prefix,at)) ->
+  {W.field(W.frame_cells(base,W.project(columns(prefix,at,key,width,tail),row)),Nat.add(base,at)) ==
+    W.column_value(width,S.cell(row,key)) : W.Slot}:
+  match prefix:
+    case Start{}:
+      +pos = Nat.add(base,at)
+      %Equal.sym(Bool,Nat.is_eq(pos,pos),True{},equal(pos)) :
+        {Bool.pick(W.Slot,_,W.column_value(width,S.cell(row,key)),
+          W.field(W.frame_cells(base,W.project(tail,row)),pos)) == W.column_value(width,S.cell(row,key)) : W.Slot}
+      {==}
+    case Earlier{i,k,w,t}:
+      (miss, more) = apart
+      +pos = Nat.add(base,at)
+      off = Equal.trans(Bool,Nat.is_eq(Nat.add(base,i),pos),Nat.is_eq(i,at),False{},shared_offset(base,i,at),miss)
+      %Equal.sym(Bool,Nat.is_eq(Nat.add(base,i),pos),False{},off) :
+        {Bool.pick(W.Slot,_,W.column_value(w,S.cell(row,k)),
+           W.field(W.frame_cells(base,W.project(columns(t,at,key,width,tail),row)),pos)) ==
+         W.column_value(width,S.cell(row,key)) : W.Slot}
+      shifted_lookup(base,t,at,key,width,tail,row,more)
+
 # The representation premise concerns the bytes of a single declared
 # column. The conclusion concerns the actual Wasm load in linear memory.
 law column_load:
