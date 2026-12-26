@@ -13,6 +13,8 @@ import shutil
 import tempfile
 import zlib
 
+from tools import memory
+
 STORE = Path(__file__).resolve().parent / "build" / "exports"
 # About a megabyte each: all planned functions for two states of the shared modules.
 KEPT = 1500
@@ -53,7 +55,8 @@ def exported(bend, run, folder):
         return text
     except (OSError, zlib.error):
         pass
-    run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
+    with memory.share("Inspect"):
+        run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
     text = (folder / "Inspect.bendtt").read_text()
     try:
         keep(saved, text)
