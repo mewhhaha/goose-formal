@@ -637,6 +637,14 @@ def kept_inside_column_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.Stor
 def kept_byte_of_column_refused() -> {kept_change([W.Get{1n},W.True32{},W.StoreByte{}],3n) == S.Fault{} : S.Value}:
   {==}
 
+# The instruction for a byte with a constant offset writes one byte. It must not
+# count as a store of the whole column behind the row.
+def kept_byte_behind_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.StoreField{False{},W.Groups{8n,0n}}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def kept_flag_behind_honest() -> {kept_change([W.Get{1n},W.True32{},W.StoreField{False{},W.Groups{8n,0n}}],3n) == kept_answer(42n) : S.Value}:
+  {==}
+
 def kept_gap_refused() -> {kept_change([W.Get{1n},W.Small32{9n},W.Store32{12n}],3n) == S.Fault{} : S.Value}:
   {==}
 

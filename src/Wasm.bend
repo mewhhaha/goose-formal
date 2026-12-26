@@ -9938,7 +9938,7 @@ def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Store32{off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,off),4n,kept_number(v,4n),state,ls,t)
     case StoreByte{} Push{v,Push{Frame{at},t}} state: kept_store(at,1n,kept_number(v,1n),state,ls,t)
     case StoreField{True{},off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,number(off)),8n,kept_number(v,8n),state,ls,t)
-    case StoreField{False{},off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,number(off)),4n,kept_number(v,4n),state,ls,t)
+    case StoreField{False{},off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,number(off)),1n,kept_number(v,1n),state,ls,t)
     case Copy{} Push{Small{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,stride,data,ls,t,sp,top)
     case Copy{} Push{Large{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
