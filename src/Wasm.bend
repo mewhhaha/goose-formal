@@ -1362,6 +1362,55 @@ def lone_word(fields: Slot) -> Bool:
     case Cell{0n, Long{old}, Unknown{}}: True{}
     case _: False{}
 
+# A constructor in a push can store its columns straight into the space that
+# the push reserved. They come in the order of the row and fill it to its end.
+# From the first one on, the columns that are left stand behind a mark, so
+# that no column of the same row can go to the frame, and no copy can follow.
+def left_columns(cols: Slot, cells: List<&2,S.Cell>) -> Slot:
+  match cols cells:
+    case Column{offset,i,width,rest} Nil{}: Column{offset,i,width,rest}
+    case Reserved{rest} _: rest
+    case _ _: Unknown{}
+
+def is_column(cols: Slot) -> Bool:
+  match cols:
+    case Column{offset,i,width,rest}: True{}
+    case _: False{}
+
+def fresh_columns(+rest: Slot) -> Slot:
+  match rest:
+    case Unknown{}: Unknown{}
+    case _: Reserved{rest}
+
+def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
+  match width value:
+    case 8n Long{x}: [S.Scalar{x}]
+    case 8n Limit{True{},0n}: [S.Ones{64n}]
+    case 4n Offset{x}: [S.Scalar{B.low(32n,x)}]
+    case 4n Full32{x}: [S.Scalar{x}]
+    case 4n Small{x}: [S.Scalar{B.low(32n,x)}]
+    case 4n AllOnes32{}: [S.Ones{32n}]
+    case 4n Flag{False{}}: [S.Scalar{0n}]
+    case 1n Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
+    case _ _: Nil{}
+
+def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +cap: Nat, top: Nat, mem: Locals,
+                +stride: Nat, layout: Slot, xs: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, ls: Locals, s: Stack) -> Flow:
+  match cols new:
+    case Column{offset,i,width,+rest} value <> Nil{}:
+      +last = Bool.not(is_column(rest))
+      ends = Bool.pick(Bool,last,Nat.is_eq(Nat.add(at,n),stride),True{})
+      good = Bool.and(Nat.is_eq(at,offset),Bool.and(Nat.is_eq(n,column_size(width)),Nat.is_le(stride,cap)))
+      area : Workspace = Area{top,mem,Building{stride,1n,layout,fresh_columns(rest),xs,value <> cells,last,Nil{}}}
+      Fork{Bool.and(good,ends),Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}},Trap{}}
+    case _ _: Trap{}
+
+def fresh_column(at: Nat, +n: Nat, value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,Nil{},Nil{},0n,0n,cap,Area{top,mem,Building{stride,1n,layout,cols,xs,+cells,False{},Nil{}}}}:
+      next_column(left_columns(cols,cells),at,n,fresh_cell(n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
+    case _: Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
@@ -1375,6 +1424,7 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
     case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{top,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
       area : Workspace = Area{top,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
       Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,8n,area}}
+    case Push{v,Push{Frontier{0n,n},s}} st: fresh_column(0n,8n,v,ls,s,st)
     case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out, scratch, top}:
       Run{ls, s, Returning{base, SetAt{0n, v, out}, scratch, top}}
     case Push{v, Push{Dest{addr, 8n}, s}} Returning{base, out, scratch, top}:
@@ -1586,6 +1636,7 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
     case 0n Push{Offset{x},Push{Frontier{0n,4n},s}} st: store_element(B.low(32n,x),ls,s,st)
     case 0n Push{Full32{x},Push{Frontier{0n,4n},s}} st: store_element(x,ls,s,st)
     case 0n Push{Small{x},Push{Frontier{0n,4n},s}} st: store_element(B.low(32n,x),ls,s,st)
+    case off Push{v,Push{Frontier{0n,n},s}} st: fresh_column(off,4n,v,ls,s,st)
     case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Run{ls, s, Writing{sp, prefix, suffix, length, next, spare, area}}
     case 4n Push{Used{next,n},Push{addr,s}} Writing{sp,prefix,suffix,length,cursor,spare,area}:
@@ -3546,11 +3597,23 @@ def known_answer(result: S.Value, ls: Locals, s: Stack, st: State) -> Flow:
     case S.Good{S.Bit{b}} Copying{sp,top,data}: Run{ls,Push{Flag{b},s},Copying{sp,top,data}}
     case _ _: Trap{}
 
+# A store with a constant offset hits the column of an existing row that
+# lies there. The rules for the instructions without an offset check it. At
+# the end of a table it fills the next column of a new row.
+def row_store(inst: Instr, wide: Bool, off: Nat, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match s:
+    case Push{v,Push{Existing{i,cols,at},t}}:
+      step_with(Bool.pick(Instr,wide,Store64{},StoreByte{}),Push{v,Push{Existing{i,cols,Nat.add(at,off)},t}},ls,state,m,budget)
+    case Push{v,Push{Frontier{0n,n},t}}: fresh_column(off,Bool.pick(Nat,wide,8n,1n),v,ls,t,state)
+    case s: step_with(inst,s,ls,state,m,budget)
+
 def advance_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match i:
     case Known{places,shape,slot,needs}:
       +ls = ls
       known_answer(known_result(places,shape,slot,ls),ls,s,state)
+    case StoreField{+wide,+off}: row_store(StoreField{wide,off},wide,number(off),s,ls,state,m,budget)
+    case StoreNext64{}: row_store(StoreNext64{},True{},8n,s,ls,state,m,budget)
     case other: step_with(other,s,ls,state,m,budget)
 
 def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:

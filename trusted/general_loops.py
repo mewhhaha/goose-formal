@@ -15,6 +15,7 @@ more name that a round can change, and its last version is the answer.
 """
 
 from dataclasses import dataclass, field, replace
+import re
 
 
 def require(ok, why):
@@ -175,7 +176,14 @@ class GeneralLoops:
         require(slot is not None, "expected a function that writes a record")
         require(n["kind"] == 36 or not (self.builtin(n, "push") or self.builtin(n, "resize") or self.builtin(n, "clear")),
                 "a loop beside a table that grows")
-        return slot, self.edit_action(n, scope, slot)
+        action = self.edit_action(n, scope, slot)
+        effect = self.functions[fn["id"]].get("emission")
+        if effect is not None:
+            # The statement rule lists what it changes.
+            found = re.match(rf"G\.Update\{{{slot}n, (\d+)n, (G\.Revise\{{)?", action)
+            require(found, "expected a change of one field")
+            effect["revises" if found[2] else "stores"].append(int(found[1]))
+        return slot, action
 
     def written_parts(self, inside, slot):
         """The scalar fields of the record that a loop assigns, and whether it changes the record at all."""
@@ -213,6 +221,21 @@ class GeneralLoops:
                 return None
             found.add(fields.index(member["symbol"]))
         return sorted(found)
+
+    def pushes_before(self, fn, loop, slot, field, scope):
+        """How many pushes before this loop can add a row to this table."""
+        total = 0
+        for call in self.below(self.node(fn["right"])):
+            if call["kind"] != 20 or call["first"] == -1 or call["token"] >= loop["token"] or self.record(call)["text"] != "push":
+                continue
+            member = self.node(call["first"])
+            base = self.node(member["left"]) if member["kind"] == 21 else member
+            if base["kind"] == 18 and base["integer"] == 23:
+                base = self.node(base["left"])
+            if base["kind"] == 17 and base["symbol"] in self.bindings and self.bindings[base["symbol"]]["slot"] == slot:
+                fields = self.ref_name(base, scope)[1]["fields"]
+                total += member["symbol"] in fields and fields.index(member["symbol"]) == field
+        return total
 
     def loop_block_end(self, fn):
         """The last statement of a function."""
@@ -276,7 +299,7 @@ class GeneralLoops:
                 slot = self.bind(fn, n, 10, scope, mutable=mutable)
             else:
                 require(not mutable, "expected an immutable row")
-                if place.written is not None and place.results and self.types[n["type_id"]]["kind"] == 7:
+                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
                     # A borrow shows later changes of its row, and the value that stands for it doesn't.
                     behind = [m for later in tail for m in self.below(later)]
                     require(not self.written_parts(behind, place.written)[1], "a row is borrowed beside a record that changes")
@@ -458,6 +481,10 @@ class GeneralLoops:
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
         limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"], (None, None))[1])
+        if limit[0] == "rows" and "G.LimitedRows{%dn, " % limit[1] in wrapper:
+            # The compiled loop counts its rounds from the rows at the start of the function.
+            if more := self.pushes_before(fn, n, *limit[1:], scope):
+                limit = ["sum", ["literal", more], limit]
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
         live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden,

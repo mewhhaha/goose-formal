@@ -349,6 +349,16 @@ class Planner:
         return self.lent(node) is not None or node[0] in ("Block", "Loop", "IfVoid", "IfElse", "If32", "If64") and any(
             self.calls(x) for body in node[1:] for x in nodes(body))
 
+    @staticmethod
+    def rows_only(parts):
+        """Whether these parts only change scalar fields and existing rows."""
+        return all(p in (SCALARS, CELLS) or p[0] == "Placing" for p in parts)
+
+    @staticmethod
+    def grows_behind_loop(node, parts):
+        """Whether a table grows beside a loop, which can read the same table and so needs a part of its own."""
+        return node[0] == "Block" and loops(node) and any(p[0] == "Growing" for p in parts)
+
     def items(self, code):
         """Annotate a sequence: parts written, storage used, operands below."""
         found = []
@@ -369,7 +379,10 @@ class Planner:
                 parts = [READING]
                 # What such a loop copies to the frame is gone behind it.
                 trace.fresh, trace.kept = row
-            elif lent is None and (len(parts) > 1 or self.calls(node)):
+            elif loops(node) and self.rows_only(parts) and not self.calls(node):
+                # The part of all existing rows also copies one row over another.
+                parts = [CELLS]
+            elif lent is None and (len(parts) > 1 or self.calls(node) or self.grows_behind_loop(node, parts)):
                 if node[0] not in ("Block", "IfVoid", "IfElse", "If32"):
                     raise Unplanned(f"a {node[0]} writes several parts")
                 # The body is followed again, from the state before the node.

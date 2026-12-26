@@ -113,8 +113,9 @@ class Gen:
             field, value = {"num": ("nums", self.small), "wide": ("wide", self.value), "bit": ("marks", self.flag)}[kind]
             return f"b.{field}[{self.at()}] = {value(s)};"
         if kind in ("whole", "given"):
-            row = r.choice(["v", *s.get("kept", []) * 2]) if kind == "given" else self.row(s)
-            return f"b.{r.choice(['rows', 'others'])}[{self.at()}] = {row};"
+            table = r.choice(["rows", "others"])
+            row = (r.choice(["v", f"b.{table}[{self.at()}]", *s.get("kept", []) * 2]) if kind == "given" else self.row(s))
+            return f"b.{table}[{self.at()}] = {row};"
         if kind == "low":
             return f"{r.choice(['b.n', 'b.m'])} = {r.choice(['-1', '-2'])};"
         if kind == "byte":
@@ -184,18 +185,50 @@ class Gen:
         return " ".join([*out, self.store(s, rows)])
 
     def loop(self, s, back):
-        """A loop that only reads, for a count or for an early return."""
+        """A loop for a count, for an early return or for changes of the record."""
         r, at, table = self.rng, self.name(), self.rng.choice(["rows", "others"])
         within = {**s, "num": [*s["num"], at, *[f"b.{table}[{at}].key"] * 3], "flag": [*s["flag"], f"b.{table}[{at}].on"]}
         head = f"for {at} in 0..b.{table}.len"
         if back is not None and r.random() < 0.5:
             return f"{head} {{ if {self.flag(within)} {{ return{' ' + self.answer(within, back) if back else ''}; }} }}"
+        if r.random() < 0.5:
+            return self.edits(within, at, table)
         count, last = self.name(), self.name()
         text = (f"var {count} = {r.randrange(3)}; var {last} = {self.value(s)}; "
                 f"{head} {{ if {self.flag(within)} {{ {count} += 1; {last} = {self.value(within)}; }}"
                 + (f" else {{ {last} = {at}; }}" if r.random() < 0.5 else "") + " }")
         s["num"] += [count, last]
         return text
+
+    def edits(self, s, at, table):
+        """A loop that stores to the record, perhaps with a counter that it also reads."""
+        r, count, first = self.rng, self.name(), ""
+        cells = [f"b.{table}[{at}].key", f"b.{table}[{at}].key", f"b.{r.choice(['rows', 'others'])}[{self.at()}].key", "b.n", "b.m"]
+        if r.random() < 0.4:
+            first = f"var {count} = {r.randrange(3)}; "
+            s["num"] += [count] * 2
+        turns = []
+        for _ in range(r.randrange(1, 3)):
+            turn = r.choice([
+                lambda: f"{r.choice(cells)} {r.choice(['=', '+='])} {self.value(s)};",
+                lambda: f"b.{table}[{at}].on = {self.flag(s)};",
+                lambda: f"b.{table}[{at}].small = {self.small(s)};",
+                lambda: f"b.wide[{at}] = {self.value(s)};",
+                lambda: f"b.{table}[{at}] = b.{table}[{self.at()}];",
+                lambda: "b.seen = !b.seen;"])()
+            turns.append(f"if {self.flag(s)} {{ {turn} }}" if r.random() < 0.5 else turn)
+        if first:
+            turns.append(f"{count} += {r.choice(['1', 'b.n', at])};")
+        if r.random() < 0.3:
+            # The same in a loop that counts by itself and can end early.
+            head = f"var {at} = 0; while {at} < b.{table}.len && {self.flag(s)}"
+            return f"{first}{head} {{ {' '.join(turns)} {at} += 1; }}"
+        if r.random() < 0.3:
+            # The loop copies each row before the round changes it.
+            row = self.name()
+            use = r.choice([f"b.n = {row}.key;", f"b.{table}[{at}].key += {row}.key;", f"b.{table}[0] = {row};"])
+            return f"{first}for {row}, {at} in b.{table} {{ {' '.join([*turns, use])} }}"
+        return f"{first}for {at} in 0..b.{table}.len {{ {' '.join(turns)} }}"
 
     def answer(self, s, ty):
         return {"i64": self.value, "bool": self.flag, "i32": lambda s: "b.k"}[ty](s)
@@ -313,17 +346,35 @@ def run(seed, count, goosew, library=ROOT / "src"):
                 wanted.append((at, k, got))
         for path in library.glob("*.bend"):
             (work / path.name).write_bytes(path.read_bytes())
-        (work / "Sources.bend").write_text(COMPARE + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(terms) + "]\n")
-        if "KEEP" in os.environ:
-            Path(os.environ["KEEP"]).write_text((work / "Sources.bend").read_text())
-        run_ = subprocess.run(["bend", "Sources.bend"], cwd=work, capture_output=True, text=True, timeout=40)
-        got = [int(x) for x in re.findall(r"(\d+)n", run_.stdout)]
-        assert len(got) == len(terms), (run_.stdout + run_.stderr)[:2500]
+
+        def verdicts(some, limit):
+            (work / "Sources.bend").write_text(COMPARE + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(some) + "]\n")
+            if "KEEP" in os.environ:
+                Path(os.environ["KEEP"]).write_text((work / "Sources.bend").read_text())
+            run_ = subprocess.run(["bend", "Sources.bend"], cwd=work, capture_output=True, text=True, timeout=limit)
+            got = [int(x) for x in re.findall(r"(\d+)n", run_.stdout)]
+            assert len(got) == len(some), (run_.stdout + run_.stderr)[:2500]
+            return got
+
+        try:
+            got = verdicts(terms, 40)
+        except subprocess.TimeoutExpired:
+            # Bend spells numbers out and runs a long program without sharing.
+            # Each program runs alone then, so that only the slow ones are left out.
+            got = []
+            for at in dict.fromkeys(w[0] for w in wanted):
+                own = [t for t, w in zip(terms, wanted) if w[0] == at]
+                try:
+                    got += verdicts(own, 20)
+                except subprocess.TimeoutExpired:
+                    LEFT_OUT.append((seed, at))
+                    got += [None] * len(own)
+                    used -= 1
     wrong = [w for w, g in zip(wanted, got) if g == 2]
     return used, why, got.count(0), wrong, text
 
 
-STEPS, PUSHED = [0], [0]
+STEPS, PUSHED, LEFT_OUT = [0], [0], []
 
 COMPARE = """import Base
 import ./Semantics.bend as S
@@ -413,10 +464,14 @@ REFUSED = [
     ("b: Book&", "let z = getglob(); addr(b); b.m = z;"),
     ("b: Book&", "let z = noisy(4); addr(b); b.m = z;"),
     ("b: Book&", "defer { b.n = 7; } addr(b); b.m = b.n;"),
-    ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { let r: const Row& = b.rows[i]; b.rows[0].key = 3; b.m = r.key; } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { b.rows[i].key = bump(b); } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { b.rows.push(b.rows[i]); } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { let k: i64& = b.rows[i].key; k = 3; } addr(b);"),
+    ("o: Other&, b: Book&", "for i in 0..b.rows.len { b.rows[i].key = 1; o.x = i; } addr(b);"),
     ("b: Book&", "for i in 0..b.rows.len { addr(b); }"),
     ("b: Book&", "var z = 0; for i in 0..b.rows.len { z += bump(b); } addr(b); b.m = z;"),
     ("b: Book&", "var z = 0; change(z); addr(b); b.m = z;"),
@@ -450,6 +505,11 @@ ACCEPTED = [
     ("b: Book&", "addr(b); let z = bump(b) + b.n; b.m = z;"),
     ("b: Book&", "addr(b); setrow(b, bump(b));"),
     ("b: Book&", "b.rows.clear(); addr(b);"),
+    ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { b.rows[i].key = b.n; b.n += 1; } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { if b.rows[i].on { b.rows[i] = b.rows[0]; return; } } addr(b);"),
+    ("b: Book&", "for r, i in b.rows { b.rows[i].key = 7; b.m = r.key; } addr(b);"),
+    ("b: Book&", "var i = 0; while i < b.rows.len && !b.rows[i].on { b.rows[i].on = true; i += 1; } b.m = i;"),
     ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
     ("b: Book&", "var z = 1; if b.seen { z = 3; } addr(b); b.m = z;"),
     ("b: Book&", "var z = 0; for i in 0..b.rows.len { if b.rows[i].on { z += 1; } } addr(b); b.m = z;"),
@@ -488,18 +548,15 @@ def check(goosew):
     for _, _, _, wrong, text in seeds:
         assert not wrong, f"{wrong[:2]} in\n{text}"
     assert sum(used for used, *_ in seeds) >= 40 and PUSHED[0] >= 6 and STEPS[0] >= 40, "too few functions were read"
+    assert len(LEFT_OUT) <= 1, f"too many functions take Bend too long: {LEFT_OUT}"
     print("Functions read one statement at a time agree with native runs")
 
 
 if __name__ == "__main__":
     first, last, count = (int(x) for x in (sys.argv[1:] or ["1", "2", "20"]))
     for seed in range(first, last):
-        try:
-            used, why, faults, wrong, text = run(seed, count, os.environ.get("GOOSEW", "goosew"))
-        except subprocess.TimeoutExpired:  # Bend spells numbers out, and a stored -1 is a very long one.
-            print("seed", seed, "took too long")
-            continue
-        print("seed", seed, "with pushes", PUSHED[0], "steps", STEPS[0], "read", used, "of", count, "faults", faults, why, "WRONG" if wrong else "ALL OK", wrong[:2], flush=True)
+        used, why, faults, wrong, text = run(seed, count, os.environ.get("GOOSEW", "goosew"))
+        print("seed", seed, "with pushes", PUSHED[0], "steps", STEPS[0], "read", used, "of", count, "faults", faults, "left out", LEFT_OUT, why, "WRONG" if wrong else "ALL OK", wrong[:2], flush=True)
         if wrong:
             print(next(l for l in text.splitlines() if l.startswith(f"fn t{wrong[0][0]}(")))
             break

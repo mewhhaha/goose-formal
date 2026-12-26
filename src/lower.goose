@@ -53,6 +53,8 @@ root struct Work {
     // Such a loop can change one record, at this position, and go through a
     // local array, with a limit of its own.
     general: bool = false, text: u8[>..], list_limit: Text = Text { .. }, written: i64 = -1,
+    // The fields that loops change, see Changed.
+    changes: i64[>..],
     // The local that holds the written record as it was at first, if there are several loops.
     first_version: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
@@ -3625,8 +3627,8 @@ fn copy_row(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64) {
     let from, other = table_member(c, ir.nodes[item.left], work);
     let header = if base.kind == N_UNARY { ir.nodes[base.left] } else { base };
     let owner = if receiver >= 0 { receiver } else { c.cell };
-    // Only functions with loops of their own copy rows. They keep the record in this slot.
-    if ir.steps || work.written < 0 || slot != owner || from != slot || other != key || item.ty != row.ty || n.integer != 36 || n.symbol >= 0 ||
+    // Other functions copy rows only in loops of their own. They keep the record in this slot.
+    if !ir.steps && work.written < 0 || slot != owner || from != slot || other != key || item.ty != row.ty || n.integer != 36 || n.symbol >= 0 ||
        ir.types[header.ty].flags != 0 {
         reject(ir, n, "expected a row of the same exclusive table");
     }
@@ -4587,6 +4589,8 @@ fn collect_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    // A loop of the statement rule changes rows in the way of that rule.
+    let stepped = if ir.steps && work.written >= 0 { work.written } else { -1 };
     if push_builtin(ir, n) && n.first >= 0 && new_row(c, ir.nodes[n.first].next) >= 0 {
         place_row(c, n.first, ir.nodes[n.first].next, -1, work, out);
         return;
@@ -4642,11 +4646,11 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         resize_table(c, n, work, out);
     } else if embedded_element(ir, n) {
         if ir.nodes[n.left].ty == I32 && n.integer == 36 { edit_element(c, n, work, out); }
-        else { edit_cell(c, n, work, out); }
+        else { edit_cell(c, n, work, out, stepped); }
     } else if row_store(ir, n) {
-        edit_row(c, n, work, out);
+        edit_row(c, n, work, out, stepped);
     } else if column_assignment(ir, n) {
-        edit_column(c, n, work, out);
+        edit_column(c, n, work, out, stepped);
     } else if n.kind == N_ASSIGN && n.left >= 0 && scalar_output(ir, ir.nodes[n.left].ty) {
         // Only an ordinary store of a value with the number's own type.
         let target = ir.nodes[n.left];
@@ -10403,22 +10407,23 @@ fn loop_table(c: Context, base: Node, work: Work&, out: u8[>..]&) {
 struct Part { slot: i64, field: i64 = -1 }
 
 // The locals that a loop changes, one bit for each. If the fields of the
-// written record are known, only those stand for the record.
-struct Changed { targets: i64, count: i64, written: i64 = -1, fields: i64 = -1 }
+// written record are known, only those stand for the record: `fields` is
+// their place in the list of all loops.
+struct Changed { targets: i64, count: i64, written: i64 = -1, known: bool = false, fields: Text = Text { .. } }
 
-fn changed_parts(changed: Changed) -> Part[>..] {
+fn changed_parts(changed: Changed, work: const Work&) -> Part[>..] {
     var parts: Part[>..] = [];
     for i in changed.count {
         if (changed.targets >> i) & 1 == 0 { continue; }
-        if i != changed.written || changed.fields < 0 { parts.push(Part { i }); continue; }
-        for k in 62 { if (changed.fields >> k) & 1 == 1 { parts.push(Part { i, k }); } }
+        if i != changed.written || !changed.known { parts.push(Part { i }); continue; }
+        for k in changed.fields.start..changed.fields.end { parts.push(Part { i, work.changes[k] }); }
     }
     return parts;
 }
 
 // The value of a nested loop: what it changes, as nested pairs.
-fn changed_state(changed: Changed, out: u8[>..]&) {
-    let parts = changed_parts(changed);
+fn changed_state(changed: Changed, work: const Work&, out: u8[>..]&) {
+    let parts = changed_parts(changed, work);
     if parts.len == 0 { out.append("S.word(0n)"); return; }
     for part, i in parts {
         if i + 1 < parts.len { out.append("S.apply(~S.pair, "); }
@@ -10430,8 +10435,8 @@ fn changed_state(changed: Changed, out: u8[>..]&) {
 }
 
 // Give each changed local its new value, and count the open bindings.
-fn bind_state(changed: Changed, result: i64, returns: bool, out: u8[>..]&) -> i64 {
-    let parts = changed_parts(changed);
+fn bind_state(changed: Changed, work: const Work&, result: i64, returns: bool, out: u8[>..]&) -> i64 {
+    let parts = changed_parts(changed, work);
     for part, i in parts {
         let last = i + 1 == parts.len;
         out.append("S.bind(");
@@ -10449,12 +10454,11 @@ fn bind_state(changed: Changed, result: i64, returns: bool, out: u8[>..]&) -> i6
     return parts.len;
 }
 
-// The own fields of the record that a loop assigns, one bit for each, or -1
-// if it can change any field.
-recursive fn changed_fields(ir: IR, id: i64, bindings: const Binding[:], written: i64) -> i64 {
+// Add the own fields of the record that a loop assigns, in their order. The
+// answer is false if it can change any field.
+recursive fn changed_fields(ir: IR, id: i64, bindings: const Binding[:], written: i64, start: i64, fields: i64[>..]&) -> bool {
     let n = ir.nodes[id];
-    var fields = 0;
-    if n.kind == N_CALL && n.ty == 0 { return -1; }
+    if n.kind == N_CALL && n.ty == 0 { return false; }
     if n.kind == N_ASSIGN && n.left >= 0 {
         let base = stored_base(ir, n.left);
         if base >= 0 && base != n.left && ir.nodes[base].kind == N_NAME && latest(bindings, ir.nodes[base].symbol) == written {
@@ -10464,27 +10468,28 @@ recursive fn changed_fields(ir: IR, id: i64, bindings: const Binding[:], written
                 if ir.nodes[at].kind == N_MEMBER || ir.nodes[at].kind == N_INDEX { member = at; }
                 at = ir.nodes[at].left;
             }
-            if member < 0 || ir.nodes[member].kind != N_MEMBER || ir.types[ir.nodes[member].ty].kind == 8 { return -1; }
+            if member < 0 || ir.nodes[member].kind != N_MEMBER || ir.types[ir.nodes[member].ty].kind == 8 { return false; }
             let key = field_ordinal(ir, ir.types[ir.nodes[base].ty].element, ir.nodes[member].symbol);
-            if key < 0 || key > 61 { return -1; }
-            fields |= 1 << key;
+            if key < 0 { return false; }
+            var known = false;
+            for i in start..fields.len { if fields[i] == key { known = true; } }
+            if !known {
+                fields.push(key);
+                var place = fields.len - 1;
+                while place > start && fields[place - 1] > key { fields[place] = fields[place - 1]; place--; }
+                fields[place] = key;
+            }
         }
     }
     for part in [n.left, n.right, n.third] {
-        if part >= 0 {
-            let more = changed_fields(ir, part, bindings, written);
-            if more < 0 { return -1; }
-            fields |= more;
-        }
+        if part >= 0 && !changed_fields(ir, part, bindings, written, start, fields) { return false; }
     }
     var child = n.first;
     while child >= 0 {
-        let more = changed_fields(ir, child, bindings, written);
-        if more < 0 { return -1; }
-        fields |= more;
+        if !changed_fields(ir, child, bindings, written, start, fields) { return false; }
         child = ir.nodes[child].next;
     }
-    return fields;
+    return true;
 }
 
 fn loop_call(ordinal: i64, number: i64, count: i64, work: const Work&, limit: Text, rest: Text, out: u8[>..]&) {
@@ -10647,11 +10652,14 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
     let returns = contains_kind(ir, n.right, N_RETURN, N_RETURN);
     // The fields that stay as they are keep their known values behind the loop.
     let own = nested && place.loop_id < 0 && (targets >> work.written) & 1 == 1;
-    let changed = Changed { targets, count, work.written, if own { changed_fields(ir, n.right, bs, work.written) } else { -1 } };
+    var changed = Changed { targets, count, work.written };
+    changed.fields.start = work.changes.len;
+    if own { changed.known = changed_fields(ir, n.right, bs, work.written, changed.fields.start, work.changes); }
+    changed.fields.end = work.changes.len;
     let start = out.len;
     if nested {
         if returns { out.append("S.apply(~S.pair, S.bit(False{}), "); }
-        changed_state(changed, out);
+        changed_state(changed, work, out);
         if returns { out.push(')'); }
     } else if n.kind != N_LOOP || breaks_loop(ir, n.right, id) {
         emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
@@ -10707,7 +10715,7 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
         out.append(if place.valued { str("v", count) } else { str("S.second(v", count, ")") });
         out.append(", ");
     }
-    let closers = bind_state(changed, count, returns, out);
+    let closers = bind_state(changed, work, count, returns, out);
     bs.push(Binding { -1, -1 });
     emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
     bs.pop();
@@ -12189,17 +12197,16 @@ recursive fn assigns_names(ir: IR, id: i64) -> bool {
     return true;
 }
 
-// Whether a statement with a loop changes nothing but locals.
+// Whether a statement with a loop changes only locals, scalar fields and existing rows.
 fn only_computes(ir: IR, id: i64) -> bool {
     let kind = ir.nodes[id].kind;
-    if kind != N_IF && kind != N_FOR && kind != N_WHILE && kind != N_ASSIGN { return false; }
-    if !assigns_names(ir, id) || calls_writer(ir, id) { return false; }
+    if kind != N_IF && kind != N_FOR && kind != N_WHILE && kind != N_ASSIGN || calls_writer(ir, id) { return false; }
     return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR);
 }
 
-// Run such a statement as one value: the locals that it changes. If it can
-// return, the value is a flag with either the answer or those locals.
-// Returns the open parentheses.
+// Run such a statement as one value: the locals that it changes, and the
+// changed fields of the record. If it can return, the value is a flag with
+// either the answer or those parts. Returns the open parentheses.
 fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, final: bool, work: Work&, out: u8[>..]&) -> i64 {
     let count = bindings.len;
     let returns = contains_kind(ir, id, N_RETURN, N_RETURN);
@@ -12207,11 +12214,20 @@ fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, final: bool
     if returns && !final { reject(ir, ir.nodes[id], "return inside a nested branch"); }
     work.memory = true;
     work.arithmetic = true;
-    let targets = loop_targets(ir, id, bindings, -1);
-    let changed = Changed { targets, count };
+    let writes = !assigns_names(ir, id);
+    if writes {
+        if returns && f.left >= 0 { reject(ir, ir.nodes[id], "a loop that changes the record and returns a value"); }
+        if work.joined.len > 1 { reject(ir, ir.nodes[id], "a loop that changes one of several written records"); }
+        work.written = work.edited;
+    }
+    let targets = loop_targets(ir, id, bindings, work.written);
+    var changed = Changed { targets, count, work.written };
+    changed.fields.start = work.changes.len;
+    if writes { changed.known = changed_fields(ir, id, bindings, work.written, changed.fields.start, work.changes); }
+    changed.fields.end = work.changes.len;
     let start = out.len;
     if returns { out.append("S.apply(~S.pair, S.bit(False{}), "); }
-    changed_state(changed, out);
+    changed_state(changed, work, out);
     if returns { out.push(')'); }
     let done = save_text(start, work, out);
     let none = Text { .. };
@@ -12219,17 +12235,18 @@ fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, final: bool
     // The statement itself takes the place of an enclosing loop, so that a
     // loop inside it gives its value.
     emit_loop_statements(ir, f, bindings, id, LoopPlace { done, none, none, true, id, returns, id }, work, out);
+    work.written = -1;
     out.append(str(", +v", count, " => "));
     var close = 1;
     if returns {
         out.append(str("S.choose(S.first(v", count, "), "));
         if f.left >= 0 { out.append(str("S.apply(~S.pair, S.second(v", count, "), ")); }
-        written_records(work, out);
+        if writes { out.append(str("S.second(v", count, ")")); } else { written_records(work, out); }
         if f.left >= 0 { out.push(')'); }
         out.append(", ");
         close += 1;
     }
-    close += bind_state(changed, count, returns, out);
+    close += bind_state(changed, work, count, returns, out);
     bindings.push(Binding { -1, -1 });
     return close;
 }
