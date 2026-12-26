@@ -7522,7 +7522,19 @@ class Projection(KnownCalls, GeneralLoops):
         ordinal = record["fields"].index(header["symbol"])
         require(tab == f"G.Member{{{receiver}n, {ordinal}n}}" and table["mode"] == "inline", "expected a table of the written record")
         cells = "G.EmptyRow{}"
-        if fill:
+        if fill and table["fields"]:
+            item = fill[0]
+            require(item["kind"] == 26 and item["first"] >= 0, "expected a constant record for resize")
+            for part in chain(self.nodes, item["first"]):
+                require(row(self.nodes, part["right"])["kind"] in (12, 15, 18),
+                        "expected a constant record field for resize")
+            cells = self.push_item(item, table, scope, entry)
+            for part in chain(self.nodes, item["first"]):
+                self.observe_column(part, table)
+            constructor = entry.pop("row_constructor")
+            if constructor not in entry.setdefault("packed_constructors", []):
+                entry["packed_constructors"].append(constructor)
+        elif fill:
             cells = f"G.RowCell{{{self.fill_cell(fill[0], table, scope)}, {cells}}}"
         if not table["fields"]:
             table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]

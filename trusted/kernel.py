@@ -1522,19 +1522,25 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
-def fitted_array(field, mode, ty, nodes, tokens, views):
-    """Check every resize of a field in a record procedure, which gives the array any new length.
-
-    A plain array can have a fill value. An array of records can only become shorter.
-    """
-    calls = array_calls("resize", nodes, tokens, field, views)
-    for call in calls:
-        target = nodes[nodes[call["first"]]["next"]]
-        fill = nodes.get(target["next"])
-        if (mode != "inline" or call["type_id"] != 0 or target["type_id"] != 5
-                or fill is not None and (fill["next"] != -1 or ty not in (1, 4, 5, 6, 8, 9) or fill["type_id"] not in (ty, 5))):
+def array_fills(field, mode, ty, nodes, tokens, views, fields=()):
+    """Check each resize of a field and return one fill per call, or None for a truncation."""
+    fills = []
+    for call in array_calls("resize", nodes, tokens, field, views):
+        args = siblings(call["first"], nodes)
+        if mode != "inline" or call["type_id"] != 0 or len(args) not in (2, 3) or args[1]["type_id"] != 5:
             raise ValueError("unsupported array length")
-    return bool(calls)
+        fill = args[2] if len(args) == 3 else None
+        if fill and fields:
+            parts = siblings(fill["first"], nodes)
+            if (fill["kind"] != 26 or fill["type_id"] != ty or len(parts) != len(fields)
+                    or any(p["kind"] != 48 or p["symbol"] != col or p["type_id"] != nodes[col]["type_id"]
+                           or nodes[p["right"]]["kind"] not in (12, 15, 18)
+                           for p, col in zip(parts, fields))):
+                raise ValueError("invalid row fill")
+        elif fill and (ty not in (1, 4, 5, 6, 8, 9) or fill["type_id"] not in (ty, 5)):
+            raise ValueError("unsupported array fill")
+        fills.append(fill)
+    return fills
 
 
 def grows_inside(loop, field, nodes, tokens, views):
@@ -1876,7 +1882,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if changed:
                 layout.update(grow=True, columns=[{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}])
             return layout
-        if stepped and fitted_array(field, mode, ty, nodes, tokens, views):
+        if stepped and array_fills(field, mode, ty, nodes, tokens, views):
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         elif enlarged_array(field, mode, ty, nodes, tokens, views):
             if append or outer["flags"]:
@@ -1933,6 +1939,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     placed = []
     if revision and (stepped or keyed and copied):
         placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners, copies=not stepped, known=known)
+    # A constructor fills the whole packed row. A truncation alone needs no columns.
+    if stepped:
+        declared = [c["id"] for c in siblings(record["first"], nodes)]
+        if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
+            used.update(declared)
     offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
@@ -2919,7 +2930,8 @@ def audit_procedure(capture, root, emission, groups, target):
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
-        fitted = [k for k, t in tables.items() if fitted_array(members[k], t["mode"], t["row"], nodes, tokens, {})]
+        fitted = [k for k, t in tables.items()
+                  if array_fills(members[k], t["mode"], t["row"], nodes, tokens, {}, t["fields"])]
         emptied = {*cleared, *fitted}
         moved = {tables[k]["row"] for k in {*changed, *emptied, *([] if code is None else [code])} & set(tables)}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}

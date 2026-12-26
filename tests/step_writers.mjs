@@ -497,6 +497,9 @@ const UPDATES = {
     if (i < 0) i = m.abort_helpers.push({address, length}) - 1;
     return word64(m.abort_base + BigInt(i));
   },
+  coro_path_pop([c], saved) {
+    if (saved >= 0n && saved < BigInt(c.coro_path.length)) c.coro_path.length = Number(saved);
+  },
   life_bump_gval_cell([l], cell) {
     if (l.discovery || cell < 0n) return;
     l.gcell_any_val_epoch = next(l.gcell_any_val_epoch);
@@ -855,6 +858,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   };
   const resized = signature.emission?.fits ?? [];
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
+  const pathCases = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -948,6 +952,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    if (name === "coro_path_pop") {
+      const [saved] = args, n = BigInt(model[0].coro_path.length);
+      pathCases.add(saved < 0n ? "negative" : saved > n ? "longer" : saved === n ? "same" : saved ? "prefix" : "empty");
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -979,6 +987,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   // Keep the length writers' previous coverage and exercise their index check too.
   const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
   if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
+  if (name === "coro_path_pop") {
+    assert.equal(pathCases.size, 5);
+    assert.equal(counts.returns, 20000);
+  }
   const least = partial || lengthWriter ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);

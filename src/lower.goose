@@ -3645,6 +3645,25 @@ fn constant_fill(ir: IR, id: i64, element: i64) -> i64 {
     return if one.kind == N_INTEGER && one.integer == 1 && one.ty == I64 && one.coerced < 0 { 1 } else { -1 };
 }
 
+// A constant row uses the same checked initializers as a pushed row.
+// In particular, omitted fields have been expanded from the declaration.
+fn fill_row(c: Context, id: i64, element: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let item = ir.nodes[id];
+    if item.kind != N_PRODUCT { reject(ir, item, "expected a record initializer for resize"); }
+    var at = item.first;
+    while at >= 0 {
+        let part = ir.nodes[at];
+        if part.right < 0 { reject(ir, part, "missing a field of the fill row"); }
+        let value = ir.nodes[part.right];
+        if value.kind != N_INTEGER && value.kind != N_BOOL && value.kind != N_UNARY {
+            reject(ir, value, "expected a constant record field for resize");
+        }
+        at = part.next;
+    }
+    push_item(c, id, element, work, out);
+}
+
 // Give an array of the record any new length. New elements hold the fill
 // value. Without one the array can only become shorter.
 fn fit_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
@@ -3665,7 +3684,9 @@ fn fit_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     out.append(str("S.update(S.apply(~S.fit, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
     expr(c, array.next, work, out);
     out.append(", ");
-    if target.next >= 0 {
+    if target.next >= 0 && value_record(ir, element) {
+        fill_row(c, target.next, element, work, out);
+    } else if target.next >= 0 {
         let fill = ir.nodes[target.next];
         let constant = constant_fill(ir, target.next, element);
         if fill.next >= 0 || (fill.ty != element && constant < 0) || fill.coerced >= 0 || emits_inside(ir, target.next, 32, true) ||

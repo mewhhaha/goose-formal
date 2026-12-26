@@ -439,7 +439,8 @@ class Planner:
             rows = {i for i, v in before[0].items() if v and v[0] == "at" and v[3:] == ("rows",)}
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
-            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
+            draft = FRAME in parts and node[0] == "Step" and node[1][0].startswith("Store")
+            found.append({"height": height, "parts": parts, "draft": draft, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
                           "headers": headers, "rows": rows, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node))})
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
@@ -453,8 +454,13 @@ class Planner:
             if item["inside"] is not None:
                 following = self.place_frame(item["inside"], following)
                 continue
-            item["parts"] = list(dict.fromkeys((following or self.idle) if p == FRAME else p for p in item["parts"]))
-            following = next((p for p in item["parts"] if p[0] in ("Growing", "Placing", "Reading", "Holding")), following)
+            # A resize consumes the draft, while the prologue and epilogue
+            # that move the frame pointer still belong to the byte writer.
+            mode = following or self.idle
+            if mode[0] == "Fitting" and not item.get("draft"):
+                mode = self.idle
+            item["parts"] = list(dict.fromkeys(mode if p == FRAME else p for p in item["parts"]))
+            following = next((p for p in item["parts"] if p[0] in ("Growing", "Fitting", "Placing", "Reading", "Holding")), following)
         return following
 
     @staticmethod
@@ -466,7 +472,7 @@ class Planner:
             else:
                 part = item["parts"][0] if item["parts"] else None
             if part:
-                # The part of a new length only opens where the lengths are compared.
+                # The part of a new length opens at the draft row or the length comparison.
                 return None if part[0] == "Fitting" else part
             if item["lent"]:
                 return None
@@ -584,8 +590,11 @@ class Planner:
                     break
                 cut = k
                 if new[0] == "Fitting":
-                    # This part can't read the rows of other tables, so it opens where the old length is loaded.
+                    # Open at the first draft store or where the old length is loaded.
+                    # The part cannot read the rows of other tables.
                     last = next((n for n in range(want - 1, k, -1) if new[1] in run[n]["read"]), k)
+                    if run[want].get("draft"):
+                        last = want
                     cut = next((n for n in range(last, k, -1) if not run[n]["height"]), k)
                     if part is None and cut > k:
                         part = self.quiet

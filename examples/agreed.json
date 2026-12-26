@@ -43,5 +43,6 @@
   {"function": "parse_accept", "module": "parser.goose", "auto": true, "partial": true},
   {"function": "life_bump_gval_cell", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
   {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
-  {"function": "life_par_vis_mark", "module": "checker_lifetimes.goose", "auto": true, "partial": true}
+  {"function": "life_par_vis_mark", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
+  {"function": "coro_path_pop", "module": "checker.goose", "auto": true, "partial": true}
 ]
