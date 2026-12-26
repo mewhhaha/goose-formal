@@ -36,8 +36,9 @@ fails on drafts. A successful feedback job cannot authorize a merge.
    Readiness, all compiler, regression and example shards, Compiler,
    Regression and PR verification policy. Only draft feedback should be
    skipped, along with the main-only **Already proven**. Missing, skipped, cancelled or failed proof jobs cannot count.
-   Never combine jobs or shard results across runs or attempts. Recorded
-   verdicts for identical inputs are the one exception, described below.
+   Never substitute a job from another run or attempt. The only reuse
+   inside a job is the checked base evidence and the identical tool
+   verdicts described below.
 4. Immediately before merging, recheck the live PR state, latest event,
    revisions and results. If anything changed, stop and require fresh
    evidence. After merging, check the push. **Already proven** either names
@@ -51,12 +52,12 @@ three waves, since at most 20 jobs run at once:
 
 1. Readiness checks the plan and publishes the tools. It takes no proof
    work, because every other job waits for it.
-2. Twelve compiler shards prove the planned functions. Beside them run the
+2. Twelve compiler shards cover the planned functions. Beside them run the
    regression shards that need none of those proofs.
 3. The final Compiler job, and twelve example shards with the runtime checks
    of the planned functions. Each example shard has the functions of one
-   compiler shard and downloads its verdicts, so a PR's run proves each
-   function once. If they are missing, it proves its functions again.
+   compiler shard and can download its verdicts. If a function needs a
+   fresh check and its verdict is missing, the example job proves it again.
 
 One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
 It balances two rough costs, of the proofs and of the runtime checks, and
@@ -85,7 +86,8 @@ Both final jobs derive their expected assignments from the checked plan.
   checks stay ordered after their runtime checks. The row suite checks
   three distinct member folders at a time and joins before the final fixture.
 * Each compiler job uses the hosted memory and region profile. It creates
-  fresh proofs and performs full module replay on its own disjoint set.
+  fresh proofs and performs full module replay for its assigned functions
+  that lack matching proof and replay evidence from the verified base.
   Replay audits the archive, extracts again, elaborates again and runs
   BendTT again. The reproduced receipt digests must match the originals.
   Workers transfer only the required files as deduplicated blobs. The final
@@ -117,13 +119,55 @@ Job outputs and artifacts depend on the workflow code in the proposed
 tree. Review changes to that code independently. A run provides no
 certification of unproved declarations or of an unreviewed workflow.
 
+## Incremental checks on a ready PR
+
+Readiness compares the proposed merge to its exact base on main. The
+[selector](../tools/ci_incremental.py) accepts changes to example data
+and Markdown documentation. A change to proof search, the interpreter,
+tests, the verifier, the workflow, or any other shared input runs the
+whole suite. Pushes, local runs, manual runs and nightlies never use
+this selection.
+
+For each entry in `examples/compiler.json`, Readiness compares the complete
+request, its contracts and the entire proof file or directory. A shared
+directory change therefore checks every member of that family. The existing
+call-condition check supplies the caller graph, including nested calls and
+specialization origins. New or changed functions and all transitive callers
+need fresh work. Removing a planned function disables reuse and the usual
+coverage check still rejects lost coverage.
+
+A result must come from a successful Proof gate on the exact base commit
+or the successful PR that produced that tree on its first parent. A push
+that skipped its Compiler job cannot supply results. Each job downloads
+only its corresponding artifact from that run and attempt. It checks the
+base tree, plan, shard, and verified tool and source digests. Missing,
+expired or incompatible evidence costs a fresh check. Transfer artifacts
+last one day. When an entire shard appears unchanged and its artifact
+arrives, the job omits the large verdict cache download. A subsequent
+miss still requires a fresh check. The first run of this workflow change
+checks everything.
+
+* The compiler shard copies only the unchanged members' checked blobs and
+  replay digests. It proves and replays the rest. The final Compiler job
+  still extracts every member, checks the combined inventory against the
+  fresh compiler, verifies cross-function calls, and runs self-build,
+  program, coverage and rejection checks.
+* The example shard requires an unchanged function's runtime and all its
+  mutation checks together. The final Regression job still checks the
+  complete assignment against a fresh compilation. The eight other
+  regression shards run in full.
+
+Every shard emits a new result bound to this run and attempt. The job
+summary reports the number reused and checked. A failed fresh check
+fails the job. The nightly run independently rebuilds everything.
+
 ## Reused verdicts
 
 PR runs and pushes to main reuse a Bend or BendTT verdict when all of its
-inputs are byte-identical to an earlier check. Everything else in the gate
-still runs, including compilation, extraction, receipt audits, runtime
-oracles and mutation checks. In these runs full replay regenerates every
-book's inputs, but an unchanged elaboration or kernel check is looked up.
+inputs are byte-identical to an earlier check. This also applies to work
+selected for fresh verification above. Full replay of those functions
+regenerates each book's inputs and can look up an unchanged elaboration
+or kernel check.
 **The nightly run on main reads no recorded verdicts** and checks every proof
 from scratch. Start the workflow by hand on main for the same full check.
 

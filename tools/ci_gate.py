@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import ci_regression
-from tools import ci_compiler, ci_members
+from tools import ci_compiler, ci_incremental, ci_members
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -38,7 +39,9 @@ def prefix():
 
 def binding(lane, shard):
     assignment = assignments(lane)[shard]
-    return dict(context=ci_members._sha(os.environ["CI_CONTEXT_SHA256"]),
+    return dict(attempt=prefix(), tree=os.environ.get("CI_TESTED_TREE"),
+                toolchain=os.environ.get("CI_TOOLCHAIN_SHA256"),
+                context=ci_members._sha(os.environ["CI_CONTEXT_SHA256"]),
                 tools=ci_members._sha(os.environ["CI_TOOLS_SHA256"]),
                 plan=digest((ROOT / "examples/compiler.json").read_bytes()),
                 shard=shard, assignment=assignment)
@@ -49,11 +52,34 @@ def output(key, value):
         print(f"{key}={value}", file=stream)
 
 
+def incremental(lane, shard, original, folder):
+    names = original["assignment"] if lane == "compiler" else original["assignment"]["roots"]
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        members = Path(tmp) / "members"
+        saved = None
+        try:
+            previous = ci_incremental.previous(shard, original["toolchain"])
+            if previous:
+                if lane == "compiler":
+                    saved = ci_compiler.inherited(names, previous, members)
+                else:
+                    saved = ci_regression.inherited(shard, original["assignment"], previous)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+            ci_incremental.report(f"Cannot use base evidence ({type(error).__name__}). Checking the whole shard.")
+        count = len(saved["reproduced" if lane == "compiler" else "roots"]) if saved else 0
+        ci_incremental.report(f"{shard} reuses {count} of {len(names)} functions and checks {len(names) - count}.")
+        if lane == "regression":
+            return ci_regression.run(shard, saved)
+        if saved:
+            return ci_compiler.complete(names, folder / "members", saved, members)
+        return ci_compiler.prove(names, folder / "members")
+
+
 def run(lane, shard, folder):
     original = binding(lane, shard)
     folder.mkdir()
-    if lane == "compiler":
-        result = ci_compiler.prove(original["assignment"], folder / "members")
+    if lane == "compiler" or shard.startswith(EXAMPLES):
+        result = incremental(lane, shard, original, folder)
     elif shard == INTERFACES:
         subprocess.run(["python3", "tools/ci_timing.py", "interfaces", "make", "interfaces"], check=True)
         subprocess.run(["bash", "tools/ci_serial.sh", "writers"], check=True)

@@ -63,6 +63,7 @@ def main(env):
         print(*report, sep="\n", file=summary)
     with open(env["GITHUB_ENV"], "a") as output:
         print(f"CI_CONTEXT_SHA256={digest}", file=output)
+        print(f"CI_TESTED_TREE={trees['GITHUB_SHA']}", file=output)
     with open(env["GITHUB_OUTPUT"], "a") as output:
         print(f"context={digest}", file=output)
 

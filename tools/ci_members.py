@@ -166,3 +166,22 @@ def restore(source, destination, entries):
                         _check_capture(data, members[name])
                     _write(member, filename, data)
                 _write(member, RECEIPT, raw)
+
+
+def copy_subset(source, destination, entries, wasm_sha):
+    """Carry just the checked blobs for these members into a new transfer."""
+    members = _members(entries)
+    with _directory(source) as src, _directory(destination, create=True) as dst:
+        copied = set()
+        for entry in members.values():
+            sha = entry["receipt_sha256"]
+            raw = _read(src, sha, sha)
+            files = _artifacts(raw, entry, wasm_sha)
+            for name, expected in {**files, RECEIPT: sha}.items():
+                if name == WASM or expected in copied:
+                    continue
+                data = raw if name == RECEIPT else _read(src, expected, expected)
+                if name == "capture.json":
+                    _check_capture(data, entry)
+                _write(dst, expected, data)
+                copied.add(expected)

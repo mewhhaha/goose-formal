@@ -114,7 +114,13 @@ def restore(temp, target, stdlib):
         install(build, "extract-wtime", tools["extract-wtime"], True)
     with open(os.environ["GITHUB_PATH"], "a") as path:
         print(temp / "bend/bin", file=path)
+    # The bundle digest includes this attempt's identity. Also bind the
+    # actual verified inputs independently of the run for base comparisons.
+    stable = dict(manifest["inputs"])
+    del stable["context"]
+    portable = digest(json.dumps([stable, index], sort_keys=True).encode())
     with open(os.environ["GITHUB_ENV"], "a") as env:
+        print(f"CI_TOOLCHAIN_SHA256={portable}", file=env)
         print(f"BEND_DIR={temp}/bend/bend2\nBENDTT={temp}/bendtt", file=env)
 
 
