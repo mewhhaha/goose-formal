@@ -70,7 +70,7 @@ struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, pop_name: bool = false, resize_name: bool = false,
     clear_name: bool = false,
     append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
-    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false, reporter: bool = false,
+    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false, reporter: bool = false, stops: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
@@ -166,6 +166,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.discard = s == "_";
             // Functions that store an error message and have no proof yet.
             t.reporter = s == "diagnose";
+            t.stops = t.reporter || s == "diagnose_at";
             if s.len >= 2 && s[0] == 34 && s[s.len - 1] == 34 {
                 t.literal_at = literals.len;
                 t.literal_len = save_literal(s, literals);

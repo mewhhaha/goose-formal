@@ -306,6 +306,9 @@ def record_slots(function):
 # Functions that store an error message and are not proved yet. A theorem
 # about a caller ends at the call, so the caller does not count as proved.
 REPORTERS = ("diagnose",)
+# A statement procedure ends at these calls too. Its theorem claims nothing about
+# inputs that lead there, and the evidence lists the functions under `stops`.
+STOPS = ("diagnose", "diagnose_at")
 NO_REPORT = "G.Boolean{True{}}"
 
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
@@ -1631,6 +1634,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.local_rows = {}
         self.row_results = {}
         self.local_lists = {}
+        self.stopping, self.stopped = {}, set()
         self.live_rows = {}
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
@@ -4168,6 +4172,8 @@ class Projection(KnownCalls, GeneralLoops):
         This only selects the written record. Every statement still has to
         prove that it writes that record and no other.
         """
+        if self.stops(fn):
+            return set()
         if fn["id"] in self.written:
             return self.written[fn["id"]]
         self.written[fn["id"]] = set()
@@ -4206,6 +4212,47 @@ class Projection(KnownCalls, GeneralLoops):
             pending += [n[k] for k in ("next", "left", "right", "third", "first")]
         self.written[fn["id"]] = found
         return found
+
+    def stops(self, fn):
+        """The reporter that this function always ends in, such as `diagnose` for `cg_fail`.
+
+        A statement procedure claims nothing about inputs that lead to its call.
+        """
+        if not self.steps or fn["kind"] != 3 or fn["right"] < 0:
+            return None
+        name = row(self.tokens, fn["token"])["text"]
+        if name in STOPS:
+            return name
+        if fn["id"] not in self.stopping:
+            self.stopping[fn["id"]] = None
+            first = row(self.nodes, fn["right"])["first"]
+            body = list(chain(self.nodes, first)) if first >= 0 else []
+            if body and not any(m["kind"] == 33 for n in body[:-1] for m in self.below(n)):
+                self.stopping[fn["id"]] = self.ends_claim(body[-1])
+        return self.stopping[fn["id"]]
+
+    def ends_claim(self, n):
+        """The reporter that a statement ends in, if it is such a call or returns its value."""
+        if n["kind"] == 33 and n["first"] >= 0:
+            n = row(self.nodes, n["first"])
+        if not self.steps or n["kind"] != 20 or n["symbol"] < 0:
+            return None
+        fn = row(self.symbols, n["symbol"])["node"]
+        return self.stops(row(self.nodes, fn)) if fn >= 0 else None
+
+    def stop(self, reporter, unread):
+        """End the claim here, and note at whose call. The replay still compares the unread statements with the source."""
+        self.stopped.add(reporter)
+        for n in unread:
+            for m in self.below(n):
+                self.record(m)
+                # A name of a call binds to a declaration, whose body stays unread.
+                callee = row(self.nodes, row(self.symbols, m["symbol"])["node"]) if m["kind"] == 20 and row(self.symbols, m["symbol"])["node"] >= 0 else None
+                if callee and callee["kind"] == 3 and callee["id"] not in self.projection:
+                    row(self.types, callee["type_id"])
+                    for part in [callee, *chain(self.nodes, callee["first"])]:
+                        self.record(part)
+        return "G.Abort{}"
 
     def exclusive(self, ty):
         ty = row(self.types, ty) if ty >= 0 else {"kind": 0}
@@ -4452,6 +4499,8 @@ class Projection(KnownCalls, GeneralLoops):
             token = self.record(n)
             value = None
             self.lifted.clear()
+            if reporter := self.ends_claim(n):
+                return done(self.stop(reporter, [n, *rest]))
             if n["kind"] == 33:
                 require(final and not rest and n["symbol"] == fn["symbol"] and n["type_id"] == 0
                         and all(n[k] == -1 for k in ("left", "right", "third", "coerced_type", "captures")),
@@ -13300,6 +13349,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     if general:
         require(any("loops" in f for f in project.functions.values()), "expected a loop")
         evidence["general"] = True
+    if project.stopped:
+        evidence["stops"] = sorted(project.stopped)
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     if records := projected_records(fn):
         fields = [f["type"] for record in records for f in leaves(record)]

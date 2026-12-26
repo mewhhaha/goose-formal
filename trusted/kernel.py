@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
+from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, STOPS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
                       limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
                       projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
@@ -3166,6 +3166,14 @@ def audit_report(capture, target):
         raise ValueError("unlisted error report")
 
 
+def audit_stops(capture, source, partial):
+    """A proof that says nothing about inputs with an error report lists the reporters, and leaves open when there is an answer."""
+    stops = capture.get("stops")
+    if "stops" in capture and (not partial or not isinstance(stops, list) or not stops or stops != sorted(set(stops))
+                               or not set(stops) <= set(STOPS) or "report" in capture["functions"][0] or "G.Abort{}" not in source):
+        raise ValueError("invalid list of error reports that end the claim")
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -4753,6 +4761,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         source = (folder / "Capture.bend").read_text()
         audit_tree(kernel, source, capture["functions"])
         audit_known_source(capture, source)
+        audit_stops(capture, source, partial)
         if not slices_unchanged(capture["functions"][0], source):
             raise ValueError("unsupported slice or stored reference beside a write")
         if scope is not None:

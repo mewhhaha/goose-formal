@@ -225,10 +225,54 @@ fn link_mode(ir: IR, f: Node) -> i64 {
     return 0;
 }
 
+// A statement procedure claims nothing about inputs that lead to an error
+// report: a call of `diagnose`, or of a function that always ends in one, such
+// as `cg_fail`.
+recursive fn stops_claim(ir: IR, f: Node, depth: i64) -> bool {
+    if !ir.steps || depth == 0 || f.kind != N_FUNCTION || f.right < 0 { return false; }
+    if ir.tokens[f.token].stops { return true; }
+    var id = ir.nodes[f.right].first;
+    if id < 0 { return false; }
+    while ir.nodes[id].next >= 0 {
+        if returns_below(ir, id) { return false; }
+        id = ir.nodes[id].next;
+    }
+    return ends_claim(ir, id, depth);
+}
+
+// Whether a statement is such a call, also as the value of a return.
+recursive fn ends_claim(ir: IR, id: i64, depth: i64) -> bool {
+    var at = id;
+    if ir.nodes[at].kind == N_RETURN && ir.nodes[at].first >= 0 { at = ir.nodes[at].first; }
+    let n = ir.nodes[at];
+    if !ir.steps || n.kind != N_CALL || n.symbol < 0 { return false; }
+    let root = ir.symbols[n.symbol].declaration;
+    return root >= 0 && stops_claim(ir, ir.nodes[root], depth - 1);
+}
+
+// Whether a return stands anywhere in a statement.
+recursive fn returns_below(ir: IR, id: i64) -> bool {
+    if id < 0 { return false; }
+    let n = ir.nodes[id];
+    if n.kind == N_RETURN { return true; }
+    if n.kind == N_IF { return returns_below(ir, n.right) || returns_below(ir, n.third); }
+    if n.kind == N_FOR || n.kind == N_WHILE || n.kind == N_LOOP { return returns_below(ir, n.right); }
+    if n.kind != N_BLOCK { return false; }
+    var inner = n.first;
+    while inner >= 0 {
+        if returns_below(ir, inner) { return true; }
+        inner = ir.nodes[inner].next;
+    }
+    return false;
+}
+
+let CLAIM_DEPTH = 32;
+
 // A mutable parameter may be used for reads only. Follow its symbol
 // through direct reborrows, including a change in argument position.
 // This selects the result slot. edit still checks every assignment.
 fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
+    if stops_claim(ir, f, CLAIM_DEPTH) { return false; }
     var todo: ReceiverPath[>..] = [];
     var seen: ReceiverPath[>..] = [];
     todo.push(ReceiverPath { f.right, symbol });
@@ -275,7 +319,7 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
-            if callee.kind != N_FUNCTION || callee.right < 0 { continue; }
+            if callee.kind != N_FUNCTION || callee.right < 0 || stops_claim(ir, callee, CLAIM_DEPTH) { continue; }
             var arg = n.first;
             var param = callee.first;
             while arg >= 0 && param >= 0 {
@@ -10816,6 +10860,7 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
     }
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "converted statement"); }
+    if ends_claim(ir, id, CLAIM_DEPTH) { out.append("S.Fault{}"); return; }
     if n.kind == N_FOR || n.kind == N_WHILE || n.kind == N_LOOP {
         emit_loop(ir, f, bs, id, place, work, out);
     } else if n.kind == N_VARIABLE {
@@ -11350,7 +11395,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         emit_loop_function(ir, f, bindings, id, start, work, out);
         return;
     }
-    if reports(ir, f) {
+    if reports(ir, f) && !(ir.steps && (work.ordinal == 0 || work.procedure)) {
         if record_parameters(ir, f) > 1 { reject(ir, f, "expected one record beside an error report"); }
         out.append("  ");
         for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
@@ -12409,6 +12454,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
     while !ended {
         while id < 0 && waiting >= 0 { id = work.later[waiting].id; waiting = work.later[waiting].link; }
         if id < 0 { break; }
+        if ends_claim(ir, id, CLAIM_DEPTH) {
+            out.append("S.Fault{}");
+            ended = true;
+            break;
+        }
         var at = id;
         var returned = false;
         let more = ir.nodes[id].next >= 0 || waiting >= 0;

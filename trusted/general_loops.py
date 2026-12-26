@@ -279,6 +279,8 @@ class GeneralLoops:
             return place.end
         n, *tail = items
         require(n["coerced_type"] == -1, "converted statement")
+        if reporter := self.ends_claim(n):
+            return self.stop(reporter, items)
         if n["kind"] in (28, 29, 30):
             return self.general_loop(fn, n, tail, scope, place)
         if n["kind"] == 10:
