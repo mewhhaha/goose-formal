@@ -2328,6 +2328,15 @@ cannot express a test of the function, the tool asks for more than
 necessary and says so. Read the result for such a demand, or for one that
 no caller meets.
 
+The compiler functions [`cg_length_load`](../examples/step_writers/cg_length_load.json)
+and [`cg_length_store`](../examples/step_writers/cg_length_store.json) both
+read `p.types[id]` through [`cg_static_prefix`](../examples/tables/prefix/conditions.json).
+Each requires `id < len(p.types)` at entry and proves the same condition
+for the call. The comparison uses the unsigned magnitude of `id`, so
+a negative index cannot select a row in a Wasm32 table. The proofs split
+on the signed tests `count < 65536` and `count <= 4294967295`. The
+condition admits all counts in both address modes.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
