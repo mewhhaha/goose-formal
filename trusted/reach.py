@@ -11,8 +11,9 @@ is empty in every statement about such a function. An address may only be moved
 by a constant, used by a load or a store, compared for equality, copied,
 dropped, or passed to a function. The walk enters the functions that the
 machine enters. The machine never runs another call, such as the one that
-makes a full array larger: the statement assumes that there is room. Every
-other use of an address is refused.
+makes a full array larger: the statement assumes that there is room. The
+page resolver gives its argument back, since the statement assumes that no
+page is mapped. Every other use of an address is refused.
 """
 
 from dataclasses import dataclass
@@ -67,12 +68,13 @@ class Block:
     end: list | None = None  # the locals and the results of the branches to its end
 
 
-def stays_inside(m, index, records, entered, no_channels):
+def stays_inside(m, index, records, entered, no_channels, returned=frozenset()):
     """Check validated bodies, starting at one function.
 
     `records` gives the size in bytes of the record behind each address
     parameter, and `entered` the functions whose calls the machine runs.
     `no_channels` tells whether the statement assumes no forwarded array.
+    A call of a function in `returned` gives back its only argument.
     """
     params = m.signature(index)[0]
     refuse(all(i < len(params) and params[i] == I32 and size > 0 for i, size in records.items()), "expected a Wasm32 address")
@@ -84,15 +86,15 @@ def stays_inside(m, index, records, entered, no_channels):
     while (known, len(visits)) != before:
         before = dict(known), len(visits)
         for visit in visits:
-            Walk(m, visit, records, entered, no_channels, known, visits).run()
+            Walk(m, visit, records, entered, no_channels, returned, known, visits).run()
 
 
 class Walk:
     """Visits each instruction of one function once, for one list of arguments."""
 
-    def __init__(self, m, visit, records, entered, no_channels, known, visits):
+    def __init__(self, m, visit, records, entered, no_channels, returned, known, visits):
         self.m, self.visit, self.records, self.entered = m, visit, records, entered
-        self.no_channels, self.known, self.visits = no_channels, known, visits
+        self.no_channels, self.returned, self.known, self.visits = no_channels, returned, known, visits
         index, values = visit
         self.body = m.bodies[index - len(m.imports)]
         self.reader = Bytes(m.data, self.body.code, self.body.end)
@@ -168,6 +170,10 @@ class Walk:
         called = self.reader.leb(32)
         params, results = self.m.signature(called)
         values = [self.pop() for _ in params][::-1]
+        if called in self.returned:
+            refuse(len(values) == len(results) == 1, "expected one address to give back")
+            self.stack += values
+            return
         visit = called, tuple(values)
         if called in self.entered and self.locals is not None and visit not in self.visits:
             self.visits.append(visit)

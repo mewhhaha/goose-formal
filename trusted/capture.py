@@ -952,9 +952,8 @@ class Capture:
         run = ("run_module(" if variables else f"run_looped({place}" if limits else
                "run_procedure(" if len(self.records) == 1 else f"run_beside({place}")
         if joined := joined_records(self.evidence["functions"][0]):
-            require(not limits, "loops beside several written records")
             sizes = ", ".join(f"{n}n" for n in joined_sizes(self.evidence["functions"][0]))
-            run = f"run_joined([{sizes}], {place}"
+            run = f"run_joined{'_looped' if limits else ''}([{sizes}], {place}"
         return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                 f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
 
@@ -3353,7 +3352,7 @@ class Projection(KnownCalls, GeneralLoops):
         if self.steps and (not entry["index"] or self.emitting and self.emitting[-1] == key) and not writer:
             changed = {positions[0] if at in entry.get("same", [])[:1] else at for at in self.written_parameters(fn)}
             require(projected and not (offset_ref or word_cell or cells or product or slice_result is not None)
-                    and changed and (len(changed) == 1 or not entry["index"]) and changed <= set(positions), "expected one written record")
+                    and changed and changed <= set(positions), "expected one written record")
             tree = self.procedure(fn, statements, scope, entry, sorted(map(positions.index, changed)) if len(references) > 1 else [])
         elif offset_ref:
             entry["offset_ref"] = offset_ref
@@ -4213,11 +4212,11 @@ class Projection(KnownCalls, GeneralLoops):
         return ty["kind"] == 7 and not ty["flags"] & 4
 
     def record_argument(self, call):
-        """The argument whose record or buffer a call writes, if there is only one."""
+        """The first argument whose record or buffer a call writes."""
         target = row(self.nodes, row(self.symbols, call["symbol"])["node"])
         changed = self.written_parameters(target)
         args = list(chain(self.nodes, call["first"]))
-        return args[min(changed)] if len(changed) == 1 and max(changed) < len(args) else args[0]
+        return args[min(changed)] if changed and max(changed) < len(args) else args[0]
 
     def receives(self, function):
         """The name of the parameter that a function's record edits go to."""
@@ -4305,7 +4304,8 @@ class Projection(KnownCalls, GeneralLoops):
         """
         if not any(self.emits(m) for m in self.operands(n)) and (not whole or self.emission_role(n) not in EMITTED):
             return
-        receiver = record_slots(entry)[record_output(entry)]
+        receivers = [record_slots(entry)[i] for i in joined_records(entry) or [record_output(entry)]]
+        kept = general_loops.state(receivers)
         parts = self.operands(n)
         token = self.record(n)["text"]
         if n["kind"] == 19 and token in ("&&", "||") and self.emits(parts[1]):
@@ -4315,14 +4315,15 @@ class Projection(KnownCalls, GeneralLoops):
             guard = self.term(parts[0]["id"], scope)
             inner, more = [], {}
             self.lift(fn, parts[1], scope, entry, inner, lambda x: more.update({k: more.get(k, 0) + v for k, v in x.items()}), whole=True)
-            tree = f"G.Pair{{{self.term(parts[1]['id'], scope)}, G.Name{{{receiver}n}}}}"
+            tree = f"G.Pair{{{self.term(parts[1]['id'], scope)}, {kept}}}"
             for step in reversed(inner):
                 tree = f"{step}{tree}}}"
-            skipped = f"G.Pair{{G.Boolean{{{'False' if token == '&&' else 'True'}{{}}}}, G.Name{{{receiver}n}}}}"
+            skipped = f"G.Pair{{G.Boolean{{{'False' if token == '&&' else 'True'}{{}}}}, {kept}}}"
             arms = (tree, skipped) if token == "&&" else (skipped, tree)
             slot = self.temporary(fn, n)
             steps.append(f"G.Let{{{slot}n, G.Share{{G.If{{{guard}, G.Block{{{arms[0]}}}, G.Block{{{arms[1]}}}}}}}, ")
-            steps.append(f"G.Let{{{receiver}n, G.Share{{G.Second{{G.Name{{{slot}n}}}}}}, ")
+            for receiver, value in general_loops.parts(receivers, f"G.Second{{G.Name{{{slot}n}}}}"):
+                steps.append(f"G.Let{{{receiver}n, G.Share{{{value}}}, ")
             steps.append(f"G.Let{{{slot}n, G.Share{{G.First{{G.Name{{{slot}n}}}}}}, ")
             self.lifted[n["id"]] = slot
             spend(more)
@@ -4537,7 +4538,9 @@ class Projection(KnownCalls, GeneralLoops):
                 steps.append(f"G.Let{{{slot}n, G.Share{{{self.draft_change(fn, n, scope, slot)}}}, ")
                 continue
             if n["kind"] == 36 and self.steps and self.changes_local(n):
-                require(n["right"] < 0 or not self.emits(row(self.nodes, n["right"])), "effect in an assignment to a local")
+                # A call can't change a local, so it may run before `+=` takes the old value.
+                if n["right"] >= 0:
+                    self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
                 slot, term = self.local_assign(n, scope)
                 steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
                 continue
@@ -4777,15 +4780,14 @@ class Projection(KnownCalls, GeneralLoops):
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
-        require(not joined_records(entry), "an append beside several written records")
-        receiver, effect = record_slots(entry)[record_output(entry)], entry["emission"]
-        args = list(chain(self.nodes, call["first"]))
+        effect, args = entry["emission"], list(chain(self.nodes, call["first"]))
         self.record(row(self.nodes, call["left"]))
         require(len(args) == 2 and call["type_id"] == 0 and call["coerced_type"] == call["captures"] == -1
                 and args[0]["kind"] == 21 and row(self.types, args[0]["type_id"])["flags"] == 0,
                 "expected an append to a byte field")
         tab, table = self.member(args[0], scope, indexed=True)
-        fields = projected_records(entry)[record_output(entry)]["fields"]
+        record, receiver, shift = self.written_place(entry, args[0])
+        fields = record["fields"]
         require(table["row"] == 6 and table["mode"] == "dynamic" and args[0]["symbol"] in fields,
                 "expected an append to a byte field")
         key = fields.index(args[0]["symbol"])
@@ -4797,7 +4799,7 @@ class Projection(KnownCalls, GeneralLoops):
                 and row(self.nodes, self.bindings[text["symbol"]]["node"])["kind"] == 4
                 and row(self.nodes, self.bindings[text["symbol"]]["node"])["type_id"] == text["type_id"],
                 "expected a byte slice parameter")
-        require(effect.setdefault("code", key) == key, "different output fields in emission calls")
+        require(effect.setdefault("code", shift + key) == shift + key, "different output fields in emission calls")
         effect["appends"].append(entry["slots"].index(self.bindings[text["symbol"]]["slot"]))
         return (f"G.Let{{{receiver}n, G.Update{{{receiver}n, {key}n, "
                 f"G.Settle{{G.Append{{{tab}, G.Name{{{self.bindings[text['symbol']]['slot']}n}}}}}}}}, ")
@@ -4829,7 +4831,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def instruct(self, fn, node, role, scope, entry, steps, spend, used):
         """Append one call's effect on the receiver. Return the term of its number."""
-        require(not joined_records(entry), "a writer called beside several written records")
+        joined = joined_records(entry)
         effect, receiver = entry["emission"], record_slots(entry)[record_output(entry)]
         if role != "code":
             self.record(node)
@@ -4856,10 +4858,17 @@ class Projection(KnownCalls, GeneralLoops):
 
         fields = self.used_fields(target, entry)
         kind = role
+        changed, moved, shift = [receiver], {}, 0
+        if role == "code":
+            _, receiver, shift = self.written_place(entry, row(self.nodes, node["first"]))
+        elif joined:
+            changed, moved = self.lent_records(node, callee, entry)
+            fields = sorted(ordinal_shift(entry, i) + k for i in joined
+                            for ty, k in self.field_uses[target] if ty == projected_records(entry)[i]["element"])
         if role in ("code", "choice"):
             if role == "choice":
                 field("code", part["code"])
-            steps.append(put(effect["code"], f"G.Settle{{{call}}}"))
+            steps.append(put(effect["code"] - shift, f"G.Settle{{{call}}}"))
             scratch = any(self.functions[k].get("writer", {}).get("scratch_blocks") for k in self.reached[target])
             if role == "code":
                 kind = "constant" if scratch and len(callee["params"]) == 2 else "bytes"
@@ -4869,14 +4878,15 @@ class Projection(KnownCalls, GeneralLoops):
             steps.append(f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {effect['events']}n, {call}}}}}, ")
             spend({effect["events"]: 1})
             number = None
-        elif role == "whole" and not results:
+        elif role == "whole" and not results and len(changed) == 1:
+            receiver, = changed
             steps.append(f"G.Let{{{receiver}n, G.Share{{{call}}}, ")
             number = None
         else:
             saved = self.temporary(fn, node)
             steps.append(f"G.Let{{{saved}n, G.Share{{{call}}}, ")
             name = f"G.Name{{{saved}n}}"
-            number = f"G.First{{{name}}}"
+            number = f"G.First{{{name}}}" if results else None
             if role == "local":
                 steps.append(put(callee["append_field"], f"G.Second{{{name}}}"))
                 effect["pushes"].append(callee["append_field"])
@@ -4892,14 +4902,15 @@ class Projection(KnownCalls, GeneralLoops):
                 steps.append(put(field("code", part["code"]), f"G.Settle{{G.Second{{{pair}}}}}"))
                 spend({part["events"]: 1})
             else:
-                steps.append(f"G.Let{{{receiver}n, G.Share{{G.Second{{{name}}}}}, ")
+                for slot, value in general_loops.parts(changed, f"G.Second{{{name}}}" if results else name):
+                    steps.append(f"G.Let{{{slot}n, G.Share{{{value}}}, ")
         if role == "whole":
             for key in ("events", "code"):
                 if key in part:
-                    field(key, part[key])
+                    field(key, moved.get(part[key], part[key]))
             for key in STEP_EFFECTS:
                 if key in effect:
-                    effect[key] += part.get(key, [])
+                    effect[key] += [moved.get(k, k) for k in part.get(key, [])]
             # The room for a slice that the callee appends comes from the caller.
             for at in part.get("appends", ()):
                 given = list(chain(self.nodes, node["first"]))[at]
@@ -4907,11 +4918,31 @@ class Projection(KnownCalls, GeneralLoops):
                 require(given["kind"] == 17 and binding and binding["slot"] in entry["slots"],
                         "a called procedure appends a slice that is not a parameter")
                 effect["appends"].append(entry["slots"].index(binding["slot"]))
-            spend(dict(part["rows"]) if "rows" in part else
+            spend({moved.get(k, k): v for k, v in part["rows"]} if "rows" in part else
                   {part["events"]: sum(c["kind"] == "events" for c in part["calls"])})
         effect["calls"].append({"function": callee["index"], "kind": kind,
                                 **({"fields": fields} if kind not in ("bytes", "constant") else {})})
         return number
+
+    def lent_records(self, node, callee, entry):
+        """The slots of the records that a call changes, and where its effects lie among the joined fields of the caller."""
+        args, slots, moved = list(chain(self.nodes, node["first"])), record_slots(entry), {}
+        changed = joined_records(callee) or [record_output(callee)]
+        found = []
+        for i in changed:
+            given = args[record_positions(callee)[i]]
+            slot = self.bindings[given["symbol"]]["slot"] if given["kind"] == 17 and given["symbol"] in self.bindings else None
+            require(slot in slots and slots.index(slot) in joined_records(entry), "expected a written record")
+            require(slot not in found, "a record handed on twice")
+            found.append(slot)
+            shift = ordinal_shift(entry, slots.index(slot))
+            for k, _ in enumerate(projected_records(callee)[i]["fields"]):
+                moved[ordinal_shift(callee, i) + k] = shift + k
+        # What the callee only reads may not change under it.
+        written = {record_positions(callee)[i] for i in changed}
+        require(not any(a["kind"] == 17 and a["symbol"] in self.bindings and self.bindings[a["symbol"]]["slot"] in found
+                        for at, a in enumerate(args) if at not in written), "a changed record handed on as a read-only one")
+        return found, moved
 
     def is_field_writer(self, statements):
         """Find the first call in source order and look at its destination."""
@@ -12189,7 +12220,7 @@ class Projection(KnownCalls, GeneralLoops):
                         and (not nested["allocates"] or root["emission"].get("procedure")),
                         "expected an event and its instruction")
             elif emission == "whole":
-                require(self.record_argument(n)["symbol"] == self.receives(root)
+                require((joined_records(root) or self.record_argument(n)["symbol"] == self.receives(root))
                         and ("code" in nested or "steps" in nested) and "writer" not in nested
                         and root["emission"].get("procedure"),
                         "expected a nested emission procedure")
@@ -12237,7 +12268,8 @@ class Projection(KnownCalls, GeneralLoops):
                 term, table = self.member(a, scope, indexed=True)
                 require(table["row"] == 6 and a["type_id"] == expected["id"]
                         and not row(self.types, a["type_id"])["flags"], "expected exclusive byte field")
-                ordinal = projected_records(root)[record_output(root)]["fields"].index(a["symbol"])
+                record, _, shift = self.written_place(root, a)
+                ordinal = shift + record["fields"].index(a["symbol"])
                 require(root["emission"].setdefault("code", ordinal) == ordinal,
                         "different output fields in writer branches")
                 values.append(term if prior is None else f"G.Name{{{prior}n}}")
