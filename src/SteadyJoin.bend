@@ -171,6 +171,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Header{_,_}: reject(t,m,limit)
     case W.Rows{_,_,_,_}: reject(t,m,limit)
     case W.Reserved{_}: reject(t,m,limit)
+    case W.Elastic{_}: reject(t,m,limit)
     case W.ReadOnly{_}: reject(t,m,limit)
     case W.SliceAt{_,_}: reject(t,m,limit)
     case W.Batch{_,_}: reject(t,m,limit)

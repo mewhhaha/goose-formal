@@ -367,6 +367,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
     case W.Push{W.Header{a,b},t}: Empty.absurd(k(W.Push{W.Header{a,b},t}),bare(s,h1))
     case W.Push{W.Rows{a,b,c,d},t}: Empty.absurd(k(W.Push{W.Rows{a,b,c,d},t}),bare(s,h1))
     case W.Push{W.Reserved{a},t}: Empty.absurd(k(W.Push{W.Reserved{a},t}),bare(s,h1))
+    case W.Push{W.Elastic{a},t}: Empty.absurd(k(W.Push{W.Elastic{a},t}),bare(s,h1))
     case W.Push{W.ReadOnly{a},t}: Empty.absurd(k(W.Push{W.ReadOnly{a},t}),bare(s,h1))
     case W.Push{W.Apart{},t}: Empty.absurd(k(W.Push{W.Apart{},t}),bare(s,h1))
     case W.Push{W.SliceAt{a,b},t}: Empty.absurd(k(W.Push{W.SliceAt{a,b},t}),bare(s,h1))

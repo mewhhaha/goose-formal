@@ -86,6 +86,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Header{_,_}: {==}
     case W.Rows{_,_,_,_}: {==}
     case W.Reserved{_}: {==}
+    case W.Elastic{_}: {==}
     case W.ReadOnly{_}: {==}
     case W.SliceAt{_,_}: {==}
     case W.Batch{_,_}: {==}
