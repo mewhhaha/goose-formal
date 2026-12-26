@@ -4533,19 +4533,25 @@ def agreed(work):
     compiler = {request["function"]: request for request in json.loads(COMPILER_PLAN.read_text())}
     if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
-    # Some of them use the own proof of a function that they call. Prove those again beside
-    # them, so that the two can be compared. Four such proofs at once need more than the
-    # 16 GB of a hosted runner, and then the machine only swaps.
-    called = sorted({name.lstrip("+") for request in requests for name in request.get("known", ())})
-    linked = [request for request in requests if "known" in request] + [
-        {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]
+    # Some of them use the own proof of a function that they call, which can be another one of
+    # them. Prove those beside them, so that the two can be compared. Four such proofs at once
+    # need more than the 16 GB of a hosted runner, and then the machine only swaps.
+    own = {request["function"]: request for request in [*requests, *reported]}
+    called, pending = set(), list(own.values())
+    while pending:
+        new = {name.lstrip("+") for name in pending.pop().get("known", ())} - called
+        called |= new
+        pending += [compiler[name] for name in new - own.keys()]
+    linked = [request for name, request in own.items() if "known" in request or name in called] + [
+        {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()}
+        for name in sorted(called - own.keys())]
     folders = {}
-    for part, jobs in (([request for request in requests if "known" not in request], None), (linked, 2), (reported, None)):
+    for part, jobs in (([request for name, request in own.items() if "known" not in request and name not in called], None), (linked, 2)):
         plan = work / "agreed.json"
         plan.write_text(json.dumps(part))
         folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
     for name, folder in folders.items():
-        if json.loads((folder / "receipt.json").read_text()).get("partial") is not (None if name in called else True):
+        if json.loads((folder / "receipt.json").read_text()).get("partial") is not (True if name in own else None):
             raise AssertionError(f"{name}: a full and a partial proof took each other's place")
         receipt = json.loads((folder / "receipt.json").read_text())
         if receipt["wasm"].get("static_views") and not any("static bytes retain" in x for x in receipt["assumptions"]):

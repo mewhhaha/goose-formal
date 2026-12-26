@@ -13,7 +13,7 @@ import re
 from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
-from .known import ANSWERS, KnownCalls
+from .known import ANSWERS, KnownCalls, before
 from .loops import loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .names import with_fields
@@ -1229,6 +1229,11 @@ class Capture:
         return self.evidence.get("known", [])
 
     @property
+    def order(self):
+        """These callees and those that their own proofs use, each after the ones that it calls."""
+        return self.evidence.get("order", [[root, general] for root, general, _ in self.known])
+
+    @property
     def arithmetic(self):
         return self.evidence.get("signed_arithmetic", False)
 
@@ -1713,9 +1718,13 @@ class Projection(KnownCalls, GeneralLoops):
         self.arithmetic = False
 
     def own_reading(self, root, general):
-        """Read a callee as the checked function of its own proof."""
+        """Read a callee as the checked function of its own proof.
+
+        That proof can leave out bodies too. Those functions come first in the
+        order of `known`, so each reading only looks at the ones before it.
+        """
         tables = {name: getattr(self, name) for name in TABLES}
-        return capture_root(dict(tables, pointer_bytes=self.pointer_bytes), root, general=general)
+        return capture_callee(dict(tables, pointer_bytes=self.pointer_bytes), root, general, before(self.known, root))
 
     def record(self, n):
         token = row(self.tokens, n["token"])
@@ -13380,6 +13389,19 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
             raise ValueError(f"{first} (one statement at a time: {str(second).removeprefix('IR capture: ')})") from first
 
 
+def capture_callee(ir, root, general, known):
+    """Read a callee with its own proof, which can use the proofs of the functions in `known`.
+
+    Where that has no reading, the proof reads all bodies.
+    """
+    try:
+        return capture_root(ir, root, general=general, known=known)
+    except ValueError:
+        if not known:
+            raise
+        return capture_root(ir, root, general=general)
+
+
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, storing=True, known=()):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
     project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record"),
@@ -13451,6 +13473,10 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         parameters = [12, 5, 5]
     if called := sorted((f for f in project.functions.values() if "known" in f), key=lambda f: f["root"]):
         evidence["known"] = [[f["root"], project.known[f["root"]], f["known"]["answers"]] for f in called]
+        inner = {root for own in project.own_readings.values() for root, _ in own.order}
+        if inner:
+            # Their own proofs use further proofs. The order says which reading comes first.
+            evidence["order"] = [[k, general] for k, general in project.known.items() if k in inner or k in project.own_readings]
         parameters = [*parameters, *([ANSWERS] * len(called))]
     if flags:
         evidence["globals"] = flags
@@ -13489,7 +13515,7 @@ def replay_rows(folder):
     # complete old projection, including the complement and its token.
     separate_masks = "S.AndNot64{}" not in (folder / "Capture.bend").read_text()
     evidence = json.loads((folder / "capture.json").read_text())
-    known = [(root, general) for root, general, _ in evidence.get("known", [])]
+    known = evidence.get("order", [[root, general] for root, general, _ in evidence.get("known", [])])
     captured = capture_root(ir, checked["root"], separate_masks=separate_masks, general=evidence.get("general", False), known=known)
     require(captured.rows_json() == raw, "checked row inventory differs")
     regenerated = captured.modules()

@@ -3183,7 +3183,9 @@ def audit_stops(capture, source, partial):
     read = {f["root"] for f in capture["functions"]}
     called = {tokens.get(n["token"]) for n in capture["nodes"] if n["kind"] == 3 and n["id"] not in read}
     if (not partial or not isinstance(stops, list) or not stops or any(type(n) is not str for n in stops) or stops != sorted(set(stops))
-            or not set(stops) <= called or "report" in capture["functions"][0] or "G.Abort{}" not in source):
+            or not set(stops) <= called or "report" in capture["functions"][0]
+            # The report can also stand in a function whose own proof is used.
+            or "G.Abort{}" not in source and "known" not in capture):
         raise ValueError("invalid list of error reports that end the claim")
 
 

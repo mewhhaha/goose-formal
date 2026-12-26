@@ -19,6 +19,7 @@ from trusted.capture import behind_rows, capture_root
 from wasm_functions import load_gooxedo
 
 SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.json"
+PARTIAL = ROOT / "examples/known/partial.goose"
 # The compiler functions that are proved this way. tests/wasm_functions.py
 # runs them in the engine, together with the callees' real code.
 COMPILER = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
@@ -314,7 +315,7 @@ def uncounted(archive):
 
 
 def beside_partial(work):
-    """A partial proof can use a function's full proof too, but not the other way round."""
+    """A partial proof can use a function's full proof, but not the other way round."""
     caller = {"function": "heaviness", "auto": True, "known": ["weight"]}
     callee = {"function": "weight", "auto": True}
     partial = {"partial": True}
@@ -325,7 +326,7 @@ def beside_partial(work):
         return command("batch", SOURCE, plan, "--wasm", "-O2", option)
 
     for requests, option, message in (([caller | partial, callee], "--check-group", "has no statement of when there is an answer"),
-                                      ([caller | partial, callee | partial], "--check-known", "uses an incomplete proof"),
+                                      ([caller | {"contracts": str(PLAN.parent / "heaviness.json")}, callee | partial], "--check-known", "uses an incomplete proof"),
                                       ([caller | partial], "--check-known", "has no member proof")):
         done = batch(requests, option)
         assert done.returncode and message in done.stderr, f"{message}: {done.stdout}{done.stderr}"
@@ -343,11 +344,60 @@ def beside_partial(work):
         assert message in shown.getvalue(), shown.getvalue()
 
 
+def partials():
+    """Partial proofs that use other partial proofs, also two deep and behind an error report."""
+    done = command("batch", PARTIAL, PARTIAL.with_name("partial-plan.json"), "--wasm", "-O2", "--check-known")
+    assert done.returncode == 0 and "Compared 3 calls with the called function's own proof." in done.stdout, done.stdout + done.stderr
+    assert "0/" in done.stdout and "3 more without a statement of when" in done.stdout and "2 more only for inputs" in done.stdout, done.stdout
+    archive = Path(next(line for line in done.stdout.splitlines() if line.endswith("module.json")))
+    folders = {f["function"]: (archive.parent / f"function-{f['root']}", f["root"]) for f in json.loads(archive.read_text())["functions"]}
+    proofs = {root: load(folder) for folder, root in folders.values()}
+    assert modulecheck.match_known(proofs) == 3
+    roots = {name: root for name, (_, root) in folders.items()}
+    receipt = lambda p, name: p[roots[name]][0]
+    # `stamp_four` calls only `stamp_both`. The proof of that one uses `stamp`.
+    evidence = proofs[roots["stamp_four"]][1]
+    assert [r for r, *_ in evidence["known"]] == [roots["stamp_both"]], evidence["known"]
+    assert [r for r, _ in evidence["order"]] == [roots["stamp"], roots["stamp_both"]], evidence["order"]
+    assert receipt(proofs, "claim_both")["assumes"] == ["diagnose"]
+    for name, (message, change) in {
+        "no proof two calls below": ("has no member proof", lambda p: p.pop(roots["stamp"])),
+        "a full caller": ("incomplete proof", lambda p: receipt(p, "stamp_both").pop("partial")),
+        "a callee that assumes a call": ("incomplete proof", lambda p: (receipt(p, "stamp").pop("partial"), receipt(p, "stamp").update(assumes=["x"]))),
+        "a hidden report": ("hides an error report", lambda p: receipt(p, "claim_both").pop("assumes")),
+        "another report": ("hides an error report", lambda p: receipt(p, "claim_both").update(assumes=["fail"])),
+        "a new report below": ("hides an error report", lambda p: receipt(p, "stamp").update(assumes=["diagnose"])),
+        "a cycle": ("rests on itself", lambda p: p[roots["stamp"]][1]["functions"].append({"root": roots["stamp_both"]})),
+    }.items():
+        changed = copy.deepcopy(proofs)
+        change(changed)
+        refused(name, message, lambda: modulecheck.match_known(changed))
+    # The capture has to name the report too, although only the called function meets it.
+    folder, root = folders["claim_both"]
+    text, evidence = (folder / "Capture.bend").read_text(), proofs[root][1]
+    assert "G.Abort{}" not in text and evidence["stops"] == ["diagnose"], evidence["stops"]
+    kernel.audit_stops(evidence, text, True)
+    refused("a report without a call", "invalid list of error reports",
+            lambda: kernel.audit_stops({k: v for k, v in evidence.items() if k != "known"}, text, True))
+    done = command("replay", archive, "--check-known")
+    assert done.returncode == 0 and "Compared 3 calls" in done.stdout, done.stdout + done.stderr
+    for name, (folder, _) in folders.items():
+        subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    index = json.loads(archive.read_text())
+    index["functions"] = [f for f in index["functions"] if f["function"] != "stamp"]
+    shown = io.StringIO()
+    with contextlib.redirect_stdout(shown):
+        modulecheck.summarize(index)
+    assert "2 more use the answers of a function without" in shown.getvalue(), shown.getvalue()
+    print("Three partial proofs use other partial proofs, and seven forged pairs were refused")
+
+
 def check(work):
     planned = json.loads((ROOT / "examples/compiler.json").read_text())
     assert COMPILER == {r["function"] for r in planned if "known" in r}, "list each such function here"
     refusals(work)
     beside_partial(work)
+    partials()
     archive, members = prove()
     with ThreadPoolExecutor(1) as pool:
         replayed = pool.submit(replay, archive)

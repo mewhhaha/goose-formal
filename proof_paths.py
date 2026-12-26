@@ -18,6 +18,7 @@ from threading import Lock
 
 import proof_answers
 import proof_callees
+import proof_digits
 import proof_search
 from proof_export import exported
 from proof_stages import Named, Stages
@@ -114,6 +115,24 @@ def subtracted(t):
     if t.name == "Semantics_3a_difference" and all(a.name == "#" for a in t.args) and t.args[2].args[0] <= t.args[1].args[0] < 256:
         return Term("#", (t.args[1].args[0] - t.args[2].args[0],))
     return t
+
+
+def folded(t):
+    """Finish the bit arithmetic of small literals as well."""
+    if not t.args or t.name == "#":
+        return t
+    t = subtracted(Term(t.name, tuple(map(folded, t.args))))
+    if t.name == "Bits_3a_high" and all(a.name == "#" for a in t.args) and t.args[1].args[0] < 256:
+        return Term("#", (t.args[1].args[0] >> t.args[0].args[0],))
+    if t.name == "Bits_3a_masked" and all(a.name == "#" for a in t.args) and t.args[0].args[0] >= 8 and t.args[1].args[0] < 256:
+        return Term("#", (t.args[1].args[0] & t.args[2].args[0],))
+    if t.name == "Bits_3a_fill" and t.args[0].name == ".False":
+        return t.args[3]
+    return t
+
+
+# Operations on the bits of a number.
+ARITHMETIC = ("Bits_3a_low", "Bits_3a_word__or", "Bits_3a_masked", "Bits_3a_fill", "Bits_3a_high")
 
 
 def abstract(prefix):
@@ -232,6 +251,8 @@ class Search:
         self.remember = remember
         # Whether a number that equals a literal settles later tests of it.
         self.literals = False
+        # Whether the number of bits of a number settles later tests of it.
+        self.sizes = False
         self.repeated = set()
         self.decided = {}
         self.facts = {}
@@ -765,6 +786,8 @@ class Search:
                 elif self.remember and not self.literals:
                     # Most proofs don't need this, so it only runs after a failure.
                     self.literals = True
+                elif self.remember and not self.sizes:
+                    self.sizes = True
                 else:
                     raise
             helpers, definitions, self.size, memo, shared, uses = before
@@ -775,7 +798,7 @@ class Search:
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
         if pivot not in self.decided:
-            return self.ranked(pivot) or self.literal(pivot) if self.remember else None
+            return self.ranked(pivot) or self.literal(pivot) or self.sized(pivot) if self.remember else None
         self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
         return pivot, Term("." + ctor), name
@@ -852,6 +875,87 @@ class Search:
             kind = "flag" if after.name in (".True", ".False") else "order"
             use = replace(pivot, number, abstract("number")).pretty()
             return pivot, after, f"Literal.{kind}(~number => {use}, {number.pretty()}, {value.pretty()}, {self.facts[test][0]})"
+        return None
+
+    def few_bits(self, width, value):
+        """The proof that a number has at most `width` bits, from its form or from a decision, or None."""
+        digit = Term("Bits_3a_disjoin", value.args) if value.name == "Bits_3a_word__or" else value
+        if width >= 8 and (digit := proof_digits.marked(digit)):
+            return f"Unfold.digit({width}n, {digit.pretty()}, {value.pretty()}, {{==}}, {{==}})"
+        if shift := proof_digits.shifted(value):
+            count, whole = shift.args[0].args[0], shift.args[1]
+            fact = self.few_bits(count + width, whole)
+            return fact and f"Unfold.shifted({count}n, {width}n, {count + width}n, {whole.pretty()}, {{==}}, {fact})"
+        for test, outcome in self.decided.items():
+            if test.name == "Nat.cmp" and test.args[0] == value and outcome in ("LT", "EQ"):
+                bound = test.args[1]
+                if bound.name == "#" and bound.args[0] < 1 << min(width, 16):
+                    self.keep(test)
+                    return (f"Unfold.inside({width}n, {value.pretty()}, {bound.pretty()}, {outcome}{{}}, {{==}}, {{==}}, "
+                            f"Equal.sym(Cmp, {outcome}{{}}, {test.pretty()}, {self.facts[test][0]}))")
+            if test.name == "Signed_3a_high" and test.args[1] == value and outcome == "False" and test.args[0].name == "#":
+                least = test.args[0].args[0]
+                if least <= width:
+                    self.keep(test)
+                    clear = f"Equal.sym(Bool, False{{}}, {test.pretty()}, {self.facts[test][0]})"
+                    return f"Unfold.wider({least}n, {width - least}n, {width}n, {value.pretty()}, {clear}, {{==}})"
+        return None
+
+    def unfilled(self, parts):
+        """A shift to the right of a number without a sign fills nothing in."""
+        for t in parts:
+            if t.name == "Bits_3a_fill" and t.args[0].name == ".False":
+                self.used_guards.add("unfold")
+                return t, t.args[3], f"Unfold.unsigned({', '.join(x.pretty() for x in t.args[1:])})"
+        return None
+
+    def sized(self, pivot):
+        """A test that the number of bits of its number settles."""
+        if not self.sizes:
+            return None
+        if step := self.unfilled(terms(pivot)):
+            return step
+        if pivot.name == "Signed_3a_high" and pivot.args[0].name == "#":
+            if fact := self.few_bits(pivot.args[0].args[0], pivot.args[1]):
+                self.used_guards.add("unfold")
+                return pivot, Term(".False"), f"Unfold.clear({pivot.args[0].pretty()}, {pivot.args[1].pretty()}, {fact})"
+        if pivot.name == "Nat.cmp" and pivot.args[1].name == "#":
+            for test, outcome in self.decided.items():
+                if test.name != "Signed_3a_high" or outcome != "True" or test.args[1] != pivot.args[0] or test.args[0].name != "#":
+                    continue
+                width, bound = test.args[0].args[0], pivot.args[1].args[0]
+                # The kernel counts up to the power of two, so it has to be small.
+                if width <= 16 and bound < 1 << width:
+                    self.keep(test)
+                    self.used_guards.add("literal")
+                    return pivot, Term(".GT"), (f"Literal.wide({pivot.args[0].pretty()}, {bound}n, {width}n, "
+                                                f"{self.facts[test][0]}, {{==}})")
+        return None
+
+    def small_number(self, data):
+        """A number that fits where it is cut, or that the path has found equal to a small literal."""
+        if not self.sizes:
+            return None
+        if step := self.unfilled(t for x in data for t in terms(x)):
+            return step
+        parts = dict.fromkeys(t for x in data for t in terms(x) if t.name in ARITHMETIC)
+        for t in parts:
+            if t.name == "Bits_3a_low" and t.args[0].name == "#" and (fact := self.few_bits(t.args[0].args[0], t.args[1])):
+                self.used_guards.add("unfold")
+                return t, t.args[1], f"Unfold.kept({t.args[0].pretty()}, {t.args[1].pretty()}, {fact})"
+        for test, outcome in self.decided.items():
+            if test.name != "Nat.cmp" or outcome != "EQ" or test.args[1].name != "#":
+                continue
+            number, value = test.args
+            for t in (*parts, *({number: None} if any(number in set(terms(x)) for x in data) else ())):
+                if number not in set(terms(t)):
+                    continue
+                after = self.simplify(folded(self.simplify(folded(replace(t, number, value)))))
+                if after.name == "#":
+                    self.keep(test)
+                    self.used_guards.add("literal")
+                    use = replace(t, number, abstract("number")).pretty()
+                    return t, after, f"Literal.number(~number => {use}, {number.pretty()}, {value.pretty()}, {self.facts[test][0]})"
         return None
 
     def low_mask(self, pivot, number, value):
@@ -934,7 +1038,7 @@ class Search:
                 pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
             except Unsupported:
                 # The sides can differ in how they group bytes, or wait for a test of another form.
-                pivot, aligned = None, self.joined_bytes(data)
+                pivot, aligned = None, self.small_number(data) or self.joined_bytes(data)
                 if not aligned:
                     pivot, kind, cases = self.open_test(data), "Bool", ["True", "False"]
                     if pivot is None:
@@ -1236,6 +1340,8 @@ def execution(book, capture, wasm, target):
         start += "import ./LinkedGuard.bend as D\n"
     if "byte" in machine.used_guards:
         start += "import ./QueryByte.bend as Y\n"
+    if "unfold" in machine.used_guards:
+        start += "import ./Unfolding.bend as Unfold\n"
     if "literal" in machine.used_guards:
         start += "import ./KnownNumber.bend as Literal\n"
     if "edit" in machine.used_guards:
@@ -1390,6 +1496,8 @@ import ./Assume.bend as U
         script[0] += "import ./MulLimit.bend as Mul\n"
     if "literal" in guards:
         script[0] += "import ./KnownNumber.bend as Literal\n"
+    if "unfold" in guards:
+        script[0] += "import ./Unfolding.bend as Unfold\n"
     if "shift" in guards:
         script[0] += "import ./Trailing.bend as Trailing\n"
     if "D.covered" in guards or "D.zero" in guards:
