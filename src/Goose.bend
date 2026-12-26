@@ -44,6 +44,7 @@ type Expr is Data:
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   Tours{record: Nat, field: Nat, other: Nat, hops: List<&2,S.Hop>, start: Nat}
+  VisitsTwo{record: Nat, field: Nat, other: Nat, hops: List<&2,S.Hop>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
@@ -395,6 +396,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.ends(lookup(env,record),field,routes,lookup(env,start))
     case Tours{record, field, other, hops, start}:
       S.tours(lookup(env,record),field,other,hops,lookup(env,start))
+    case VisitsTwo{record, field, other, hops, last, start, depth}:
+      S.visits_two(lookup(env,record),field,other,hops,last,lookup(env,start),level(env,depth))
     case ValidRuns{record, field, first, count, target}:
       +x = lookup(env,record)
       S.valid_runs(S.member(x,field),first,count,S.member(x,target))

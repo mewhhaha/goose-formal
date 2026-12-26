@@ -420,6 +420,33 @@ export const recursiveQueries = {
       return [REF, SLICE, TYPE_FN].includes(t.kind);
     },
   },
+  life_has_generics: {
+    types: [{kind: INT}, {kind: 11}], numbers: i => [[i, 0], [i, 16], [i, 17]],
+    answer: function generic({nodes, types}, i, depth) {
+      if (i < 0) return true;
+      if (depth > 16) return false;
+      const t = at(types, i), inner = i => generic({nodes, types}, i, depth + 1);
+      if ([0, 11, 12].includes(t.kind)) return true;
+      if ([REF, TYPE_ARRAY, SLICE].includes(t.kind)) return inner(t.element);
+      let field = -1;
+      if ((t.kind === TYPE_STRUCT || t.kind === TYPE_ENUM) && t.declaration >= 0) field = at(nodes, t.declaration).first;
+      else if (t.kind === TYPE_TUPLE) field = t.first;
+      return child(nodes, field, j => !(at(nodes, j).flags & PAD) && inner(nodes[j].type));
+    },
+  },
+  cg_heap_type_can_grow: {
+    types: [{kind: INT}, {kind: SLICE, element: 14}], numbers: i => [[i, 0], [i, 11], [i, 12]],
+    answer: function grows({nodes, types}, i, depth) {
+      if (i < 0 || i >= types.length) return false;
+      if (depth >= 12) return true;
+      const t = types[i], inner = i => grows({nodes, types}, i, depth + 1);
+      if (t.kind === TYPE_ARRAY) return [3, 4].includes(t.array) || inner(t.element);
+      if (t.kind === REF || t.kind === SLICE) return inner(t.element);
+      if (t.kind === TYPE_STRUCT || t.kind === TYPE_TUPLE) return child(nodes, t.first, i => !(at(nodes, i).flags & PAD) && inner(nodes[i].type));
+      if (t.kind === TYPE_ENUM) return child(nodes, t.first, i => at(nodes, i).type >= 0 && inner(nodes[i].type));
+      return t.kind === TYPE_FN;
+    },
+  },
   cg_may_contain_owner: {
     types: [{kind: INT}, {kind: SLICE}], numbers: i => [[i, 0], [i, i % 8], [i, 8], [i, 9]],
     answer: function owner({nodes, types}, i, depth) {
@@ -513,6 +540,22 @@ function typeQuery(name, call, programTables, frame) {
     fields.forEach((f, i) => nodes.push(node({next: i + 1 < fields.length ? nodes.length + 1 : -1, ...f})));
     nodes.push(node({kind: STRUCT, first}));
     return {first, declaration: nodes.length - 1};
+  }
+
+  if (name === "life_has_generics") {
+    // At depth 16 an absent type still succeeds on the next call.
+    // The enum and tuple read different lists even with the same links.
+    const fields = [node({type: 0}), node({type: 1}), node({kind: ENUM, first: 0})];
+    const links = {first: 1, declaration: 2};
+    check(fields, [type({kind: 11}), type({kind: INT}), type({kind: TYPE_ENUM, ...links}),
+                   type({kind: TYPE_TUPLE, ...links}), type({kind: 0}), type({kind: 12}),
+                   type({kind: REF, element: 6}), type({kind: SLICE})]);
+  }
+
+  if (name === "cg_heap_type_can_grow") {
+    // Both a one-row cycle and a reference back to an enclosing struct.
+    check([], [type({kind: REF, element: 0})]);
+    check([node({type: 1})], [type({kind: TYPE_STRUCT, first: 0}), type({kind: REF, element: 0})]);
   }
 
   for (let round = 0; round < 200; round++) {

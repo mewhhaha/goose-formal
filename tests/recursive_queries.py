@@ -8,7 +8,7 @@ from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
-from trusted import kernel
+from trusted import contracts, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -256,6 +256,41 @@ CASES |= {
     "cg_heap_type_has_ref_or_slice": typed({
         0: True, 1: False, 3: False, 4: False, 6: False, 9: (False, False), 11: False, 12: False, 14: True,
         15: (False, False), 16: False, 99: (False, False)}, 0) + typed({1: True, 14: True}, 12) + typed({3: True, 1: False}, 11),
+    "life_has_generics": typed({
+        0: True, 1: False, 3: False, 4: False, 5: False, 7: False, 9: (False, FAULT), 10: True, 11: False,
+        12: False, 14: True, 15: (False, FAULT), 16: True, 18: False, 99: (False, FAULT)}, 0)
+    + typed({0: True, 10: False, 14: True, 18: False}, 16) + typed({0: False, 9: False, 14: False}, 17)
+    + [(f"[],{rows(described(kind))},0n,16n", True, True) for kind in (0, 11, 12)]
+    + [
+        # The negative index guard takes precedence over the cutoff.
+        ("[],[],Z.mask(64n),17n", True, True),
+        (f"[],{rows(described(3))},0n,Z.mask(64n)", False, False),
+        (f"[],{rows(described(7, element=0))},0n,0n", True, False),
+        # A declaration wins for a struct or enum. Only a tuple reads first directly.
+        (f"{BYTE_FIELDS},{BYTE_TYPES},2n,0n", True, False),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},3n,0n", True, True),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},4n,0n", True, False),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},5n,0n", True, True),
+        (f"{rows(node(10, type=1, flags=PAD))},{rows(described(13, first=0), described(11))},0n,0n", True, False),
+        # A sibling cycle is not a recursive call and has no depth cutoff.
+        (f"{rows(node(10, type=1, next=0))},{rows(described(13, first=0), described(3))},0n,0n", False, FAULT),
+    ],
+    "cg_heap_type_can_grow": typed({
+        0: False, 1: False, 3: False, 4: False, 5: False, 7: True, 9: (False, False),
+        11: False, 12: False, 14: False, 15: (False, False), 16: False, 18: True, 99: (False, False)}, 0)
+    + typed({1: True, 9: True, 14: True}, 12) + typed({1: False, 3: True, 14: False}, 11)
+    + [
+        # A reference or slice can visit the same row until depth 12.
+        (f"[],{rows(described(kind, element=0))},0n,0n", True, True) for kind in (6, 7)
+    ] + [
+        # The depth limit cannot pay for another turn of a sibling loop.
+        (f"{rows(node(10, type=1, next=0))},{rows(described(8, first=0), described(3))},0n,0n", False, FAULT),
+        (f"{rows(node(10, type=1, next=0))},{rows(described(8, first=0), described(3))},0n,12n", True, True),
+        (f"{rows(node(10, type=1, flags=PAD))},{rows(described(8, first=0), described(10))},0n,0n", True, False),
+        (f"[],{rows(described(8, first=99))},0n,11n", False, FAULT),
+        (f"[],{rows(described(8, first=99))},0n,12n", True, True),
+        (f"[],{rows(described(3))},0n,Z.mask(64n)", False, False),
+    ],
     "cg_may_contain_owner": typed({0: False, 11: False, 12: False, 13: False, 14: True, 15: (False, True), 16: True}, 0)
     + typed({13: False}, 8) + typed({13: True}, 9),
     "cg_field_defaults": typed({
@@ -427,6 +462,19 @@ CHANGES = {
         ("next variant", "1741206a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541",
          "1741246a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541"),
     ],
+    "life_has_generics": [
+        ("depth cutoff", "2002421057", "2002420f57"),
+        ("generic type", "420b510d00", "420a510d00"),
+        ("tuple cursor", "420d520d00", "420c520d00"),
+        ("next field", "1741206a4104", "1741246a4104"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
+    "cg_heap_type_can_grow": [
+        ("depth cutoff", "2002420c53", "2002420d53"),
+        ("reference edge", "4207510d00", "4208510d00"),
+        ("grow-shrink array", "4204520d010b4101", "4205520d010b4101"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
     "cg_may_contain_owner": [
         ("limit of the depth", "420855047f", "420955047f"), ("padding", "42808020", "42808040"),
         ("answer after the fields", "410021030c010b410121", "410121030c010b410121"),
@@ -464,6 +512,52 @@ CHANGES = {
         ("next field", "1741206a4104", "1741246a4104"), ("array kind", "420552", "420652"), ("a frame that stays", "20032400", "20042400"),
     ],
 }
+
+
+def depth_contract(folder, last=11):
+    """The proof must use the selected depth and both tables exactly as stated."""
+    _, _, captured = checked_rows(folder)
+    rules = json.loads((folder / "contracts.json").read_bytes())
+    proof = (folder / "Proof.bendtt").read_text()
+    path = rules[0]["requires"][1]
+    assert path[0] == "visits" and path[3:5] == ["depth", last]
+    for index, wrong in [(3, 0), (4, last - 1), (4, last + 1)]:
+        old, path[index] = path[index], wrong
+        request = contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        path[index] = old
+        try:
+            request.audit(proof, kernel.contract_nat, kernel.constructor)
+        except ValueError as exc:
+            assert "in BendTT" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted a changed depth {wrong}")
+    for index, wrong in [(3, path[2]), (3, 1), (4, True), (4, -1), (6, [path[1], path[5]]), (6, [])]:
+        old, path[index] = path[index], wrong
+        try:
+            contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted an invalid two-table path {wrong}")
+        path[index] = old
+    print("Rejected three changed depths and six invalid two-table paths")
+
+
+def cyclic_fields(goosew):
+    """Project the links of a real checked struct containing a reference to itself."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "cell.goose"
+        path.write_text("struct Cell { next: Cell&, key: i64, }\nexport fn head(c: Cell&) -> i64 { return c.next.key; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path]))
+    cell, = (t for t in ir["types"] if t["kind"] == 8)
+    ref = ir["types"][ir["nodes"][cell["first"]]["type_id"]]
+    assert ref["kind"] == 7 and ref["element"] == cell["id"]
+    link = lambda i: i if i >= 0 else None
+    nodes = rows(*(node(n["kind"], flags=PAD if n["flags"] & (1 << 19) else 0,
+                        next=link(n["next"]), type=link(n["type_id"])) for n in ir["nodes"]))
+    types = rows(*(described(t["kind"], element=link(t["element"]), first=link(t["first"]), array=t["array_kind"])
+                   for t in ir["types"]))
+    return f"{nodes},{types},{cell['id']}n,0n", True, True
 
 
 def word(value, bits=32):
@@ -584,7 +678,8 @@ def missing_route(record, name, second=False, at=-1, start=False):
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
     requires = conditions[0]["requires"]
     ends = requires[1] if requires[0] == "&&" else requires
-    routes = ends[4][1] if second else ends[3]
+    at_routes = 5 if ends[0] == "visits" else 3
+    routes = ends[at_routes + 1][1] if second else ends[at_routes]
     if start:
         conditions[0]["requires"] = ends
     elif len(routes) > 1:
@@ -614,6 +709,8 @@ def check(folder, goosew):
     if name == "source_embed_literal":
         frame_copies(folder)
     conditions = {"cg_replayable": ["codegen/recursive/replayable"], "cc_has_yield": ["codegen/recursive/has-yield"],
+                  "cg_heap_type_can_grow": ["codegen/recursive/heap-type-growth", False, 1],
+                  "life_has_generics": ["checker/recursive/has-generics", False, 1],
                   "source_embed_literal": ["paths/embed-literal"],
                   "cg_from_bytes_needs_check": ["codegen/recursive/from-bytes", False, 1],
                   "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
@@ -635,6 +732,12 @@ def check(folder, goosew):
         missing_route(record, *conditions[name], start=True)
     if name == "source_embed_literal":
         check_examples(folder, [*CASES[name], embedded_path(goosew)], model=True)
+    elif name == "life_has_generics":
+        depth_contract(folder, 16)
+        check_examples(folder, CASES[name], model=True, predicate=True)
+    elif name == "cg_heap_type_can_grow":
+        depth_contract(folder)
+        check_examples(folder, [*CASES[name], cyclic_fields(goosew)], model=True, predicate=True)
     elif name == "cg_from_bytes_needs_check":
         check_examples(folder, [*CASES[name], checked_fields(goosew)], model=True, predicate=True)
     else:

@@ -888,6 +888,32 @@ Its condition is an `ends` for the start row and, joined by `&&`,
 the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
 has these lemmas.
 
+For a query with two tables, `visits` takes the same second table and
+routes as `ends`. Both [the heap growth query](../examples/codegen/recursive/heap-type-growth.json)
+and [the reference query](../examples/codegen/recursive/heap-type-refs.json)
+test the row index first, then return at `depth >= 12`. The last depth
+that can recurse is 11. Both conditions also require a nonnegative depth.
+Only a route back to the type table spends one level. A list of fields or
+variants must end within its own visit bound every time it is entered.
+For example, the growth query can follow a `Cell&` field of `Cell` back
+to the same type until depth 12. A sibling list that never ends fails
+the condition even if its first field could decide the answer. The routes
+can also inspect the type of a padding field that the query skips.
+
+[`life_has_generics`](../examples/checker/recursive/has-generics.json)
+takes a nonnegative depth and stops after depth 16. A negative type
+index returns true even past that cutoff. A reference, slice or array
+follows its element. For a struct or enum, the path to the fields goes
+through a nonnegative declaration index. A missing declaration leaves
+the cursor at its negative initializer. A tuple uses its own first
+field. Each list must end, but references can lead back to a type the
+query has already seen.
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --wasm -O2 \
+  --only cg_heap_type_can_grow --only cg_heap_type_has_ref_or_slice
+```
+
 [`source_embed_literal`](../examples/paths/embed-literal.json) takes
 the left child of a cast or a unary `*`. At a name it can instead
 follow the symbol to its declaration and then the right child. The
@@ -2433,6 +2459,7 @@ a parameter or a JSON array with the operation first.
 | `["probe", slots, rows, column, key, start, free, found]` | [A search of hash slots](#a-search-of-hash-slots) from i64 slot `start` that ends at a free slot or at the row with this key |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
+| `["visits", table, start, depth, last, routes, [other, more]]` | Each return to the first table costs one level. Each list in the second table must end within its row count |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["ends", table, start, routes, [other, routes]]` | The same for [paths through two tables](#recursion-bounded-by-the-rows), such as types and their fields |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |

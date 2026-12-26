@@ -3824,11 +3824,14 @@ class Projection(KnownCalls, GeneralLoops):
         return entry
 
     @staticmethod
-    def plain_statements(statements):
+    def plain_statements(statements, *, guarded=False):
         """Only tests, returns, bindings that never change, and loops with a cursor of their own."""
-        for n, after in zip(statements, [*statements[1:], None]):
+        for i, n in enumerate(statements):
             if n["kind"] == 10 and n["flags"] & 1:
-                if after is None or after["kind"] != 28:
+                j = i + 1
+                if guarded and j < len(statements) and statements[j]["kind"] == 27:
+                    j += 1
+                if j >= len(statements) or statements[j]["kind"] != 28:
                     return False
             elif n["kind"] not in (10, 27, 28, 33):
                 return False
@@ -3886,13 +3889,25 @@ class Projection(KnownCalls, GeneralLoops):
         return self.cursor_index(body, name["symbol"])
 
     def last_depth(self, params, statements):
-        """Read the last depth that a query visits from an entry guard `... || depth > K`.
+        """Read the last depth before a recursive query stops.
 
-        A query that ends with a loop over children counts its calls by the rows.
+        A separate guard uses either `>=` or `>`. The last depth
+        that can recurse is K-1 or K respectively. The proof must
+        still establish that the resulting number of calls suffices.
         """
-        if not self.plain_statements(statements) or any(n["kind"] == 28 for n in statements):
+        if not self.plain_statements(statements, guarded=True):
             return None
         test = row(self.nodes, statements[0]["left"]) if statements[0]["kind"] == 27 else None
+        if test is not None and len(statements) > 1 and statements[1]["kind"] == 27 and statements[1]["third"] == -1:
+            guard = row(self.nodes, statements[1]["left"])
+            if guard["kind"] == 19 and (guard["integer"], self.record(guard)["text"]) in ((42, ">="), (40, ">")):
+                depth, stop = row(self.nodes, guard["left"]), row(self.nodes, guard["right"])
+                last = stop["integer"] - (guard["integer"] == 42)
+                if (depth["kind"] == 17 and depth["symbol"] == params[2]["symbol"]
+                        and stop["kind"] == 12 and stop["type_id"] == 5 and 0 <= last < 254):
+                    return last
+        if any(n["kind"] == 28 for n in statements):
+            return None
         if test is None or test["kind"] != 19 or test["integer"] != 53:
             return None
         over = row(self.nodes, test["right"])
@@ -10609,22 +10624,33 @@ class Projection(KnownCalls, GeneralLoops):
         seed = self.term(decl["right"], scope)
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         if guard:
-            # Evaluate the initializer even when the guard replaces it.
-            token = self.record(guard)
-            branch = get(guard["right"])
-            self.record(branch)
-            require(decl["next"] == guard["id"] and token["text"] == "if" and get(guard["left"])["type_id"] == 1
-                    and guard["type_id"] == branch["type_id"] == 0 and branch["kind"] == 11 and branch["first"] >= 0
-                    and guard["first"] == guard["third"] == guard["coerced_type"] == guard["captures"] == -1
-                    and branch["left"] == branch["right"] == branch["third"] == branch["next"] == -1,
-                    "expected a guard on the initial cursor")
-            condition = self.term(guard["left"], scope)
-            assignment = get(branch["first"])
-            changed, value = self.local_assign(assignment, scope)
-            require(changed == slot and assignment["integer"] == 36
-                    and assignment["first"] == assignment["third"] == assignment["next"] == -1,
-                    "expected one assignment to the initial cursor")
-            choice = f"G.If{{{condition}, {value}, G.Name{{{slot}n}}}}"
+            # Evaluate the initializer once. Test the alternatives in order
+            # and take just the first matching assignment to this cursor.
+            require(decl["next"] == guard["id"], "expected a guard on the initial cursor")
+            alternatives = []
+            seen = set()
+            while guard:
+                token = self.record(guard)
+                branch = get(guard["right"])
+                self.record(branch)
+                require(guard["id"] not in seen and guard["kind"] == 27 and token["text"] == "if"
+                        and (not seen or guard["next"] == -1) and get(guard["left"])["type_id"] == 1
+                        and guard["type_id"] == branch["type_id"] == 0 and branch["kind"] == 11 and branch["first"] >= 0
+                        and guard["first"] == guard["coerced_type"] == guard["captures"] == -1
+                        and branch["left"] == branch["right"] == branch["third"] == branch["next"] == -1,
+                        "expected a guard on the initial cursor")
+                seen.add(guard["id"])
+                condition = self.term(guard["left"], scope)
+                assignment = get(branch["first"])
+                changed, value = self.local_assign(assignment, scope)
+                require(changed == slot and assignment["integer"] == 36
+                        and assignment["first"] == assignment["third"] == assignment["next"] == -1,
+                        "expected one assignment to the initial cursor")
+                alternatives.append((condition, value))
+                guard = get(guard["third"]) if guard["third"] >= 0 else None
+            choice = f"G.Name{{{slot}n}}"
+            for condition, value in reversed(alternatives):
+                choice = f"G.If{{{condition}, {value}, {choice}}}"
             seed = f"G.Let{{{slot}n, {seed}, {choice}}}"
         test = self.term(loop["left"], scope)
         require(len(entry["deep"]["targets"]) == calls, "recursive call outside the tests of a walk")

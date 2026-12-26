@@ -6450,21 +6450,34 @@ fn emit_deep_walk(c: Context, decl: Node, loop_id: i64, work: Work&, out: u8[>..
     expr(c, decl.right, work, out);
     out.append(str(", +v", pos, " => "));
     if decl.next != loop_id {
-        let choice = ir.nodes[decl.next];
-        if choice.ty != 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL || choice.third >= 0 ||
-           choice.first >= 0 || choice.coerced >= 0 || choice.captures >= 0 || choice.right < 0 {
-            reject(ir, choice, "expected a guard on the initial cursor");
+        var choices = 0;
+        var at = decl.next;
+        while at >= 0 {
+            let choice = ir.nodes[at];
+            if choices >= ir.nodes.len || choice.kind != N_IF || (choices > 0 && choice.next >= 0) ||
+               choice.ty != 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL ||
+               choice.first >= 0 || choice.coerced >= 0 || choice.captures >= 0 || choice.right < 0 {
+                reject(ir, choice, "expected a guard on the initial cursor");
+            }
+            let arm = ir.nodes[choice.right];
+            if arm.kind != N_BLOCK || arm.ty != 0 || arm.first < 0 || arm.left >= 0 || arm.right >= 0 || arm.third >= 0 || arm.next >= 0 {
+                reject(ir, arm, "expected the block of a cursor guard");
+            }
+            let change = ir.nodes[arm.first];
+            if change.first >= 0 || change.third >= 0 || change.next >= 0 || change.integer != 36 {
+                reject(ir, change, "expected one cursor assignment");
+            }
+            out.append("S.choose(");
+            expr(active, choice.left, work, out);
+            out.append(", ");
+            let assigned = local_assignment(active, change, -1, work, out);
+            if assigned.symbol != decl.symbol { reject(ir, change, "expected the initial cursor"); }
+            out.append(", ");
+            choices++;
+            at = choice.third;
         }
-        let arm = ir.nodes[choice.right];
-        if arm.kind != N_BLOCK || arm.ty != 0 || arm.first < 0 || arm.left >= 0 || arm.right >= 0 || arm.third >= 0 || arm.next >= 0 {
-            reject(ir, arm, "expected the block of a cursor guard");
-        }
-        let change = ir.nodes[arm.first];
-        if change.first >= 0 || change.third >= 0 || change.next >= 0 || change.integer != 36 {
-            reject(ir, change, "expected one cursor assignment");
-        }
-        let assigned = local_assignment(active, change, choice.left, work, out);
-        if assigned.symbol != decl.symbol { reject(ir, change, "expected the initial cursor"); }
+        out.append(str("v", pos));
+        for _ in choices { out.push(')'); }
         out.append(str("), +v", pos, " => "));
     }
 
@@ -9868,12 +9881,12 @@ fn emit_groups(ir: IR, f: Node, index: i64, out: u8[>..]&) {
 
 // Only tests, returns, bindings that never change, and loops with a
 // cursor of their own.
-fn plain_statements(ir: IR, first: i64) -> bool {
+fn plain_statements(ir: IR, first: i64, guarded: bool = false) -> bool {
     var id = first;
     while id >= 0 {
         let n = ir.nodes[id];
         if n.kind == N_VARIABLE && (n.flags & F_VAR) != 0 {
-            if n.next < 0 || ir.nodes[n.next].kind != N_WHILE { return false; }
+            if n.next < 0 || (ir.nodes[n.next].kind != N_WHILE && (!guarded || deep_loop(ir, n) < 0)) { return false; }
         } else if n.kind != N_IF && n.kind != N_RETURN && n.kind != N_WHILE && n.kind != N_VARIABLE { return false; }
         id = n.next;
     }
@@ -9928,8 +9941,19 @@ fn last_depth(ir: IR, f: Node) -> i64 {
     if node < 0 || ir.nodes[node].next < 0 { return -1; }
     let depth = ir.nodes[ir.nodes[node].next];
     if ir.nodes[node].ty != I64 || depth.ty != I64 || depth.next >= 0 || ir.nodes[id].kind != N_IF { return -1; }
-    if !plain_statements(ir, id) { return -1; }
-    // A query that ends with a loop over children counts its calls by the rows.
+    if !plain_statements(ir, id, true) { return -1; }
+    // A row-range guard can precede a separate depth cutoff. Count
+    // calls by depth and visits to siblings by their own loop budget.
+    let second = ir.nodes[ir.nodes[f.right].first].next;
+    if second >= 0 && ir.nodes[second].kind == N_IF && ir.nodes[second].third < 0 && ir.nodes[second].left >= 0 {
+        let test = ir.nodes[ir.nodes[second].left];
+        if test.kind == N_BINARY && (test.integer == 42 || test.integer == 40) && test.aux == I64 && test.left >= 0 && test.right >= 0 &&
+           counter(ir.nodes[test.left], depth.symbol) && ir.nodes[test.right].kind == N_INTEGER && ir.nodes[test.right].ty == I64 {
+            let stop = ir.nodes[test.right].integer;
+            if test.integer == 42 && stop > 0 && stop <= 254 { return stop - 1; }
+            if test.integer == 40 && stop >= 0 && stop < 254 { return stop; }
+        }
+    }
     while id >= 0 { if ir.nodes[id].kind == N_WHILE { return -1; } id = ir.nodes[id].next; }
     let either = ir.nodes[ir.nodes[ir.nodes[f.right].first].left];
     if either.kind != N_BINARY || either.integer != 53 { return -1; }

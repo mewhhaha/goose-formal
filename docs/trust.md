@@ -1946,8 +1946,14 @@ depth, or if its first local after any guards reads the row at one of
 its numbers. The source model and the Wasm model each replace a nested
 call with a copy of the body that has one call less, and with a fault
 once none is left. Both take the number of calls from the same guard
-constant, or from the row count of that table plus one. A query with a
-loop among its statements takes the rows. A wrong number can fail a
+constant, or from the row count of that table plus one. A guard
+`depth >= K` in the second statement after a first `if` supplies
+`K + 1` calls, including the last one that tests the cutoff. The
+[growth query](../examples/codegen/recursive/heap-type-growth.json)
+can revisit a type. Each loop inside a branch has its own bound from
+the number of field rows. An open path in `S.toured` may reach the
+cutoff at a type row. The same check still rejects an exhausted loop
+and a missing row. A wrong number can fail a
 proof but cannot make a false one pass, because running out faults and
 the safety theorem excludes faults. The kernel audit checks that every
 recursive call in the Wasm body names the proved function and passes all
@@ -1956,13 +1962,16 @@ and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
 
-In a walk over children, the cursor declaration may be followed by one
-`if` without an `else` before the `while`. Its body must be a single
-assignment to that same cursor. The capture binds the initialized
-value before choosing the replacement or the old value. As with the
-initializer, neither the guard nor the assignment may call the query
-itself. [The field query](../examples/codegen/recursive/from-bytes.json)
-uses this form when a declaration supplies the list of fields.
+In a walk over children, an `if` and any following `else if` arms can
+choose the first row after the cursor declaration and before the
+`while`. Each arm must assign that same cursor exactly once. The capture
+binds the initializer once, uses the first matching assignment and keeps
+the old value if no test succeeds. No initializer, guard or assignment
+may call the query itself. [The field query](../examples/codegen/recursive/from-bytes.json)
+uses a single guard. [The lifetime checker](../examples/checker/recursive/has-generics.json)
+reads the declaration of a struct or enum and selects a tuple's first
+field in a second arm. Its earlier guard `depth > 16` allows recursion
+at depth 16. The call at depth 17 still tests the type index first.
 
 A query that copies its row keeps the copy in a stack frame while it
 calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)
