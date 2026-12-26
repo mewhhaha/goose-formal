@@ -10593,6 +10593,8 @@ def taken(old: Slot, n: Nat, new: S.Atom) -> Slot:
       Header{h,Rows{p,w,freed(layout,Nat.sub(free_rows(layout),n)),rows}}
     case Inline{Rows{p,w,+layout,xs}} S.Table{rows}:
       Inline{Rows{p,w,freed(layout,Nat.sub(free_rows(layout),n)),rows}}
+    # The rows of a slice. Nothing can make it longer.
+    case Rows{p,w,layout,xs} S.Table{rows}: Rows{p,w,layout,rows}
     case Long{x} S.Word{y}: Long{y}
     case Flag{a} S.Bit{b}: Flag{b}
     case _ _: Unknown{}

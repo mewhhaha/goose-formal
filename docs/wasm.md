@@ -2156,7 +2156,7 @@ functions apart from the compiler plan:
 
 - A request without `"assumes": "diagnose"` is refused, and a batch cannot
   hold both complete and incomplete proofs.
-- The batch counts them as up to an unproved call, not as proved.
+- The batch counts them apart, as proofs for inputs that reach no unproved call.
 - `--check-group`, `--check-calls` and the coverage manifest refuse them.
 
 [Its test](../tests/open_calls.py) checks each of these, and rejects changes

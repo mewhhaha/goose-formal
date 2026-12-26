@@ -3,7 +3,7 @@
     python3 tools/compare_targets.py ../main [function ...]
 
 GOOSEW and SELFHOST name the compiler and its sources, as for the tests. For
-each function in examples/compiler.json and examples/agreed.json this decodes the Wasm code, the plan of
+each function in examples/compiler.json, examples/agreed.json and examples/reported.json this decodes the Wasm code, the plan of
 a procedure, the inputs and the call of the interpreter in both checkouts. It
 also runs the part of the replay check that derives the used fields, columns
 and changes of each record from the captured source, which can refuse a proof
@@ -28,7 +28,7 @@ root, names = Path(sys.argv[1]), sys.argv[3:]
 sys.path[:0] = [str(root / "tests"), str(root)]
 import wasm_functions
 from trusted import kernel
-plans = [root / "examples" / name for name in ("compiler.json", "agreed.json")]
+plans = [root / "examples" / name for name in ("compiler.json", "agreed.json", "reported.json") if (root / "examples" / name).is_file()]
 plan = [r for path in plans for r in json.loads(path.read_text()) if not names or r["function"] in names]
 source, gooxedo = Path(os.environ["SELFHOST"]).resolve() / "main.goose", wasm_functions.load_gooxedo()
 with tempfile.TemporaryDirectory() as work:
