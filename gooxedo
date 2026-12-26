@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -761,7 +762,12 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
         raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
     if later:
         with memory.share(name), ci_timing.phase("bendtt", proof=proof):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
             kernel_check(folder, kernel)
+        # The system only tells the largest child of this worker so far.
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        if peak > before:
+            ci_timing.note(f"peak-kb proof:{name} {peak}")
 
 
 def prepare(folder, model, captured, target, receipt, proofs, conditions, version, *, draft=False):

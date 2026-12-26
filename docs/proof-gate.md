@@ -105,8 +105,9 @@ Both final jobs derive their expected assignments from the checked plan.
   an artifact named for the tested base and tree. On a push to main,
   [ci_proven.py](../tools/ci_proven.py) looks for that name. It accepts only
   a successful run of this workflow for the PR whose merge produced the
-  pushed commit. A lookup failure or any mismatch runs the full gate,
-  and so does a push that finds no tool builds saved by main for its pins.
+  pushed commit. A lookup failure or any mismatch runs the full gate.
+  If GitHub has dropped the tool builds saved by main, or the pins are new,
+  the push also runs Readiness, which builds and saves them again.
 * Each matrix entry emits a distinct digest through an Actions job output.
   Both final jobs require the exact output and artifact sets for the current
   attempt. Partial reruns cannot borrow shard results from earlier attempts.
