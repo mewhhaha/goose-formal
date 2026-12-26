@@ -58,7 +58,8 @@ def known_needs(entry, own, target):
     free bytes, the stack and whether the runtime may forward addresses.
     `own` and `target` are the evidence and the compiled facts of that proof.
     """
-    extra = target.keys() - BINDINGS
+    # A push to the array of local types needs one free row there, like any other table.
+    extra = target.keys() - BINDINGS - {"reserved_local_bytes"}
     require(not extra, f"the proof of {entry['function']} assumes more than a call can state ({', '.join(sorted(extra))})")
     # Its stack has one size, and only global 10 limits it.
     require("scratch_bytes" not in target or not target.get("recursive") and target.get("frame_limits", 1) == 1,
@@ -79,6 +80,9 @@ def known_needs(entry, own, target):
     else:
         rows = {f["offset"]: target.get("reserved_rows", 1) for f in fields
                 if "reserved_row_bytes" in target and f.get("table", {}).get("append")}
+        for f in fields:
+            if "reserved_local_bytes" in target and f["ordinal"] == own["functions"][0]["emission"].get("locals"):
+                rows[f["offset"]] = 1
     return {**needs, "offsets": [f["offset"] for f in fields], "keys": [f["ordinal"] for f in fields],
             "rows": [rows.get(f["offset"], 0) for f in fields], "room": target.get("spare_bytes", 0)}
 
