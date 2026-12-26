@@ -1,0 +1,6 @@
+[
+  {"function":"check_binding_push","requires":
+    ["&&",["add-safe",["field","list","count"],1],
+      ["||",["negative",["field","list","last"]],
+        ["<",["field","list","last"],["len",["field","c","binding_work"]]]]]}
+]

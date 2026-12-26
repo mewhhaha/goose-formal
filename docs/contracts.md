@@ -2365,10 +2365,38 @@ The compiler functions [`cg_length_load`](../examples/step_writers/cg_length_loa
 and [`cg_length_store`](../examples/step_writers/cg_length_store.json) both
 read `p.types[id]` through [`cg_static_prefix`](../examples/tables/prefix/conditions.json).
 Each requires `id < len(p.types)` at entry and proves the same condition
-for the call. The comparison uses the unsigned magnitude of `id`, so
+for the call. The comparison uses the unsigned bit pattern of `id`, so
 a negative index cannot select a row in a Wasm32 table. The proofs split
 on the signed tests `count < 65536` and `count <= 4294967295`. The
 condition admits all counts in both address modes.
+
+The query `cg_value_array_adaptation` needs no entry condition. It calls
+`cg_owner` on both type indices before it reads either row. A failed
+ownership test returns false. In particular, an empty table or an index
+outside the table is a defined input.
+
+### Appending a row
+
+[`check_binding_push`](../examples/step_writers/check_binding_push.json)
+and [`check_interval_push`](../examples/step_writers/check_interval_push.json)
+increment `list.count` and append to the corresponding work table. The
+count must have room for one more in a signed i64. A negative `list.last`
+starts a list. Otherwise it must name a row **before** the push. The
+[`retained` lemma](../src/RowEdit.bend) proves that the old index still
+works when the checker links its row to the new one. An index equal to
+the old length could write a self-link, so the condition excludes it.
+
+[`check_push_type_chain`](../examples/step_writers/check_push_type_chain.json)
+uses the new length minus one as the index. Its condition bounds the
+mathematical sum `1 + len(c.integer_work)` by the largest signed i64.
+[`Appended.last`](../src/Appended.bend) proves that the subtraction
+cannot overflow. The previous chain head is copied without following it.
+
+[`opt_watch_dependency`](../examples/step_writers/opt_watch_dependency.json)
+first indexes `cache.watch_heads` by `node`. The head at that position
+must be negative or name a row of `cache.watches`. No other head needs
+to be valid. This covers both an early return for a matching summary
+and installing a new watch.
 
 ## Writing a condition
 

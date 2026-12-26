@@ -2412,5 +2412,10 @@
   {"function": "cg_thread_worker_id", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_thread_worker_id.json"},
   {"function": "cg_raw_slot", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_raw_slot.json"},
   {"function": "cg_length_load", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_length_load.json"},
-  {"function": "cg_length_store", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_length_store.json"}
+  {"function": "cg_length_store", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_length_store.json"},
+  {"function": "check_binding_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_binding_push.json"},
+  {"function": "check_interval_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_interval_push.json"},
+  {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
+  {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},
+  {"function": "cg_value_array_adaptation", "module": "codegen.goose", "auto": true}
 ]

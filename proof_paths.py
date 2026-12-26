@@ -756,7 +756,9 @@ class Search:
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
         if pivot not in self.decided:
-            return self.ranked(pivot) or self.literal(pivot) if self.remember else None
+            if self.remember:
+                return self.after_push(pivot) or self.ranked(pivot) or self.literal(pivot)
+            return None
         self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
         return pivot, Term("." + ctor), name
@@ -851,6 +853,33 @@ class Search:
         if width.name != "#" or not 0 <= width.args[0] < 63:
             return None
         return replace(count.args[1], number, abstract("number")).pretty()
+
+    def after_push(self, pivot):
+        """Use a bound from before a push to justify indexing the resulting table."""
+        if pivot.name == "Nat.cmp":
+            index, size = pivot.args
+        elif (pivot.name == "Semantics_3a_safe" and pivot.args[0].name == ".Semantics_3a_Minus"
+              and pivot.args[1] == Term("#", (63,)) and pivot.args[3] == Term("#", (1,))):
+            index, size = None, pivot.args[2]
+        else:
+            return None
+        if size.name != "Semantics_3a_rows" or size.args[0].name != "Semantics_3a_extend__cells":
+            return None
+        rows, cells = size.args[0].args
+        length = Term("Semantics_3a_rows", (rows,))
+        if index is None:
+            sign = Term("Signed_3a_high", (pivot.args[1], Term(".Succ", (length,))))
+            if self.decided.get(sign) != "False":
+                return None
+            self.keep(sign)
+            self.used_guards.add("appended")
+            return pivot, Term(".True"), f"Appended.last({rows.pretty()}, {cells.pretty()}, {self.facts[sign][0]})"
+        old = Term("Nat.cmp", (index, length))
+        if self.decided.get(old) != "LT":
+            return None
+        self.keep(old)
+        self.used_guards.add("edit")
+        return pivot, Term(".LT"), f"E.retained({rows.pretty()}, {cells.pretty()}, {index.pretty()}, {self.facts[old][0]})"
 
     def ranked(self, pivot):
         """An index that passed a signed check of both ends is a row number."""
@@ -1378,6 +1407,11 @@ import ./Assume.bend as U
         script[0] += "import ./Appended.bend as Appended\n"
     if "constant" in guards:
         script[0] += "import ./ConstantCall.bend as Constant\n"
+    if target and not remember:
+        # A query has proved its source obligations. Comparing both
+        # interpreters evaluates the source again under modular arithmetic.
+        # Give this phase one more reduction budget. Writers already have ten.
+        book.allow()
     backend = execution(book, capture, wasm, target) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     return "\n\n".join(dict.fromkeys(script)) + "\n", backend
