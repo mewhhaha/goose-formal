@@ -11254,6 +11254,11 @@ def run_joined(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +code: Code, +ls: Lo
                +room: Nat, +limit: Nat) -> S.Value:
   split_records(sizes,run_beside(at,depth,code,ls,m,plan,keys,room,limit))
 
+# The same with a limit for each loop.
+def run_joined_looped(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+                      +room: Nat, +limit: Nat, +width: Nat, +trips: Trips, +callees: Callees) -> S.Value:
+  split_records(sizes,run_looped(at,depth,code,ls,m,plan,keys,room,limit,width,trips,callees))
+
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,
 # so each instruction reaches either the frame or the record. The bytes

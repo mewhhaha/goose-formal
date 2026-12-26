@@ -33,6 +33,33 @@ fn trade(b: Book&, m: const Mark&, e: Ends&, g: Log&, i: i64) {
     e.last = i;
 }
 
+// Calls of functions that write some of these records.
+fn append(b: Book&, key: i64) -> i64 {
+    let id = b.rows.len;
+    b.rows.push(Row { next: -1, key: key, on: false });
+    b.count += 1;
+    return id;
+}
+fn close(e: Ends&, last: i64) { if e.last < last { e.last = last; e.count += 1; } }
+fn attach(b: Book&, e: Ends&, key: i64) -> i64 {
+    let id = append(b, key);
+    b.rows[id].key = b.count;
+    e.first = id;
+    close(e, id);
+    return id;
+}
+fn append_first(b: Book&, e: Ends&, key: i64) { e.first = append(b, key); e.last = e.first; }
+fn pass_on(e: Ends&, g: Log&, b: Book&, key: i64) { g.last = e.first; append_first(b, e, key); g.last += e.last; }
+
+// Look for a key, and append a row if there is none.
+fn seek(b: Book&, e: Ends&, key: i64) -> i64 {
+    var at = 0;
+    while at < b.rows.len { if b.rows[at].key == key { break; } at++; }
+    if at == b.rows.len { at = append(b, key); }
+    e.last = at;
+    return at;
+}
+
 fn main() {
     var b = Book { count: 0, open: false, rows: [] };
     var g = Log { last: 0, marks: [] };
@@ -44,4 +71,8 @@ fn main() {
     g.marks.push(v); g.marks.push(v);
     trade(b, m, e, g, 0); trade(b, m, e, g, 1);
     print(b.count + e.first + e.last + e.count + g.last + g.marks[1].key + b.rows[0].next);
+    let n = attach(b, e, 9);
+    pass_on(e, g, b, n);
+    e.count = seek(b, e, 2);
+    print(e.first, " ", e.last, " ", e.count, " ", b.count, " ", g.last, "\n");
 }

@@ -1696,8 +1696,16 @@ compares it with a separate model on random bodies.
 
 Each record has a type of its own, and the proof assumes that they lie apart in
 memory, with all their arrays. A caller must not pass a row of one written
-record as another record. A call of a writer, a loop, and code appended to a
-buffer are refused beside several written records.
+record as another record.
+
+The function may call others that write some of these records. The model
+of the called one gives the records that it writes, and they take their places
+among those of the caller. A record can't be handed on twice, or once to
+write and once to read. A loop may only change locals there. `run_joined_looped` runs
+such a body with a limit for each loop. The walk of `reach.py` takes the page
+resolver as a function that gives back its argument, if the receipt assumes that
+no page is mapped. A loop that changes a record, and code appended to a buffer, are refused
+beside several written records.
 [Small functions](../examples/two_writers/pairs.goose) let an array of either record
 grow, exchange numbers between two arrays, and return a number. The
 [tests](../tests/two_writers.py) change the compiled code and the places of the

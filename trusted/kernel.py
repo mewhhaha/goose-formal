@@ -2894,7 +2894,8 @@ def audit_procedure(capture, root, emission, groups, target):
     if "joined" in emission and (
             not isinstance(joined, list) or len(joined) < 2 or any(type(i) is not int for i in joined)
             or joined != sorted(set(joined)) or joined[0] != written or not set(joined) <= set(range(len(records)))
-            or any(read_only(records[i]) for i in joined) or "steps" not in emission or emission["calls"] or "code" in emission
+            or any(read_only(records[i]) for i in joined) or "steps" not in emission or "code" in emission
+            or not isinstance(emission["calls"], list) or any(c.get("kind") != "whole" for c in emission["calls"])
             or any("same" in fn for fn in fns)):
         raise ValueError("invalid joined records of a procedure")
     if (type(written) is not int or not 0 <= written < len(groups) or read_only(records[written])
@@ -3088,10 +3089,10 @@ def procedure_call(slots, m, signature, wasm, limits=None):
         # The record of module variables is no parameter of the code.
         run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
     if "joined" in signature["emission"]:
-        if not run.startswith("run__beside"):
+        if not run.startswith(("run__beside", "run__looped")):
             raise ValueError("unsupported runner for joined records")
         sizes = vector(nat(len(records[i]["fields"]), 8191) for i in signature["emission"]["joined"][:-1])
-        run = run.replace("run__beside", f"run__joined +{sizes}")
+        run = run.replace("run__beside", f"run__joined +{sizes}").replace("run__looped", f"run__joined__looped +{sizes}")
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
             f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
             f"{''.join(' +' + term for term in limits or ())})")
