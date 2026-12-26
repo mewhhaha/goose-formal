@@ -96,6 +96,35 @@ class RegressionPlan(unittest.TestCase):
             self.results.append(result)
         self.examples = [result for result in self.results if result["roots"]]
 
+    def test_incremental_examples_keep_their_negative_checks(self):
+        old = next(group for group in self.examples if "different_comparison:lex_digit" in group["work"])
+        shard = old["shard"]
+        expected = ci.plan()[shard]
+        retained = set(expected["roots"]) - {"lex_digit"}
+        saved = ci.inherited(shard, expected, (None, expected, old, retained))
+        done = [case for case in old["work"] if case.endswith(":lex_digit")]
+        with (tempfile.TemporaryDirectory() as work, patch.dict(os.environ, GOOSEW="fixture", SELFHOST=work),
+              patch.object(check, "configure"), patch.object(check, "SELFHOST", Path(work), create=True),
+              patch.object(ci, "identity", return_value=old["identity"]),
+              patch.object(check, "compiler_examples", return_value=({"lex_digit": None}, done)) as run):
+            (Path(work) / "main.goose").touch()
+            self.assertEqual(ci.run(shard, saved), old)
+            self.assertEqual(run.call_args.args[1], ["lex_digit"])
+            run.return_value = ({"lex_digit": None}, done[:-1])
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                ci.run(shard, saved)
+            run.reset_mock()
+            all_saved = ci.inherited(shard, expected, (None, expected, old, set(expected["roots"])))
+            self.assertEqual(ci.run(shard, all_saved), old)
+            run.assert_not_called()
+
+    def test_missing_base_negative_forces_fresh_work(self):
+        group = next(group for group in self.examples if "different_comparison:lex_digit" in group["work"])
+        expected = ci.plan()[group["shard"]]
+        group["work"].remove("different_comparison:lex_digit")
+        partial = {field: group[field] for field in ("work", "roots")}
+        self.assertIsNone(ci.inherited(group["shard"], expected, (None, partial, group, {"lex_digit"})))
+
     def test_exact_partition(self):
         names = [r["function"] for r in json.loads(check.COMPILER_PLAN.read_bytes())]
         self.assertCountEqual(names, [name for group in self.examples for name in group["roots"]])

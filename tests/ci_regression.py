@@ -119,7 +119,20 @@ def validate(results):
     return common
 
 
-def run(shard):
+def inherited(shard, expected, previous):
+    """Reuse a runtime only together with all of its follow-up cases."""
+    _, assignment, result, same = previous
+    check_identity(result["identity"])
+    if result != {"shard": shard, **assignment, "identity": result["identity"]}:
+        raise ValueError("base examples disagree with their assignment")
+    keep = set(expected["roots"]) & same & set(assignment["roots"])
+    work = [case for case in expected["work"] if case.split(":", 1)[1] in keep]
+    if not keep or any(case not in assignment["work"] for case in work):
+        return None
+    return dict(roots=keep, work=work, identity=result["identity"])
+
+
+def run(shard, saved=None):
     if not __debug__:
         raise RuntimeError("regression checks require Python assertions")
     original = check.COMPILER_PLAN.read_bytes()
@@ -135,9 +148,22 @@ def run(shard):
                 fn(work)
                 result["work"].append(fn.__name__)
         else:
-            folders, done = check.compiler_examples(work, expected["roots"],
-                                                  lambda name: ci_compiler.RUNTIME_SECONDS.get(name, 0))
-            result.update(work=done, roots=list(folders), identity=identity(folders))
+            retained = saved["roots"] if saved else set()
+            pending = [name for name in expected["roots"] if name not in retained]
+            done = []
+            if pending:
+                folders, done = check.compiler_examples(work, pending,
+                                                        lambda name: ci_compiler.RUNTIME_SECONDS.get(name, 0))
+                if list(folders) != pending:
+                    raise ValueError("wrong fresh compiler examples")
+                result["identity"] = identity(folders)
+            if saved:
+                if result.setdefault("identity", saved["identity"]) != saved["identity"]:
+                    raise ValueError("base and fresh examples disagree on compilation inputs")
+                done.extend(saved["work"])
+            if Counter(done) != Counter(expected["work"]):
+                raise ValueError("incomplete or duplicate compiler example checks")
+            result.update(expected)
     if original != check.COMPILER_PLAN.read_bytes() or any(result[key] != expected[key] for key in expected):
         raise ValueError("regression work did not match the original plan")
     return result
