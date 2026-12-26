@@ -4508,44 +4508,64 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
-def agreed(work):
-    """Prove the compiler functions of examples/agreed.json, whose code gives every answer
-    that the source reaches within its loop limits. Nothing says when there is one. The
-    theorems about those of examples/reported.json also leave out each input that leads to
-    an error report."""
+def agreement_plans():
+    """Keep callers with their independently proved callees. The other batches can run elsewhere."""
     requests = json.loads((ROOT / "examples/agreed.json").read_text())
     reported = json.loads((ROOT / "examples/reported.json").read_text())
     names = [request["function"] for request in [*requests, *reported]]
+    if len(set(names)) != len(names):
+        raise AssertionError("duplicate partial proof")
     compiler = {request["function"]: request for request in json.loads(COMPILER_PLAN.read_text())}
     if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
-    # Some of them use the own proof of a function that they call. Prove those again beside
-    # them, so that the two can be compared. Four such proofs at once need more than the
-    # 16 GB of a hosted runner, and then the machine only swaps.
-    called = sorted({name.lstrip("+") for request in requests for name in request.get("known", ())})
-    linked = [request for request in requests if "known" in request] + [
+    direct = [request for request in requests if "known" not in request]
+    linked = [request for request in requests if "known" in request]
+    called = sorted({name.lstrip("+") for request in linked for name in request["known"]})
+    support = [
         {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]
-    folders = {}
-    for part, jobs in (([request for request in requests if "known" not in request], None), (linked, 2), (reported, None)):
-        plan = work / "agreed.json"
-        plan.write_text(json.dumps(part))
-        folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
+    return direct, linked, support, reported
+
+
+def agreement_batch(work, requests, support=(), jobs=None):
+    """Check all reachable answers without asserting that the inputs have an answer."""
+    plan = work / "agreed.json"
+    plan.write_text(json.dumps([*requests, *support]))
+    folders = batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
+    names = {request["function"] for request in requests}
     for name, folder in folders.items():
-        if json.loads((folder / "receipt.json").read_text()).get("partial") is not (None if name in called else True):
-            raise AssertionError(f"{name}: a full and a partial proof took each other's place")
         receipt = json.loads((folder / "receipt.json").read_text())
+        if receipt.get("partial") is not (True if name in names else None):
+            raise AssertionError(f"{name}: a full and a partial proof took each other's place")
         if receipt["wasm"].get("static_views") and not any("static bytes retain" in x for x in receipt["assumptions"]):
             raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in names:
             run("node", ROOT / "tests/wasm.mjs", folder)
+    return folders
+
+
+def agreed_direct(work):
+    direct, _, _, _ = agreement_plans()
+    agreement_batch(work, direct)
+    print(len(direct), "compiler functions give every answer that their source reaches within its loop limits")
+
+
+def agreed_calls(work):
     import known_calls
+    _, linked, support, _ = agreement_plans()
+    # Four simultaneous proofs of the linked functions can exceed a hosted runner's 16 GB.
+    folders = agreement_batch(work, linked, support, jobs=2)
     pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
     print(f"Calls of a writer with its own proof: {pairs} mismatched pairs and {receipts} forged receipts refused")
+    print(len(linked), "callers give every answer that their source reaches within its loop limits")
+
+
+def agreed_reports(work):
+    _, _, _, reported = agreement_plans()
+    folders = agreement_batch(work, reported)
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")
-    print(len(requests), "more compiler functions give every answer that their source reaches within its loop limits")
-    print(len(reported), "more do so for inputs without an error report")
+    print(len(reported), "compiler functions give the source answers for inputs without an error report")
 
 
 def wasm_functions(work):
@@ -4562,7 +4582,8 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions, agreed)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions,
+                   agreed_direct, agreed_calls, agreed_reports)
 
 
 if __name__ == "__main__":

@@ -82,6 +82,76 @@ class ExampleRuntime(unittest.TestCase):
             self.examples(2, runtime, cases=(("first", followup),))
 
 
+class AgreementChecks(unittest.TestCase):
+    def test_partial_proofs_and_their_callees_run_once(self):
+        requests = json.loads((check.ROOT / "examples/agreed.json").read_bytes())
+        reported = json.loads((check.ROOT / "examples/reported.json").read_bytes())
+        called = sorted({name.lstrip("+") for row in requests for name in row.get("known", ())})
+        direct = [r for r in requests if "known" not in r]
+        linked = [r for r in requests if "known" in r]
+        names = [row["function"] for row in [*requests, *reported]]
+        groups = [check.agreed_direct, check.agreed_calls, check.agreed_reports]
+        self.assertEqual(len({name for name, fns in ci.GROUPS.items() if set(fns) & set(groups)}), 3)
+        plans = []
+
+        def batch(source, plan, *, options, jobs):
+            self.assertEqual(options, ["--check-known"])
+            rows = json.loads(plan.read_bytes())
+            plans.append((rows, jobs))
+            folders = {}
+            for row in rows:
+                name = row["function"]
+                folder = folders[name] = plan.parent / name
+                folder.mkdir()  # a second batch cannot silently repeat a function
+                receipt = {"wasm": {}}
+                if name in names:
+                    receipt["partial"] = True
+                if "assumes" in row:
+                    receipt["assumes"] = row["assumes"].split(",")
+                (folder / "receipt.json").write_text(json.dumps(receipt))
+            return folders
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(check, "SELFHOST", Path(tmp), create=True),
+              patch.object(check, "batch", batch), patch.object(check, "run") as run,
+              patch.object(check, "print", create=True),
+              patch("known_calls.writers", return_value=(1, 1)) as writers):
+            for group in groups:
+                group(Path(tmp))
+            writers.assert_called_once_with(Path(tmp) / "cc_run_skip", Path(tmp) / "cc_number", Path(tmp))
+            self.assertCountEqual([c.args[-1].name for c in run.call_args_list], names)
+        self.assertEqual([jobs for _, jobs in plans], [None, 2, None])
+        self.assertEqual(plans[0][0], direct)
+        self.assertEqual(plans[2][0], reported)
+        self.assertEqual(plans[1][0][:len(linked)], linked)
+        self.assertEqual([r["function"] for r in plans[1][0][len(linked):]], called)
+
+    def test_reject_duplicate_and_full_entries(self):
+        full = json.loads(check.COMPILER_PLAN.read_bytes())[0]
+        with patch.object(Path, "read_text", side_effect=['[{"function":"f"}]', '[{"function":"f"}]']):
+            with self.assertRaisesRegex(AssertionError, "duplicate partial"):
+                check.agreement_plans()
+        with patch.object(Path, "read_text", side_effect=[json.dumps([full]), "[]", json.dumps([full])]):
+            with self.assertRaisesRegex(AssertionError, "proved in full"):
+                check.agreement_plans()
+
+    def test_partial_status_and_assumptions_are_still_checked(self):
+        requests = [{"function": "report", "assumes": "diagnose"}]
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(check, "SELFHOST", Path(tmp), create=True),
+              patch.object(check, "agreement_plans", return_value=([], [], [], requests)),
+              patch.object(check, "batch", return_value={"report": Path(tmp)}),
+              patch.object(check, "run")):
+            for record, message in (
+                ({"wasm": {}}, "partial proof"),
+                ({"partial": True, "wasm": {"static_views": [1]}, "assumptions": []}, "static bytes"),
+                ({"partial": True, "wasm": {}, "assumes": []}, "error reports"),
+            ):
+                (Path(tmp) / "receipt.json").write_text(json.dumps(record))
+                with self.assertRaisesRegex(AssertionError, message):
+                    check.agreed_reports(Path(tmp))
+
+
 class RegressionPlan(unittest.TestCase):
     def setUp(self):
         self.results = []

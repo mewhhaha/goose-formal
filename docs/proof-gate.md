@@ -85,6 +85,12 @@ Both final jobs derive their expected assignments from the checked plan.
   together, each arithmetic check in its own process and directory. All 49 follow-up
   checks stay ordered after their runtime checks. The row suite checks
   three distinct member folders at a time and joins before the final fixture.
+  The partial proofs have three independent batches. The rows job also
+  checks the direct functions, the arithmetic job checks the functions
+  that can report an error, and the agreed job checks callers with their
+  independently proved callees. That last batch uses two workers to fit
+  in memory. All three still check call links and run the Wasm tests
+  for every partial function. The serial suite runs the same three batches.
 * Each compiler job uses the hosted memory and region profile. It creates
   fresh proofs and performs full module replay for its assigned functions
   that lack matching proof and replay evidence from the verified base.

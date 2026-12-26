@@ -18,12 +18,12 @@ from trusted.contracts import unique_keys
 
 GROUPS = {
     "regression-core": (check.core_checks, check.final_checks),
-    "regression-arithmetic": (check.arithmetic_checks,),
+    "regression-arithmetic": (check.arithmetic_checks, check.agreed_reports),
     "regression-library": (check.library_checks, check.wasm_functions),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
-    "regression-rows": (check.row_push,),
-    "regression-agreed": (check.agreed,),
+    "regression-rows": (check.row_push, check.agreed_direct),
+    "regression-agreed": (check.agreed_calls,),
 }
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")
