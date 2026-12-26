@@ -21,19 +21,19 @@ USUAL = 3
 # Gigabytes of Bend and BendTT together. The job logs give the largest process
 # of each proof as `peak-kb`, and BendTT needs up to 2 more beside it.
 LARGE = {
-    "life_depth_note": 10,
+    "operation_reject_if": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn_at
     """.split(), 8),
     **dict.fromkeys("""
-        cc_relative_tail_struct life_isl_clear_dec_tables life_set_live node_extra_index
+        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_live node_extra_index
     """.split(), 6),
     **dict.fromkeys("""
-        cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
-        cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body cg_sp_call_newnode
-        cg_sp_dropnode cg_ws_clear_pending life_body_or_globals life_isl_key_hash_i32
-        life_isl_key_hash_i64 opt_kill_eq_mutable_only
+        cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
+        cg_heap_expr_has_call_or_mut cg_mark_regions cg_prefix_mapping_body cg_resolver_body
+        cg_sp_call_newnode cg_sp_dropnode cg_ws_clear_pending life_body_or_globals life_depth_note
+        life_isl_key_hash_i32 life_isl_key_hash_i64 opt_kill_eq_mutable_only
     """.split(), 5),
 }
 
