@@ -718,7 +718,7 @@ def copy_helpers(folder):
 
 
 # The size of the proof scripts from which Bend and BendTT run one after the other.
-LARGE_PROOF = 4_000_000
+LARGE_PROOF = 3_000_000
 # Aborted or killed, as a signal or as a shell reports it.
 CRASHED = (-6, -9, 134, 137)
 

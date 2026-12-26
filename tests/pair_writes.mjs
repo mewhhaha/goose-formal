@@ -649,7 +649,17 @@ export function setLive(name, call, memory, signature, wasm) {
     const old = Buffer.from(body), expected = Buffer.from(body);
     step(old, expected, cell, live);
     assert.equal(call(owner, BigInt(cell), live), undefined);
-    assert(body.equals(expected), `cell ${cell} set to ${live}`);
+    if (body.equals(expected)) return;
+    // Identify the six omissions that change exactly one summary word.
+    // A missing bit store or an unrelated difference cannot count here.
+    const message = `cell ${cell} set to ${live}`;
+    for (const [, summary] of pairs) {
+      const location = row(summary, Math.floor(cell / 4096));
+      const stale = Buffer.from(expected);
+      old.copy(stale, location, location, location + 8);
+      assert(!body.equals(stale), `${message}, stale ${summary}`);
+    }
+    assert.fail(message);
   };
   for (let turn = 0; turn < 600; ++turn) {
     reset();

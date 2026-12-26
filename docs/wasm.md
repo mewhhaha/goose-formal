@@ -2465,24 +2465,42 @@ compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
 ### A long record update
 
 [`life_set_live`](../examples/lifetimes/set-live) changes six numbers,
-four tables, three bitmaps with their summaries and two lists in 6.8 KB of
-code. One run of the whole body is out of reach of the kernel. For an
-update of more than four arrays the receipt states `W.run_steady`. It
+four tables, three bitmaps with their summaries and two lists. One run
+of the whole body is out of reach of the kernel. For an update of more
+than four arrays the receipt states `W.run_steady`. It
 differs from `W.run` in one step. Before a local or an inlined call is read
 on an empty stack, it writes the current value of the first 18 locals
 again. Two paths that meet then hold their values in the same order.
 No lookup changes its result, by `prefix_preserves` in
 [Backedge](../src/Backedge.bend).
 
-[Stages](../src/Stages.bend) joins the proof of the body from 39 pieces,
-one for each statement or pair of statements. Each lemma runs its piece
-from any state that can reach it. It shows what every leaf holds, and that
-the same step of the source model gives this value. The continuation is a
+[Stages](../src/Stages.bend) joins the proof of the body from 34 pieces.
+Each lemma runs its piece from any state that can reach it. It shows
+what every leaf holds and that the same step of the source model gives
+this value. The continuation is a
 variable in these lemmas, so the kernel never opens the rest of the body.
 [SteadyJoin](../src/SteadyJoin.bend) joins two pieces for this machine.
 The files of the example were written by scripts that ran the pieces in
 Bend. The scripts are not part of the proof. A wrong state or a wrong
 leaf fails in one of the lemmas.
+
+The [same proof](../examples/lifetimes/set-live/BACKEND.bend) checks
+both builds. At `-O0` the first length goes to local 10. At `-O2` it
+goes to local 12. This instruction selects the four 64-bit locals and
+the boundary between the two dirty updates. The proof checks each cut
+against the actual code. The last two pieces include the two calls at
+`-O0` and their inlined bodies at `-O2`. Each helper compares two
+columns of the same row. The separate helper checks the row index twice,
+while the inlined body omits the second trap. The lemmas `cell_guard`
+and `root_guard` split on the index comparison to show that both paths
+give the same answer.
+
+After the first dirty update the caller needs only the record and cell
+arguments. The lemmas `cell_end` and `parent_end` check those two locals
+and the entire state against the source paths. An unexpected jump,
+return or nonempty stack remains distinct from a trap. The proof of
+`end_leaves` rules out such outcomes on every reachable path before
+`end_bare` discards the locals.
 
 [The laws](../examples/lifetimes/set-live/LAWS.bend) make two claims. The
 first gives the whole final record. It follows the statements of the
@@ -2497,7 +2515,7 @@ have entry conditions of their own. A third law shows that each call meets
 them. [LiveCalls](../src/LiveCalls.bend) follows the same paths with these
 two checks added.
 
-The theorem covers the body at `-O2` for every modulus of the word policy.
+The theorem covers the body at `-O0` and `-O2` for every modulus of the word policy.
 The [entry condition](../examples/lifetimes/set-live/conditions.json)
 asks for more than each path reads, also for a call that changes nothing:
 
@@ -2510,7 +2528,11 @@ The count of visible live cells has to be at least one only when the call
 clears such a cell. The receipt also assumes a free row in both dirty
 lists, as for [any list with a free row](trust.md#appending-to-a-list-with-a-free-row).
 [The test](../tests/pair_writes.mjs) compares all of memory with a model
-that keeps sets of cells. It has to notice each store that is left out.
+that keeps sets of cells. Run `make set-live-test` to check both proofs
+and omit each of the 32 stores outside the growth loops, one at a time.
+At `-O0` eight of those stores are in the two callees. For each of the
+three summaries, the test must reject both a set and a clear that leave
+just that summary word unchanged.
 
 ### Signed opcode and immediate
 
