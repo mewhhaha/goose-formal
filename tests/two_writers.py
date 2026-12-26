@@ -17,7 +17,9 @@ from trusted.layout import audit_layout
 
 FOLDER = ROOT / "examples/two_writers"
 # The place of each written record among the records, then the number of fields before it and where its bytes start.
-JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)]}
+JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)],
+          "attach": [(0, 0, 0), (1, 3, 40)], "append_first": [(0, 0, 0), (1, 3, 40)], "seek": [(0, 0, 0), (1, 3, 40)],
+          "pass_on": [(0, 0, 0), (1, 3, 24), (2, 5, 56)], "tally": [(0, 0, 0), (1, 3, 40)], "enlist": [(0, 0, 0), (1, 3, 24)]}
 WASM = {
     "link": [
         ("store the first number as the last one", "2009210a2003200a3703000c01", "2009210a2003200a3703080c01"),
@@ -33,12 +35,43 @@ WASM = {
         ("test the flag of the wrong record", "20012d0008", "20002d0008"),
         ("take a row of the other array", "200341086a220628021445047e", "2000410c6a220628021445047e"),
         ("exchange two numbers of the last record", "20052007370310", "20052007370308")],
+    "attach": [
+        ("store the place as the last one", "20042105200920053703002001", "20042105200920053703082001"),
+        ("call the second function with the first record", "370300200121092004210502400240", "370300200021092004210502400240"),
+        ("let the second function store an equal number", "2903082005590d00", "2903082005550d00"),
+        ("count two instead of one", "29031042017c", "29031042027c")],
+    "append_first": [
+        ("store the answer in the other field", "2008200337030020012108", "2008200337030820012108"),
+        ("read the first number of the wrong record", "200129030021032008", "200029030021032008"),
+        ("count two rows", "29030042017c", "29030042027c")],
+    "pass_on": [
+        ("subtract the last number", "2001220929030020002903087c", "2001220929030020002903087d"),
+        ("start with the wrong record", "2001210920002903002105", "2001210920012903002105"),
+        ("change the wrong record in the call", "200b2004370300200a2109", "200b2004370308200a2109")],
+    "seek": [
+        ("stop at another key", "290308200251450d00", "290308200252450d00"),
+        ("skip a row", "200542017c21050c00", "200542027c21050c00"),
+        ("store the place as the first number", "20052104200a2004370308", "20052104200a2004370300")],
+    "tally": [
+        ("store the number as the first one", "200320043703082000", "200320043703002000"),
+        ("lend the wrong record", "200020021012", "200120021012"),
+        ("store the count as the last number", "21032000290300210420032004370300", "21032000290300210420032004370308")],
+    "enlist": [
+        ("lend the wrong record", "200120021012", "200020021012"),
+        ("read the first number of the wrong record", "200129030021042003", "200029030021042003"),
+        ("store the count as the last number", "200320043703000b0b", "200320043703080b0b")],
 }
 # The address of an earlier record and the offset that the machine gives to a field of a later one.
 CROSSED = {
     "link": ("2001210320032009370308", "2000210320032009370330"),
     "enter": ("20062005370310", "20012005370330"),
     "trade": ("20012d0008", "20002d0048"),
+    "attach": ("20012109200421052009200537030020012109", "20002109200421052009200537032820012109"),
+    "append_first": ("200129030021032008", "200029032821032008"),
+    "pass_on": ("2001220929030020002903087c", "2000220929031820002903087c"),
+    "seek": ("2001210a20052104200a2004370308", "2000210a20052104200a2004370330"),
+    "tally": ("200121032000290300210420032004370300", "200021032000290300210420032004370328"),
+    "enlist": ("2001290300210420032004", "2000290318210420032004"),
 }
 REFUSED = """
 struct Row { next: i64, key: i64, on: bool }
@@ -52,10 +85,12 @@ fn beside(a: Book&, b: const Book&, e: Ends&, i: i64) { a.rows[i].next = b.count
 fn called(b: Book&, e: Ends&, i: i64) { b.rows[i].next = e.last; if b.open { note(e, i); } b.count = i; }
 fn bytes(b: Book&, g: Log&, i: i64) { b.rows[i].next = g.last; g.bytes.push(i as! u8); g.bytes.push(7); b.count = i; }
 fn turns(b: Book&, e: Ends&, i: i64) { for k in 0..b.rows.len { if k > i { e.last = k; } b.rows[k].next = i; } }
+fn peek(e: Ends&, f: const Ends&) { e.last = f.first; }
+fn lent(b: Book&, e: Ends&) { b.count = 1; peek(e, e); }
 fn held(b: Book&, e: Ends&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].next = e.last; e.last = r.next; b.count = i; }
 """
 WHY = {"fine": None, "alike": "records of different types", "beside": "records of different types",
-       "called": "a writer called beside several written records", "bytes": "", "turns": "",
+       "called": None, "bytes": "", "turns": "", "lent": "",
        "held": "borrowed from a table that changes"}
 
 
@@ -89,8 +124,10 @@ def forged(folder, receipt):
     for label, listed in others.items():
         reject(label, lambda: audit(lambda emission, target: emission.update(joined=listed)))
     reject("no joined records", lambda: audit(lambda emission, target: emission.pop("joined")))
-    reject("a call beside them", lambda: audit(
-        lambda emission, target: emission.update(calls=[{"function": 1, "kind": "whole", "fields": []}])))
+    reject("a call that only gets bytes", lambda: audit(
+        lambda emission, target: emission.update(calls=[{"function": 1, "kind": "bytes"}])))
+    reject("a call of a missing function", lambda: audit(
+        lambda emission, target: emission.update(calls=[{"function": 9, "kind": "whole", "fields": []}])))
     reject("a changed field of another record", lambda: audit(
         lambda emission, target: emission.update(stores=[k + 1 for k in emission["stores"]])))
     if entry["emission"]["rows"]:
@@ -100,7 +137,10 @@ def forged(folder, receipt):
     # The terms of the input: where a later record starts, and what its own local holds.
     later = JOINED[name][-1][2]
     place = f"(.Wasm_3a_Record, (x{{}}, ({kernel.nat(later, 8191)}, ("
-    starts = [m for i in range(40) for m in re.finditer(re.escape(place.format(i)), text)]
+    # A lemma of the proof can hold such a term too, and only the kernel reads that.
+    begin = text.index("\nTarget_3a_inputs :")
+    end = text.index("\n\n", begin)
+    starts = [m for i in range(40) for m in re.finditer(re.escape(place.format(i)), text) if begin < m.start() < end]
     assert starts, "the last written record starts behind the others"
     wrong = kernel.nat(later + 8, 8191)
     for m in starts:
@@ -109,7 +149,7 @@ def forged(folder, receipt):
     # The statement about the code names how many fields each record has.
     def sizes(change):
         listed = [n + change for n in capture.joined_sizes(entry)]
-        return f"run__joined +{kernel.vector(kernel.nat(n, 8191) for n in listed)}"
+        return f"run__joined{'__looped' if entry.get('loops') else ''} +{kernel.vector(kernel.nat(n, 8191) for n in listed)}"
     assert sizes(0) in text
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
@@ -119,7 +159,7 @@ def forged(folder, receipt):
         check()
         (case / "Proof.bendtt").write_text(text.replace(sizes(0), sizes(1)))
         reject("another number of fields", check)
-    print(name, "rejected", len(others) + 4 + len(starts) + bool(entry["emission"]["rows"]), "other places of its written records")
+    print(name, "rejected", len(others) + 5 + len(starts) + bool(entry["emission"]["rows"]), "other places of its written records")
 
 
 def crossed(folder, receipt):
@@ -154,7 +194,7 @@ def refused(work, compiler):
             error = str(refusal)
         assert (error is None) == (why is None) == (second.returncode == 0), (name, error, second.stderr)
         assert why is None or why in error, (name, error)
-    print("Refused", len(WHY) - 1, "functions that write several records")
+    print("Refused", sum(why is not None for why in WHY.values()), "functions that write several records")
 
 
 def verify():
@@ -171,7 +211,7 @@ def verify():
         checked_rows(folder)
         forged(folder, receipt)
         crossed(folder, receipt)
-        reject_wasm(folder, receipt, WASM[receipt["function"]], "ran")
+        reject_wasm(folder, receipt, WASM[receipt["function"]], "runs*" if receipt["function"] == "seek" else "ran")
 
 
 if __name__ == "__main__":

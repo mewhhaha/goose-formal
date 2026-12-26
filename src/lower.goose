@@ -372,6 +372,12 @@ fn written_slot(ir: IR, f: Node) -> i64 {
     return if slots.len == 1 { slots[0] } else { -1 };
 }
 
+fn writes_records(ir: IR, f: Node) -> bool {
+    var slots: i64[>..] = [];
+    written_slots(ir, f, slots);
+    return slots.len > 0;
+}
+
 // The positions of all records that a function writes.
 fn written_slots(ir: IR, f: Node, out: i64[>..]&) {
     var id = f.first;
@@ -11355,10 +11361,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append("\n\n");
         return;
     }
-    if ir.steps && work.ordinal == 0 && written_slot(ir, f) < 0 {
-        // The checked function itself may write several records.
+    if ir.steps && (work.ordinal == 0 || work.procedure) {
         work.joined.clear();
-        written_slots(ir, f, work.joined);
+        if written_slot(ir, f) < 0 { written_slots(ir, f, work.joined); }
         for slot in work.joined {
             var id = f.first;
             for _ in slot { id = ir.nodes[id].next; }
@@ -11366,7 +11371,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             if work.joined.len > 1 && scalar_output(ir, ir.nodes[id].ty) { reject(ir, f, "expected ordinary records"); }
         }
     }
-    if ir.steps && (work.ordinal == 0 || work.procedure) && (written_slot(ir, f) >= 0 || work.ordinal == 0 && work.joined.len > 1) {
+    if ir.steps && (work.ordinal == 0 || work.procedure) && (written_slot(ir, f) >= 0 || work.joined.len > 1) {
         if !emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { reject(ir, f, "expected one written record"); }
         // The loops of the body come first.
         let entry = save_text(start, work, out);
@@ -12039,7 +12044,7 @@ recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
     if root < 0 || ir.nodes[root].kind != N_FUNCTION || ir.nodes[root].right < 0 { return NOT_EMISSION; }
     if writes_buffer(ir, id) { return TO_BUFFER; }
     if ir.nodes[call.first].kind != N_NAME || !projected(ir, ir.nodes[call.first].ty) { return NOT_EMISSION; }
-    if ir.steps { return if written_slot(ir, ir.nodes[root]) >= 0 { PROCEDURE } else { NOT_EMISSION }; }
+    if ir.steps { return if writes_records(ir, ir.nodes[root]) { PROCEDURE } else { NOT_EMISSION }; }
     let first = ir.nodes[ir.nodes[root].right].first;
     if first < 0 { return NOT_EMISSION; }
     if event_writer(ir, root) >= 0 { return EVENT_AND_CODE; }
@@ -12131,19 +12136,26 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
                 let inner = lift(ir, f, bindings, n.right, true, work, out);
                 out.append("S.apply(~S.pair, ");
                 expr(Context { ir, bindings, f, -1 }, n.right, work, out);
-                out.append(str(", v", work.edited, ")"));
+                out.append(", ");
+                written_records(work, out);
+                out.push(')');
                 for i in inner { out.push(')'); }
                 bindings.resize(saved, Binding { -1, -1 });
             } else {
-                out.append(str("S.apply(~S.pair, S.bit(", if n.integer == 52 { "False" } else { "True" }, "{}), v", work.edited, ")"));
+                out.append(str("S.apply(~S.pair, S.bit(", if n.integer == 52 { "False" } else { "True" }, "{}), "));
+                written_records(work, out);
+                out.push(')');
             }
         }
-        out.append(str("), +v", saved, " => S.chain(S.second(v", saved, "), +v", work.edited, " => S.chain(S.first(v", saved,
-                       "), +v", saved + 1, " => "));
+        out.append(str("), +v", saved, " => "));
+        var slots: i64[>..] = [];
+        if work.joined.len < 2 { slots.push(work.edited); } else { slots.append(work.joined); }
+        close += take_records(slots, str("S.second(v", saved, ")"), out);
+        out.append(str("S.chain(S.first(v", saved, "), +v", saved + 1, " => "));
         bindings.push(Binding { -1, -1 });
         bindings.push(Binding { -1, -1 });
         work.lifted.push(Lifted { id, saved + 1 });
-        return close + 3;
+        return close + 2;
     }
     var last = -1;
     var part = if n.kind == N_CALL { n.first } else { n.left };
@@ -12223,7 +12235,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 ||
        (!ir.steps && !projected(ir, ir.nodes[c.function.first].ty)) { return false; }
-    let slot = if work.joined.len > 1 && work.ordinal == 0 { work.joined[0] } else { written_slot(ir, c.function) };
+    let slot = if work.joined.len > 1 { work.joined[0] } else { written_slot(ir, c.function) };
     if slot < 0 || (!ir.steps && !emits(ir, start, 32, work.ordinal == 0)) { return false; }
     var param = c.function.first;
     while param >= 0 {
@@ -12341,6 +12353,41 @@ fn written_records(work: const Work&, out: u8[>..]&) {
     for i in work.joined.len - 1 { out.push(')'); }
 }
 
+// Give these slots the records that a call or a branch left, nested in pairs.
+// Returns the open parentheses.
+fn take_records(slots: const i64[:], whole: const u8[:], out: u8[>..]&) -> i64 {
+    for slot, i in slots {
+        let last = i + 1 == slots.len;
+        out.append("S.chain(");
+        if !last { out.append("S.first("); }
+        for j in i { out.append("S.second("); }
+        out.append(whole);
+        for j in i { out.push(')'); }
+        if !last { out.push(')'); }
+        out.append(str(", +v", slot, " => "));
+    }
+    return slots.len;
+}
+
+// The slots of the records that a call changes, in the order of its parameters.
+fn lent_records(c: Context, id: i64, work: const Work&, out: i64[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    var places: i64[>..] = [];
+    written_slots(ir, ir.nodes[ir.symbols[n.symbol].declaration], places);
+    for place in places {
+        var arg = n.first;
+        for i in place { if arg >= 0 { arg = ir.nodes[arg].next; } }
+        if arg < 0 { reject(ir, n, "wrong writer arity"); }
+        let slot = record_local(c, ir.nodes[arg]);
+        var known = false;
+        for one in work.joined { if one == slot { known = true; } }
+        for one in out { if one == slot { known = false; } }
+        if !known { reject(ir, n, "expected a written record"); }
+        out.push(slot);
+    }
+}
+
 // With several written records, each statement names the one that it changes.
 fn choose_record(ir: IR, bindings: const Binding[:], id: i64, work: Work&) {
     if work.joined.len < 2 { return; }
@@ -12392,7 +12439,10 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         if n.kind == N_IF { close += lift(ir, f, bindings, n.left, true, work, out); }
         else if n.kind == N_ASSIGN {
             // Goose loads the old value of `+=` before the right side runs.
-            if n.integer != 36 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in a compound assignment"); }
+            // A call can't change a local, so there the order is all the same.
+            if n.integer != 36 && !changes_local(ir, n) && emits_inside(ir, n.right, 32, false) {
+                reject(ir, n, "effect in a compound assignment");
+            }
             close += lift(ir, f, bindings, n.right, true, work, out);
         }
         else if push_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
@@ -12459,7 +12509,6 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             bindings.push(next);
             close++;
         } else if changes_local(ir, n) {
-            if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a local"); }
             out.append("S.chain(");
             let name = local_assignment(ctx, n, -1, work, out);
             out.append(str(", +v", latest(bindings, name.symbol), " => "));
@@ -12488,7 +12537,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             let first = ir.nodes[n.first];
             if n.ty != 0 || n.coerced >= 0 || first.kind != N_MEMBER || !buffer_type(ir, first.ty) || first.next < 0 ||
                ir.nodes[first.next].next >= 0 { reject(ir, n, "expected an append to a byte field"); }
-            if work.joined.len > 1 { reject(ir, n, "an append beside several written records"); }
+            choose_record(ir, bindings, n.first, work);
             let slot, key = member(ctx, first, work, true);
             if slot != work.edited { reject(ir, n, "append outside the written record"); }
             let text = ir.nodes[first.next];
@@ -12589,7 +12638,6 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     break;
                 }
             } else {
-                if work.joined.len > 1 { reject(ir, n, "a writer called beside several written records"); }
                 let whole = bindings.len;
                 close += emit_step(ctx, call, kind, number, work, out);
                 if number {
@@ -12602,10 +12650,15 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                         bindings.push(Binding { n.symbol, n.ty });
                         close++;
                     } else {
-                        out.append(str("S.apply(~S.pair, ", value, ", v", work.edited, ")"));
+                        out.append(str("S.apply(~S.pair, ", value, ", "));
+                        written_records(work, out);
+                        out.push(')');
                         ended = true;
                         break;
                     }
+                } else if kind == PROCEDURE && written_slot(ir, ir.nodes[ir.symbols[ir.nodes[call].symbol].declaration]) < 0 {
+                    // The records that the call left stay in a slot of their own.
+                    bindings.push(Binding { -1, -1 });
                 }
             }
         }
@@ -12631,6 +12684,12 @@ fn emit_step(c: Context, id: i64, kind: i64, number: bool, work: Work&, out: u8[
     let ir = c.ir;
     let n = ir.nodes[id];
     let callee = ir.nodes[ir.symbols[n.symbol].declaration];
+    var lent: i64[>..] = [];
+    if work.joined.len > 1 {
+        if kind == TO_BUFFER { choose_record(ir, c.bindings, n.first, work); }
+        else if kind != PROCEDURE { reject(ir, n, "expected a procedure beside several written records"); }
+        else { lent_records(c, id, work, lent); work.edited = lent[0]; }
+    }
     let record = ir.types[parameter(ir, c.function, work.edited).ty].element;
     let owner = str("v", work.edited);
     if number && callee.left < 0 { reject(ir, n, "expected a call with a number"); }
@@ -12650,12 +12709,15 @@ fn emit_step(c: Context, id: i64, kind: i64, number: bool, work: Work&, out: u8[
         return 1;
     }
     emit_field_call(c, id, false, work, out);
-    if kind == PROCEDURE && callee.left < 0 {
+    if kind == PROCEDURE && callee.left < 0 && lent.len < 2 {
         out.append(str(", +", owner, " => "));
         return 1;
     }
     let at = c.bindings.len;
     out.append(str(", +v", at, " => "));
+    if kind == PROCEDURE && lent.len > 1 {
+        return 1 + take_records(lent, str(if callee.left < 0 { "v" } else { "S.second(v" }, at, if callee.left < 0 { "" } else { ")" }), out);
+    }
     if kind == PROCEDURE {
         out.append(str("S.chain(S.second(v", at, "), +", owner, " => "));
         return 2;
@@ -13157,6 +13219,12 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     let place = if bytes || written_slot(ir, f) < 0 { 0 } else { written_slot(ir, f) };
     if f.first < 0 || (bytes && ir.nodes[f.first].ty != ir.nodes[n.first].ty) ||
        (n.ty == 0) != (f.left < 0) { reject(ir, n, "wrong call signature"); }
+    var places: i64[>..] = [];
+    var lent: i64[>..] = [];
+    if work.joined.len > 1 && !bytes {
+        written_slots(ir, f, places);
+        lent_records(c, id, work, lent);
+    }
     var seen = false;
     for callee in work.pending { if callee == root { seen = true; } }
     if !seen { work.pending.push(root); }
@@ -13198,7 +13266,14 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             if given.ty != formal.ty && (ir.types[formal.ty].flags != 4 || ir.types[formal.ty].element != ir.types[given.ty].element) {
                 reject(ir, n, "wrong call signature");
             }
-            if (slot == work.edited) != (position == place) { reject(ir, n, "different table owner"); }
+            if lent.len > 0 {
+                // A record that the callee writes can't be lent to it twice.
+                var changes = false;
+                for i in places { if i == position { changes = true; } }
+                var written = false;
+                for i in lent { if i == slot { written = true; } }
+                if written != changes { reject(ir, n, "different table owner"); }
+            } else if (slot == work.edited) != (position == place) { reject(ir, n, "different table owner"); }
             out.append(str("v", slot));
         } else {
             let ty = given.ty;

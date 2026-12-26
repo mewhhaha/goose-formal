@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trusted import binary
+from trusted.layout import PAGE_PREFIX, PAGE_RETURN
 from trusted.reach import WIDTH, stays_inside
 
 I32, I64 = binary.I32, binary.I64
@@ -43,9 +44,9 @@ def load(offset):
     return LOAD + bytes([offset]) + DROP
 
 
-def verdict(m, entered=(0, 1), no_channels=True):
+def verdict(m, entered=(0, 1), no_channels=True, returned=()):
     try:
-        stays_inside(m, 0, SIZES, set(entered), no_channels)
+        stays_inside(m, 0, SIZES, set(entered), no_channels, returned)
     except ValueError as error:
         return str(error).split(": ", 1)[1]
     return None
@@ -101,6 +102,7 @@ CASES = [
     ("saved in a global", GET + A + b"\x24\x00", NUMBER),
 ]
 FIELD = GET + A + LOAD + b"\x20" + DROP + END
+RESOLVER = PAGE_PREFIX + PAGE_RETURN + GET + A + END
 HELPERS = [
     ("a field in a helper", GET + A + CALL, FIELD, b"", {}, None),
     ("a helper with the other record", GET + B + CALL, FIELD, b"", {}, LEAVES),
@@ -111,6 +113,11 @@ HELPERS = [
     ("an address returned behind a loop", GET + A + CALL + load(40), LOOP + END + GET + A + END, bytes([I32]), {}, LEAVES),
     ("a helper with a loop", GET + B + CALL, LOOP + END + FIELD, b"", {}, LEAVES),
     ("two calls", GET + A + CALL + load(32) + GET + B + CALL + load(16), GET + A + END, bytes([I32]), {}, None),
+    # The page resolver compares its argument with the mapped pages and gives it back if there are none.
+    ("the page resolver", GET + A + CALL + load(32), RESOLVER, bytes([I32]), {"returned": (1,)}, None),
+    ("a field behind the page resolver", GET + A + CALL + load(40), RESOLVER, bytes([I32]), {"returned": (1,)}, LEAVES),
+    ("another function with that code", GET + A + CALL + load(32), RESOLVER, bytes([I32]), {}, NUMBER),
+    ("a resolver without a result", GET + A + CALL, FIELD, b"", {"returned": (1,)}, "expected one address to give back"),
     # The search through the forwarded arrays starts at global 11.
     ("no forwarded array", GET + A + CALL, b"\x23\x0b" + IF + GET + A + at(9) + b"\x49" + DROP + END + END, b"", {}, NUMBER),
     ("an empty list", GET + A + CALL, BLOCK + b"\x23\x0b\x45\x0d\x00" + GET + A + at(9) + b"\x49" + DROP + END + END, b"", {}, None),

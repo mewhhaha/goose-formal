@@ -113,7 +113,12 @@ def execution_probe(folder, case, goal):
     # Bend prints a lemma without its module. Several about this body can share
     # its name, and the first one that fails is reported.
     targets = [goal.replace("_", "__").replace(".", "_3a_")]
-    if targets[0] not in proof:
+    if goal.endswith("*"):
+        # The proof of a body with loops has a lemma for each part of it.
+        start = "BACKEND_3a_" + targets[0].removesuffix("*")
+        targets = [name for name in proof if name.startswith(start) and executes(name)]
+        assert targets, f"no lemma {goal} about this body"
+    elif targets[0] not in proof:
         targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]
         assert targets, f"no lemma {goal} about this body"
     seen = reached([*targets, encoding])
