@@ -529,6 +529,18 @@ const UPDATES = {
     e.last = i;
   },
   // Calls of functions that write some of these records.
+  called([b, e], i) {
+    at(b.rows, i).next = e.last;
+    if (b.open) {
+      if (i > e.last) e.last = i;
+      e.count = i;
+    }
+    const old = b.count, answer = e.count;
+    if (old > e.last) e.last = old;
+    e.count = old;
+    b.count = e.last;
+    return answer;
+  },
   append_first([b, e], key) { e.first = addRow(b, key); e.last = e.first; },
   attach([b, e], key) {
     const id = addRow(b, key);
@@ -778,7 +790,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -833,6 +845,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
   const resized = signature.emission?.fits ?? [];
+  const branches = new Set();
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
@@ -921,6 +934,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    if (name === "called" && model[0].rows.length && run % 4) {
+      // Exercise both arms after a valid access. Keep the other draws
+      // for out-of-bounds indices, including negative numbers.
+      args[0] = BigInt(pick(model[0].rows.length));
+      branches.add(model[0].open);
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -949,6 +968,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (stack) assert.equal(instance.exports.s.value, frame);
     counts.returns++;
   }
+  if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   // Keep the length writers' previous coverage and exercise their index check too.
   const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
   if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);

@@ -3684,9 +3684,11 @@ class Projection(KnownCalls, GeneralLoops):
                 and only_reads(self.functions.values()), "expected no writes beside a record passed by value")
         require(not built or not self.revising and only_reads(self.functions.values()),
                 "expected no writes beside a returned record")
-        # These profiles still find their record in the first slot.
+        # A joined caller resolves the callee's writable argument by
+        # position. Older profiles still find it in the first slot.
+        joined_call = entry["index"] and stepped and joined_records(self.functions[next(iter(self.functions))])
         require(leading_records(entry) or key not in self.revising and not any(
-            k in entry and not (k == "emission" and "written" in entry[k])
+            k in entry and not (k == "emission" and ("written" in entry[k] or joined_call))
             for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
                       "descent_query", "tail_query", "fold", "nest", "link", "emission", "row_argument")),
                 "expected a leading record for a table update")

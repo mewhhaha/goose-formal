@@ -71,6 +71,26 @@ fn count_in(b: Book&, k: i64) {
 fn tally(b: Book&, e: Ends&, k: i64) { e.last = k; count_in(b, k); e.first = b.count; }
 fn enlist(e: Ends&, b: Book&, k: i64) { e.last = k; count_in(b, k); e.first = b.count; }
 
+fn note(e: Ends&, v: i64) {
+    if v > e.last { e.last = v; }
+    e.count = v;
+}
+
+fn save(v: i64, b: Book&) -> i64 {
+    let old = b.count;
+    b.count = v;
+    return old;
+}
+
+// Keep the other record through a branch, a binding and a tail call.
+fn called(b: Book&, e: Ends&, i: i64) -> i64 {
+    b.rows[i].next = e.last;
+    if b.open { note(e, i); }
+    let old = save(e.count, b);
+    note(e, old);
+    return save(e.last, b);
+}
+
 fn main() {
     var b = Book { count: 0, open: false, rows: [] };
     var g = Log { last: 0, marks: [] };
@@ -82,6 +102,7 @@ fn main() {
     g.marks.push(v); g.marks.push(v);
     tally(b, e, 4); enlist(e, b, 7); count_in(b, 3); count_in(b, 9);
     trade(b, m, e, g, 0); trade(b, m, e, g, 1);
+    print(called(b, e, 0) + called(b, e, 1));
     print(b.count + e.first + e.last + e.count + g.last + g.marks[1].key + b.rows[0].next);
     let n = attach(b, e, 9);
     pass_on(e, g, b, n);

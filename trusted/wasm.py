@@ -1970,6 +1970,13 @@ def decode(ir, captured, source, indices, module):
     pages = any(located[i][1]["name"] == "$resolve_pages" for i in bodies)
     resolver = any(located[i][1].get("runtime") and located[i][1]["name"] != "$resolve_pages"
                    for i in bodies)
+    # An inlined call on a root record can still save and restore the
+    # forwarding list even after its last resolver call has disappeared.
+    saves_aliases = bool(joined_records(functions[0]) and functions[0]["emission"]["calls"] and
+                         any("W.ReadAliases{}" in b.code or "W.RestoreAliases{}" in b.code for b in bodies.values()))
+    if saves_aliases:
+        module.check_globals(12, (11,))
+        meta["empty_channels"] = True
     if pages or marks:
         module.check_pages()
         meta["empty_pages"] = True
@@ -1977,9 +1984,10 @@ def decode(ir, captured, source, indices, module):
         if "W.ReturnOne{}" in body.code:
             expect(located[i][1]["name"] == "$resolve_pages", "return outside single-result helper")
         if "W.RestoreAliases{}" in body.code:
-            expect((captured.tables or captured.writer or captured.receiver is not None) and resolver, "unexpected forwarding list restore")
+            expect(saves_aliases or (captured.tables or captured.writer or captured.receiver is not None) and resolver,
+                   "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
-            expect(located[i][1].get("runtime")
+            expect(saves_aliases or located[i][1].get("runtime")
                    or ((captured.tables or captured.receiver is not None) and resolver),
                    "forwarding list read outside resolver profile")
     # A called function's own proof can need the same.
