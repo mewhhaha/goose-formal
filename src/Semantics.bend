@@ -3276,6 +3276,7 @@ def same_atom(a: Atom, b: Atom) -> Bool:
     case Limit{s,x} Limit{t,y}: Bool.and(same_bit(s,t),Nat.is_eq(x,y))
     case Table{x} Table{y}: same_rows(x,y)
     case View{i,m,x} View{j,n,y}: Bool.and(Nat.is_eq(i,j),Bool.and(Nat.is_eq(m,n),same_numbers(x,y)))
+    case Buffer{x,u} Buffer{y,v}: Bool.and(same_numbers(x,y),same_numbers(u,v))
     case EmptyRecord{} EmptyRecord{}: True{}
     case Pair{x,u} Pair{y,v}: Bool.and(same_atom(x,y),same_atom(u,v))
     case Field{i,x,u} Field{j,y,v}: Bool.and(Nat.is_eq(i,j),Bool.and(same_atom(x,y),same_atom(u,v)))
@@ -3296,6 +3297,13 @@ def argument(v: Value) -> Value:
     case Good{Table{rows}}: Good{Table{rows}}
     case Good{Buffer{xs,ys}}: view(joined(xs,ys))
     case Good{View{i,n,xs}}: Good{View{i,n,xs}}
+    case _: Fault{}
+
+# The buffer that a writer with its own proof appends to. The question names
+# its bytes only once: after a list of calls each one holds all before it.
+def contents(v: Value) -> Value:
+  match v:
+    case Good{Buffer{xs,ys}}: Good{Buffer{joined(xs,ys),Nil{}}}
     case _: Fault{}
 
 # The type of an answer. It has only those fields of a record that the

@@ -4522,8 +4522,14 @@ def agreed(work):
     for name, folder in folders.items():
         if json.loads((folder / "receipt.json").read_text()).get("partial") is not (None if name in called else True):
             raise AssertionError(f"{name}: a full and a partial proof took each other's place")
+        receipt = json.loads((folder / "receipt.json").read_text())
+        if receipt["wasm"].get("static_views") and not any("static bytes retain" in x for x in receipt["assumptions"]):
+            raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in names:
             run("node", ROOT / "tests/wasm.mjs", folder)
+    import known_calls
+    pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
+    print(f"Calls of a writer with its own proof: {pairs} mismatched pairs and {receipts} forged receipts refused")
     print(len(names), "more compiler functions give every answer that their source reaches within its loop limits")
 
 

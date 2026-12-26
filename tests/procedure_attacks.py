@@ -98,13 +98,22 @@ def verify():
     with tempfile.TemporaryDirectory() as work:
         for name in {*reference.LIBRARIES["source"], *reference.LIBRARIES["wasm"]}:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", Path(work) / f"{name}.bend")
-        for i, (term, value) in enumerate(cases):
-            head = "import Base\nimport ./Semantics.bend as S\nimport ./Wasm.bend as W\n\n"
+
+        def refuted(some):
+            """What Bend and the kernel say if one of these cases gives another value, or None."""
+            laws_ = extra if any(case in laws for case in some) else ""
+            defs = "\n".join(f"def attack{i}() -> {{{term} == {value} : S.Value}}:\n  {{==}}\n" for i, (term, value) in enumerate(some))
             (Path(work) / "Attack.bend").write_text(
-                f"{head}{extra if (term, value) in laws else ''}\ndef attack() -> {{{term} == {value} : S.Value}}:\n  {{==}}\n")
+                f"import Base\nimport ./Semantics.bend as S\nimport ./Wasm.bend as W\n\n{laws_}\n{defs}")
             out = subprocess.run(["bend", "Attack.bend", "--verdict"], cwd=work, capture_output=True, text=True)
-            if out.returncode or out.stdout.strip() != kernel.VERDICT:
-                wrong.append(f"case {i}, expected {value[:60]}\n{(out.stdout + out.stderr)[:600]}")
+            return None if not out.returncode and out.stdout.strip() == kernel.VERDICT else out.stdout + out.stderr
+
+        # Bend reads the machine for ten seconds, so the cases are only told apart if one is wrong.
+        if refuted(cases):
+            for i, case in enumerate(cases):
+                if said := refuted([case]):
+                    wrong.append(f"case {i}, expected {case[1][:60]}\n{said[:600]}")
+            wrong = wrong or ["the cases fail together, but not one by one"]
     if wrong:
         raise AssertionError("\n".join(wrong))
     print(f"The procedure runner gave the expected result or fault in {len(cases)} cases")

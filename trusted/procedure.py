@@ -9,7 +9,7 @@ that does not fit the code.
 """
 import re
 
-from .capture import by_value, joined_records, offset_base, projected_records, record_output, record_positions
+from .capture import by_value, joined_records, offset_base, output_bytes, projected_records, record_output, record_positions
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
@@ -338,6 +338,8 @@ class Planner:
         self.idle = READING if looped else BYTES
         self.callees = callees
         self.opened, self.stored = {}, set()
+        # The part that was open when the code last set a local.
+        self.homes = {}
 
     def lent(self, node):
         if node[0] != "Call":
@@ -445,19 +447,28 @@ class Planner:
     def field(part, code):
         return code if part == BYTES else part[1] if part and len(part) > 1 else None
 
-    @staticmethod
-    def header(items, after, part, code):
+    def header(self, items, after, part, code):
         """A local with the address of a header in the new part that is read again, and the field."""
         first = {}
         for kind, i in [m for item in items for m in item["mentions"]] + after:
             first.setdefault(i, kind)
         for i, at in items[0]["headers"].items():
-            # The buffer's own switch already binds a local that the code stored.
-            if part == BYTES and i in items[0]["stored"]:
+            # The buffer's own switch already binds a local that the buffer's part stored.
+            if part == BYTES and i in items[0]["stored"] and self.homes.get(i, BYTES) == BYTES:
                 continue
-            if first.get(i) == "Get" and (part in (CELLS, READING) or at == Planner.field(part, code)):
+            if first.get(i) == "Get" and (part in (CELLS, READING) or at == self.field(part, code)):
                 return i, at
         return None
+
+    def leads(self, run, item, code):
+        """Whether these items load the address of the buffer that the next block writes to first."""
+        if item["inside"] is None or self.first(item["inside"]) != BYTES:
+            return False
+        first = {}
+        for kind, i in item["mentions"]:
+            first.setdefault(i, kind)
+        loaded = {i for x in run for kind, i in x["mentions"] if kind != "Get"}
+        return any(at == code and i in loaded and first.get(i) == "Get" for i, at in item["headers"].items())
 
     @staticmethod
     def forgets(items, after):
@@ -495,7 +506,10 @@ class Planner:
         """
         steps, i = [], 0
 
-        def keep(n):
+        def keep(start, stop):
+            n = stop - start
+            for item in items[start:stop]:
+                self.homes.update((i, part) for kind, i in item["mentions"] if kind != "Get")
             if n:
                 if steps and steps[-1][0] == "Keep":
                     steps[-1][1] += n
@@ -527,15 +541,16 @@ class Planner:
                             # Only the buffer's own part keeps a local that the code set to its header.
                             part = BYTES
                         switch(part, i + k)
-                    elif part == SCALARS and j < len(items) and items[j]["lent"]:
-                        # A callee takes the record itself, not the open fields.
+                    elif j < len(items) and (part == SCALARS and items[j]["lent"] or part != BYTES and self.leads(run[k:], items[j], code)):
+                        # A callee takes the record itself, not the open fields. A block
+                        # that writes bytes takes the buffer that the code before it loaded.
                         written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
                         cut = next((n for n in range(written, len(run)) if not run[n]["height"]), None)
                         if cut is not None:
-                            keep(cut - k)
+                            keep(i + k, i + cut)
                             switch(BYTES, i + cut)
                             part, k = BYTES, cut
-                    keep(len(run) - k)
+                    keep(i + k, j)
                     k = len(run)
                     break
                 cut = k
@@ -551,11 +566,11 @@ class Planner:
                         start = max((n + 1 for n in range(k, cut) if run[n]["parts"]), default=k)
                         cut = next((n for n in range(cut - 1, start - 1, -1) if not run[n]["height"]
                                     and not self.forgets(items[i + n:], list(after))), cut)
-                keep(cut - k)
+                keep(i + k, i + cut)
                 switch(new, i + cut)
                 part = new
                 # Go past the write that asked for this part.
-                keep(want + 1 - cut)
+                keep(i + cut, i + want + 1)
                 k = want + 1
             i = j
             if i < len(items):
@@ -632,6 +647,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
     if not captured.records[captured.written].get("variables"):
         moved = None  # They are only read. Another record is written.
     functions = captured.evidence["functions"]
+    checked = {n["id"]: n for n in captured.evidence["nodes"]}
+    texts = {t["id"]: t["text"] for t in captured.evidence["tokens"]}
     offsets = {f["ordinal"]: moved[1024 + f["offset"]] if moved else f["offset"] for f in captured.written_fields}
     back = {offsets[f["ordinal"]]: f["offset"] for f in captured.written_fields}
     names = {i: located[i][1]["name"] for i in bodies}
@@ -664,7 +681,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
-                callees[index] = "query" if "known" in located[index][1] else "resolve" if name.startswith("$resolve") else inlined(index) or "none"
+                callees[index] = inlined(index) or (
+                    "query" if "known" in located[index][1] else "resolve" if name.startswith("$resolve") else "none")
         positions = record_positions(fn)
         for keep in (False, True):
             planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
@@ -693,6 +711,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         fn = next((f for f in functions if indices.get(f["root"]) == index), None)
         if fn is None or fn["results"] or fn.get("emission") or fn.get("writer", {}).get("name") != "u8[>..]&":
             return None
+        if "known" in fn:
+            return borrow({"kind": "bytes"}, fn, index)[0]
         # A writer of signed constants needs a larger frame than the one for sizes.
         kind = "constant" if len(fn["params"]) == 2 and peaks[index] >= 56 else "bytes"
         spare, lengths = space(fn["index"])
@@ -712,18 +732,49 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         return total
 
     def capacity(item, callee):
+        if "known" in callee:
+            return located[indices[callee["root"]]][1]["known"]["room"]
         part = callee.get("emission") or {}
         writer = functions[part["writer"]] if "writer" in part else callee
         if "branches" in part:
             return part["capacity"]
         spare, lengths = space(writer["index"])
-        if lengths:
+        return spare + sum(longest(writer, i) for i in lengths)
+
+    def longest(callee, position, seen=()):
+        """The most bytes of a text that any call hands to this parameter."""
+        if callee is functions[0] or type(position) is not int or callee["index"] in seen:
             raise Unplanned("a call appends a slice of unknown length")
-        return spare
+        found = [0]
+        for call in checked.values():
+            if call["kind"] != 20 or call["symbol"] != checked[callee["root"]]["symbol"]:
+                continue
+            given = checked[call["first"]]
+            for _ in range(position):
+                given = checked[given["next"]]
+            if given["kind"] == 14:
+                found.append(len(output_bytes(texts[given["token"]])))
+                continue
+            # A text that the caller got itself.
+            names = {(f["index"], i): f for f in functions for i, p in enumerate(parameters(f)) if p["symbol"] == given["symbol"]}
+            if given["kind"] != 17 or len(names) != 1:
+                raise Unplanned("a call appends a slice of unknown length")
+            (_, i), caller = *names, *names.values()
+            found.append(longest(caller, i, (*seen, callee["index"])))
+        return max(found)
+
+    def parameters(function):
+        found, at = [], checked[function["root"]]["first"]
+        while at >= 0:
+            found.append(checked[at])
+            at = checked[at]["next"]
+        return found
 
     def borrow(item, callee, index):
         """A call of a function with its own proof, which needs the free bytes and rows that its proof assumes."""
         known = located[index][1]["known"]
+        if "writer" in callee:
+            return {"name": "LendAnswer", "operands": [natural(known["room"])], "rows": {}, "results": 0}, known["stack"]
         if item["kind"] != "whole":
             raise Unplanned("a called function with its own proof changes only one kind of field")
         if item["fields"] != known["keys"]:
