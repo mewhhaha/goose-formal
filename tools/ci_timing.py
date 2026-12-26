@@ -12,6 +12,15 @@ import threading
 import time
 
 
+def note(line):
+    """Add one line to a job's log, in a single short write."""
+    if os.environ.get("GOOXEDO_TIMING"):
+        try:
+            os.write(2, f"{line}\n".encode())
+        except OSError:
+            pass
+
+
 @contextmanager
 def phase(name, *, proof=None, case=None):
     """Record one short append per worker, even if an expected rejection occurs."""

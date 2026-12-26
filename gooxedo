@@ -732,9 +732,11 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
+    name = label.split()[0]
     for alone in (False, True):
-        with memory.turn(alone), ci_timing.phase("bend", proof=proof, case=f"proof:{label.split()[0]}"):
-            result = subprocess.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
+        with memory.share(name, alone), ci_timing.phase("bend", proof=proof, case=f"proof:{name}"):
+            result, peak = memory.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env)
+        ci_timing.note(f"peak-kb proof:{name} {peak}")
         if result.returncode not in CRASHED:
             break
         # A crash says nothing about the proof, and it is mostly a lack of
@@ -758,7 +760,7 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
     if later:
-        with memory.turn(), ci_timing.phase("bendtt", proof=proof):
+        with memory.share(name), ci_timing.phase("bendtt", proof=proof):
             kernel_check(folder, kernel)
 
 
