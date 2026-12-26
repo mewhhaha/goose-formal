@@ -889,6 +889,7 @@ type Op is Data:
   Sub{}
   SignedSub{}
   SignedMul{check: Bool}
+  SignedMul32{}
   SignedDiv{check: Bool}
   SignedRem{}
   UnsignedDiv{residue: Bool}
@@ -1970,8 +1971,8 @@ def by_literal(width: Nat, a: Nat, bits: List<&2,Bool>) -> Nat:
     case 1n+i:
       multiply(width,1n+i,B.value(bits))
 
-# Inputs are i64 bit patterns. Compare the magnitude of the exact
-# product with 2^63. Only the negative half admits the endpoint.
+# For signed (k+1)-bit inputs compare the exact magnitude with 2^k.
+# Only a negative product can equal the endpoint in magnitude.
 def absolute_at(k: Nat,negative: Bool,x: Nat) -> Nat:
   match negative:
     case True{}: Nat.sub(Z.weight(1n+k),x)
@@ -1988,16 +1989,19 @@ def product_limit(bits: Nat,negative: Bool,n: Nat) -> Bool:
 def product_bound(negative: Bool,n: Nat) -> Bool:
   product_limit(63n,negative,n)
 
-def product_fits(a: Nat,b: Nat) -> Bool:
+def product_fits_at(+k: Nat,a: Nat,b: Nat) -> Bool:
   match a:
     case 0n: True{}
     case 1n++x:
       match b:
         case 0n: True{}
         case 1n++y:
-          +left = Z.high(63n,1n+x)
-          +right = Z.high(63n,1n+y)
-          product_bound(Bool.xor(left,right),Nat.mul(absolute(left,1n+x),absolute(right,1n+y)))
+          +left = Z.high(k,1n+x)
+          +right = Z.high(k,1n+y)
+          product_limit(k,Bool.xor(left,right),Nat.mul(absolute_at(k,left,1n+x),absolute_at(k,right,1n+y)))
+
+def product_fits(a: Nat,b: Nat) -> Bool:
+  product_fits_at(63n,a,b)
 
 # The all-ones value lies immediately before 2^64. Detect it with
 # two adjacent threshold tests so comparison never builds that numeral.
@@ -2094,6 +2098,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       remainder(a,b)
     case SignedDiv{check}:
       divide(check,a,b)
+    case SignedMul32{}:
+      decide(False{},policy,product_fits_at(31n,a,b),multiply(32n,a,b))
     case SignedMul{check}:
       decide(check,policy,product_fits(a,b),multiply(64n,a,b))
     case WrapAdd{width}:
@@ -2351,6 +2357,8 @@ def effective(policy: Policy, op: Op) -> Policy:
     case Modulo{m} Sub{}:
       Modulo{m}
     case Modulo{m} SignedSub{}:
+      Modulo{m}
+    case Modulo{m} SignedMul32{}:
       Modulo{m}
     case Modulo{m} SignedMul{_}:
       Modulo{m}

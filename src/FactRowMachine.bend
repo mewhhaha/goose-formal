@@ -1,7 +1,6 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
-import ./Bits.bend as B
 import ./Wasm.bend as W
 import ./Target.bend as T
 import ./FactRow.bend as Q
@@ -33,7 +32,7 @@ def ended(+f: W.Flow, +m: Nat, +v: Nat) -> {P.run(W.End{},f,m,v) == f : W.Flow}:
 def direct(+t: Q.Facts, +k: Q.Sought) -> S.Value:
   match t k:
     case Q.Facts{+xs,+ys,+zs,+n,+o} Q.Sought{+a,+f,+d}:
-      +ts = E.marked(xs,a,0n,f)
+      +ts = Q.flagged(xs,a,0n,f)
       V.go(Nat.cmp(a,S.rows(xs)),E.checked(Nat.is_lt(a,S.rows(ts)),
         S.update(S.table(E.counted(ts,a,0n,d)),Q.record(Q.Facts{xs,ys,zs,n,o}),3n)))
 
@@ -59,7 +58,7 @@ def gone(past: Cmp, +v: S.Value) -> {V.go(past,v) == E.checked(Cmp.is_lt(past),v
 def updated(+t: Q.Facts, +k: Q.Sought, +m: Nat) -> {direct(t,k) == Q.direct(t,k,S.Modulo{m}) : S.Value}:
   match t k:
     case Q.Facts{+xs,+ys,+zs,+n,+o} Q.Sought{+a,+f,+d}:
-      +ts = E.marked(xs,a,0n,f)
+      +ts = Q.flagged(xs,a,0n,f)
       +r = Q.record(Q.Facts{xs,ys,zs,n,o})
       +v = S.table(E.counted(ts,a,0n,d))
       +now = direct(Q.Facts{xs,ys,zs,n,o},Q.Sought{a,f,d})
@@ -71,16 +70,6 @@ def swapped(b: Bool, +x: S.Value, +y: S.Value) -> {S.choose(S.bit(Bool.not(b)),x
   match b:
     case True{}: {==}
     case False{}: {==}
-
-# The arguments are 32-bit words already.
-def whole(+t: Q.Facts, +a: Nat, +f: Nat, +d: Nat, +p: S.Policy) ->
-  {Q.probed(t,Q.Sought{a,S.bits32(f),S.bits32(d)},N.cut(Q.Sought{a,S.bits32(f),S.bits32(d)}),p) ==
-   Q.probed(t,Q.Sought{a,S.bits32(f),S.bits32(d)},Q.Sought{a,S.bits32(f),S.bits32(d)},p) : S.Value}:
-  +k : Q.Sought = Q.Sought{a,S.bits32(f),S.bits32(d)}
-  +now = Q.probed(t,k,N.cut(k),p)
-  %E.again(f) : {now == Q.probed(t,k,Q.Sought{a,_,S.bits32(d)},p) : S.Value}
-  %E.again(d) : {now == Q.probed(t,k,Q.Sought{a,B.low(32n,S.bits32(f)),_},p) : S.Value}
-  {==}
 
 def compiled(+t: Q.Facts, +mem: P.Memory, +a: Nat, +f: Nat, +d: Nat, +m: Nat) ->
   {W.run_mixed(T.code(),args(t,mem,Q.Sought{a,S.bits32(f),S.bits32(d)}),m,1n+Q.slots(t)) ==
@@ -95,7 +84,6 @@ def compiled(+t: Q.Facts, +mem: P.Memory, +a: Nat, +f: Nat, +d: Nat, +m: Nat) ->
   +none = Nat.is_eq(Q.slots(t),0n)
   +flow = W.mixed_rounds(v,P.ops(),W.Jump{0n,ls,st},m)
   +low = Q.direct(t,k,S.Modulo{m})
-  %whole(t,a,f,d,S.Modulo{m}) : {now == S.choose(S.bit(none),low,_) : S.Value}
   %N.run(v,t,mem,k,mask,i,ls,m,v) : {now == S.choose(S.bit(none),low,_) : S.Value}
   %began(v,t,mem,k,m,v) : {now == S.choose(S.bit(none),low,_) : S.Value}
   %P.jumped(v,ls,st,m,v) : {now == S.choose(S.bit(none),low,_) : S.Value}

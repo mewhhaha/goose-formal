@@ -353,6 +353,7 @@ def check(path):
     source = json.loads((folder / "capture.json").read_bytes())
     capture.replay_rows(folder)
     book = selections(folder)
+    assert {"retry", "cold_array", "fresh_array"} <= record["claims"].keys()
     bindings(record, source, (folder / "Module.wasm").read_bytes(), book)
     statements(folder, record, source, book)
     conditions(folder, source, book)

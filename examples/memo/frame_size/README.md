@@ -21,15 +21,51 @@ state.
 
 Padding fields of structs do not count. A miss stores its answer as an i64
 beside the memo word and sets bit 21, and the queries it makes store theirs.
-The laws make no claim that an incoming cache is fresh.
+The [readback proof](../../../src/FrameReadback.bend) shows that the final
+write preserves every other row of the table returned by the children.
 
 The [entry condition](conditions.json) is described under
 [ranked frames](../../../docs/contracts.md#ranked-frames). The `succeeds`
-law uses it to exclude failures and to bound the answer. The other laws need
-no such premise.
+law uses it to exclude failures and to bound the answer. The `retry` law
+uses it on the first call only. Querying the same key on the returned
+program gives the same answer and leaves the program unchanged.
+
+A stale hit also repeats. For example, a cached 5 for an image yields 5
+both times even though the image rule would give 24.
+
+## Fresh computation for open arrays
+
+An array is open when it has variable length or when its mode is limited
+and its count is negative. The [cold proof](../../../src/FrameFresh.bend)
+clears column 25 of the requested row. This forces the image test and the
+frame computation to run again. Neither visits the element. Given an
+in-range key that fits the signed i32 cast, `cold_array` proves that this
+call returns 24 and publishes both entries. No premise about the old
+cache is needed.
+
+For a matching frame hit, `fresh_array` uses the row invariant that the
+stored frame is 24. The hit and the cold call then return the same
+size, with their respective tables. Clearing just bit 21 would leave a
+stale false image answer in force. [The runtime cases](../../../tests/frame_size.mjs)
+exercise this distinction for both array modes.
+
+[Issue #22](https://github.com/mewhhaha/goose-formal/issues/22) remains
+open for general agreement, including nested lookups and preservation
+of a validity invariant across the entire table.
 
 `cc_root_component_size` is proved here as a part of `cc_frame_size`. It also
 has [a proof of its own](../root_component_size).
+
+## Applying the Wasm theorem
+
+The new laws are about `Model.run`. In an optimized receipt, the generated
+`Target.compiled` theorem takes a successful model evaluation and yields
+the same answer and returned program for the linked Wasm bodies. For
+`retry`, apply it first to the original rows and then to the returned
+rows. For `fresh_array`, apply it once to the original rows and once to
+the rows with column 25 cleared at the queried key. The receipt checks
+the general theorem and the model laws separately. These pairs of
+applications are not additional checked Wasm theorems.
 
 ## Reproduce
 

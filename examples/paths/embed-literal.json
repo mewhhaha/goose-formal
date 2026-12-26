@@ -1,0 +1,10 @@
+[
+  {
+    "function": "source_embed_literal",
+    "params": "Program&,i64,i64",
+    "requires": ["&&", ["ends", ["field", "p", "nodes"], "node", [
+      [["||", ["==", "kind", 45], ["&&", ["==", "kind", 18], ["==", "integer", 23]]], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]]
+    ]], ["signed>=", "depth", 0]]
+  }
+]

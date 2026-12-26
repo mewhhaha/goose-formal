@@ -12,7 +12,7 @@ def matched(+t: Q.Facts, +k: Q.Sought, +i: Nat) -> S.Value:
   match t k:
     case Q.Facts{+xs,+ys,+zs,+n,+o} Q.Sought{+a,+f,+d}:
       +j = Q.link(zs,i)
-      +ts = E.marked(ys,j,1n,f)
+      +ts = Q.flagged(ys,j,1n,f)
       E.checked(Nat.is_lt(j,S.rows(ys)),E.checked(Nat.is_lt(j,S.rows(ts)),
         S.update(S.table(E.counted(ts,j,1n,d)),Q.record(Q.Facts{xs,ys,zs,n,o}),5n)))
 

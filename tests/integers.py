@@ -12,6 +12,7 @@ from trusted.contracts import condition, render
 CASES = {
     "add_u8": [("subtract", "200420056a", "200420056b"), ("drop the low bit", "6a41ff0171", "6a41fe0171")],
     "add_letter": [("add 33", "41206a", "41216a"), ("subtract", "41206a", "41206b")],
+    "mul_i32": [("add", "200020016c", "200020016a"), ("subtract", "200020016c", "200020016b")],
     "negate_i32": [("subtract from one", "410020006b", "410120006b"), ("add", "410020006b", "410020006a")],
     "flip_i32": [("leave the low bit", "417f73", "417e73"), ("OR", "417f73", "417f72")],
     "sign_i32": [("shift by 30", "421fa775", "421ea775"), ("logical shift", "421fa775", "421fa776")],
@@ -57,6 +58,12 @@ VALUES = [
     (["signed>=", "a", ["i32", -5]], True),
     (["signed<", ["i32.add", "a", 1], 4], False),
     (["signed<=", ["i32.sub", "a", 1], 2], True),
+    (["==", ["i32.mul", "a", 3], 9], True),
+    (["==", ["i32.mul", "a", 8192], 24576], True),
+    # Products with zero must succeed for every compact literal shape.
+    (["defined", ["i32.mul", ["i32.sub", "a", "a"], 8192]], True),
+    (["defined", ["i32.mul", 8193, ["i32.sub", "a", "a"]]], True),
+    (["defined", ["i32.mul", ["i32.sub", "a", "a"], (1 << 31) - 1]], True),
     (["defined", ["i32.sub", "a", 1]], True),
     (["add-safe", "b", ["signed", "c"]], True),
     (["==", ["u64.mul", ["unsigned", "b"], 5], 15], True),
@@ -86,6 +93,8 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        if name == "mul_i32":
+            changes.extend((nodes[node[side]], "coerced_type", 5) for side in ("left", "right"))
         changes.extend([(node, "symbol", other), (node, "type_id", 10)])
     reject_ir(ir, root, changes)
     subprocess.run(["node", Path(__file__).with_name("integers.mjs"), folder], check=True)
@@ -99,6 +108,7 @@ def conditions(folder):
     """The condition forms for narrow integers reject operands of another width."""
     args = {"a": ("i32", 0), "b": ("i64", 1), "c": ("word", 2)}
     for form in (["i32", 1], ["i32", -(1 << 31) - 1], ["i32", True], ["i32", "a"], ["i32.add", "a", "b"],
+                 ["i32.mul", "a", "b"], ["i32.mul", "a", 1 << 31], ["i32.mul", "a"],
                  ["i32.sub", 0, 1], ["i32.sub", "a", 1 << 31], ["i32.sub", -1, "a"], ["defined", "c"],
                  ["==", "b", ["i32", -1]], ["!=", "c", ["i32", -1]], ["<", "a", ["i32", -1]],
                  ["signed<", ["i32", -5], "a"], ["==", 3, ["i32", -1]], ["defined", ["i32", -1]], ["mask", 32, "a", ["i32", -1]],
@@ -122,6 +132,13 @@ def conditions(folder):
         for i, (form, answer) in enumerate(VALUES):
             term = render(condition(form, args)[1])
             checks.append(f"def check{i}() -> {{met(G.eval({term},{env},S.Exact{{}})) == {answer}{{}} : Bool}}:\n  {{==}}\n")
+        # Exhaust the shared signed range check at four bits. This covers
+        # both signs of the endpoint without expanding a 2^31 numeral in Bend.
+        for x in range(-8, 8):
+            for y in range(-8, 8):
+                a, b = x % 16, y % 16
+                fits = -8 <= x * y < 8
+                checks.append(f"def product_{a}_{b}() -> {{S.product_fits_at(3n,{a}n,{b}n) == {fits}{{}} : Bool}}:\n  {{==}}\n")
         path = Path(work, "Check.bend")
         path.write_text("\n".join(checks))
         subprocess.run(["bend", path], check=True, stdout=subprocess.DEVNULL)
