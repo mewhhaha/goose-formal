@@ -71,6 +71,12 @@ add("undeclared", {kind: 8, size: 77});
 add("odd", {kind: 11, size: -5});
 struct("shorter", 10, ["odd", "holder"]);
 
+// The low word alone cannot distinguish the old frame from this one.
+const wide = (1n << 54n) + 7n;
+add("wide", {kind: 3, size: wide});
+tuple("twins", 32, ["wide", "wide"]);
+add("open", array(limited, 0, 40, -1));
+
 const at = 21, stored = 1 << at;
 const plans = [
   ["negative", -1, 0], ["signed minimum", -(1n << 63n), 0], ["one past", types.length, 0], ["wide low word", (1n << 32n) + 13n, 0],
@@ -80,6 +86,15 @@ const plans = [
     pair: 9, mixed: 96, unit: 0, small: 9, large: 92, regions: 40, flagged: 24, "no variants": 7,
     message: 24, run: 32, runs: 56, undeclared: 77, odd: -5, shorter: 22,
   }).map(([name, result]) => [name, name, result]),
+  ["wide after reset", "wide", wide, [["wide", stored, 3, undefined, 7], ["int", stored, 0, undefined, -7]]],
+  ["shared wide child", "twins", 2n * wide],
+  // An open array ignores its element. A valid frame hit agrees with
+  // clearing the complete memo word, even if the image bits say false.
+  ...["text", "open"].flatMap(name => [
+    [name + " warm", name, 24, [[name, stored | (1 << 2), undefined, undefined, 24]]],
+    [name + " cold", name, 24, [[name, 0, undefined, undefined, 24]]],
+    [name + " stale image", name, name === "text" ? 16 : 40, [[name, 1 << 2]]],
+  ]),
   // A stored size wins even when a fresh one would differ.
   ["stored", "holder", 5, [["holder", stored, undefined, undefined, 5]]],
   ["stored negative", "deep", -7, [["deep", stored, undefined, undefined, -7]]],
