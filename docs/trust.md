@@ -2186,8 +2186,28 @@ A [partial proof](#proofs-without-the-total-statement) can use another
 function's full proof too. That proof shows for all inputs that the code
 gives every answer of its source, also where the entry condition fails, so
 the caller has no condition to prove. `--check-known` compares only these
-calls and takes partial callers. It refuses a partial proof of the called
-function.
+calls and takes partial callers.
+
+A partial proof can also use another partial proof. It only speaks about
+inputs for which the caller's source gives an answer. That source then got
+an answer from every function that it called, and for those calls the
+partial proof of the function says what the code gives. The list of answers
+in the caller's theorem holds just these. A full proof has to show that the
+answers exist, so `match_known` refuses a partial proof there.
+
+The called function's proof can end at an error report
+([see below](#proofs-that-leave-out-error-reports)). Its source has no answer
+behind the report, and so the caller has none either. The caller's receipt
+then lists the same report under `assumes`, and `match_known` refuses one
+that leaves it out. A field that the function only changes behind the report
+isn't part of its proof, and the answer doesn't have it.
+
+A proof that is used this way can use further proofs. The caller's plan entry
+names those too, although it doesn't call them itself, because both readers
+then read each function as its own proof does. `order` in the capture lists
+them, each after the ones that it calls. Every proof is still compared with
+those that it uses directly, and a cycle is refused.
+[`partial.goose`](../examples/known/partial.goose) has an example of each.
 
 The called function can also be a writer, whose first parameter is the
 growing byte array and whose others are numbers. `cc_run_writer` calls

@@ -335,6 +335,26 @@ function noteRow(book, next, key) {
   book.count = word64(book.count + 1n);
 }
 
+// Two functions of examples/known/partial.goose that others call.
+function stampRow(book, i, key) {
+  const change = {5: [7n, 3n], 6: [9n, 4n], 7: [11n, 5n]}[key];
+  if (change) [at(book.rows, i).small, book.last] = change;
+  if (book.last > key) book.count = i;
+}
+function stampBoth(book, i, first, second) {
+  stampRow(book, i, first);
+  book.spare = second;
+  stampRow(book, i, second);
+  if (at(book.rows, i).on) book.count = first; else book.last = at(book.rows, i).key;
+}
+function claimRow(book, i, key) {
+  if (at(book.rows, i).key !== key) report();
+  book.count = exact(i + 1n);
+  if (key !== 5n && key !== 6n) return book.last;
+  [at(book.rows, i).small, book.last] = key === 5n ? [7n, 3n] : [9n, 4n];
+  return key - 4n;
+}
+
 const UPDATES = {
   cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
   cc_run_writer([f], header) {
@@ -568,6 +588,18 @@ const UPDATES = {
   either([b], on) {
     if (on) noteRow(b, 1n, 2n);
     b.last = on ? word64(b.old.reduce((sum, x) => sum + x, 0n)) : 0n;
+  },
+  stamp([b], i, key) { stampRow(b, i, key); },
+  stamp_both([b], i, first, second) { stampBoth(b, i, first, second); },
+  stamp_four([b], i, first, second) {
+    stampBoth(b, i, first, second);
+    at(b.rows, i).on = b.count > b.last ? 1n : 0n;
+    stampBoth(b, exact(i + 1n), second, first);
+  },
+  claim([b], i, key) { return claimRow(b, i, key); },
+  claim_both([b], i, first, second) {
+    b.spare = claimRow(b, i, first);
+    return claimRow(b, exact(i + 1n), second);
   },
   cg_branch([, f], label, conditional) {
     const place = f.labels.lastIndexOf(label);
@@ -807,7 +839,14 @@ const FRAMES = {
 // Values that a table field often has, so that many calls get past the tests.
 // A cursor of the parser in a list of up to four tokens.
 const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
+const STAMPS = {arguments: [0n, 0n, 1n, 2n, 5n, 6n, 7n], key: [0n, 5n, 6n]};
+const CLAIMS = {arguments: [0n, 0n, 0n, 1n, 1n, 6n], key: [0n, 0n, 1n, 1n, 6n]};
 const COMMON = {
+  stamp: STAMPS,
+  stamp_both: STAMPS,
+  stamp_four: STAMPS,
+  claim: CLAIMS,
+  claim_both: CLAIMS,
   find: {arguments: [0n, 1n, 2n, 3n], key: [0n, 1n, 2n, 3n]},
   chase: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
   paces: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
@@ -859,7 +898,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
