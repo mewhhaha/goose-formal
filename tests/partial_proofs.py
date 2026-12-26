@@ -37,6 +37,15 @@ fn keep_marks(s: Sets&) { for m, i in s.marks { if m > i { print(m); } } }
 fn empty_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.clear(); } } }
 fn shorten_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.pop(); } } }
 fn grow_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.push(m); } } }
+fn search(s: const Sets&, frame: i64) -> i64 {
+    var low = 0; var high = s.roots.len;
+    while low < high {
+        let middle = (low + high) / 2; let other = middle + 1;
+        if s.marks[0] < s.roots[other - 1].frame { low = other; } else { high = middle; }
+        if s.alts[middle].next == frame { break; }
+    }
+    return low;
+}
 fn main() { }
 """
 
@@ -78,6 +87,9 @@ def walks(work):
     roots = {tokens[n["token"]]: n for n in ir["nodes"] if n["kind"] == 3}
     found = capture.capture_root(ir, roots["walk"]["id"], general=True).evidence["functions"][0]["loops"]
     assert found == [{"limit": ["rows", 0, 1], "loops": []}], found
+    # In a search the index is a name from each round. The first table that it reads that way gives the limit.
+    found = capture.capture_root(ir, roots["search"]["id"], general=True).evidence["functions"][0]["loops"]
+    assert found == [{"limit": ["rows", 0, 0], "loops": []}], found
     nodes = {n["id"]: n for n in ir["nodes"]}
     loop = loop_of(nodes, roots["grow"])
     field = nodes[loop["left"]]["symbol"]

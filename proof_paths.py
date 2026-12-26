@@ -91,7 +91,9 @@ def full_width(t):
         return t.args[1]
     # The machine joins two words with the same function under another name.
     if t.name == "Bits_3a_disjoin" and t.args[0] == Term("#", (64,)):
-        return Term("Bits_3a_word__or", t.args)
+        t = Term("Bits_3a_word__or", t.args)
+    if t.name == "Bits_3a_word__or" and all(a.name == "#" and a.args[0] < 256 for a in t.args):
+        return Term("#", (t.args[1].args[0] | t.args[2].args[0],))
     if t.name == "Bits_3a_truncate" and (bits := closed_bits(t)):
         value, width = bits
         return constant_bits(value, width)
@@ -156,6 +158,19 @@ def kept_field(term):
     return before, lemma, (rows, changed, field, value, row, column)
 
 
+def narrow_or(term):
+    """The arguments of the lemma for the low bits of two words that are joined at a larger width."""
+    if term.name != "Bits_3a_low" or term.args[1].name != "Bits_3a_value" or term.args[1].args[0].name != "Bits_3a_union":
+        return None
+    width, parts = term.args[0], term.args[1].args[0].args
+    if any(x.name != "Bits_3a_digits" for x in parts) or parts[0].args[0] != parts[1].args[0]:
+        return None
+    whole = parts[0].args[0]
+    if width.name != "#" or whole.name != "#" or whole.args[0] <= width.args[0]:
+        return None
+    return width, Term("#", (whole.args[0] - width.args[0],)), *(x.args[1] for x in parts)
+
+
 def row_edit(book, term):
     """An equal form of a store or of a table after it, and the lemma with its arguments.
 
@@ -177,8 +192,12 @@ def row_edit(book, term):
     elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
             and term.args[0] == term.args[1].args[0]):
         return term.args[1], "E.narrow_sum", term.args[1].args, ()
+    elif args := narrow_or(term):
+        return Term("Bits_3a_disjoin", (args[0], *args[2:])), "E.narrow_or", args, ()
     elif kept := kept_field(term):
         return *kept, ("{==}",)
+    elif term.name == "Nat.cmp" and term.args[0] == term.args[1] and term.args[0].name in ("Semantics_3a_rows", "Bits_3a_low"):
+        return Term(".EQ"), "E.level", term.args[:1], ()
     elif (term.name == "Nat.cmp" and all(t.name == "Semantics_3a_rows" for t in term.args)
             and term.args[1].args[0].name == "Semantics_3a_extend__cells" and term.args[1].args[0].args[0] == term.args[0].args[0]):
         return Term(".LT"), "E.newest", term.args[1].args[0].args, ()

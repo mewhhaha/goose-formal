@@ -1,4 +1,5 @@
 import lower;
+import names;
 import variables;
 
 // Parse the checked tables once for a list of name and node-ID pairs.
@@ -29,9 +30,11 @@ fn main() {
         let id = if requests.len == 1 { "" } else { requests[i + 1] };
         // A plus sign in front of the ID selects the general capture of loops,
         // an equals sign the capture of one statement at a time.
-        // A dollar sign before that reads module variables as fields of a record.
+        // A dollar sign before that reads module variables as fields of a record,
+        // an at sign after it names for slices as the slices themselves.
         let shared = id.len > 0 && id[0] == '$';
-        let mode = if shared { id[1..] } else { id };
+        let named = id.len > 0 && id[if shared { 1 } else { 0 }] == '@';
+        let mode = id[(if shared { 1 } else { 0 }) + (if named { 1 } else { 0 })..];
         let general = mode.len > 0 && mode[0] == '+';
         let steps = mode.len > 0 && mode[0] == '=';
         // A colon comes before each callee that has its own proof, with the marks of that proof.
@@ -40,9 +43,10 @@ fn main() {
         let selected = read_known(names, known);
         let before = TableSizes { nodes: nodes.len, symbols: symbols.len, types: types.len };
         var edits: NodeEdit[>..] = [];
-        if shared {
+        if shared || named {
             let root = find_function(IR { nodes, tokens, symbols, types, literals, reports, steps, known }, target_index(requests, requests[i]), selected);
-            if !add_variables(nodes, tokens, symbols, types, root, edits) { fail("expected a use of a module variable"); }
+            if shared && !add_variables(nodes, tokens, symbols, types, root, edits) { fail("expected a use of a module variable"); }
+            if named && !replace_names(nodes, symbols, types, root, edits) { fail("expected a name for a slice"); }
             while reports.len < nodes.len { reports.push(false); }
         }
         var same: Same[>..] = [];
@@ -51,7 +55,7 @@ fn main() {
         if stepped { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps, known }, same); }
         let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, known, same };
         lower(ir, target_index(requests, requests[i]), selected, general, out);
-        if shared { remove_variables(nodes, symbols, types, before, edits); reports.resize(nodes.len); }
+        if shared || named { remove_variables(nodes, symbols, types, before, edits); reports.resize(nodes.len); }
         i += 2;
     }
     write_stdout(out);

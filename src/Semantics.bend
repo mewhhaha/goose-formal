@@ -333,6 +333,7 @@ def row_cell(value: Atom, rest: Atom) -> Value:
   match value rest:
     case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    case Limit{True{},bits} PendingRow{xs}: Good{PendingRow{Scalar{B.boundary(True{},bits)} <> xs}}
     case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}
 
@@ -481,6 +482,19 @@ def resize(array: Atom, change: Atom) -> Value:
   match array change:
     case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
     case _ _: Fault{}
+
+# The rows that a shorter array keeps.
+def kept_rows(n: Nat, xs: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match n xs:
+    case 0n _: Nil{}
+    case 1n+k Nil{}: Nil{}
+    case 1n+k h <> t: h <> kept_rows(k,t)
+
+# Without a fill value an array can only become shorter.
+def longer_rows(xs: List<&2,List<&2,Nat>>, +missing: Nat, +cells: List<&2,Cell>) -> Value:
+  match cells:
+    case Nil{}: Fault{}
+    case c <> rest: table(join_rows(xs,repeated_cells(missing,c <> rest)))
 
 def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
   match array target:
@@ -902,6 +916,18 @@ def choose(c: Value, yes: Value, no: Value) -> Value:
       no
     case _:
       Fault{}
+
+# Give an array any length. A negative one and one that is no u32 fault.
+def fit_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>) -> Value:
+  +n = rows(xs)
+  +size = B.low(32n,target)
+  within(Bool.not(Z.high(63n,target)),within(Bool.not(Z.high(32n,target)),
+    choose(bit(Nat.is_gt(size,n)),longer_rows(xs,shortfall(n,size),cells),table(kept_rows(size,xs)))))
+
+def fit(array: Atom, change: Atom) -> Value:
+  match array change:
+    case Table{xs} Pair{Word{target},PendingRow{cells}}: fit_rows(xs,target,cells)
+    case _ _: Fault{}
 
 # A let initializer always runs, including unused bindings.
 def seq(initial: Value, rest: Value) -> Value:

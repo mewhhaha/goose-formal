@@ -297,6 +297,27 @@ type Part is Data:
   # it. The other part is the length after one more row.
   Draft{size: Nat, cells: List<&2,S.Cell>}
   Count{length: Nat}
+  # A resize to any length, see fit_step. The present length, as it was
+  # read from the header.
+  Extent{length: Nat}
+  # The distance between the lengths
+  # as i32, as i64, and in bytes. The array gets longer if `more` is set.
+  Gap{more: Bool, length: Nat, size: Nat}
+  Gap64{more: Bool, length: Nat, size: Nat}
+  GapBytes{more: Bool, length: Nat, size: Nat, stride: Nat}
+  GapSize{more: Bool, length: Nat, size: Nat, stride: Nat}
+  # The cursor as i64, the start of the row data, also as i64, and the end
+  # of as many rows as a shorter array loses.
+  Edge64{key: Nat, stride: Nat, length: Nat}
+  Start64{key: Nat}
+  Shed{key: Nat, stride: Nat, length: Nat, size: Nat}
+  # The cursor behind the rows of the new length.
+  NewCursor{key: Nat, length: Nat, size: Nat}
+  # The free space was checked for the new rows and is mapped, a loop
+  # stored them, and the cursor moved behind the rows of the new length.
+  Checked{length: Nat, size: Nat, mapped: Bool}
+  Refilled{length: Nat, size: Nat, cells: List<&2,S.Cell>}
+  Resized{size: Nat, rows: List<&2,List<&2,Nat>>}
 
 # Addresses in an array of eight-byte elements: its start, the start of
 # its second element, its end and its last element. The last two are its
@@ -394,6 +415,9 @@ type Slot is Data:
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   # The exclusive arena cursor points to a fresh, reserved row.
   Reserved{columns: Slot}
+  # The code may give this array other lengths. Only the receipt of a function
+  # that resizes the array says that its pool holds the rows.
+  Elastic{columns: Slot}
   ReadOnly{columns: Slot}
   # What a procedure copied to its frame, which nothing writes any more.
   Held{fields: Slot}
@@ -1031,6 +1055,9 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
       Entry{at, ordinal, Limit{True{}, k}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
+    # The compiler spells the bytes 0 and 1 as flags.
+    case Small{x} Flag{b} False{}:
+      Entry{at, ordinal, Small{Bool.pick(Nat, b, 1n, 0n)}, rest}
     case Flag{x} Flag{b} False{}:
       Entry{at, ordinal, Flag{b}, rest}
     case _ _ _:
@@ -1386,6 +1413,7 @@ def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
   match width value:
     case 8n Long{x}: [S.Scalar{x}]
     case 8n Limit{True{},0n}: [S.Ones{64n}]
+    case 8n Limit{True{},1n+k}: [S.Scalar{B.boundary(True{},1n+k)}]
     case 4n Offset{x}: [S.Scalar{B.low(32n,x)}]
     case 4n Full32{x}: [S.Scalar{x}]
     case 4n Small{x}: [S.Scalar{B.low(32n,x)}]
@@ -2174,7 +2202,7 @@ def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
     case Offset{x}: select_column(cols,at,4n,B.low(32n,x),i)
     case Flag{b}: select_column(cols,at,4n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x}: select_column(cols,at,4n,B.low(32n,x),i)
-    case Full32{x}: select_column(cols,at,4n,B.low(32n,x),i)
+    case Full32{x}: select_column(cols,at,4n,x,i)
     case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
     case _: Unknown{}
 
@@ -2430,6 +2458,12 @@ def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
       compare(op, a, shifted_value(b,k), m)
     case Shifted64{b,k} Shifted64{a,n}:
       compare(op, shifted_value(a,n), shifted_value(b,k), m)
+    case Extended{b} Extended{a}:
+      compare(op, a, b, m)
+    case Extended{b} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), b, m)
+    case Shifted64{b,k} Extended{a}:
+      compare(op, a, shifted_value(b,k), m)
     case _ _:
       Unknown{}
 
@@ -9205,6 +9239,7 @@ def one_row(layout: Slot) -> Slot:
     case Reserved{Batch{0n,columns}}: Unknown{}
     case Reserved{Batch{1n+n,columns}}: Reserved{columns}
     case Reserved{columns}: Reserved{columns}
+    case Elastic{rest}: one_row(rest)
     case _: Unknown{}
 
 def used_row(layout: Slot) -> Slot:
@@ -9212,12 +9247,14 @@ def used_row(layout: Slot) -> Slot:
     case Reserved{Batch{0n,columns}}: Unknown{}
     case Reserved{Batch{1n+n,columns}}: Reserved{Batch{n,columns}}
     case Reserved{columns}: Reserved{Batch{0n,columns}}
+    case Elastic{rest}: Elastic{used_row(rest)}
     case _: Unknown{}
 
 def plain_layout(layout: Slot) -> Slot:
   match layout:
     case Reserved{Batch{n,columns}}: columns
     case Reserved{columns}: columns
+    case Elastic{rest}: plain_layout(rest)
     case other: other
 
 # A part that is not open can only be read. Without a reservation no
@@ -9282,6 +9319,8 @@ def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
     case Wide{x}: Wide{x}
     case Power{x}: Power{x}
     case Small{x}: Small{x}
+    case AllOnes32{}: AllOnes32{}
+    case Limit{negative,k}: Limit{negative,k}
     case Flag{b}: Flag{b}
     case Frame{at}: Frame{at}
     case _: Unknown{}
@@ -9539,6 +9578,8 @@ type Section is Data:
   Clearing{field: Nat}
   # Replacing one existing row as a whole.
   Placing{field: Nat}
+  # Giving an embedded array another length, beside scalar fields.
+  Fitting{field: Nat}
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
@@ -9608,6 +9649,7 @@ def free_rows(layout: Slot) -> Nat:
   match layout:
     case Reserved{Batch{n,columns}}: n
     case Reserved{columns}: 1n
+    case Elastic{rest}: free_rows(rest)
     case _: 0n
 
 def with_free(n: Nat, columns: Slot) -> Slot:
@@ -9615,6 +9657,12 @@ def with_free(n: Nat, columns: Slot) -> Slot:
     case 0n: columns
     case 1n: Reserved{columns}
     case 2n+k: Reserved{Batch{2n+k,columns}}
+
+# The same layout with another number of free rows.
+def freed(layout: Slot, +n: Nat) -> Slot:
+  match layout:
+    case Elastic{rest}: Elastic{freed(rest,n)}
+    case other: with_free(n,plain_layout(other))
 
 def shut_fields(fields: Slot) -> Slot:
   match fields:
@@ -9670,6 +9718,241 @@ def viewed_fields(fields: Slot) -> Slot:
     case Cell{off,value,rest}: Cell{off,viewed(shut_field(value)),viewed_fields(rest)}
     case _: Unknown{}
 
+# Give an embedded array another length. Its rows, their number and the end
+# of the pool belong together: the array owns the pool, and the cursor is the
+# end of its last row. A longer array first checks the free space, fills the
+# new rows in a loop and moves the cursor. A shorter one moves the cursor
+# back. The new length is stored last, and must be the one that the cursor
+# stands for. The array can be resized again after that.
+#
+# Only one array has this layout at a time, so it needs no key to be found.
+# Numbers are unary, and an offset would cost thousands of steps each time.
+def fitting_array(fields: Slot) -> Slot:
+  match fields:
+    case Entry{off,ordinal,Inline{Rows{ptr,stride,Growable{key,cols},xs}},rest}: Inline{Rows{ptr,stride,Growable{key,cols},xs}}
+    case Entry{off,ordinal,value,rest}: fitting_array(rest)
+    case _: Unknown{}
+
+def set_fitted(fields: Slot, +rows: List<&2,List<&2,Nat>>) -> Slot:
+  match fields:
+    case Entry{off,ordinal,Inline{Rows{ptr,stride,Growable{key,cols},xs}},rest}:
+      Entry{off,ordinal,Inline{Rows{ptr,stride,Growable{key,cols},rows}},rest}
+    case Entry{off,ordinal,value,rest}: keep_field(off,ordinal,value,set_fitted(rest,rows))
+    case _: Unknown{}
+
+def current_rows(fields: Slot, +length: Nat) -> Bool:
+  Nat.is_eq(length,S.rows(rows_in(fitting_array(fields))))
+
+# The new rows fit between the cursor and the end of the free space.
+def check_room(+fields: Slot, +key: Nat, +length: Nat, +size: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Entry{off,ordinal,value,rest}:
+      Fork{current_rows(fields,length),
+        Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{key,Enlarge{Checked{length,size,False{}}},fields}}},Trap{}}
+    case _: Trap{}
+
+# Memory is mapped up to the end of the new rows.
+def check_mapped(+fields: Slot, +key: Nat, +length: Nat, +size: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Checked{+n,+t,mapped}},+rest}:
+      Fork{Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(length,n),Nat.is_eq(size,t))),
+        Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{owner,Enlarge{Checked{n,t,True{}}},rest}}},Trap{}}
+    case _: Trap{}
+
+def move_cursor(+pool: Nat, +key: Nat, +length: Nat, +size: Nat, +fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Entry{off,ordinal,value,rest}:
+      kept = S.kept_rows(size,rows_in(fitting_array(fields)))
+      ok = Bool.and(Nat.is_eq(pool,key),Bool.and(current_rows(fields,length),Bool.not(Nat.is_gt(size,length))))
+      Fork{ok,Run{ls,s,Editing{sp,Cell{key,Enlarge{Resized{size,kept}},fields}}},Trap{}}
+    case Cell{+owner,Enlarge{Refilled{+n,+t,+cells}},+rest}:
+      grown = S.join_rows(rows_in(fitting_array(rest)),S.repeated_cells(S.shortfall(n,t),cells))
+      ok = Bool.and(Bool.and(Nat.is_eq(pool,key),Nat.is_eq(key,owner)),Bool.and(Nat.is_eq(length,n),Nat.is_eq(size,t)))
+      Fork{ok,Run{ls,s,Editing{sp,Cell{owner,Enlarge{Resized{t,grown}},rest}}},Trap{}}
+    case _: Trap{}
+
+def is_fitting(value: Slot) -> Bool:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: True{}
+    case _: False{}
+
+def store_size(+at: Nat, size: Slot, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match size fields:
+    case Offset{x} Cell{owner,Enlarge{Resized{+t,rows}},+rest}:
+      Fork{Bool.and(is_fitting(field(rest,at)),Nat.is_eq(B.low(32n,x),t)),stored(set_fitted(rest,rows),sp,ls,s),Trap{}}
+    case _ _: Trap{}
+
+# The present length is a slot of its own, so it can't be mixed up with the
+# requested one, which can be any number of 32 bits.
+def array_extent(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Enlarge{Extent{S.rows(xs)}}
+    case _: Unknown{}
+
+def requested_length(v: Slot) -> Slot:
+  match v:
+    case Offset{t}: Offset{t}
+    case Full32{t}: Offset{t}
+    case Small{t}: Offset{t}
+    case _: Unknown{}
+
+def fit_longer(size: Slot, n: Nat, ls: Locals, s: Stack, sp: Slot, fields: Slot) -> Flow:
+  match size:
+    case Offset{t}: Run{ls,Push{Flag{Nat.is_gt(B.low(32n,t),n)},s},Editing{sp,fields}}
+    case _: Trap{}
+
+def fit_gap(+more: Bool, size: Slot, +n: Nat, ls: Locals, s: Stack, sp: Slot, fields: Slot) -> Flow:
+  match size:
+    case Offset{t}:
+      +size = B.low(32n,t)
+      Fork{Bool.pick(Bool,more,Nat.is_gt(size,n),Bool.not(Nat.is_gt(size,n))),
+        Run{ls,Push{Enlarge{Gap{more,n,size}},s},Editing{sp,fields}},Trap{}}
+    case _: Trap{}
+
+# The store of one new row, with the width of the instruction.
+def fill_place(+width: Nat, v: Slot, +key: Nat, +stride: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  Fork{Nat.is_eq(width,stride),fill_store(fresh_cell(width,v),key,stride,fields,sp,ls,s),Trap{}}
+
+# The first word of a header, or a number of the record.
+def load_start(value: Slot, whole: Stack, s: Stack, ls: Locals, sp: Slot, fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Run{ls,Push{Enlarge{Start{key}},s},Editing{sp,fields}}
+    case _: enlarge_step(Load32{0n},whole,ls,sp,fields,m,budget)
+
+def fit_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Load32{0n} Push{Mutable{ptr,+at,+old},+s}:
+      load_start(field(fields,at),Push{Mutable{ptr,at,old},s},s,ls,sp,fields,m,budget)
+    case Load32{4n} Push{Mutable{ptr,at,old},s}: run_field(array_extent(field(fields,at)),sp,fields,ls,s)
+    case Load32{0n} Push{Enlarge{Arena{key}},s}: run_field(array_edge(fitting_array(fields)),sp,fields,ls,s)
+    # The rows of this array are not used here. Its key names no field.
+    case Load32{off} Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}: Trap{}
+    case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}: Trap{}
+    case Gt32{} Push{Enlarge{Extent{n}},Push{t,s}}: fit_longer(requested_length(t),n,ls,s,sp,fields)
+    case Sub32{} Push{t,Push{Enlarge{Extent{n}},s}}: fit_gap(False{},requested_length(t),n,ls,s,sp,fields)
+    case Sub32{} Push{Enlarge{Extent{n}},Push{t,s}}: fit_gap(True{},requested_length(t),n,ls,s,sp,fields)
+    case Extend32{} Push{Enlarge{Gap{more,n,t}},s}: Run{ls,Push{Enlarge{Gap64{more,n,t}},s},Editing{sp,fields}}
+    case Mul64{} Push{Long{w},Push{Enlarge{Gap64{more,n,t}},s}}:
+      Run{ls,Push{Enlarge{GapBytes{more,n,t,w}},s},Editing{sp,fields}}
+    case Wrap64{} Push{Enlarge{GapBytes{more,n,t,w}},s}: Run{ls,Push{Enlarge{GapSize{more,n,t,w}},s},Editing{sp,fields}}
+    # Longer: compare with the free space, then find the new cursor.
+    case Gt64{} Push{Enlarge{Space64{+key,width,at}},Push{Enlarge{GapBytes{True{},+n,t,w}},s}}:
+      Fork{Bool.and(Nat.is_eq(w,width),Nat.is_eq(at,n)),check_room(fields,key,n,t,sp,ls,s),Trap{}}
+    case Add32{} Push{Enlarge{GapSize{True{},+n,t,w}},Push{Enlarge{Edge{+key,width,at}},s}}:
+      Fork{Bool.and(Nat.is_eq(w,width),Nat.is_eq(at,n)),Run{ls,Push{Enlarge{NewCursor{key,n,t}},s},Editing{sp,fields}},Trap{}}
+    case Gt32{} Push{Capacity{},Push{Enlarge{NewCursor{key,n,t}},s}}: check_mapped(fields,key,n,t,sp,ls,s)
+    # Shorter: no more rows are lost than there are.
+    case Extend32{} Push{Enlarge{Edge{key,w,n}},s}: Run{ls,Push{Enlarge{Edge64{key,w,n}},s},Editing{sp,fields}}
+    case Extend32{} Push{Enlarge{Start{key}},s}: Run{ls,Push{Enlarge{Start64{key}},s},Editing{sp,fields}}
+    case Add64{} Push{Enlarge{GapBytes{False{},n,t,w}},Push{Enlarge{Start64{key}},s}}:
+      Run{ls,Push{Enlarge{Shed{key,w,n,t}},s},Editing{sp,fields}}
+    case Lt64{} Push{Enlarge{Shed{key,w,n,t}},Push{Enlarge{Edge64{owner,width,at}},s}}:
+      same = Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(w,width),Nat.is_eq(at,n)))
+      Fork{same,Run{ls,Push{Flag{False{}},s},Editing{sp,fields}},Trap{}}
+    case Sub32{} Push{Enlarge{GapSize{False{},+n,t,w}},Push{Enlarge{Edge{+key,width,at}},s}}:
+      Fork{Bool.and(Nat.is_eq(w,width),Nat.is_eq(at,n)),Run{ls,Push{Enlarge{NewCursor{key,n,t}},s},Editing{sp,fields}},Trap{}}
+    case Store32{0n} Push{Enlarge{NewCursor{key,n,t}},Push{Enlarge{Arena{pool}},s}}: move_cursor(pool,key,n,t,fields,sp,ls,s)
+    case Store32{4n} Push{t,Push{Mutable{ptr,at,old},s}}: store_size(at,requested_length(t),fields,sp,ls,s)
+    # The loop visits rows of one byte without a shift.
+    case Add32{} Push{Enlarge{Here{left}},Push{Enlarge{FillBase{key,width}},s}}:
+      Run{ls,Push{Enlarge{HereCell{key,1n}},s},Editing{sp,fields}}
+    case Store32{0n} Push{v,Push{Enlarge{HereCell{key,w}},s}}: fill_place(4n,v,key,w,fields,sp,ls,s)
+    case Store64{} Push{v,Push{Enlarge{HereCell{key,w}},s}}: fill_place(8n,v,key,w,fields,sp,ls,s)
+    case StoreByte{} Push{v,Push{Enlarge{HereCell{key,w}},s}}: fill_place(1n,v,key,w,fields,sp,ls,s)
+    case i s: enlarge_step(i,s,ls,sp,fields,m,budget)
+
+def fit_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Editing{sp,fields}: fit_step(i,s,ls,sp,fields,m,budget)
+    case _: Trap{}
+
+# The locals that a loop body assigns. A called function has its own.
+def forgotten(code: Code, ls: Locals) -> Locals:
+  match code:
+    case End{}: ls
+    case Step{Set{i},tail}: SetAt{i,Unknown{},forgotten(tail,ls)}
+    case Step{Tee{i},tail}: SetAt{i,Unknown{},forgotten(tail,ls)}
+    case Step{inst,tail}: forgotten(tail,ls)
+    case Block{body,tail}: forgotten(body,forgotten(tail,ls))
+    case Loop{body,tail}: forgotten(body,forgotten(tail,ls))
+    case Call{i,n,body,tail}: forgotten(tail,ls)
+    case IfVoid{yes,tail}: forgotten(yes,forgotten(tail,ls))
+    case IfElse{yes,no,tail}: forgotten(yes,forgotten(no,forgotten(tail,ls)))
+    case If32{yes,no,tail}: forgotten(yes,forgotten(no,forgotten(tail,ls)))
+    case If64{yes,no,tail}: forgotten(yes,forgotten(no,forgotten(tail,ls)))
+
+def sets_local(+local: Nat, code: Code) -> Bool:
+  match code:
+    case End{}: False{}
+    case Step{Set{i},tail}: Bool.or(Nat.is_eq(i,local),sets_local(local,tail))
+    case Step{Tee{i},tail}: Bool.or(Nat.is_eq(i,local),sets_local(local,tail))
+    case Step{inst,tail}: sets_local(local,tail)
+    case Block{body,tail}: Bool.or(sets_local(local,body),sets_local(local,tail))
+    case Loop{body,tail}: Bool.or(sets_local(local,body),sets_local(local,tail))
+    case Call{i,n,body,tail}: sets_local(local,tail)
+    case IfVoid{yes,tail}: Bool.or(sets_local(local,yes),sets_local(local,tail))
+    case IfElse{yes,no,tail}: Bool.or(sets_local(local,yes),Bool.or(sets_local(local,no),sets_local(local,tail)))
+    case If32{yes,no,tail}: Bool.or(sets_local(local,yes),Bool.or(sets_local(local,no),sets_local(local,tail)))
+    case If64{yes,no,tail}: Bool.or(sets_local(local,yes),Bool.or(sets_local(local,no),sets_local(local,tail)))
+
+def one_visit(counter: Slot, cell: S.Cell) -> FillStep:
+  match counter:
+    case Enlarge{Next{left}}: FillOne{cell}
+    case _: BadFill{}
+
+# What one visit of the loop does. Every local that a visit assigns is
+# unknown when it starts, except the counter, so all visits do the same.
+def visit_result(f: Flow, +i: Nat) -> FillStep:
+  match f:
+    case Fork{b,l,r}: Bool.pick(FillStep,b,visit_result(l,i),visit_result(r,i))
+    case Jump{1n,ls,Editing{Saved{},Enlarge{Filled{key,w,Nil{}}}}}: StopFill{}
+    case Jump{0n,ls,Editing{Saved{},Enlarge{Filled{key,w,cell <> Nil{}}}}}:
+      one_visit(get(ls,i),cell)
+    case _: BadFill{}
+
+# The counter shows a visit only whether rows are left, so a visit with one
+# row left stands for every visit but the last.
+def visit_loop(left: Nat, +body: Code, +i: Nat, ls: Locals, key: Nat, stride: Nat, m: Nat) -> FillStep:
+  state : State = Editing{Saved{},Enlarge{Filled{key,stride,Nil{}}}}
+  visit_result(drive(~fit_advance,~nested,body,Run{SetAt{i,Enlarge{Here{left}},ls},EmptyStack{},state},m,0n,0n,0n),i)
+
+def refilled(first: FillStep, last: FillStep, +length: Nat, +size: Nat, +key: Nat, ls: Locals, sp: Slot, fields: Slot) -> Flow:
+  match first last:
+    case FillOne{cell} StopFill{}: Jump{0n,ls,Editing{sp,Cell{key,Enlarge{Refilled{length,size,[cell]}},fields}}}
+    case _ _: Trap{}
+
+# The array has one column, which fills its rows.
+def one_column(value: Slot) -> Bool:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,Column{at,ordinal,width,Unknown{}}},xs}}:
+      Bool.and(Nat.is_eq(stride,column_size(width)),Bool.and(Nat.is_eq(at,0n),Nat.is_eq(ordinal,0n)))
+    case _: False{}
+
+# The loop makes one visit for every new row. The bound is the number of
+# rows whose space was checked, and the base is the cursor, seen by a visit
+# only as such.
+def refill(counter: Slot, bound: Slot, base: Slot, +visit: Code, +i: Nat, c: Nat, b: Nat, ls: Locals, state: State, +m: Nat) -> Flow:
+  match counter bound base state:
+    case Flag{False{}} Enlarge{Gap{True{},+n,+t}} Enlarge{Edge{+key,+w,+at}} Editing{sp,Cell{+owner,Enlarge{Checked{+length,+size,True{}}},+fields}}:
+      +rest = forgotten(visit,ls)
+      +seen : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,w}},rest}}
+      same = Bool.and(Nat.is_eq(n,length),Bool.and(Nat.is_eq(t,size),Nat.is_eq(at,length)))
+      +array = fitting_array(fields)
+      ok = Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(w,stride_of(array)),one_column(array)))
+      Fork{Bool.and(ok,same),
+        refilled(visit_loop(1n,visit,i,seen,key,w,m),visit_loop(0n,visit,i,seen,key,w,m),length,size,key,rest,sp,fields),Trap{}}
+    case _ _ _ _: Trap{}
+
+def fit_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},+tail}}}}}:
+      +ls = ls
+      +visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
+      Fork{Bool.or(sets_local(c,visit),sets_local(b,visit)),Trap{},refill(get(ls,i),get(ls,c),get(ls,b),visit,i,c,b,ls,state,m)}
+    # A counted loop would run apart from this state and be discarded.
+    case Step{Get{i},Step{Get{c},tail}}: Trap{}
+    case other: loop_result(other,ls,state,first)
+
 def as_entries(fields: Slot) -> Slot:
   match fields:
     case Cell{+off,value,rest}: Entry{off,off,viewed(shut_field(value)),as_entries(rest)}
@@ -9684,6 +9967,29 @@ def scalar_field(old: Slot, new: Slot) -> Slot:
     case Inline{value} Inline{_}: Inline{value}
     case Inline{value} _: Unknown{}
     case _ value: value
+
+# The array that is resized, beside scalar fields.
+def fitting_field(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{p,w,Elastic{layout},xs}}: Inline{Rows{p,w,Growable{0n,plain_layout(layout)},xs}}
+    case _: Unknown{}
+
+def fitting_entries(fields: Slot, +at: Nat) -> Slot:
+  match fields:
+    case Cell{+off,+value,rest}:
+      Entry{off,off,Bool.pick(Slot,Nat.is_eq(off,at),fitting_field(value),viewed(shut_field(value))),fitting_entries(rest,at)}
+    case _: Unknown{}
+
+def fitted_field(old: Slot, new: Slot) -> Slot:
+  match old new:
+    case Inline{Rows{p,w,layout,xs}} Inline{Rows{_,_,Growable{_,_},ys}}: Inline{Rows{p,w,layout,ys}}
+    case _ _: Unknown{}
+
+def close_fitting(fields: Slot, entries: Slot, +at: Nat) -> Slot:
+  match fields entries:
+    case Cell{+off,+old,rest} Entry{place,key,+new,more}:
+      Cell{off,Bool.pick(Slot,Nat.is_eq(off,at),fitted_field(old,new),scalar_field(old,new)),close_fitting(rest,more,at)}
+    case _ _: Unknown{}
 
 def from_entries(fields: Slot, entries: Slot) -> Slot:
   match fields entries:
@@ -10093,6 +10399,7 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
   match part:
     case Dropping{at}: drive(~held_drop,~link_loop,code,f,m,10n,10n,scratch())
     case Clearing{at}: drive(~held_clear,~link_loop,code,f,m,10n,10n,scratch())
+    case Fitting{at}: drive(~fit_advance,~fit_loop,code,f,m,10n,10n,scratch())
     case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     # Outside a function with limits no loop has the form of a round mark:
@@ -10108,6 +10415,7 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
     case Clearing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,clearing_field(field(fields,at)))}
     case Placing{+at}: Record{r,0n,growing_record(at,placing_field(field(fields,at)),viewed_fields(fields))}
+    case Fitting{at}: Mutable{r,0n,fitting_entries(fields,at)}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
     case Reading{}: Record{r,0n,viewed_fields(fields)}
@@ -10125,6 +10433,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Clearing{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Placing{at}: placing_state(placing_field(field(fields,at)),top)
+    case Fitting{at}: Editing{Saved{},fitting_entries(fields,at)}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
     case Reading{}: reading_state(top)
@@ -10219,6 +10528,7 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
                              Unknown{},rows,Unknown{}}:
       Contents{S.table(rows),now,room}
+    case Fitting{at} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     # A store to anything but the frame would have left another state.
@@ -10245,6 +10555,7 @@ def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
 def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
   match part:
     case Cells{}: close_cells(fields,entries)
+    case Fitting{at}: close_fitting(fields,entries,at)
     case _: from_entries(fields,entries)
 
 # A nested procedure borrows the wanted fields. The free rows it may use
@@ -10252,9 +10563,9 @@ def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
 def lent_rows(value: Slot, +n: Nat) -> Slot:
   match value:
     case Header{h,Rows{p,w,+layout,xs}}:
-      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Header{h,Rows{p,w,with_free(n,plain_layout(layout)),xs}},Unknown{})
+      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Header{h,Rows{p,w,freed(layout,n),xs}},Unknown{})
     case Inline{Rows{p,w,+layout,xs}}:
-      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Inline{Rows{p,w,with_free(n,plain_layout(layout)),xs}},Unknown{})
+      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Inline{Rows{p,w,freed(layout,n),xs}},Unknown{})
     case other: other
 
 def borrowed_fields(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>) -> Slot:
@@ -10268,9 +10579,9 @@ def taken(old: Slot, n: Nat, new: S.Atom) -> Slot:
     case Header{h,Packed{p,k,ys}} S.Buffer{+xs,Nil{}}: Header{h,Packed{p,S.count(xs),xs}}
     case Header{h,DirectSlice{p,k,ys}} S.View{0n,_,+xs}: Header{h,DirectSlice{p,S.count(xs),xs}}
     case Header{h,Rows{p,w,+layout,xs}} S.Table{rows}:
-      Header{h,Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
+      Header{h,Rows{p,w,freed(layout,Nat.sub(free_rows(layout),n)),rows}}
     case Inline{Rows{p,w,+layout,xs}} S.Table{rows}:
-      Inline{Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
+      Inline{Rows{p,w,freed(layout,Nat.sub(free_rows(layout),n)),rows}}
     case Long{x} S.Word{y}: Long{y}
     case Flag{a} S.Bit{b}: Flag{b}
     case _ _: Unknown{}
@@ -10303,6 +10614,8 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Inline{DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,Inline{Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    # A slice of rows that the procedure only reads.
+    case Cell{off,Rows{p,w,Column{at,k,kind,columns},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()
     case _ _: S.Fault{}

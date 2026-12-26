@@ -298,6 +298,36 @@ def source_file(data):
     return Source(data)
 
 
+def without_names(body, names):
+    """The parsed body in which these names for slices are the slices, as trusted/names.py reads them.
+
+    Each declaration goes, and each use becomes the expression that it names.
+    The result has these expressions beside the body.
+    """
+    values = {}
+
+    def visit(tree):
+        if not isinstance(tree, tuple):
+            return tree
+        if len(tree) == 2 and tree[0] == "name" and tree[1][1] in values:
+            return values[tree[1][1]]
+        out = []
+        for part in tree:
+            if (isinstance(part, tuple) and len(part) == 4 and part[0] == "decl" and len(part[2]) == 1
+                    and part[2][0][1] in names):
+                _, mutable, ((_, name),), value = part
+                require(not mutable and value[0] == "member" and value[2][0] == "name", "expected a name for a field")
+                require(name not in values, f"{name} is declared twice")
+                values[name] = value
+                continue
+            out.append(visit(part))
+        return tuple(out)
+
+    changed = visit(body)
+    require(set(values) == set(names), "a name for a slice is not declared")
+    return changed, list(values.values())
+
+
 class Checked:
     """Retain the source-visible structure of a checked function."""
 
@@ -574,6 +604,10 @@ class Checked:
         parsed = parser.function(type_args)
         name = parsed[0][1]
         require(name == f["function"], "function name differs from source")
+        if "names" in f:
+            body, fields = without_names(parsed[3], f["names"])
+            parsed = (*parsed[:3], body)
+            self.check_unchanged(decl, fields)
         if wasm and exported and alias:
             require(alias == f'"{name}"', "unsupported Wasm export alias")
         params = tuple((self.at(p), parameter_name(f, p["type_id"])) +
@@ -605,6 +639,20 @@ class Checked:
         expected = self.at(decl), params, results, body
         require(parsed == expected, f"{f['function']} differs from checked syntax")
         return [name] if exported else []
+
+    def check_unchanged(self, decl, fields):
+        """No captured function stores to these fields of parameters, to a whole record or through a reference to a slice."""
+        params = {self.at(p)[1] for p in self.children(decl["first"])}
+        require(all(base[1][1] in params for _, _, base in fields), "a name for a slice of another record than a parameter")
+        stored = [self.nodes[n["left"]] for n in self.nodes.values() if n["kind"] == 36]
+        require(not any(n["kind"] == 51 for n in self.nodes.values()), "a multiple assignment beside a name for a slice")
+        for n in stored:
+            ty = self.types[n["type_id"]]
+            behind = self.types[ty["element"]] if ty["kind"] == 7 else None
+            require((behind or ty)["kind"] != 8 and not (behind and behind["kind"] == 6),
+                    "a record or a slice behind a reference changes beside a name for a slice")
+        require(not {self.tokens[n["token"]]["text"] for n in stored if n["kind"] == 21} & {field[1] for _, field, _ in fields},
+                "a slice with a name changes")
 
     def check_slot_helper(self, helper):
         """A template instance has no spelling of its own. Compare the template."""

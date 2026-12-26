@@ -1469,6 +1469,24 @@ new path contains the owner and its component. Both branches clear
 failure in the two models. The runtime tests compare the entire memory
 image, including the source table and the other fields of the state.
 
+### Names for slices of a record
+
+In `let tokens = c.tokens;` the name stands for the slice in a field of a record
+parameter. Both readers take each use of such a name for `c.tokens` itself
+([names.py](../trusted/names.py), [names.goose](../src/names.goose)). They leave it
+alone if the function, or one that it can reach, stores to that field, to any whole
+record, or through a reference to a slice of that type. The evidence
+lists the names. The source check puts the field in their place in the parsed
+source, and refuses a captured store that could change it.
+
+A function that writes a record can read rows of a slice in it. The slice could
+show rows that the function changes, also ones inside a row of another
+type. So the receipt says that the rows of all slices lie apart from
+everything written, and the caller has to establish it. Besides, the readers and the kernel
+refuse a slice in a written record if a table of that record with rows of the same type
+changes. They don't look for this in records that are only read. [Tests](../tests/slice_names.py)
+cover the names and that refusal.
+
 ### Reading and writing module variables
 
 A function that uses a mutable module variable, itself or through a call, is read as if it received one more
@@ -1501,6 +1519,31 @@ the function writes anything and also takes a record.
 stores the length zero and then moves the cursor of the arena back to the start of the array. The plan part
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
 side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
+
+`resize()` gives such an array any length. New elements hold a fill value, a plain number. An array of records can
+only become shorter: on the source side it faults when it would grow. A length below zero or above 32 bits faults.
+The plan part `Fitting` covers the code, from the load of the old length to the store of the new one. It changes one
+array, and every other field that the machine sees then is a number of the record. The code compares the two lengths
+and takes one of two ways.
+
+- To grow, it finds the end of the array at the arena's cursor and tests that the arena has room and that memory
+  reaches that far. A failed test traps. Then it fills the new elements and moves the cursor.
+- To shrink, it tests that the arena keeps at least its first bytes and moves the cursor back.
+
+Both ways end with the store of the new length. The machine accepts the store of a length only when the cursor, the
+rows and that length belong together. A body that leaves out a step, or takes them in another order, faults.
+
+The machine does not count the rounds of the fill loop. It looks at one visit with rows left and at the last one.
+Every local that a visit assigns is unknown at its start, except the counter, so all visits do the same. One visit
+has to store the fill value in the element at the counter, over the whole width of an element, add one to the counter
+and go back. The last visit has to leave the loop without a store. The loop may not assign its bound or its base. Then
+the new elements all hold that value, for any number of rounds.
+
+The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
+other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own
+proof, since its receipt would say nothing about these pools. The receipt names each array that gets another length. It assumes that such an array owns its pool, that the cursor of
+the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
+else. `tests/FitCases.bend` lists wrong bodies that have to fault.
 
 A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
 that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
@@ -2183,6 +2226,9 @@ within its loop limits. For the listed functions the limits were read by
 hand. Each of their own loops counts through a slice or a table, or goes from one index
 of the table that sets the limit to a next one that only the current index
 decides, so a loop that passes its limit never ends.
+In `location_token` each round of a binary search leaves at least one row
+fewer between its two ends, so the number of rows is enough.
+The loop of `parse_refresh`, `parse_next` and `parse_accept` goes one token further in each round.
 In `life_nearest_recursive_slow` the second loop follows the same chain as the
 first and changes other columns of its rows, so the chain stays the same.
 The functions that write a number into code have a loop too. It shifts a
@@ -2221,7 +2267,9 @@ Every loop runs a limited number of rounds, taken from the inputs: one
 for each element of the slice or row of the table that it moves through,
 and one for the last test. The capture picks the slice or table that the
 loop runs over, or else the first one read at an index the loop changes, such
-as `alts` in `roots[alts[i].root]`. Running out is a fault in the source model
+as `alts` in `roots[alts[i].root]`. If there is none, an index can also be a
+name that each round sets from such a changing value, as `middle` in a
+binary search. Running out is a fault in the source model
 and a trap in the [Wasm model](wasm.md#a-limit-for-each-loop). A limit that
 doesn't fit the loop can therefore lose a proof, but not make a wrong one
 pass. Only a proof [without the total statement](#proofs-without-the-total-statement)

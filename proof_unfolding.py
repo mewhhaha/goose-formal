@@ -13,6 +13,10 @@ WRAPPERS = {".Goose_3a_Block": "block", ".Goose_3a_Return": "returned", ".Goose_
             ".Goose_3a_Not": "inverted"}
 
 
+class ChangedLimit(Unsupported):
+    """The limit of a loop depends on a local that stands for any value."""
+
+
 def number(term):
     if term.name != "#":
         raise Unsupported("a slot without a number")
@@ -70,9 +74,14 @@ class Unfolding:
                 # Only the size of a table or a slice matters, and this local is neither.
                 local = f"v{sum(t == 'S.Value' for t in self.types.values())}"
                 known = Term("Goose_3a_sizing", (value, env))
-                self.types[local] = "S.Value"
-                then = self.lemma(rest, Term(BIND, (slot, Term("$" + local), env)), after)(**{local: self.show(known)})
-                del self.types[local]
+                self.types[local], done = "S.Value", len(self.definitions)
+                try:
+                    then = self.lemma(rest, Term(BIND, (slot, Term("$" + local), env)), after)(**{local: self.show(known)})
+                    del self.types[local]
+                except ChangedLimit:
+                    # The local is a record with a field that a test still decides.
+                    del self.types[local], self.definitions[done:]
+                    then = self.lemma(rest, Term(BIND, (slot, self.normal(known), env)), after)()
             return self.law("let_scope", (slot, first, rest, env, value, after, known), "{==}", begun, "{==}", then)
         if tree.name == ".Goose_3a_If" and same:
             proofs = [self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)]
@@ -95,7 +104,7 @@ class Unfolding:
             if len(slots) == 2:
                 extent = Term("Semantics_3a_member", (extent, slots[1]))
             if self.normal(Term("Semantics_3a_visits", (extent,))) != size:
-                raise Unsupported("a loop whose limit depends on a changed local")
+                raise ChangedLimit("a loop whose limit depends on a changed local")
             return self.law("rows" if len(slots) == 2 else "elements", (*slots, body, env, after, size), "{==}",
                             self.lemma(body, env, after)())
         raise Unsupported(f"no law that unfolds {tree.name}")
