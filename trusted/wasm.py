@@ -903,6 +903,8 @@ class Target:
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
+                if field := capture.writer.get("growth_field"):
+                    slot = f"W.Record{{record, 0n, W.Cell{{{field['offset']}n, {slot}, W.Unknown{{}}}}}}"
             elif i == capture.output_input:
                 image = "W.Apart{}" if "turns" in capture.writer else "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
@@ -1011,6 +1013,8 @@ class Target:
                 definitions += f"\n\ndef growth_stride() -> Nat:\n  {writer['growth']}n"
             if writer.get("record"):
                 definitions += f"\n\ndef growth_images() -> W.Slot:\n  {images}"
+                if field := writer.get("growth_field"):
+                    definitions += f"\n\ndef growth_offset() -> Nat:\n  {field['offset']}n"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if any(f.get("writer", {}).get(k) for k in ("loop_bound", "scratch_loops"))}
             candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])

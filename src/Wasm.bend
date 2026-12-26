@@ -2896,6 +2896,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # A zero-extended u32 length is nonnegative in signed i64.
     case LtS64{} Push{Wide{t}, Push{Length{n}, s}}:
       Run{ls,Push{Flag{Nat.is_lt(n,S.requested(t))},s},state}
+    case LeS64{} Push{Wide{t}, Push{Length{n}, s}}:
+      Run{ls,Push{Flag{Nat.is_lt(n,S.through(t))},s},state}
     case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
     case GtS64{} Push{Long{b}, Push{Wide{a}, s}}:
@@ -8151,6 +8153,7 @@ def record_loop(code: Code) -> RecordLoop:
 
 type RecordPlan is Data:
   FrameReady{top: Nat, body: Code}
+  FieldReady{top: Nat, body: Code, owner: Nat, offset: Nat}
   NoFrame{}
 
 def entered(f: Flow, +body: Code) -> RecordPlan:
@@ -8170,11 +8173,20 @@ def record_plan(loop: RecordLoop, m: Nat) -> RecordPlan:
       entered(limited_in(head,start,m,10n,frame_size(head)),body)
     case _: NoFrame{}
 
+# A record may hold a reference to the dynamic array. Every round has
+# to read that field from the same owner to get the exclusive header.
+def record_field(plan: RecordPlan, owner: Nat, offset: Nat) -> RecordPlan:
+  match plan:
+    case FrameReady{top,body}: FieldReady{top,body,owner,offset}
+    case _: NoFrame{}
+
 # Locals 0 and 1 still hold the arguments. Local 2 must still be the
 # saved frame base on *both* edges, making the final restore exact.
 def record_locals(ls: Locals) -> Bool:
   match ls:
     case SetAt{2n,Frame{0n},SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},_,GrowthHeader{_}},BaseLocals{}}}}:
+      True{}
+    case SetAt{2n,Frame{0n},SetAt{1n,Wide{_},SetAt{0n,Record{_,0n,Cell{_,Output{_,Nil{},_,GrowthHeader{_}},Unknown{}}},BaseLocals{}}}}:
       True{}
     case SetAt{3n+i,_,rest}: record_locals(rest)
     case _: False{}
@@ -8198,14 +8210,17 @@ def record_result(f: Flow, +top: Nat) -> RecordStep:
 
 # No scratch bytes or temporary values are assumed on a fresh visit.
 # The step can succeed only by constructing and publishing one full row.
+def record_body(+top: Nat, body: Code, +width: Nat, images: Slot, arg: Slot, t: Nat, m: Nat) -> RecordStep:
+  ls : Locals = SetAt{2n,Frame{0n},SetAt{1n,Wide{t},SetAt{0n,arg,BaseLocals{}}}}
+  area : Workspace = Area{top,BaseLocals{},Packing{images,Nil{}}}
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,area}
+  record_result(limited_in(body,Run{ls,EmptyStack{},state},m,10n,top),top)
+
 def record_turn(plan: RecordPlan, +width: Nat, images: Slot, n: Nat, t: Nat, h: Nat, m: Nat) -> RecordStep:
   match plan:
-    case FrameReady{+top,body}:
-      out : Slot = Output{h,Nil{},width,GrowthHeader{n}}
-      ls : Locals = SetAt{2n,Frame{0n},SetAt{1n,Wide{t},SetAt{0n,out,BaseLocals{}}}}
-      area : Workspace = Area{top,BaseLocals{},Packing{images,Nil{}}}
-      state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,area}
-      record_result(limited_in(body,Run{ls,EmptyStack{},state},m,10n,top),top)
+    case FrameReady{top,body}: record_body(top,body,width,images,Output{h,Nil{},width,GrowthHeader{n}},t,m)
+    case FieldReady{top,body,owner,offset}:
+      record_body(top,body,width,images,Record{owner,0n,Cell{offset,Output{h,Nil{},width,GrowthHeader{n}},Unknown{}}},t,m)
     case _: BadRecord{}
 
 def record_end(step: RecordStep, xs: List<&2,List<&2,Nat>>) -> S.Value:
@@ -8233,6 +8248,14 @@ def grow_record(code: Code, ls: Locals, +m: Nat) -> S.Value:
     case SetAt{1n,Wide{+t},SetAt{0n,Rows{h,width,images,+xs},BaseLocals{}}}:
       +n = S.rows(xs)
       record_steps(S.shortfall(n,S.requested(t)),record_plan(record_loop(code),m),width,images,xs,n,t,h,m)
+    case _: S.Fault{}
+
+def grow_through(code: Code, ls: Locals, +m: Nat) -> S.Value:
+  match ls:
+    case SetAt{1n,Wide{+t},SetAt{0n,Record{owner,0n,Cell{offset,Rows{h,width,images,+xs},Unknown{}}},BaseLocals{}}}:
+      +n = S.rows(xs)
+      plan = record_field(record_plan(record_loop(code),m),owner,offset)
+      record_steps(S.shortfall(n,S.through(t)),plan,width,images,xs,n,t,h,m)
     case _: S.Fault{}
 
 # A record emitter borrows distinct dynamic arrays in program order.

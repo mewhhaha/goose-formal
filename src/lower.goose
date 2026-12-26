@@ -149,17 +149,37 @@ fn growth_type(ir: IR, ty: i64) -> bool {
            (a.element == I32 || a.element == I64 || (a.element >= 0 && ir.types[a.element].kind == 8));
 }
 
+// The array reference can be a field of an ordinary record. Identify
+// it from the length read. emit_growth checks both uses of this address.
+fn growth_member(ir: IR, f: Node) -> i64 {
+    let ret = ir.nodes[ir.nodes[f.right].first];
+    let loop_node = ir.nodes[ret.first];
+    if loop_node.left < 0 { return -1; }
+    let test = ir.nodes[loop_node.left];
+    if test.kind != N_BINARY || test.integer != 41 || test.left < 0 { return -1; }
+    let length = ir.nodes[test.left];
+    if length.kind != N_CALL || length.first < 0 { return -1; }
+    let arg = ir.nodes[length.first];
+    if arg.kind != N_UNARY || arg.left < 0 { return -1; }
+    let field = ir.nodes[arg.left];
+    if field.kind != N_MEMBER || !growth_type(ir, field.ty) ||
+       ir.types[ir.types[ir.types[field.ty].element].element].kind != 8 { return -1; }
+    return arg.left;
+}
+
 // Byte arrays also support ordinary writers. Other arrays can be edited
 // like a record. Only a terminal while expression can be the growth
 // profile checked by emit_growth.
 fn growth_loop(ir: IR, f: Node) -> bool {
     if f.first < 0 || f.right < 0 { return false; }
     let ty = ir.nodes[f.first].ty;
-    if f.left >= 0 || !growth_type(ir, ty) && !buffer_type(ir, ty) { return false; }
+    if f.left >= 0 { return false; }
     let first = ir.nodes[f.right].first;
     if first < 0 { return false; }
     let ret = ir.nodes[first];
-    return ret.kind == N_RETURN && ret.first >= 0 && ir.nodes[ret.first].kind == N_WHILE;
+    if ret.kind != N_RETURN || ret.first < 0 || ir.nodes[ret.first].kind != N_WHILE { return false; }
+    return growth_type(ir, ty) || buffer_type(ir, ty) ||
+           (projected(ir, ty) && ir.types[ty].flags == 0 && growth_member(ir, f) >= 0);
 }
 
 // The position of the byte buffer that a void function appends to. It
@@ -7566,6 +7586,23 @@ recursive fn growth_bytes(ir: IR, id: i64, ty: i64, data: u8[>..]&) {
     if data.len - start != t.size { reject(ir, v, "wrong packed field size"); }
 }
 
+fn growth_address(ir: IR, id: i64, array: Node, member: i64) -> Node {
+    var name = id;
+    if member >= 0 {
+        let field = growth_node(ir, id, N_MEMBER);
+        let base = growth_node(ir, field.left, N_UNARY);
+        if field.symbol != ir.nodes[member].symbol || field.ty != ir.nodes[member].ty ||
+           base.integer != 23 || base.ty != ir.types[array.ty].element ||
+           field_ordinal(ir, base.ty, field.symbol) < 0 || ir.nodes[field.symbol].ty != field.ty {
+            reject(ir, field, "expected the same array field");
+        }
+        name = base.left;
+    }
+    let owner = growth_node(ir, name, N_NAME);
+    if owner.symbol != array.symbol || owner.ty != array.ty { reject(ir, owner, "wrong growth argument"); }
+    return ir.nodes[id];
+}
+
 fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     let f = ir.nodes[index];
     let array = growth_node(ir, f.first, N_PARAM);
@@ -7575,18 +7612,21 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     let test = growth_node(ir, loop_node.left, N_BINARY);
     let length = growth_node(ir, test.left, N_CALL);
     let deref = growth_node(ir, length.first, N_UNARY);
-    let source = growth_node(ir, deref.left, N_NAME);
+    let member = growth_member(ir, f);
+    let source = growth_address(ir, deref.left, array, member);
+    let relation = if member >= 0 { 41 } else { 39 };
     let bound = growth_node(ir, test.right, N_NAME);
     if target.ty != I64 || target.next >= 0 || ret.next >= 0 || loop_node.next >= 0 ||
-       loop_node.third >= 0 || test.integer != 39 || !ir.tokens[length.token].len_name ||
-       deref.integer != 23 || deref.next >= 0 || source.symbol != array.symbol || bound.symbol != target.symbol {
-        reject(ir, test, "expected array length below signed target");
+       loop_node.third >= 0 || test.integer != relation || test.aux != I64 || test.ty != BOOL ||
+       length.ty != I64 || bound.ty != I64 || !ir.tokens[length.token].len_name ||
+       deref.integer != 23 || deref.next >= 0 || source.next >= 0 || bound.symbol != target.symbol {
+        reject(ir, test, "wrong signed growth guard");
     }
     let body = growth_node(ir, loop_node.right, N_BLOCK);
     let call = growth_node(ir, body.first, N_CALL);
-    let dest = growth_node(ir, call.first, N_NAME);
-    let elem = ir.types[ir.types[array.ty].element].element;
-    if call.next >= 0 || !ir.tokens[call.token].push_name || dest.symbol != array.symbol ||
+    let dest = growth_address(ir, call.first, array, member);
+    let elem = ir.types[ir.types[dest.ty].element].element;
+    if call.next >= 0 || !ir.tokens[call.token].push_name ||
        dest.next < 0 || ir.nodes[dest.next].ty != elem || ir.nodes[dest.next].next >= 0 {
         reject(ir, call, "expected one typed push");
     }
@@ -7594,7 +7634,8 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     if ir.types[elem].kind == 8 {
         var data: u8[>..] = [];
         growth_bytes(ir, dest.next, elem, &data);
-        out.append("S.grow_record(v0,v1,[");
+        if member >= 0 { out.append("S.grow_through(v0,v1,["); }
+        else { out.append("S.grow_record(v0,v1,["); }
         for byte, i in data {
             if i != 0 { out.append(","); }
             out.append(str(byte as i64, "n"));
@@ -14861,7 +14902,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         }
         if buffer_type(ir, ty) || growth_loop(ir, f) && id == f.first {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
-            let elem = ir.types[ir.types[ty].element].element;
+            let member = if projected(ir, ty) { growth_member(ir, f) } else { -1 };
+            let array = if member >= 0 { ir.nodes[member].ty } else { ty };
+            let elem = ir.types[ir.types[array].element].element;
             if ir.types[elem].kind == 8 {
                 out.append("+p0: List<&2, List<&2, Nat>>");
                 args.append("S.table(p0)");

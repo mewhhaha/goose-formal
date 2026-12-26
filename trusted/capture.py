@@ -317,7 +317,7 @@ NO_REPORT = "G.Boolean{True{}}"
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
 # lists every other term, so a new one has to be put on one side.
 WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Fit|Push|StoreByte|SliceGroups|Settle"
-                    r"|GrowScalar|GrowRecord|Clear|Relay|Passes|DropRow)\{")
+                    r"|GrowScalar|GrowRecord|GrowThrough|Clear|Relay|Passes|DropRow)\{")
 
 
 def slices_unchanged(function, bodies):
@@ -1164,6 +1164,8 @@ class Capture:
         if self.writer and self.writer.get("scratch_blocks"):
             return f"W.signed_op({args})"
         if self.writer and self.writer.get("record"):
+            if self.writer.get("growth_field"):
+                return f"W.grow_through({args})"
             return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
             return f"W.grow{8 * self.writer['growth']}({args})"
@@ -1444,7 +1446,8 @@ class Capture:
 
     @property
     def record_pointers(self):
-        count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference or self.offset_ref or self.word_cell))
+        single = self.reference or self.offset_ref or self.word_cell or self.writer and self.writer.get("growth_field")
+        count = 3 if self.link == "cells" else len(self.records) or int(bool(single))
         return ["record" if not i else f"record{i}" for i in range(count)]
 
     @property
@@ -2055,6 +2058,51 @@ class Projection(KnownCalls, GeneralLoops):
         body = list(chain(self.nodes, row(self.nodes, fn["right"])["first"]))
         return (len(body) == 1 and body[0]["kind"] == 33 and body[0]["first"] >= 0
                 and row(self.nodes, body[0]["first"])["kind"] == 28)
+
+    def growth_field(self, fn, ty, table):
+        """A terminal loop over a record's reference to a growing table."""
+        if not self.only_grows(fn):
+            return None
+        ret = row(self.nodes, row(self.nodes, fn["right"])["first"])
+        loop = row(self.nodes, ret["first"])
+        if loop["left"] < 0:
+            return None
+        test = row(self.nodes, loop["left"])
+        if test["kind"] != 19 or test["integer"] != 41:
+            return None
+        length = row(self.nodes, test["left"])
+        if length["kind"] != 20 or length["first"] < 0:
+            return None
+        arg = row(self.nodes, length["first"])
+        if arg["kind"] != 18 or arg["left"] < 0:
+            return None
+        access = row(self.nodes, arg["left"])
+        if access["kind"] != 21:
+            return None
+        pointer = row(self.types, access["type_id"])
+        if pointer["kind"] != 7:
+            return None
+        buf = row(self.types, pointer["element"])
+        if buf["kind"] != 5 or buf["array_kind"] != 3:
+            return None
+        elem = row(self.types, buf["element"])
+        if elem["kind"] != 8:
+            return None
+        decl, fields, _, _, size, _ = self.record_layout(table)
+        field = row(self.nodes, access["symbol"])
+        require(ty["flags"] == ty["storage"] == pointer["flags"] == pointer["storage"] == 0
+                and ty["size"] == pointer["size"] == self.pointer_bytes == 4
+                and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1
+                and not decl["flags"] & (1 << 43) and decl["id"] != self.module_record
+                and field in fields and field["type_id"] == pointer["id"] and size <= 8191,
+                "expected exclusive array field of a packed record")
+        for item in (ty, table, buf, elem, *(row(self.types, f["type_id"]) for f in fields)):
+            self.components[item["id"]] = item
+        member = {"id": field["id"], "name": self.record(field)["text"], "offset": field["integer"],
+                  "bytes": size, "owner": table["id"], "pointer": pointer["id"]}
+        writer = {"name": self.record(decl)["text"] + "&", "id": ty["id"], "element": buf["id"],
+                  "record": elem["id"], "growth_field": member}
+        return writer, buf, elem
 
     def array_name(self, n, scope):
         """A name of a borrowed array, or None. The array is field zero of its slot."""
@@ -3189,7 +3237,11 @@ class Projection(KnownCalls, GeneralLoops):
             ty = row(self.types, leader["type_id"])
             require(ty["kind"] == 7, "expected a leading reference")
             buf = row(self.types, ty["element"])
-            if buf["kind"] == 8:
+            if buf["kind"] == 8 and (growth := self.growth_field(fn, ty, buf)):
+                require(leader is params[0], "expected leading array owner")
+                writer, buf, elem = growth
+                self.memory = True
+            elif buf["kind"] == 8:
                 projected = self.record_reference(ty["id"])
             else:
                 require(ty["flags"] == 0, "expected a leading exclusive reference")
@@ -8158,25 +8210,40 @@ class Projection(KnownCalls, GeneralLoops):
             require(n["symbol"] == p["symbol"] and n["type_id"] == p["type_id"],
                     "wrong growth parameter")
 
+        field = writer.get("growth_field")
+
+        def address(index):
+            if field:
+                access = node(index, 21)
+                base = node(access["left"], 18)
+                require(access["symbol"] == field["id"] and access["type_id"] == field["pointer"]
+                        and self.record(access)["text"] == field["name"] and base["integer"] == 23
+                        and base["type_id"] == field["owner"], "wrong growth field")
+                parameter(node(base["left"], 17), params[0])
+            else:
+                access = node(index, 17)
+                parameter(access, params[0])
+            return access
+
         require(len(statements) == 1, "expected only a growth loop")
         ret = node(statements[0]["id"], 33)
         loop = node(ret["first"], 28)
         test = node(loop["left"], 19)
         require(ret["flags"] & 2048 and ret["symbol"] == fn["symbol"]
                 and loop["next"] == loop["third"] == -1 and test["type_id"] == 1
-                and test["integer"] == 39 and self.record(test)["text"] == "<", "wrong growth guard")
+                and test["aux"] == 5 and (test["integer"], self.record(test)["text"]) ==
+                ((41, "<=") if field else (39, "<")), "wrong growth guard")
         length = node(test["left"], 20)
         builtin(length, "len")
         arg = node(length["first"], 18)
         require(length["type_id"] == 5 and arg["next"] == -1 and arg["integer"] == 23
                 and arg["type_id"] == writer["element"], "wrong growth length")
-        parameter(node(arg["left"], 17), params[0])
+        require(address(arg["left"])["next"] == -1, "extra growth source")
         parameter(node(test["right"], 17), params[1])
         block = node(loop["right"], 11)
         push = node(block["first"], 20)
         builtin(push, "push")
-        dest = node(push["first"], 17)
-        parameter(dest, params[0])
+        dest = address(push["first"])
         if "record" in writer:
             value = node(dest["next"], 26)
             result = row(self.types, push["type_id"])
@@ -8189,7 +8256,8 @@ class Projection(KnownCalls, GeneralLoops):
             data = "Nil{}"
             for byte in reversed(payload):
                 data = f"Con{{{byte}n, {data}}}"
-            return f"G.GrowRecord{{{slots[0]}n,{slots[1]}n,{data}}}"
+            op = "GrowThrough" if field else "GrowRecord"
+            return f"G.{op}{{{slots[0]}n,{slots[1]}n,{data}}}"
         value = node(dest["next"], 12)
         result = row(self.types, push["type_id"])
         require(push["next"] == value["next"] == -1 and result["kind"] == 7
@@ -13453,3 +13521,4 @@ def replay_rows(folder):
                 require(saved == json.dumps(legacy, indent=2) + "\n", f"{name} differs from checked rows")
                 continue
         require(saved == regenerated[name], f"{name} differs from checked rows")
+    return captured

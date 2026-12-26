@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from changes import execution_probe
-from trusted import capture, wasm
+from trusted import capture, kernel, wasm
 from trusted.layout import Reader
 from trusted.modulecheck import member
 
@@ -31,13 +32,24 @@ RECORDS = {
     "gp_grow_cg_reqs": 17, "gp_grow_cg_fixups": 18,
     "gp_grow_cc_results": 33, "gp_grow_cc_edges": 40,
 }
-NAMES = {**SCALARS, **RECORDS}
+FIELD_RECORDS = {"opt_fact": 16}
+NAMES = {**SCALARS, **RECORDS, **FIELD_RECORDS}
 
 
-def record_mutations(width, body):
+def record_mutations(width, body, field=False):
     # Requote each change with its actual instruction bytes. The encoding
     # law must still hold, and execution must fail on the modified program.
-    yield "53450d01", "54450d01"  # unsigned comparison
+    if field:
+        yield "57450d01", "58450d01"  # unsigned index
+        yield "57450d01", "53450d01"  # stop at equality
+        for prefix in ("0340", "450d01"):  # each read of the owner's reference
+            start = prefix + "200041f80010fd1741"
+            yield start + "0a6a", start + "0b6a"
+        # Announce the length before advancing the allocation cursor.
+        cursor, length = "20062008360200", "20032005360204"
+        yield cursor + length, length + cursor
+    else:
+        yield "53450d01", "54450d01"  # unsigned comparison
     yield "20032400", "20022400"  # keep the frame unallocated
     yield "200224000b", "200324000b"  # fail to restore global 0
     yield "20062008360200", "20062007360200"  # stale pool cursor
@@ -104,8 +116,18 @@ def changed_source(folder):
 
     guard, = [n for n in rows["nodes"] if n["kind"] == 19]
     bound = ir["nodes"][guard["right"]]
-    changes = [(guard, "integer", 40, "wrong growth guard"),
-               (bound, "symbol", -1, "wrong growth parameter")]
+    changes = [(bound, "symbol", -1, "wrong growth parameter")]
+    if guard["integer"] == 41:
+        dest, = [n for n in rows["nodes"] if n["kind"] == 21 and n["next"] != -1]
+        member = ir["nodes"][dest["symbol"]]
+        pointer = ir["types"][member["type_id"]]
+        changes.extend([(guard, "aux", 9, "wrong growth guard"),
+                        (ir["tokens"][guard["token"]], "text", "<", "wrong growth guard"),
+                        (dest, "symbol", -1, "wrong growth field"),
+                        (pointer, "flags", 4, "expected exclusive array field"),
+                        (member, "integer", member["integer"] + 1, "inconsistent checked field layout")])
+    else:
+        changes.append((guard, "integer", 40, "wrong growth guard"))
     parts = [n for n in rows["nodes"] if n["kind"] == 48]
     if parts:
         field = ir["nodes"][parts[0]["symbol"]]
@@ -131,18 +153,74 @@ def changed_source(folder):
         rejected(changed, push)
     for node, key, wrong, reason in changes:
         changed = deepcopy(ir)
-        changed["nodes"][node["id"]][key] = wrong
+        group, = (k for k in capture.TABLES if ir[k].get(node["id"]) is node)
+        changed[group][node["id"]][key] = wrong
         rejected(changed, reason)
+
+
+def changed_field(folder):
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    writer = evidence["functions"][0]["writer"]
+    assert kernel.audit_growth_field(evidence, writer) == 10
+    for key in ("bytes", "offset", "name"):
+        changed = deepcopy(writer)
+        changed["growth_field"][key] = "other" if key == "name" else changed["growth_field"][key] + 1
+        try:
+            kernel.audit_growth_field(evidence, changed)
+        except ValueError as exc:
+            assert "invalid growth field" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted wrong growth field {key}")
+
+
+def reject_replay(path, receipt, reason):
+    path.write_text(json.dumps(receipt))
+    verdict = subprocess.run([ROOT / "gooxedo", "replay", path, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not verdict.returncode or reason not in verdict.stderr:
+        raise AssertionError(verdict.stderr[-500:])
+
+
+def changed_scope(receipt, captured, path):
+    """Keep the proof, checked rows and target. Change only what the caller sees."""
+    audit = runpy.run_path(str(ROOT / "gooxedo"))["audit_growth_scope"]
+    audit(receipt, captured)
+    original = receipt["assumptions"]
+
+    def rejected(key, value):
+        try:
+            audit({**receipt, key: value}, captured)
+        except ValueError as exc:
+            assert f"growth {key} mismatch" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted changed growth {key}")
+
+    rejected("excluded", [line for line in receipt["excluded"] if line != "callers"])
+    rejected("assumptions", [])
+    for before, after in (("offset 10", "offset 11"), ("global 11 is zero", "global 11 may be nonzero"),
+                          ("disjoint 48-byte", "disjoint 16-byte")):
+        changed = [line.replace(before, after) for line in original]
+        assert changed != original
+        rejected("assumptions", changed)
+
+    # Exercise the replay entry point with a strict limit in the reservation.
+    strict = [line.replace("signed(request) + 1", "signed(request)") for line in original]
+    assert strict != original
+    reject_replay(path, {**receipt, "assumptions": strict}, "growth assumptions mismatch")
+    reject_replay(path, {**receipt, "format": 4}, "field growth requires a format 8 receipt")
 
 
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
-    record = name in RECORDS
+    field = name in FIELD_RECORDS
+    record = name in RECORDS or field
     assert name in NAMES and ("grow_record" if record else "grow_zero") in receipt["claims"]
     assert {"translation", "preservation", "total", "execution", "compiled", "certified"} <= receipt["checks"].keys()
-    capture.replay_rows(folder)
+    captured = capture.replay_rows(folder)
     changed_source(folder)
+    if field:
+        changed_field(folder)
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
 
     target = receipt["wasm"]
@@ -159,22 +237,20 @@ def check(folder):
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
-        short = "grow_record.bend" if record else "grow32.bend"
+        short = "grow_through.bend" if field else "grow_record.bend" if record else "grow32.bend"
         shutil.copyfile(ROOT / "tests" / short, case / "Short.bend")
         subprocess.run(["bend", "Short.bend", "--verdict"], check=True, cwd=case)
         path = case / "receipt.json"
+        if field:
+            changed_scope(receipt, captured, path)
         target["growth_stride"] = 4 if width == 1 else 1
-        path.write_text(json.dumps(receipt))
-        verdict = subprocess.run([ROOT / "gooxedo", "replay", path, "--kernel-only"],
-                                 capture_output=True, text=True)
         reason = "invalid packed growth reservation" if record else "invalid scalar growth reservation"
-        if not verdict.returncode or reason not in verdict.stderr:
-            raise AssertionError(verdict.stderr[-500:])
+        reject_replay(path, receipt, reason)
 
         source = (case / "Target.bend").read_text()
         original = quote(body)
         assert source.count(original) == 1
-        cases = list(record_mutations(width, body) if record else mutations(width))
+        cases = list(record_mutations(width, body, field) if record else mutations(width))
         changes = []
         for before, after in cases:
             old, new = bytes.fromhex(before), bytes.fromhex(after)

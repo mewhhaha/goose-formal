@@ -247,6 +247,30 @@ segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
 
+### Growing through a record field
+
+[opt_fact](../examples/grow_through/laws/opt_fact.bend) appends default
+`OptFact` rows while `o.facts.len <= symbol`. The two readers check the
+same owner and field at the length read and the push. The logical input
+is the table behind that reference. The [execution proof](../examples/grow_through/BACKEND.bend)
+starts each round with the owner address. The quoted code must load the
+array reference at offset 10 to obtain the header. Each appended row has
+eight zero bytes for flags and calls and eight 0xff bytes for literal.
+
+The [record growth assumptions](#growing-a-record-array) apply with an
+inclusive limit. Reserve `16 * max(0, signed(symbol) + 1 - length)` bytes,
+counting in mathematical integers. A negative index needs no growth.
+The live 120-byte owner must be disjoint from the header, payload, pool
+metadata and scratch. The [short-capacity proof](../tests/grow_through.bend)
+excludes success if even one required row is missing. This case covers a
+single constant push each round.
+
+For growth through a field, even `--kernel-only` replay reconstructs the
+receipt's assumptions and exclusions from the checked rows and audited ABI.
+It rejects a changed owner offset, a strict limit in the reservation, or
+a missing scratch requirement. This profile requires format 8. Establishing
+these conditions at each call site remains the caller's responsibility.
+
 ### Enlarging arrays inside a record
 
 [check_root_index](../examples/checker/root-index/LAWS.bend) enlarges one
