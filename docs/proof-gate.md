@@ -202,6 +202,12 @@ private checkout of the current commit, then prints a summary with the
 tested tree for the PR. Merge main first, since the result counts only for
 that exact tree on that base. `--quick` stops after the checks without proofs.
 
+The private checkout shares `build/releases` with the checkout that starts
+the gate. The extractor build verifies the pinned archives on every run
+and builds a new executable in the private checkout. A previous local
+extractor build can therefore supply both downloads offline. If an archive
+fails its checksum, remove that archive and run again to download it.
+
 The quick gate checks no proofs, so it can't see that a change of the proof
 search breaks an older one. After such a change, or any other that reaches
 the files of a proof, also compare with a commit whose proofs all passed:
