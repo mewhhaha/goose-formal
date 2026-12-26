@@ -4452,6 +4452,8 @@ def writer_checks(work):
     entry_conditions.check(GOOSEW)
     import module_variables
     module_variables.check(GOOSEW)
+    import slice_names
+    slice_names.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output

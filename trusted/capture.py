@@ -16,6 +16,7 @@ from .general_loops import GeneralLoops
 from .known import ANSWERS, KnownCalls
 from .loops import loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
+from .names import with_fields
 from .variables import with_record
 
 
@@ -199,12 +200,14 @@ def read_root(ir, root, known=()):
     ways = {"storing": False}, {"general": True}, {}
     refused = None
     for variables in (False, True):
-        tables = with_record(ir, root) if variables else ir
-        for way in ways if tables is not None else ():
-            try:
-                return capture_root(tables, root, known=known, **way)
-            except ValueError as error:
-                refused = error if way == {} and not variables else refused
+        shared = with_record(ir, root) if variables else ir
+        for named in (False, True) if shared is not None else ():
+            tables = with_fields(shared, root) if named else shared
+            for way in ways if tables is not None else ():
+                try:
+                    return capture_root(tables, root, known=known, **way)
+                except ValueError as error:
+                    refused = error if way == {} and (named or not variables) else refused
     raise refused
 
 
@@ -257,7 +260,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built", "work_list"}
+         "names", "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built", "work_list"}
 
 
 # The bytes of a number or a Boolean behind a reference.
@@ -1199,9 +1202,12 @@ class Capture:
 
         A plus sign selects the general reading of loops, an equals sign the
         reading of one statement at a time. A dollar sign comes first when
-        module variables are read as the fields of a record.
+        module variables are read as the fields of a record, then an at sign
+        when names for slices are read as the slices.
         """
         shared = "$" if holds_variables(self.evidence["functions"][0]) else ""
+        if any("names" in f for f in self.evidence["functions"]):
+            shared += "@"
         if self.evidence.get("general"):
             return shared + "+"
         return shared + ("=" if "steps" in (self.emission or {}) else "")
@@ -1616,6 +1622,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.pointer_bytes = ir.get("pointer_bytes")
         # The declaration of the record that holds the module variables.
         self.module_record = ir.get("module_record")
+        # The names for slices that each function's tree shows as the slices.
+        self.named = dict(ir.get("names", ()))
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
         self.types = ir["types"]
@@ -3300,6 +3308,8 @@ class Projection(KnownCalls, GeneralLoops):
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if key in self.named:
+            entry["names"] = self.named[key]
         if (fn["origin"] >= 0 and (entry["index"] or self.specialization) and
                 all(t in TYPES and t != 12 for t in entry["params"] + results)):
             self.scalar_template(fn, params, entry)
@@ -4377,7 +4387,11 @@ class Projection(KnownCalls, GeneralLoops):
                 del effect["appends"]
             if not effect["clears"]:
                 del effect["clears"]
-            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
+            # The rows of a slice can lie in a table of the same kind, so none of these may change.
+            moved = {tables[k]["row"] for k in {*changed, *([effect["code"]] if "code" in effect else [])}}
+            require(not any(t["mode"] == "slice" and t["row"] in moved for t in tables.values()),
+                    "a slice is read beside a table that changes")
+            require(all(t["mode"] in ("dynamic", "slice") or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -4459,7 +4473,8 @@ class Projection(KnownCalls, GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
-            if self.steps and value is None and self.only_computes(n):
+            if self.steps and (value is None or not entry["results"]) and self.only_computes(n):
+                # The last statement of a function without results can stand in its return.
                 self.compute_locals(fn, n, scope, entry, steps, answer, final)
                 continue
             if n["kind"] == 27:
@@ -4620,7 +4635,7 @@ class Projection(KnownCalls, GeneralLoops):
                 continue
             if n["kind"] == 10:
                 require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8, 9))
-                        and row(self.nodes, n["right"])["type_id"] == n["type_id"]
+                        and (row(self.nodes, n["right"])["type_id"] == n["type_id"] or self.widens_name(n))
                         and not n["flags"] & ((0 if self.steps else 1) | (1 << 23)), "expected an immutable i64 name")
                 call = row(self.nodes, n["right"])
                 bound = n
@@ -4630,10 +4645,13 @@ class Projection(KnownCalls, GeneralLoops):
             self.lift(fn, call, scope, entry, steps, spend)
             if bound is not None and role is None:
                 term = self.term(call["id"], scope)
+                if call["type_id"] != n["type_id"]:
+                    term = f"G.Widen32{{{term}}}" if call["type_id"] == 4 else f"G.WidenUnsigned{{{8 if call['type_id'] == 6 else 16}n, 64n, {term}}}"
                 slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
                 continue
             require(role is not None, "expected a direct emission call")
+            require(bound is None or call["type_id"] == n["type_id"], "a converted answer of a writer")
             number = self.instruct(fn, call, role, scope, entry, steps, spend, bound is not None or bool(value and entry["results"]))
             if bound is not None:
                 slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
@@ -4642,6 +4660,14 @@ class Projection(KnownCalls, GeneralLoops):
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def widens_name(self, n):
+        """Whether an i64 name starts from a narrower number. Goose needs its type written out then."""
+        if not self.steps or n["type_id"] != 5 or row(self.nodes, n["right"])["type_id"] not in (4, 6, 7) or n["left"] < 0:
+            return False
+        label = row(self.nodes, n["left"])
+        self.record(label)
+        return label["kind"] == 38 and label["type_id"] == 5
 
     def keeps_record(self, n):
         """Whether a local holds a record of its own: a new one or a changeable copy."""
@@ -13149,7 +13175,8 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
 
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, storing=True, known=()):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record"),
+                              names=ir.get("names", ())), specialization=specialization,
                          separate_masks=separate_masks, general=general, steps=steps, storing=storing, known=known)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
@@ -13221,6 +13248,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
     if holds_variables(evidence["functions"][0]):
         checked["module_record"] = project.module_record
+    if project.named:
+        checked["names"] = [[f, texts] for f, texts in ir["names"] if f in project.functions]
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
@@ -13237,7 +13266,8 @@ def replay_rows(folder):
     """
     raw = (folder / "CheckedRows.json").read_text()
     checked = json.loads(raw)
-    ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record")}
+    ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record"),
+          "names": checked.get("names", ())}
     for key in TABLES:
         table = {}
         for item in checked[key]:

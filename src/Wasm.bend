@@ -1031,6 +1031,9 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
       Entry{at, ordinal, Limit{True{}, k}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
+    # The compiler spells the bytes 0 and 1 as flags.
+    case Small{x} Flag{b} False{}:
+      Entry{at, ordinal, Small{Bool.pick(Nat, b, 1n, 0n)}, rest}
     case Flag{x} Flag{b} False{}:
       Entry{at, ordinal, Flag{b}, rest}
     case _ _ _:
@@ -2430,6 +2433,12 @@ def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
       compare(op, a, shifted_value(b,k), m)
     case Shifted64{b,k} Shifted64{a,n}:
       compare(op, shifted_value(a,n), shifted_value(b,k), m)
+    case Extended{b} Extended{a}:
+      compare(op, a, b, m)
+    case Extended{b} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), b, m)
+    case Shifted64{b,k} Extended{a}:
+      compare(op, a, shifted_value(b,k), m)
     case _ _:
       Unknown{}
 
@@ -10303,6 +10312,8 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Inline{DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,Inline{Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    # A slice of rows that the procedure only reads.
+    case Cell{off,Rows{p,w,Column{at,k,kind,columns},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()
     case _ _: S.Fault{}

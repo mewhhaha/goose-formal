@@ -91,7 +91,9 @@ def full_width(t):
         return t.args[1]
     # The machine joins two words with the same function under another name.
     if t.name == "Bits_3a_disjoin" and t.args[0] == Term("#", (64,)):
-        return Term("Bits_3a_word__or", t.args)
+        t = Term("Bits_3a_word__or", t.args)
+    if t.name == "Bits_3a_word__or" and all(a.name == "#" and a.args[0] < 256 for a in t.args):
+        return Term("#", (t.args[1].args[0] | t.args[2].args[0],))
     if t.name == "Bits_3a_truncate" and (bits := closed_bits(t)):
         value, width = bits
         return constant_bits(value, width)

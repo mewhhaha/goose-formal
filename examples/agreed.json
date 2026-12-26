@@ -38,5 +38,9 @@
   {"function": "life_depth_note", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
   {"function": "cc_run_skip", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]},
   {"function": "cc_run_writer", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]},
-  {"function": "cc_image_padding", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]}
+  {"function": "cc_image_padding", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]},
+  {"function": "location_token", "module": "model.goose", "auto": true, "partial": true},
+  {"function": "parse_refresh", "module": "parser.goose", "auto": true, "partial": true},
+  {"function": "parse_next", "module": "parser.goose", "auto": true, "partial": true},
+  {"function": "parse_accept", "module": "parser.goose", "auto": true, "partial": true}
 ]

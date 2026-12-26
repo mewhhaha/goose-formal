@@ -2901,6 +2901,7 @@ def audit_procedure(capture, root, emission, groups, target):
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
+        moved = {tables[k]["row"] for k in {*changed, *cleared, *([] if code is None else [code])} & set(tables)}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
                 | ({"written"} if len(groups) > 1 else set())
                 | {k for k in ("code", "appends", "clears", "joined") if k in emission}
@@ -2908,8 +2909,10 @@ def audit_procedure(capture, root, emission, groups, target):
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline")
+                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline", "slice")
                        for k, t in tables.items())
+                # A slice may show rows of any table of its kind, so none of these may change.
+                or any(t["mode"] == "slice" and (k == code or t["row"] in moved) for k, t in tables.items())
                 or emission.get("clears", []) != cleared or "clears" in emission and not cleared
                 or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
                 or any(t.get("clear") for k, t in tables.items() if k not in cleared)
