@@ -1063,7 +1063,8 @@ class Capture:
                         if "entered" in target:
                             query, helper = target["entered"]["index"], target["helper"]
                             other = "code" if helper == target["function_index"] else f"callee{helper}"
-                            return (f"W.enter_pair({args}, {prefix}target{query}(), {prefix}helper(), "
+                            runner = "enter_scan" if "entry_scan" in target else "enter_pair"
+                            return (f"W.{runner}({args}, {prefix}target{query}(), {prefix}helper(), "
                                     f"{prefix}callee{query}(), {prefix}{other}(), {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if "tail_query" in self.evidence["functions"][0]:

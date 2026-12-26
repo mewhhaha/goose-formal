@@ -2094,7 +2094,7 @@ function that is left after linking becomes a trap.
 `cc_root_component_size` is also proved as a function of its own. It then
 stands twice in the program: as the checked function, and as the body behind
 each call in the query. The capture reads it twice, with other slots for the
-second copy, and only accepts a caller that is the query's helper.
+second copy. The integer caller must itself be the query's helper.
 `Wasm.enter_pair` builds the query and its helper as above, below the code of
 the caller. The receipt lists the query's Wasm index and its number of own
 calls under `entered`. The kernel compares both with the capture and
@@ -2107,8 +2107,24 @@ that calls itself. So the [check of calls](proof-gate.md) doesn't count the
 helper as a callee of these two, and their condition files have no rule for
 it. The checked function's call of the query does need a rule. Nothing
 compares the helper's own condition with the calls inside the recursion. The
-proof that the whole program returns covers them. For any other function that
-calls the pair, both are callees. The capture refuses such a function for now.
+proof that the whole program returns covers them. For another function that
+calls the pair, both are callees.
+
+The [flat field scan](contracts.md#two-guarded-loops-in-one-wasm-quote)
+is a Boolean caller outside this pair. Its `entry_scan` identifies the root,
+while `scan` identifies the distinct Boolean scan below the frame query.
+Each must have its own loop theorem and agree with the captured record,
+the revised table and the read-only link table. The frame query and helper
+still return integers and must differ from both scans.
+
+`Wasm.enter_scan` substitutes the linked query at the one direct frame
+call in the caller's loop. It retains the loop because padding can jump
+to the header before the final backedge. The decoder and replay check
+the signed cursor test, assignment and branch labels against instruction
+boundaries. `Wasm.bounded` runs the loop for at most one more visit than
+the number of link rows. An extra backedge traps. These structural checks
+bind the execution to the quoted code. The current proofs cover a memo hit
+and one miss that breaks before the reference queries.
 
 ### Callers of a recursive query
 

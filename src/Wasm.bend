@@ -5587,6 +5587,21 @@ def enter_pair(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediat
   +linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(query,[target],ids,depth,visits))
   revision_result(limited(relink(layered(code,[target],ids,depth,visits),target,linked,visits),start,m,visits),key,record)
 
+# A field scan can continue before the final backedge. Only the frame
+# call needs substitution here. Keep the caller's own loop intact for
+# bounded, which charges each visit against the link table. The frame
+# query and its helper use the same descent as enter_pair.
+def enter_scan(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediate,query: Code,other: Code,
+               +ids: List<&2,Immediate>,table: List<&2,List<&2,Nat>>,key: Nat,record: S.Value,
+               links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  +linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(query,[target],ids,depth,visits))
+  revision_result(limited(assisted(layered(code,[target],ids,depth,visits),target,linked),start,m,visits),key,record)
+
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
   walk_framed(code,ls,m,xs,key,record,xs)

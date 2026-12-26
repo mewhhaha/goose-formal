@@ -47,7 +47,7 @@ def end() -> W.Flow:
 # lengths. No frame call is reached, so the proof can leave the linked
 # frame body arbitrary until the last step.
 def linked(child: W.Code) -> W.Code:
-  W.relink(W.layered(T.code(),[T.target2816()],T.queries(),2n,1n),T.target2816(),child,1n)
+  W.assisted(W.layered(T.code(),[T.target2816()],T.queries(),2n,1n),T.target2816(),child)
 
 # Split the actual linked control tree at the two enclosing blocks.
 # The selected() proof also checks the reconstruction of the whole code.
@@ -81,14 +81,14 @@ def read(+child: W.Code) ->
 
 # Use path equality under a block exit, preserving trap and jump states
 # until R.finish discards private locals at the function boundary.
-def keep(+c: W.Code,+f: W.Flow,+g: W.Flow,ok: {F.path(f) == F.path(g) : W.Flow}) ->
-  {F.path(W.limited(c,W.leave(f),0n,1n)) == F.path(W.limited(c,W.leave(g),0n,1n)) : W.Flow}:
+def keep(+m: Nat,+visits: Nat,+c: W.Code,+f: W.Flow,+g: W.Flow,ok: {F.path(f) == F.path(g) : W.Flow}) ->
+  {F.path(W.limited(c,W.leave(f),m,visits)) == F.path(W.limited(c,W.leave(g),m,visits)) : W.Flow}:
   +step = Equal.trans(W.Flow,F.path(W.leave(f)),F.path(W.leave(F.path(g))),F.path(W.leave(g)),
     F.leave(f,F.path(g),ok),Equal.sym(W.Flow,F.path(W.leave(g)),F.path(W.leave(F.path(g))),F.leaving(g)))
-  Equal.trans(W.Flow,F.path(W.limited(c,W.leave(f),0n,1n)),F.path(W.limited(c,F.path(W.leave(g)),0n,1n)),
-    F.path(W.limited(c,W.leave(g),0n,1n)),F.exec_at(c,W.leave(f),0n,1n,F.path(W.leave(g)),step),
-    Equal.sym(W.Flow,F.path(W.limited(c,W.leave(g),0n,1n)),F.path(W.limited(c,F.path(W.leave(g)),0n,1n)),
-      F.through_limit(c,W.leave(g),0n,W.scratch(),1n)))
+  Equal.trans(W.Flow,F.path(W.limited(c,W.leave(f),m,visits)),F.path(W.limited(c,F.path(W.leave(g)),m,visits)),
+    F.path(W.limited(c,W.leave(g),m,visits)),F.exec_at(c,W.leave(f),m,visits,F.path(W.leave(g)),step),
+    Equal.sym(W.Flow,F.path(W.limited(c,W.leave(g),m,visits)),F.path(W.limited(c,F.path(W.leave(g)),m,visits)),
+      F.through_limit(c,W.leave(g),m,W.scratch(),visits)))
 
 def publish(+f: W.Flow,ok: {R.finish(f) == end() : W.Flow}) ->
   {W.revision_result(f,5n,record()) == cached() : S.Value}:
@@ -105,7 +105,7 @@ def join(+a: W.Code,+b: W.Code,+z: W.Code,
   +left = W.limited(b,W.leave(x),0n,1n)
   +right = W.limited(b,W.leave(next()),0n,1n)
   publish(after(b,z,x),R.use(after(b,z,x),after(b,z,next()),end(),
-    keep(z,left,right,keep(b,x,next(),first_ok)),rest_ok))
+    keep(0n,1n,z,left,right,keep(0n,1n,b,x,next(),first_ok)),rest_ok))
 
 def selected(+child: W.Code) ->
   {W.revision_result(W.limited(linked(child),start(),0n,1n),5n,record()) == cached() : S.Value}:
@@ -114,7 +114,7 @@ def selected(+child: W.Code) ->
 
 # Instantiate the theorem with the complete linked frame pair.
 def compiled() ->
-  {W.enter_pair(T.code(),T.inputs([],rows(),0n,64n,512n,768n,800n,1536n),0n,
+  {W.enter_scan(T.code(),T.inputs([],rows(),0n,64n,512n,768n,800n,1536n),0n,
     T.target2816(),T.helper(),T.callee2816(),T.callee2817(),
     T.queries(),rows(),5n,record(),[]) == cached() : S.Value}:
   +v = T.target2816()

@@ -460,6 +460,55 @@ def aggregate_loops(data, index, *, require_array, loops=3):
     expect(sites == [1] * loops, "expected one recursive child in each aggregate loop")
 
 
+def updating_scan(data, frame):
+    """Check the caller loop kept by W.enter_scan, after Wasm validation.
+
+    Count jumps by target label. A jump to a block inside the loop is
+    neither a continue nor an exit. Only the frame call in this loop can
+    be replaced by the two-argument linked query.
+    """
+    from .linkage import direct_calls
+    starts = []
+    direct_calls(data, 0, len(data), starts)
+    depth, loop = 0, None
+    sites = []
+    for k, i in enumerate(starts):
+        op = data[i]
+        if op in (2, 3, 4):  # block, loop, if
+            depth += 1
+            if op == 3:
+                # The signed cursor test selects W.bounded's rounds case.
+                expect(loop is None and not sites and data[i + 1] == 0x40
+                       and k + 5 < len(starts) and data[starts[k + 1]] == 0x20
+                       and data[starts[k + 2]:starts[k + 5]] == b"\x41\x00\x48\x0d\x01",
+                       "expected one signed field loop in an updating scan")
+                cursor = Reader(data[starts[k + 1] + 1:]).u32()
+                loop = depth
+        elif op == 11:
+            if not depth:
+                break
+            if loop == depth:
+                expect(data[starts[k - 1]:i] == b"\x0c\x00", "missing final scan backedge")
+                loop = None
+            depth -= 1
+        elif op == 16 and Reader(data[i + 1:]).u32() == frame:
+            expect(loop is not None, "frame call outside the updating scan")
+            sites.append("frame")
+        elif loop is not None:
+            expect(op not in (14, 15), "unexpected control transfer in an updating scan")
+            if op in (33, 34) and Reader(data[i + 1:]).u32() == cursor:  # local.set, local.tee
+                sites.append(("cursor", op, depth - loop))
+            if op in (12, 13):  # br, br_if
+                label = Reader(data[i + 1:]).u32()
+                if label >= depth - loop:
+                    sites.append((op, depth - loop, label))
+    # A single unconditional cursor assignment must precede the padding
+    # continue, the query, both breaks and the final backedge.
+    expect(sites == [(13, 0, 1), ("cursor", 33, 0), (12, 1, 1), "frame",
+                     (12, 3, 4), (12, 2, 3), (12, 0, 0)],
+           "unexpected updating scan branches, cursor or frame call")
+
+
 def scan_bindings(functions):
     """A guarded scan and its callers must agree on both table roles."""
     scans = [fn for fn in functions if "guarded_scan" in fn]
