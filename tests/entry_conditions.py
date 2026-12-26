@@ -18,6 +18,15 @@ fn add(a: i64, b: i64) -> i64 { return a + b; }
 fn inside(b: const Book&, i: i64) -> i64 { if i < 0 { return 0; } return b.rows[i].next; }
 fn linked(b: const Book&, i: i64) -> i64 { let j = b.rows[i].size; if j < 0 { return b.n; } return b.rows[j as i64].next; }
 fn same(b: const Book&) -> i64 { return if b.rows.len > 0 { b.rows[0].next } else { 0 }; }
+fn prefix(n: i64) -> i64 {
+    if n < 65536 { return 2; }
+    if n <= 4294967295 { return 4; }
+    return 8;
+}
+fn short_prefix(b: const Book&, i: i64) -> bool {
+    let bytes = prefix(b.rows[i].next);
+    return bytes < 8;
+}
 """
 ROWS = ["field", "b", "rows"]
 LINK = ["cell", ROWS, "i", "size"]
@@ -26,6 +35,8 @@ EXPECTED = {
     "inside": ["||", ["negative", "i"], ["<", "i", ["len", ROWS]]],
     "linked": ["&&", ["<", "i", ["len", ROWS]], ["||", ["negative", LINK], ["<", ["widen", LINK], ["len", ROWS]]]],
     "same": True,
+    # The signed width tests leave all three sizes possible once the row exists.
+    "short_prefix": ["<", "i", ["len", ROWS]],
 }
 
 

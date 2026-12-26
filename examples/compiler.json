@@ -2409,5 +2409,7 @@
   {"function": "opt_kill_mutable_arrays_only", "module": "optimizer.goose", "auto": true, "general": true, "contracts": "loops/opt_kill_mutable_arrays_only.json"},
   {"function": "cc_slice_type", "module": "codegen_c.goose", "auto": true, "general": true, "contracts": "loops/cc_slice_type.json"},
   {"function": "cg_thread_worker_id", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_thread_worker_id.json"},
-  {"function": "cg_raw_slot", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_raw_slot.json"}
+  {"function": "cg_raw_slot", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_raw_slot.json"},
+  {"function": "cg_length_load", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_length_load.json"},
+  {"function": "cg_length_store", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_length_store.json"}
 ]
