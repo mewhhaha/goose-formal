@@ -239,7 +239,17 @@ def typed(answers, depths=None):
 
 
 # These follow the fields of a type to other types.
+# The two possible field lists of a struct need not agree. One leads
+# to a reference, the other to a plain integer.
+BYTE_FIELDS = rows(node(10, type=0), node(10, type=1), node(5, first=0), node(5, first=1), node(10, type=99, flags=PAD))
+BYTE_TYPES = rows(described(7), described(3), described(8, first=0, declaration=3), described(8, first=1, declaration=2),
+                  described(8, first=0), described(13, first=0, declaration=3), described(8, first=4))
 CASES |= {
+    "cg_from_bytes_needs_check": typed({
+        0: True, 1: False, 2: True, 3: True, 4: False, 5: True, 6: False, 9: (False, False), 11: True,
+        12: False, 14: False, 15: (False, False), 16: False, 18: (False, FAULT), 99: (False, False)})
+    + [(f"{BYTE_FIELDS},{BYTE_TYPES},{i}n", True, answer) for i, answer in enumerate((True, False, False, True, True, True, False))]
+    + [BROKEN[0], (BROKEN[1][0], False, True), BROKEN[2]],
     "cg_snapshot_field": typed({
         0: False, 1: True, 2: True, 3: True, 4: True, 5: True, 7: False, 8: False, 9: (False, FAULT), 11: False, 13: False,
         14: True, 15: (False, FAULT), 16: False, 17: False, 18: False, 99: (False, FAULT)}) + BROKEN,
@@ -335,6 +345,12 @@ CASES |= {
         ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
 }
 CHANGES = {
+    "cg_from_bytes_needs_check": [
+        ("declaration guard", "4208520d00", "420d520d00"),
+        ("first field of declaration", "41c00010fd1741186a", "41c00010fd1741206a"),
+        ("default field", "1741206a4108", "1741186a4108"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
     "source_embed_literal": [
         ("partial symbol copy", "41f000fc0a", "41e800fc0a"),
         ("declaration beyond frame", "41b0016a210a", "41b8016a210a"),
@@ -450,6 +466,28 @@ CHANGES = {
 }
 
 
+def word(value, bits=32):
+    if value > 8191:
+        high = value.bit_length() - 1
+        return f"Nat.add({word(value - (1 << high), bits)},Z.weight({high}n))"
+    return f"Z.mask({bits}n)" if value == -1 else f"{value}n"
+
+
+def checked_fields(goosew):
+    """A checked struct whose first field needs a check after a byte copy."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "fields.goose"
+        path.write_text("struct Payload { bits: bool, number: i64, }\nexport fn has_bits(x: Payload&) -> bool { return x.bits; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path]))
+    payload, = (t for t in ir["types"] if t["kind"] == 8)
+    assert payload["declaration"] >= 0 and payload["first"] == ir["nodes"][payload["declaration"]]["first"] >= 0
+    nodes = rows(*(rows("0n", word(n["flags"], 64), "0n", "0n", word(n["first"]), "0n", word(n["next"]),
+                        "0n", "0n", "0n", word(n["type_id"])) for n in ir["nodes"]))
+    types = rows(*(rows(word(t["kind"], 64), word(t["element"], 64), "0n", word(t["declaration"], 64),
+                        word(t["first"], 64)) for t in ir["types"]))
+    return f"{nodes},{types},{payload['id']}n", True, True
+
+
 def embedded_path(goosew):
     """Project the actual checked argument of the example in docs/contracts.md."""
     with tempfile.TemporaryDirectory() as work:
@@ -460,9 +498,6 @@ def embedded_path(goosew):
     argument, = (n["id"] for n in ir["nodes"] if n["kind"] == NAME and n["symbol"] >= 0
                  and ir["tokens"][n["token"]]["text"] == "path")
     literal, = (t["id"] for t in ir["tokens"] if t["text"] == '"payload.txt"')
-
-    def word(value, bits=32):
-        return f"Z.mask({bits}n)" if value == -1 else f"{value}n"
 
     nodes = rows(*(rows(word(n["integer"], 64), "0n", word(n["kind"]), word(n["token"]), "0n", "0n", "0n",
                         word(n["left"]), word(n["right"]), "0n", "0n", word(n["symbol"])) for n in ir["nodes"]))
@@ -506,10 +541,17 @@ def capture_checks(folder):
     changes = [*([(guard, "integer", 40)] if guard else []), (receiver, "symbol", number), (link, "type_id", 1)]
     for loop in [n for n in nodes.values() if n["kind"] == 28]:
         step = early = nodes[nodes[loop["right"]]["first"]]
+        while early["kind"] == 10:
+            early = nodes[early["next"]]
         while step["next"] >= 0:
             step = nodes[step["next"]]
         changes += [(loop, "third", loop["left"]), (early, "third", early["right"]), (step, "integer", 37),
                     (nodes[step["left"]], "symbol", number)]
+        for choice in (n for n in nodes.values() if n["kind"] == 27 and n["next"] == loop["id"]):
+            change = nodes[nodes[choice["right"]]["first"]]
+            changes += [(choice, "third", choice["right"]), (choice, "token", loop["token"]),
+                        (change, "integer", 37), (change, "next", change["left"]),
+                        (nodes[change["left"]], "symbol", number), (nodes[choice["left"]], "type_id", 5)]
     reject_ir(ir, root, changes)
 
 
@@ -573,6 +615,7 @@ def check(folder, goosew):
         frame_copies(folder)
     conditions = {"cg_replayable": ["codegen/recursive/replayable"], "cc_has_yield": ["codegen/recursive/has-yield"],
                   "source_embed_literal": ["paths/embed-literal"],
+                  "cg_from_bytes_needs_check": ["codegen/recursive/from-bytes", False, 1],
                   "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
@@ -592,6 +635,8 @@ def check(folder, goosew):
         missing_route(record, *conditions[name], start=True)
     if name == "source_embed_literal":
         check_examples(folder, [*CASES[name], embedded_path(goosew)], model=True)
+    elif name == "cg_from_bytes_needs_check":
+        check_examples(folder, [*CASES[name], checked_fields(goosew)], model=True, predicate=True)
     else:
         check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

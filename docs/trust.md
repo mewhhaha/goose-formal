@@ -1956,6 +1956,14 @@ and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
 
+In a walk over children, the cursor declaration may be followed by one
+`if` without an `else` before the `while`. Its body must be a single
+assignment to that same cursor. The capture binds the initialized
+value before choosing the replacement or the old value. As with the
+initializer, neither the guard nor the assignment may call the query
+itself. [The field query](../examples/codegen/recursive/from-bytes.json)
+uses this form when a declaration supplies the list of fields.
+
 A query that copies its row keeps the copy in a stack frame while it
 calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)
 does. `W.limited_frames` then starts each nested call without a frame, so

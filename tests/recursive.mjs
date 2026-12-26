@@ -395,6 +395,19 @@ export const recursiveQueries = {
       return [BOOL, FLOAT, SLICE, TYPE_FN].includes(t.kind) || t.kind === INT && t.storage === 0;
     },
   },
+  cg_from_bytes_needs_check: {
+    types: [{kind: INT}, {kind: REF}],
+    answer: function check(tables, i) {
+      const {types, nodes} = tables;
+      if (i < 0 || i >= types.length) return false;
+      const t = types[i];
+      if (t.kind === REF || t.kind === BOOL || t.kind === TYPE_ENUM) return true;
+      if (t.kind === TYPE_ARRAY) return check(tables, t.element);
+      if (t.kind !== TYPE_STRUCT && t.kind !== TYPE_TUPLE) return false;
+      const first = t.kind === TYPE_STRUCT && t.declaration >= 0 ? at(nodes, t.declaration).first : t.first;
+      return child(nodes, first, j => !(at(nodes, j).flags & PAD) && check(tables, nodes[j].type));
+    },
+  },
   cg_heap_type_has_ref_or_slice: {
     types: [{kind: INT}, {kind: REF}], numbers: i => [[i, 0], [i, i % 12], [i, 12]],
     answer: function refers({nodes, types}, i, depth) {

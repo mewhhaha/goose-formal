@@ -1330,7 +1330,7 @@ def compiler_runtime(name, folder):
                   "source_embed_literal", "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
                   "model_top_const_eq", "model_may_same_type", "cg_private_place",
                   "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
-                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults",
+                  "cg_heap_type_has_ref_or_slice", "cg_from_bytes_needs_check", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults",
                   "check_pattern_literal", "check_tail_contains", "check_obvious_void_body", "check_valueless_tail",
                   "operation_unsigned_leaf"):
         import recursive_queries

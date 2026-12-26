@@ -833,6 +833,19 @@ the two tables. With `"stop"` at the end, as for the declaration of a
 type, the row only has to exist. A path must end before it has visited
 more types than there are, and each list of fields on it must end as well.
 
+The cursor can also take a new value under a guard just before the loop.
+[`cg_from_bytes_needs_check`](../examples/codegen/recursive/from-bytes.json)
+starts at `t.first`. For a struct with a declaration, it replaces that
+cursor with `p.nodes[t.declaration].first`. The two readers evaluate
+the initializer first, then the test and only the selected value. The
+condition checks both field lists of a struct even when the declaration
+supplies the cursor. For an ordinary checked struct they list the same
+fields. Tuples use only their own list, and padding fields need no type.
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --only cg_from_bytes_needs_check --wasm -O2
+```
+
 Some queries read the first row without a test for a negative index, such
 as [`cg_field_defaults`](../examples/codegen/recursive/field-defaults.json).
 Their links end in `"required"`, and a second part, joined to the `ends`

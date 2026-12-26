@@ -9852,10 +9852,12 @@ class Projection(KnownCalls, GeneralLoops):
                                  "result": result, "jumps": jumps}
         return result, f"G.Block{{{bind(starts, bind([(tmp, state())], walk))}}}"
 
-    def loop_seed(self, decl):
+    def loop_seed(self, decl, *, deep=False):
         # A plain local can also precede another local. Only consume
         # both here if they really introduce a two-variable while loop.
         second = row(self.nodes, decl["next"])
+        if deep and second["kind"] == 27 and second["next"] != -1:
+            return row(self.nodes, second["next"])["kind"] == 28
         return second["kind"] in (28, 30) or second["kind"] == 29 and not self.repeats(second) or (
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
@@ -9977,14 +9979,17 @@ class Projection(KnownCalls, GeneralLoops):
                 require(not nested, "loop in returning guard")
                 return self.cursor_loop(fn, n, [*pending, statements[-1]], results, scope)
             elif (n["kind"] == 10 and n["flags"] & 1 and "word_cell" not in self.functions[fn["id"]]
-                  and self.loop_seed(n)):
+                  and self.loop_seed(n, deep="deep" in self.functions[fn["id"]])):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
                 if "deep" in self.functions[fn["id"]]:
                     require(not falls, "loop in a branch that falls through")
                     loop = next(pending, None)
+                    guard = None
+                    if loop is not None and loop["kind"] == 27:
+                        guard, loop = loop, next(pending, None)
                     require(loop is not None and loop["kind"] == 28, "expected a walk in a recursive query")
-                    return self.child_walk(fn, n, loop, [*pending, statements[-1]], results, scope)
+                    return self.child_walk(fn, n, loop, [*pending, statements[-1]], results, scope, guard)
                 inner = (nested and fn["id"] not in self.revising and not fn["flags"] & 16
                          and self.functions[fn["id"]].get("projected") and n["next"] >= 0
                          and row(self.nodes, n["next"])["kind"] == 28)
@@ -10552,7 +10557,7 @@ class Projection(KnownCalls, GeneralLoops):
                 f"G.Binary{{S.SignedLt{{}}, G.Name{{{slot}n}}, {limit}}}, {stop}, {found}, "
                 f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}, {finish}}}}}")
 
-    def child_walk(self, fn, decl, loop, rest, results, scope):
+    def child_walk(self, fn, decl, loop, rest, results, scope, guard=None):
         """A walk over linked rows whose tests can call the query itself.
 
         The body binds immutable locals, tests returning guards with one
@@ -10563,7 +10568,7 @@ class Projection(KnownCalls, GeneralLoops):
         get = lambda i: row(self.nodes, i)
         block = get(loop["right"])
         self.record(block)
-        require(len(results) == 1 and decl["next"] == loop["id"] and loop["next"] in (rest[0]["id"], -1)
+        require(len(results) == 1 and (guard or decl)["next"] == loop["id"] and loop["next"] in (rest[0]["id"], -1)
                 and self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and block["kind"] == 11 and block["next"] == -1 and get(loop["left"])["type_id"] == 1
@@ -10572,6 +10577,24 @@ class Projection(KnownCalls, GeneralLoops):
         calls = len(entry["deep"]["targets"])
         seed = self.term(decl["right"], scope)
         slot = self.bind(fn, decl, 10, scope, mutable=True)
+        if guard:
+            # Evaluate the initializer even when the guard replaces it.
+            token = self.record(guard)
+            branch = get(guard["right"])
+            self.record(branch)
+            require(decl["next"] == guard["id"] and token["text"] == "if" and get(guard["left"])["type_id"] == 1
+                    and guard["type_id"] == branch["type_id"] == 0 and branch["kind"] == 11 and branch["first"] >= 0
+                    and guard["first"] == guard["third"] == guard["coerced_type"] == guard["captures"] == -1
+                    and branch["left"] == branch["right"] == branch["third"] == branch["next"] == -1,
+                    "expected a guard on the initial cursor")
+            condition = self.term(guard["left"], scope)
+            assignment = get(branch["first"])
+            changed, value = self.local_assign(assignment, scope)
+            require(changed == slot and assignment["integer"] == 36
+                    and assignment["first"] == assignment["third"] == assignment["next"] == -1,
+                    "expected one assignment to the initial cursor")
+            choice = f"G.If{{{condition}, {value}, G.Name{{{slot}n}}}}"
+            seed = f"G.Let{{{slot}n, {seed}, {choice}}}"
         test = self.term(loop["left"], scope)
         require(len(entry["deep"]["targets"]) == calls, "recursive call outside the tests of a walk")
         body = list(chain(self.nodes, block["first"]))

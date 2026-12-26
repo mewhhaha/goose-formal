@@ -908,6 +908,9 @@ class Plan:
                 if j in self.model_locals:
                     continue
                 known = next(self.called(stage, i)[2] for i, c in enumerate(self.calls[stage]) if c[0] == j)
+                # The capture keeps the policy open. A guard selecting the
+                # initial cursor uses the model's exact arithmetic here.
+                known = [self.normal(substitute(v, {"p": self.exact})) if "p" in variables(v) else v for v in known]
                 # Names that the loop reads, in the order of the source.
                 names, found = list(self.locals_), []
                 for value in reversed(call_.args[3:3 + size]):
