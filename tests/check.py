@@ -89,7 +89,7 @@ def batch(source, plan, only=None, options=(), jobs=None):
         raise AssertionError(result.stdout + result.stderr)
     # Keep the sizes of the proofs in the job's log, for tools/memory.py.
     for line in result.stderr.splitlines():
-        if line.startswith("peak-kb "):
+        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ")):
             print(line, file=sys.stderr)
     output = result.stdout
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
