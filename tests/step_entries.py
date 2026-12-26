@@ -1,4 +1,6 @@
 """Check entry conditions and exact source outcomes in the exported proof."""
+import sys
+
 from closed_terms import ClosedBook
 from proof_terms import wrap
 
@@ -101,11 +103,23 @@ def adaptation(book):
 
 
 def check(name, folder):
+    if name == "cg_sp_slot_addr":
+        from emission_calls import long_sequence
+        long_sequence(folder)
     book = ClosedBook((folder / "Proof.bendtt").read_text())
     if name == "cg_value_array_adaptation":
         return adaptation(book)
-    for args, allowed, answers in cases(name):
-        condition = outcome(book, args, "Requires_3a_entry")
-        assert condition.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (name, args, condition)
-        value = outcome(book, args, "Capture_3a_tree")
-        assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)
+    # Nested encoders need a deeper Python stack. Each independent input
+    # still has the usual reduction and term limits for a closed example.
+    limit = sys.getrecursionlimit()
+    fuel, nodes = book.fuel, book.nodes
+    try:
+        sys.setrecursionlimit(max(limit, 20_000))
+        for args, allowed, answers in cases(name):
+            book.fuel, book.nodes = fuel, nodes
+            condition = outcome(book, args, "Requires_3a_entry")
+            assert condition.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (name, args, condition)
+            value = outcome(book, args, "Capture_3a_tree")
+            assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)
+    finally:
+        sys.setrecursionlimit(limit)

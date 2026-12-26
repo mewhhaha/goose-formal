@@ -52,12 +52,13 @@ def sources(ir, root, body):
     code, events = fields[body.emission["code"]], fields[body.emission["events"]]
     assert body.stores == [] and body.revision is None and body.receiver is None
     calls = statements(ir, root)
-    assert [item["kind"] for item in body.emission["calls"]] == [
-        {"cg_get": "events", "cg_set": "events", "wa_const": "constant", "wb_i64": "constant"}.get(name(ir, call), "bytes") for call in calls]
+    logged = "record" if body.emission.get("procedure") else "events"
+    roles = {"cg_get": logged, "cg_set": logged, "wa_const": "constant", "wb_i64": "constant", "wa_add": "constant"}
+    assert [item["kind"] for item in body.emission["calls"]] == [roles.get(name(ir, call), "bytes") for call in calls]
     changes = []
     for call, item in zip(calls, body.emission["calls"], strict=True):
         target = nodes[call["first"]]
-        if item["kind"] == "events":
+        if item["kind"] == logged:
             operand = nodes[target["next"]]
             changes += [(target, "symbol", operand["symbol"]), (operand, "symbol", target["symbol"]),
                         (call, "next", calls[0]["id"])]
@@ -85,6 +86,20 @@ def reordered(folder, ir, root):
     assert capture.capture_root(ir, root).definitions != before
     block["first"], first["next"], second["next"] = links
     assert capture.capture_root(ir, root).definitions == before
+
+
+def long_sequence(folder):
+    """The seven instructions use procedure proofs when checked on their own."""
+    ir, root, body = checked_rows(folder)
+    assert body.emission["procedure"] and len(body.emission["calls"]) == 7
+    sources(ir, root, body)
+    reordered(folder, ir, root)
+    # Its first six calls still fit the direct sequence rule.
+    calls = statements(ir, root)
+    ir["nodes"][calls[-2]["id"]]["next"] = -1
+    shorter = capture.capture_root(ir, root)
+    assert "procedure" not in shorter.emission and len(shorter.emission["calls"]) == 6
+    sources(ir, root, shorter)
 
 
 def audited(folder, receipt):
