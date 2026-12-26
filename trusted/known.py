@@ -338,6 +338,8 @@ class KnownCalls:
         emission = root.get("emission") or {}
         require("sequence" not in emission and "counted" not in emission and not emission.get("appends"),
                 "a called function has a form without an answer")
+        # The caller's receipt says nothing about the pools of these arrays.
+        require("fits" not in emission, "a called function resizes an array")
         rows = dict(map(tuple, emission.get("rows", ())))
         if "rows" not in emission and "events" in emission:
             rows = {emission["events"]: max(1, sum(c["kind"] == "events" for c in emission.get("calls", ())))}

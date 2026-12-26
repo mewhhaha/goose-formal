@@ -1,0 +1,237 @@
+import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+# Code that gives an array of numbers another length. The record holds the
+# array, a second array and a scalar. Local 1 is the new length and local 2
+# the fill value. Each refused body changes one piece of the honest one.
+
+def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
+  match xs:
+    case Nil{}: tail
+    case x <> rest: W.Step{x,steps(rest,tail)}
+
+def words(ptr: Nat, +xs: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Rows{ptr,8n,W.Column{0n,0n,W.Word{},W.Unknown{}},xs}
+
+# Only an array with this mark has a pool that holds more rows.
+def elastic(xs: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Rows{3000n,8n,W.Elastic{W.Column{0n,0n,W.Word{},W.Unknown{}}},xs}
+
+def record() -> W.Slot:
+  W.Record{1000n,0n,
+    W.Cell{0n,W.Inline{elastic([[5n],[6n],[7n]])},
+    W.Cell{24n,W.Inline{words(5000n,[[8n]])},
+    W.Cell{48n,W.Long{9n},W.Unknown{}}}}}
+
+# The parts of the code: where the array is, the tests before it grows, the
+# loop that fills it, the way to a shorter array, and the new length.
+def room() -> List<&2,W.Instr>:
+  [W.Get{7n},W.Get{6n},W.Load32{8n},W.Lt32{},W.Get{7n},W.Get{6n},W.Gt32{},W.Or32{},
+   W.Get{8n},W.Get{6n},W.Get{7n},W.Sub32{},W.Extend32{},W.Gt64{},W.Or32{}]
+
+def pages() -> List<&2,W.Instr>:
+  [W.Get{7n},W.Get{8n},W.Wrap64{},W.Add32{},W.Tee{9n},W.Pages{},W.Small32{16n},W.Shl32{},W.Gt32{}]
+
+def visit() -> List<&2,W.Instr>:
+  [W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+   W.Get{2n},W.Store64{},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]
+
+def growth() -> List<&2,W.Instr>:
+  [W.Get{4n},W.Get{3n},W.Sub32{},W.Tee{5n},W.Extend32{},W.Const64{8n},W.Mul64{},W.Set{8n},
+   W.Get{0n},W.Load32{8n},W.Tee{6n},W.Load32{0n},W.Set{7n}]
+
+def cursor() -> List<&2,W.Instr>:
+  [W.Get{6n},W.Get{9n},W.Store32{0n}]
+
+def trap(tail: W.Code) -> W.Code:
+  W.IfVoid{W.Step{W.Unreachable{},W.End{}},tail}
+
+def grow(+measured: List<&2,W.Instr>, +space: List<&2,W.Instr>, +mapped: List<&2,W.Instr>,
+         +start: W.Instr, +body: List<&2,W.Instr>, +moved: List<&2,W.Instr>) -> W.Code:
+  loop : W.Code = W.Block{W.Loop{steps(body,W.End{}),W.End{}},steps(moved,W.End{})}
+  steps(measured,steps(space,trap(steps(mapped,trap(W.Step{start,W.Step{W.Set{10n},loop}})))))
+
+def shrink() -> List<&2,W.Instr>:
+  [W.Get{3n},W.Get{4n},W.Sub32{},W.Extend32{},W.Const64{8n},W.Mul64{},W.Set{8n},
+   W.Get{0n},W.Load32{8n},W.Load32{0n},W.Set{7n}]
+
+def floor() -> List<&2,W.Instr>:
+  [W.Get{7n},W.Extend32{},W.Get{0n},W.Load32{0n},W.Extend32{},W.Get{8n},W.Add64{},W.Lt64{}]
+
+def back() -> List<&2,W.Instr>:
+  [W.Get{0n},W.Load32{8n},W.Get{7n},W.Get{8n},W.Wrap64{},W.Sub32{},W.Store32{0n}]
+
+def longer() -> W.Code:
+  grow(growth(),room(),pages(),W.False32{},visit(),cursor())
+
+def shorter() -> W.Code:
+  steps(shrink(),steps(floor(),trap(steps(back(),W.End{}))))
+
+def body(+yes: W.Code, +no: W.Code, +last: List<&2,W.Instr>) -> W.Code:
+  steps([W.Get{0n},W.Load32{4n},W.Set{3n},W.Get{1n},W.Wrap64{},W.Tee{4n},W.Get{3n},W.Gt32{}],
+    W.IfElse{yes,no,steps(last,W.End{})})
+
+def size() -> List<&2,W.Instr>:
+  [W.Get{0n},W.Get{4n},W.Store32{4n}]
+
+# The array at an offset gets this length. The plan ends after the length is stored.
+def run_in(+start: W.Slot, +code: W.Code, +at: Nat, +n: Nat, +count: Nat) -> S.Value:
+  W.run_procedure(0n,code,W.SetAt{0n,start,W.SetAt{1n,W.Long{n},W.SetAt{2n,W.Long{4n},W.BaseLocals{}}}},0n,
+    W.Switch{W.Fitting{at},W.Keep{count,W.Arrived{}}},[0n,1n,2n],0n,0n)
+
+def run(+code: W.Code, +at: Nat, +n: Nat, +count: Nat) -> S.Value:
+  run_in(record(),code,at,n,count)
+
+def fitted(+code: W.Code, +n: Nat) -> S.Value:
+  run(code,0n,n,12n)
+
+def after(xs: List<&2,List<&2,Nat>>) -> S.Value:
+  S.Good{S.Field{0n,S.Table{xs},S.Field{1n,S.Table{[[8n]]},S.Field{2n,S.Word{9n},S.EmptyRecord{}}}}}
+
+def honest() -> W.Code:
+  body(longer(),shorter(),size())
+
+# The longer array, with one part of its code replaced.
+def visited(+xs: List<&2,W.Instr>) -> S.Value:
+  fitted(body(grow(growth(),room(),pages(),W.False32{},xs,cursor()),shorter(),size()),5n)
+
+def grows() -> {fitted(honest(),5n) == after([[5n],[6n],[7n],[4n],[4n]]) : S.Value}:
+  {==}
+
+def stays() -> {fitted(honest(),3n) == after([[5n],[6n],[7n]]) : S.Value}:
+  {==}
+
+def shrinks() -> {fitted(honest(),1n) == after([[5n]]) : S.Value}:
+  {==}
+
+def ends() -> {fitted(honest(),0n) == after(Nil{}) : S.Value}:
+  {==}
+
+# The plan names the second array, or the scalar.
+def other_array_refused() -> {run(honest(),24n,5n,12n) == S.Fault{} : S.Value}:
+  {==}
+
+def scalar_refused() -> {run(honest(),48n,5n,12n) == S.Fault{} : S.Value}:
+  {==}
+
+# The code changes the length of the second array instead.
+def other_length_refused() ->
+  {fitted(body(longer(),shorter(),[W.Get{0n},W.Get{4n},W.Store32{28n}]),5n) == S.Fault{} : S.Value}:
+  {==}
+
+# The cursor stays, or moves after the length is stored, or the length stays.
+def old_cursor_refused() ->
+  {fitted(body(grow(growth(),room(),pages(),W.False32{},visit(),Nil{}),shorter(),size()),5n) == S.Fault{} : S.Value}:
+  {==}
+
+def old_cursor_below_refused() ->
+  {fitted(body(longer(),W.End{},size()),1n) == S.Fault{} : S.Value}:
+  {==}
+
+def wrong_order_refused() ->
+  {run(steps(size(),honest()),0n,5n,15n) == S.Fault{} : S.Value}:
+  {==}
+
+def old_length_refused() -> {run(body(longer(),shorter(),Nil{}),0n,5n,9n) == S.Fault{} : S.Value}:
+  {==}
+
+def old_length_below_refused() -> {run(body(longer(),shorter(),Nil{}),0n,1n,9n) == S.Fault{} : S.Value}:
+  {==}
+
+# The number of rows before the change, instead of the one after it.
+def first_length_refused() ->
+  {fitted(body(longer(),shorter(),[W.Get{0n},W.Get{3n},W.Store32{4n}]),5n) == S.Fault{} : S.Value}:
+  {==}
+
+# No test of the arena, no test of the memory, or no fill.
+def no_room_test_refused() ->
+  {fitted(body(grow(growth(),[W.False32{}],pages(),W.False32{},visit(),cursor()),shorter(),size()),5n) == S.Fault{} : S.Value}:
+  {==}
+
+def no_page_test_refused() ->
+  {fitted(body(grow(growth(),room(),[W.Get{7n},W.Get{8n},W.Wrap64{},W.Add32{},W.Set{9n},W.False32{}],W.False32{},visit(),cursor()),shorter(),size()),5n)
+    == S.Fault{} : S.Value}:
+  {==}
+
+def no_floor_test_refused() ->
+  {fitted(body(longer(),steps(shrink(),steps([W.Get{0n},W.Load32{8n},W.Get{8n},W.Wrap64{},W.Store32{0n}],W.End{})),size()),1n) == S.Fault{} : S.Value}:
+  {==}
+
+def no_fill_refused() -> {visited([W.Br{1n}]) == S.Fault{} : S.Value}:
+  {==}
+
+# The first new element stays as it was.
+def late_start_refused() ->
+  {fitted(body(grow(growth(),room(),pages(),W.True32{},visit(),cursor()),shorter(),size()),5n) == S.Fault{} : S.Value}:
+  {==}
+
+# A visit that skips an element, stores half of it, stores a changing number, or leaves early.
+def two_steps_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{2n},W.Store64{},W.Get{10n},W.Small32{2n},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+def half_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Small32{4n},W.Store32{0n},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+def counter_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{10n},W.Extend32{},W.Store64{},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+def changing_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{2n},W.Store64{},W.Get{2n},W.Const64{1n},W.Add64{},W.Set{2n},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+def one_visit_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{2n},W.Store64{},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{1n}]) == S.Fault{} : S.Value}:
+  {==}
+
+# The loop changes its own bound.
+def bound_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{2n},W.Store64{},W.Get{10n},W.Set{5n},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+# A field of the record is not stored while the loop runs, and the old rows are not read.
+def scalar_store_refused() ->
+  {visited([W.Get{10n},W.Get{5n},W.Ge32{},W.BrIf{1n},W.Get{0n},W.Small32{48n},W.Add32{},W.Get{2n},W.Store64{},
+    W.Get{7n},W.Get{10n},W.Small32{3n},W.Shl32{},W.Add32{},
+    W.Get{2n},W.Store64{},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}]) == S.Fault{} : S.Value}:
+  {==}
+
+def row_read_refused() ->
+  {run(steps([W.Get{0n},W.Load32{0n},W.Load64{},W.Drop{}],honest()),0n,5n,16n) == S.Fault{} : S.Value}:
+  {==}
+
+# A length that does not fit in 32 bits.
+def wide_length_refused() -> {fitted(body(longer(),shorter(),[W.Get{0n},W.Get{1n},W.Store64{}]),5n) == S.Fault{} : S.Value}:
+  {==}
+
+# The array gets one length and then another one. The result shows only the second
+# length, so an array without the mark is refused also if it ends as it was.
+def via(+k: Nat) -> W.Code:
+  steps([W.Get{0n},W.Load32{4n},W.Set{3n},W.Get{1n},W.Wrap64{},W.Tee{4n},W.Get{3n},W.Gt32{}],
+    W.IfElse{longer(),shorter(),steps(size(),
+      steps([W.Get{0n},W.Load32{4n},W.Set{3n},W.Small32{k},W.Tee{4n},W.Get{3n},W.Gt32{}],
+        W.IfElse{longer(),shorter(),steps(size(),W.End{})}))})
+
+def unmarked(+layout: W.Slot, +k: Nat, +n: Nat) -> S.Value:
+  run_in(W.Record{1000n,0n,W.Cell{0n,W.Inline{W.Rows{3000n,8n,layout,[[5n],[6n],[7n]]}},W.Unknown{}}},via(k),0n,n,23n)
+
+def twice() -> {run(via(4n),0n,9n,23n) == after([[5n],[6n],[7n],[4n]]) : S.Value}:
+  {==}
+
+def there_and_back_refused() -> {unmarked(W.Column{0n,0n,W.Word{},W.Unknown{}},3n,9n) == S.Fault{} : S.Value}:
+  {==}
+
+def push_refused() -> {unmarked(W.Reserved{W.Column{0n,0n,W.Word{},W.Unknown{}}},4n,9n) == S.Fault{} : S.Value}:
+  {==}
+
+def clear_refused() -> {unmarked(W.Column{0n,0n,W.Word{},W.Unknown{}},0n,3n) == S.Fault{} : S.Value}:
+  {==}

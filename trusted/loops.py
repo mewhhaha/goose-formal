@@ -57,6 +57,8 @@ def loop_limits(functions, observed, lengths, texts=()):
     if (root.get("emission") or {}).get("steps") is True:
         root = {k: v for k, v in root.items() if k != "emission"}
         functions = [root, *({k: v for k, v in f.items() if k != "emission"} for f in functions[1:])]
+        # A called function without a loop needs no limit, whatever else it does.
+        functions = [root, *(f if f.get("loops") else {"root": f["root"]} for f in functions[1:])]
     # A query that calls itself up to a limit has a limit for its loop too.
     # It needs a caller, whose "walk" names the table of that limit.
     recursive = [f for f in functions[1:] if "deep" in f]
