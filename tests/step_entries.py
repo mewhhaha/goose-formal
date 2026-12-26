@@ -23,6 +23,17 @@ def cases(name):
         for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
                            (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
             yield (table, symbol, ty), True, True
+    elif name == "cg_abort_helper":
+        table = rows(rows(3, 5), rows(3, 7), rows(4, 5))
+        yield (rows(), MAX_COUNT, 0, 0), True, True
+        yield (rows(), MINUS_ONE, 0, 0), False, True
+        # A match at either end or a miss exactly at the signed limit.
+        for address, length in ((3, 5), (4, 5), (4, 7)):
+            yield (table, MAX_COUNT - 3, address, length), True, True
+        # A match can still fit even when the next insertion would not.
+        yield (table, MAX_COUNT - 2, 4, 5), False, True
+        yield (table, MAX_COUNT - 2, 4, 7), False, False
+        yield (table, MAX_COUNT, 3, 7), False, False
     elif name == "opt_watch_dependency":
         head = rows(rows(0))
         watch = rows(rows(3, MINUS_ONE))

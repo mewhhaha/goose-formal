@@ -2384,6 +2384,15 @@ nonnegative as a signed i64. A match can stop the scan at any row.
 Only a miss needs space for one more row. No bound on either stored
 word is needed.
 
+[`cg_abort_helper`](../examples/step_writers/cg_abort_helper.json) looks
+up an address and length. A match returns `abort_base + i`. Otherwise it
+appends the pair and returns `abort_base` plus the old length. The
+base must be nonnegative, as checked by `cg_abort`. The table
+length must fit a signed i64 and the mathematical sum of the base and
+length must be at most 2⁶³ − 1. This covers any earlier match too, since
+[`Countdown.offset`](../src/Countdown.bend) uses the loop's strict index
+bound. The sum in this condition never wraps.
+
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)
 and [`check_interval_push`](../examples/step_writers/check_interval_push.json)
 increment `list.count` and append to the corresponding work table. The
