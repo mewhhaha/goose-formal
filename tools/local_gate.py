@@ -146,10 +146,13 @@ def install_tools(shared):
 
 def environment():
     env = {key: value for key, value in os.environ.items() if not key.startswith(("BUN_", "GITHUB_", "CI_", "GOOXEDO_"))}
-    jobs = str(os.cpu_count())
+    # The proof pool can use every CPU. The regression and row schedulers
+    # accept at most four and three workers respectively.
+    jobs = os.cpu_count() or 1
     env.update(PATH=f"{TOOLS}/bend/bin:{env['PATH']}", BEND_DIR=str(TOOLS / "bend/bend2"), BENDTT=str(TOOLS / "bendtt"),
                GOOSEW=str(GOOSE / "build/bin/goosew"), SELFHOST=str(GOOSE / "selfhost"), CC=env.get("CC", "clang-18"),
-               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=jobs, CI_CHECK_JOBS=jobs, CI_ROW_JOBS="3")
+               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=str(jobs),
+               CI_CHECK_JOBS=str(min(jobs, 4)), CI_ROW_JOBS=str(min(jobs, 3)))
     return env
 
 

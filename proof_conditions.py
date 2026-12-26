@@ -179,6 +179,9 @@ class Names:
             word = expanded(pivot.args[0])
             if word is not None and word >= 1 << 31:
                 found = ["==", sides[1][0], ["i32", word - (1 << 32)]]
+        elif pivot.name == "Semantics_3a_product__fits__at" and number(pivot.args[0]) == 31 and all(sides):
+            if all(kind == "i32" for _, kind in sides):
+                found = ["defined", ["i32.mul", sides[0][0], sides[1][0]]]
         elif pivot.name == "Semantics_3a_product__fits":
             found = self.scaled("mul-safe", *pivot.args)
         elif pivot.name == "Semantics_3a_bound__safe" and number(pivot.args[1]) == 63:

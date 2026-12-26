@@ -112,7 +112,6 @@ LISTS = {
     "branch": (SEARCH + "if h > 0 { " + LINK + "m.links[h].a = 3; m.heads[h] = k.a; }" + GROWN + "a;",
                "a row is borrowed from a table that changes"),
     "fixed": (SEARCH + LINK + "m.links[h].a = 3; m.heads[h] = k.a;", "a row is borrowed from a table that changes"),
-    "wide": (SEARCH + GROWN + "a; m.big[h] = 3;", "unsupported array assignment"),
 }
 
 
@@ -168,12 +167,24 @@ def unsupported(source):
         path.write_text(source.read_text() + HELPERS + "".join(
             f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in (REJECTED | READ).items()) + "".join(
             f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, (body, _) in LISTS.items())
-            + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n")
+            + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n"
+            + f"fn wide(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + GROWN}a; m.big[h] = 3; }}\n")
+        model = subprocess.check_output([ROOT / "gooxedo", "model", "--library", path, "wide"], text=True)
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
     capture.capture_root(ir, capture.select(raw, "held")["id"])
+    # Both readers now handle resize followed by an i64 array store.
+    # This is a projection check only. In this example heads[h] is out
+    # of bounds on the path that sets the length to h.
+    wide = capture.capture_root(ir, capture.select(raw, "wide")["id"])
+    entry = wide.evidence["functions"][0]
+    assert entry["emission"]["fits"] == [1] and entry["emission"]["revises"] == [1, 2]
+    tree = wide.modules()["Capture.bend"]
+    assert "G.Fit{G.Member{0n, 1n}" in tree and "S.apply(~S.fit, S.member(v0, 1n)" in model
+    assert "G.Revise{G.Member{0n, 2n}, G.Pair{G.Name{1n}, G.Pair{G.Integer{0n}, G.Integer{3n}}}" in tree
+    assert "S.apply(~S.revise, S.member(v0, 2n), S.apply(~S.pair, v1, S.apply(~S.pair, S.word(0n), S.word(3n)))" in model
     for name, (_, part) in READ.items():
         tree = capture.capture_root(ir, capture.select(raw, name)["id"]).modules()["Capture.bend"]
         assert part in tree, (name, tree)

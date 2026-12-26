@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from root_append import MINUS, interpret, reached, receiver, tables, word
 from trusted import capture, wasm
 from trusted.layout import Reader
@@ -153,7 +153,7 @@ def check_bodies(folder, record):
 
 def check_sources(folder):
     """Reject changed nodes of the loop and of the void calls around it."""
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     changes = []
 
@@ -173,9 +173,11 @@ def check_sources(folder):
     change(stop, ("integer", 37), ("type_id", 5))
     change(first, ("next", step["id"]), ("right", nodes[first["right"]]["left"]))
     change(second, ("next", call["id"]))
-    change(step, ("integer", 37), ("next", -1), ("left", nodes[step["right"]]["left"]))
+    change(step, ("integer", 37), ("left", nodes[step["right"]]["left"]))
     change(call, ("kind", 21), ("symbol", first["symbol"]))
     reject_ir(ir, root, changes)
+    # The procedure rule can also read a loop without the call to check_add_root.
+    reject_stale_source(folder, ir, root, original, [(step, "next", -1)])
     check_cursor(ir, root, loop, nodes[nodes[both["left"]]["left"]])
 
 
