@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 
 
 MINUS = (1 << 32) - 1
@@ -18,13 +18,15 @@ def table(xs):
 
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     [resize] = [n for n in nodes.values() if n["kind"] == 20 and nodes[n["first"]]["next"] >= 0]
     length = nodes[nodes[resize["first"]]["next"]]
-    changes = [(length, "next", -1), (nodes[length["next"]], "integer", 21), (resize, "third", root)]
+    changes = [(nodes[length["next"]], "integer", 21), (resize, "third", root)]
     changes += [(n, "integer", 38) for n in nodes.values() if n["kind"] == 36]
     reject_ir(ir, root, changes)
+    # A two-argument resize is a different procedure without the -1 fill.
+    reject_stale_source(folder, ir, root, original, [(length, "next", -1)])
 
     old = "[[5n],[6n]],"
     check_examples(folder, [

@@ -1,6 +1,7 @@
 // Operations on integers narrower than i64, and between widths.
 fn add_u8(a: u8, b: u8) -> u8 { return a + b; }
 fn add_letter(a: u8) -> u8 { return a + 32; }
+fn mul_i32(a: i32, b: i32) -> i32 { return a * b; }
 fn negate_i32(a: i32) -> i32 { return -a; }
 fn flip_i32(a: i32) -> i32 { return ~a; }
 fn sign_i32(a: i32) -> i32 { return a >> 31; }

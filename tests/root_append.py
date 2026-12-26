@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from closed_terms import ClosedBook
 from trusted import wasm
 from trusted.layout import Reader
@@ -196,7 +196,7 @@ def check_bodies(folder, record):
 
 def check_sources(folder):
     """Reject changed nodes of the list search and the row append."""
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     changes = []
 
@@ -214,12 +214,12 @@ def check_sources(folder):
     record = nodes[nodes[push["first"]]["next"]]
     change(loop, ("kind", 27), ("right", nodes[loop["right"]]["first"]))
     change(limit, ("integer", 41), ("left", limit["right"]))
-    change(row, ("next", step["id"]), ("right", nodes[row["right"]]["left"]))
+    change(row, ("right", nodes[row["right"]]["left"]))
     # The operator must agree with its token.
     change(both, ("integer", 51), ("integer", 37))
     change(nodes[both["left"]], ("integer", 38))
     change(nodes[test["right"]], ("first", step["id"]))
-    change(step, ("integer", 37), ("left", nodes[limit["left"]]["left"]), ("right", nodes[step["right"]]["left"]))
+    change(step, ("integer", 37), ("left", nodes[limit["left"]]["left"]))
     change(nodes[step["left"]], ("kind", 21), ("type_id", 4))
     change(nodes[nodes[step["right"]]["left"]], ("symbol", nodes[nodes[both["left"]]["left"]]["symbol"]))
     change(push, ("symbol", nodes[after["right"]]["symbol"]), ("first", record["id"]), ("third", root))
@@ -227,6 +227,10 @@ def check_sources(folder):
     field = nodes[record["first"]]
     change(field, ("symbol", nodes[field["next"]]["symbol"]), ("next", nodes[field["next"]]["next"]))
     reject_ir(ir, root, changes)
+    # The procedure rule can skip the early return or widen old.next
+    # implicitly. Neither reading matches the saved source.
+    reject_stale_source(folder, ir, root, original, [
+        (row, "next", step["id"]), (step, "right", nodes[step["right"]]["left"])])
 
 
 def reached(nodes, root):
