@@ -1327,14 +1327,14 @@ def compiler_runtime(name, folder):
         import bottom
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
-                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
+                  "source_embed_literal", "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
                   "model_top_const_eq", "model_may_same_type", "cg_private_place",
                   "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
                   "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults",
                   "check_pattern_literal", "check_tail_contains", "check_obvious_void_body", "check_valueless_tail",
                   "operation_unsigned_leaf"):
         import recursive_queries
-        recursive_queries.check(folder)
+        recursive_queries.check(folder, GOOSEW)
     elif name == "check_literal_tree":
         import literal_tree
         literal_tree.check(folder)

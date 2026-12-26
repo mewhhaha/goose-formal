@@ -6,6 +6,8 @@ import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from proof_terms import wrap
 from trusted import kernel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -301,6 +303,12 @@ def number(n):
 
 # These answer a number: a column of a row, the row itself or -1.
 MINUS_ONE = "S.Good{S.Limit{True{}, 0n}}"
+EMBED = rows(
+    node(14, token=79, left=99), node(45, 0), node(UNARY, 1, integer=23), node(10, right=2),
+    node(NAME, symbol=0), node(NAME, symbol=1), node(NAME, symbol=2), node(NAME, symbol=3),
+    node(NAME, symbol=99), node(UNARY, 99, integer=22), node(45, 99), node(NAME, symbol=4), node(45, 12))
+# Symbol.node at column 2 and Symbol.flags at column 5.
+EMBED_SYMBOLS = rows(*(f"[0n,0n,{i}n,0n,0n,{flags}n]" for i, flags in [(3, 2), (3, 10), (3, 0), (0, 2), (99, 2)]))
 ENDS = [node(INTEGER, token=5), node(NAME, integer=40, token=6, aux=2), node(NAME, integer=41, token=7, aux=1), node(RANGE, 0, 1, token=8),
         node(RANGE, 1, 3), node(UNARY, 0, token=9), node(RANGE, 5, 5), node(RANGE, 99, 0), node(RANGE), node(UNARY, 99, token=11)]
 TAIL_NODES = rows(*(node(10, type=i) for i in (1, 4, 99, None, 0, 11)))
@@ -308,6 +316,12 @@ RESIZABLE = rows(
     described(8, tail=0), described(5, array=3), described(5, array=4), described(5), described(8), described(8, tail=1),
     described(8, tail=2), described(8, tail=3), described(8, tail=99), described(8, tail=4), described(3), described(8, tail=5))
 CASES |= {
+    "source_embed_literal": [(f"{EMBED},{EMBED_SYMBOLS},{i}n,{depth}n", allowed, answer) for i, depth, allowed, answer in [
+        (0, 128, True, number(79)), (0, 129, True, MINUS_ONE), (1, 128, True, MINUS_ONE),
+        (2, 126, True, number(79)), (4, 125, True, number(79)), (4, 126, True, MINUS_ONE),
+        (5, 0, True, MINUS_ONE), (6, 0, True, MINUS_ONE), (7, 0, True, MINUS_ONE), (8, 0, False, FAULT),
+        (9, 0, True, MINUS_ONE), (10, 0, False, FAULT), (11, 0, False, FAULT), (12, 128, False, MINUS_ONE)]]
+    + [(f"{EMBED},{EMBED_SYMBOLS},0n,Z.weight(63n)", False, number(79))],
     "check_pattern_first": loops(ENDS, {
         **{i: number(n) for i, n in enumerate((5, 40, 7, 5, 40, 9, 9))}, 7: (False, FAULT), 8: (False, FAULT), 9: number(11), 99: (False, FAULT)})
     + [(f"{rows(*ENDS)},Z.weight(63n)", False, FAULT)],
@@ -321,6 +335,13 @@ CASES |= {
         ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
 }
 CHANGES = {
+    "source_embed_literal": [
+        ("partial symbol copy", "41f000fc0a", "41e800fc0a"),
+        ("declaration beyond frame", "41b0016a210a", "41b8016a210a"),
+        ("stale right field", "200a41c00010fd1741286a", "200641c00010fd1741286a"),
+        ("global flag", "420283420051", "420483420051"),
+        ("depth cutoff", "42800157", "42810157"),
+    ],
     "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
     "model_may_same_type": [
         ("array kind", "420552", "420c52"), ("record kind", "420852", "420c52"), ("next depth", "42017c", "42027c"),
@@ -429,6 +450,48 @@ CHANGES = {
 }
 
 
+def embedded_path(goosew):
+    """Project the actual checked argument of the example in docs/contracts.md."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "path.goose"
+        path.with_name("payload.txt").write_text("embedded data")
+        path.write_text('let path = "payload.txt";\nlet data = embed_file(path);\nexport fn length() -> i64 { return data.len; }\n')
+        ir = json.loads(subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path]))
+    argument, = (n["id"] for n in ir["nodes"] if n["kind"] == NAME and n["symbol"] >= 0
+                 and ir["tokens"][n["token"]]["text"] == "path")
+    literal, = (t["id"] for t in ir["tokens"] if t["text"] == '"payload.txt"')
+
+    def word(value, bits=32):
+        return f"Z.mask({bits}n)" if value == -1 else f"{value}n"
+
+    nodes = rows(*(rows(word(n["integer"], 64), "0n", word(n["kind"]), word(n["token"]), "0n", "0n", "0n",
+                        word(n["left"]), word(n["right"]), "0n", "0n", word(n["symbol"])) for n in ir["nodes"]))
+    symbols = rows(*(rows("0n", "0n", word(s["node"], 64), "0n", "0n", word(s["flags"], 64)) for s in ir["symbols"]))
+    return f"{nodes},{symbols},{argument}n,0n", True, number(literal)
+
+
+def frame_copies(folder):
+    """A later copy exposes only its own projected columns, even after overlap."""
+    book = ClosedBook((folder / "Proof.bendtt").read_text())
+
+    def wasm(name, *args):
+        return wrap("Wasm_3a_" + name, *args)
+
+    old = wasm("Cell", 0, wasm("Long", 11), wasm("Cell", 8, wasm("Long", 22), wasm("Unknown")))
+    row = wasm("RowData", 16, wasm("Cell", 8, wasm("Long", 33), wasm("Unknown")))
+
+    def load(at, base=8, width=16, top=24):
+        copy = book.invoke("Wasm_3a_transfer", (wasm("Record", 123, 0, row), wasm("Copying", wasm("Saved"), top, old),
+                                               width, wasm("Frame", base), wasm("BaseLocals"), wasm("EmptyStack")))
+        return book.quote(book.invoke("Tables_3a_from__copy", (wasm("Word"), at, 0, copy)))
+
+    found = load(16)
+    assert found.name == ".Wasm_3a_Run" and found.args[1].pretty() == "W.Push{W.Long{33n}, W.EmptyStack{}}", found
+    for result in (load(0), load(8), load(16, width=8), load(16, top=23), load(9, base=1)):
+        assert result.pretty() == "W.Trap{}", result
+    print("Checked the shifted field and refused stale, partial, oversized and misaligned reads")
+
+
 def capture_checks(folder):
     """The nested calls keep the receiver, the guard its test and a loop its shape."""
     ir, root, _ = checked_rows(folder)
@@ -500,13 +563,16 @@ def missing_route(record, name, second=False, at=-1, start=False):
     print("Refused a condition without", "a test on the start" if start else "one of the links")
 
 
-def check(folder):
+def check(folder, goosew):
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     capture_checks(folder)
     arity_checks(folder, record)
+    if name == "source_embed_literal":
+        frame_copies(folder)
     conditions = {"cg_replayable": ["codegen/recursive/replayable"], "cc_has_yield": ["codegen/recursive/has-yield"],
+                  "source_embed_literal": ["paths/embed-literal"],
                   "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
@@ -522,7 +588,10 @@ def check(folder):
                   "operation_unsigned_leaf": ["checker/recursive/unsigned-leaf", True]}
     if name in conditions:
         missing_route(record, *conditions[name])
-    if name in ("check_pattern_first", "model_resizable_array_in"):
+    if name in ("check_pattern_first", "model_resizable_array_in", "source_embed_literal"):
         missing_route(record, *conditions[name], start=True)
-    check_examples(folder, CASES[name])
+    if name == "source_embed_literal":
+        check_examples(folder, [*CASES[name], embedded_path(goosew)], model=True)
+    else:
+        check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")
