@@ -1255,6 +1255,9 @@ def compiler_runtime(name, folder):
     elif name == "life_mark_root_read":
         import root_read
         root_read.check(folder)
+    elif name == "life_set_contents":
+        import set_contents
+        set_contents.check(folder)
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)

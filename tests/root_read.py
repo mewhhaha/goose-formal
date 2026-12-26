@@ -78,12 +78,11 @@ def backend_choice(folder, receipt):
             raise AssertionError("ignored a changed manual backend")
 
 
-def wrong_result(folder):
-    """Keep the code intact. Change the mark after a growth to the root index."""
+def wrong_result(folder, old, new):
+    """Keep the code intact, changing only a generated result after growth."""
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
     target = next(name for name, body in proof.items() if name.startswith("BACKEND_3a_turn")
                   and "Semantics_3a_replaced (Semantics_3a_join__rows " in body)
-    old = " x5 (.Zero, ()) x3)"
     assert proof[target].count(old) == 1
     names = reached(proof, [target])
     with tempfile.TemporaryDirectory() as work:
@@ -92,13 +91,13 @@ def wrong_result(folder):
         program = "\n\n".join(body for name, body in proof.items() if name in names) + "\n"
         path.write_text(program)
         kernel.kernel_check(case)
-        path.write_text(program.replace(proof[target], proof[target].replace(old, " x5 (.Zero, ()) x5)")))
+        path.write_text(program.replace(proof[target], proof[target].replace(old, new)))
         try:
             kernel.kernel_check(case)
         except ValueError as exc:
             assert f"In {target}:\nexpected: " in str(exc) and "\nobserved: " in str(exc), exc
         else:
-            raise AssertionError("accepted the wrong mark after growth")
+            raise AssertionError("accepted the wrong result after growth")
 
 
 def check(folder):
@@ -108,7 +107,8 @@ def check(folder):
     backend_choice(folder, receipt)
     changed_source(folder)
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
-    wrong_result(folder)
+    # Store the root index in place of its mark.
+    wrong_result(folder, " x5 (.Zero, ()) x3)", " x5 (.Zero, ()) x5)")
     # Keep the staged code and re-encode each new executable body.
     reject_wasm(folder, receipt, [
         ("mark root zero", "200142005505", "200142005905"),

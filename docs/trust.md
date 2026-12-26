@@ -1563,6 +1563,17 @@ in the new rows. The update then stores the activity at the selected index. Ever
 mark is preserved. The witness for the entry conditions starts with two roots and no marks
 and takes the growth path.
 
+[`life_set_contents`](../examples/lifetimes/set-contents) takes a nonnegative root
+index in bounds. Both the index and the new contents must fit signed 32 bits.
+The read and stamp lengths must fit signed 64 bits, the incremented index must
+fit unsigned 32 bits and both counters must admit a signed increment. The proof
+gives all nine observed fields on return. A change advances the held epoch and
+can dirty the current observer during discovery. The inlined `life_mark_dirty_groot`
+then tests the revised row. Its entry condition still holds after that edit. If
+the row qualifies, the function sets its dirty flag and appends the index. It
+always advances the contents stamp and writes it at the root index, extending
+the stamp table with zeroes through that index if needed.
+
 For these stepwise procedures with a resize, a manual source proof can leave
 `BACKEND.bend` to the path search. In the root mark proof the search groups the turns
 of the procedure up to the next stretch of instructions in the plan. Each lemma leaves
@@ -1571,6 +1582,11 @@ with the actual fuel, checks the staged code against the quoted body and shares 
 intermediate results across branches. The target equality still covers inputs outside
 the source entry conditions. Full replay regenerates the proof and checks its digest
 when there is no supplied backend.
+
+With both a push and a resize, the search also names shared local updates
+and groups final stores with the preceding section. It recovers the complete
+symbolic result from those sections for the source comparison. Each section
+and the final comparison still have to pass the kernel.
 
 A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
 that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
