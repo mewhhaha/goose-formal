@@ -310,7 +310,7 @@ NO_REPORT = "G.Boolean{True{}}"
 
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
 # lists every other term, so a new one has to be put on one side.
-WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|StoreByte|SliceGroups|Settle"
+WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Fit|Push|StoreByte|SliceGroups|Settle"
                     r"|GrowScalar|GrowRecord|Clear|Relay|Passes|DropRow)\{")
 
 
@@ -405,7 +405,7 @@ def record_output(function):
 # Calls in a procedure that write instruction bytes, alone or with an event.
 EMITTED = {"code", "choice", "record", "saved", "whole"}
 # The changes of a procedure that its evidence lists by field.
-STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears")
+STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears", "fits")
 
 
 def publishes(function):
@@ -4353,7 +4353,7 @@ class Projection(KnownCalls, GeneralLoops):
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
-            effect.update(steps=True, revises=[], held=[], appends=[], clears=[])
+            effect.update(steps=True, revises=[], held=[], appends=[], clears=[], fits=[])
         if written:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
@@ -4376,7 +4376,7 @@ class Projection(KnownCalls, GeneralLoops):
         tables = {ordinal_shift(entry, i) + f["ordinal"]: f["table"] for i in written or [record_output(entry)]
                   for f in projected_records(entry)[i]["observed"] if f.get("table")}
         if self.steps:
-            changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
+            changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"], *effect["fits"]}
             for k in effect["revises"]:
                 tables[k]["revise"] = True
             # A name for a row stands for the values it had at its declaration.
@@ -4385,8 +4385,9 @@ class Projection(KnownCalls, GeneralLoops):
             effect["appends"].sort()
             if not effect["appends"]:
                 del effect["appends"]
-            if not effect["clears"]:
-                del effect["clears"]
+            for key in ("clears", "fits"):
+                if not effect[key]:
+                    del effect[key]
             # The rows of a slice can lie in a table of the same kind, so none of these may change.
             moved = {tables[k]["row"] for k in {*changed, *([effect["code"]] if "code" in effect else [])}}
             require(not any(t["mode"] == "slice" and t["row"] in moved for t in tables.values()),
@@ -4614,6 +4615,9 @@ class Projection(KnownCalls, GeneralLoops):
                     table["clear"] = True
                     table["columns"] = [{"name": "value", "type": 6, "offset": 0, "ordinal": 0}]
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
+                continue
+            if n["kind"] == 20 and self.steps and self.builtin(n, "resize"):
+                steps.append(self.fit_table(n, scope, entry, steps, spend, fn))
                 continue
             call, bound = n, None
             if n["kind"] == 10 and self.steps and self.keeps_record(n):
@@ -7405,6 +7409,54 @@ class Projection(KnownCalls, GeneralLoops):
         table["columns"] = [{"name": "value", "type": 4, "offset": 0, "ordinal": 0}]
         self.edits.setdefault(slot, set()).add(key)
         return tab, table, key
+
+    def fit_table(self, call, scope, entry, steps, spend, fn):
+        """Give a table of the written record any new length.
+
+        New rows hold the fill value. Without one the array can only become shorter.
+        """
+        self.record(row(self.nodes, call["left"]))
+        args = list(chain(self.nodes, call["first"]))
+        require(len(args) in (2, 3) and call["type_id"] == 0
+                and call["third"] == call["right"] == call["coerced_type"] == call["captures"] == -1,
+                "expected an array, a length and a fill value")
+        header, target, *fill = args
+        require(target["type_id"] == 5 and target["captures"] == target["coerced_type"] == -1,
+                "expected an i64 array length")
+        self.lift(fn, target, scope, entry, steps, spend, whole=True)
+        length = self.term(target["id"], scope)
+        tab, table = self.member(header, scope, indexed=True)
+        record, receiver, shift = self.written_place(entry, header)
+        require(header["symbol"] in record["fields"] and row(self.types, header["type_id"])["flags"] == 0,
+                "expected an exclusive growing array")
+        ordinal = record["fields"].index(header["symbol"])
+        require(tab == f"G.Member{{{receiver}n, {ordinal}n}}" and table["mode"] == "inline", "expected a table of the written record")
+        cells = "G.EmptyRow{}"
+        if fill:
+            cells = f"G.RowCell{{{self.fill_cell(fill[0], table, scope)}, {cells}}}"
+        if not table["fields"]:
+            table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+        if table["row"] == 6:
+            table["clear"] = True
+        entry["emission"]["fits"].append(shift + ordinal)
+        return (f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {ordinal}n, "
+                f"G.Fit{{{tab}, G.Pair{{{length}, {cells}}}}}}}}}, ")
+
+    def fill_cell(self, item, table, scope):
+        """The number that every new element of a plain array holds."""
+        require(not table["fields"] and table["row"] in (1, 4, 5, 6, 8, 9)
+                and item["captures"] == item["coerced_type"] == -1 and not self.emits(item), "expected a fill value")
+        # The checked program can leave a constant as i64. Zero and minus one are the same number in every width.
+        one = row(self.nodes, item["left"]) if item["kind"] == 18 and item["integer"] == 22 else None
+        if item["type_id"] == 5 and table["row"] != 1 and (item["kind"] == 12 and item["integer"] == 0 or one is not None
+                and one["kind"] == 12 and one["integer"] == 1 and one["type_id"] == 5 and table["row"] in (4, 5)):
+            for n in (item, one or item):
+                self.record(n)
+                require(n["captures"] == n["coerced_type"] == -1, "implicit conversion of a fill value")
+            return "G.Integer{0n}" if one is None else f"G.MaskWord{{{TYPES[table['row']][3]}n}}"
+        require(item["type_id"] == table["row"], "expected a fill value")
+        term = self.term(item["id"], scope)
+        return f"G.If{{{term}, G.Integer{{1n}}, G.Integer{{0n}}}}" if table["row"] == 1 else term
 
     def resize_table(self, call, scope, slot):
         """Append copies of -1 until an array has the requested length."""

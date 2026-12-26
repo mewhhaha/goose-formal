@@ -271,7 +271,7 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
                ir.nodes[n.first].symbol == path.receiver { return true; }
             if fills_field(ir, n, path.receiver) { return true; }
-            if ir.steps && (clear_builtin(ir, n) || push_builtin(ir, n)) && changes_field(ir, n, path.receiver) { return true; }
+            if ir.steps && (clear_builtin(ir, n) || push_builtin(ir, n) || resize_builtin(ir, n)) && changes_field(ir, n, path.receiver) { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -3584,6 +3584,54 @@ fn resize_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     expr(c, header.next, work, out);
     out.append(str(", S.apply(~S.row_cell, S.boundary(False{}, 32n), S.Good{S.PendingRow{Nil{}}}))), v",
                    slot, ", ", key, "n)"));
+}
+
+// The checked program can leave a constant fill value as i64. Zero and minus
+// one are the same number in every width. Gives 0 for zero, 1 for minus one
+// and -1 for every other value.
+fn constant_fill(ir: IR, id: i64, element: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.ty != I64 || n.coerced >= 0 || element == BOOL { return -1; }
+    if n.kind == N_INTEGER { return if n.integer == 0 { 0 } else { -1 }; }
+    if n.kind != N_UNARY || n.integer != 22 || n.left < 0 || (element != I32 && element != I64) { return -1; }
+    let one = ir.nodes[n.left];
+    return if one.kind == N_INTEGER && one.integer == 1 && one.ty == I64 && one.coerced < 0 { 1 } else { -1 };
+}
+
+// Give an array of the record any new length. New elements hold the fill
+// value. Without one the array can only become shorter.
+fn fit_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let array = if n.first >= 0 { ir.nodes[n.first] } else { n };
+    if n.ty != 0 || n.coerced >= 0 || n.right >= 0 || n.third >= 0 || array.kind != N_MEMBER || array.next < 0 ||
+       ir.types[array.ty].kind != 5 || ir.types[array.ty].flags != 0 {
+        reject(ir, n, "expected an exclusive growing array");
+    }
+    let target = ir.nodes[array.next];
+    if target.ty != I64 || target.coerced >= 0 { reject(ir, target, "expected an i64 array length"); }
+    choose_record(ir, c.bindings, n.first, work);
+    let slot, key = member(c, array, work, true);
+    if slot != work.edited { reject(ir, n, "expected a table of the record"); }
+    let element = row_type(ir, array.ty);
+    if element == U8 { work.cleared_bytes.push(array.symbol); }
+    work.row_push = true;
+    out.append(str("S.update(S.apply(~S.fit, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+    expr(c, array.next, work, out);
+    out.append(", ");
+    if target.next >= 0 {
+        let fill = ir.nodes[target.next];
+        let constant = constant_fill(ir, target.next, element);
+        if fill.next >= 0 || (fill.ty != element && constant < 0) || fill.coerced >= 0 || emits_inside(ir, target.next, 32, true) ||
+           (element != BOOL && element != I32 && element != I64 && element != U8 && element != U32 && element != U64) {
+            reject(ir, fill, "expected a fill value");
+        }
+        out.append("R.cons(");
+        if constant == 0 { out.append("S.word(0n)"); }
+        else if constant == 1 { out.append(if element == I32 { "S.boundary(False{}, 32n)" } else { "S.boundary(False{}, 64n)" }); }
+        else { stored_value(c, target.next, work, out); }
+        out.append(", R.empty())");
+    } else { out.append("R.empty()"); }
+    out.append(str(")), v", slot, ", ", key, "n)"));
 }
 
 fn edit_element(c: Context, n: Node, work: Work&, out: u8[>..]&) {
@@ -12347,6 +12395,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             close += lift(ir, f, bindings, n.right, true, work, out);
         }
         else if push_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
+        else if resize_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
         else if n.kind == N_VARIABLE { close += lift(ir, f, bindings, n.right, false, work, out); }
         else { close += lift(ir, f, bindings, at, false, work, out); }
         let ctx = Context { ir, bindings, f, -1 };
@@ -12462,6 +12511,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if row_type(ir, array.ty) == U8 { work.cleared_bytes.push(array.symbol); }
             out.append(str("S.chain(S.update(S.clear(S.member(v", work.edited, ", ", key, "n)), v", work.edited, ", ", key, "n), +v",
                            work.edited, " => "));
+            close++;
+        } else if ir.steps && resize_builtin(ir, n) {
+            out.append("S.chain(");
+            fit_table(ctx, n, work, out);
+            out.append(str(", +v", work.edited, " => "));
             close++;
         } else if push_builtin(ir, n) || pop_builtin(ir, n) {
             let pushes = push_builtin(ir, n);

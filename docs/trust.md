@@ -1520,6 +1520,31 @@ stores the length zero and then moves the cursor of the arena back to the start 
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
 side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
 
+`resize()` gives such an array any length. New elements hold a fill value, a plain number. An array of records can
+only become shorter: on the source side it faults when it would grow. A length below zero or above 32 bits faults.
+The plan part `Fitting` covers the code, from the load of the old length to the store of the new one. It changes one
+array, and every other field that the machine sees then is a number of the record. The code compares the two lengths
+and takes one of two ways.
+
+- To grow, it finds the end of the array at the arena's cursor and tests that the arena has room and that memory
+  reaches that far. A failed test traps. Then it fills the new elements and moves the cursor.
+- To shrink, it tests that the arena keeps at least its first bytes and moves the cursor back.
+
+Both ways end with the store of the new length. The machine accepts the store of a length only when the cursor, the
+rows and that length belong together. A body that leaves out a step, or takes them in another order, faults.
+
+The machine does not count the rounds of the fill loop. It looks at one visit with rows left and at the last one.
+Every local that a visit assigns is unknown at its start, except the counter, so all visits do the same. One visit
+has to store the fill value in the element at the counter, over the whole width of an element, add one to the counter
+and go back. The last visit has to leave the loop without a store. The loop may not assign its bound or its base. Then
+the new elements all hold that value, for any number of rounds.
+
+The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
+other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own
+proof, since its receipt would say nothing about these pools. The receipt names each array that gets another length. It assumes that such an array owns its pool, that the cursor of
+the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
+else. `tests/FitCases.bend` lists wrong bodies that have to fault.
+
 A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
 that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
 The code copies a row of eight bytes from the stack with one load and one store of eight bytes at any alignment.

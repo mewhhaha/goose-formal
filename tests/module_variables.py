@@ -108,7 +108,7 @@ def bodies(cli, goosew, path, folder):
 
 
 def machine():
-    cases = "VariableCases.bend", "ClearCases.bend"
+    cases = "VariableCases.bend", "ClearCases.bend", "FitCases.bend"
     with tempfile.TemporaryDirectory() as folder:
         for file in [*(ROOT / "src").glob("*.bend"), *(ROOT / "tests" / name for name in cases)]:
             shutil.copy(file, folder)
