@@ -4,9 +4,10 @@ import ./Semantics.bend as S
 # The pre-optimization, symbol-resolved fragment of the Goose AST.
 # Symbol numbers are unique across the captured call graph.
 # The parameters of a function with its own proof. Of a record it gets only
-# the fields that it uses.
+# the fields that it uses. A writer gets the buffer that it appends to.
 type Frame is Data:
   Whole{slot: Nat, rest: Frame}
+  Filled{slot: Nat, rest: Frame}
   Borrowed{slot: Nat, keys: List<&2,Nat>, rest: Frame}
   Complete{}
 
@@ -192,6 +193,7 @@ def given_fields(record: S.Value, keys: List<&2,Nat>) -> S.Value:
 def given(frame: Frame, +env: Env) -> S.Value:
   match frame:
     case Whole{slot,rest}: S.apply(~S.pair,S.argument(lookup(env,slot)),given(rest,env))
+    case Filled{slot,rest}: S.apply(~S.pair,S.contents(lookup(env,slot)),given(rest,env))
     case Borrowed{slot,keys,rest}: S.apply(~S.pair,given_fields(lookup(env,slot),keys),given(rest,env))
     case Complete{}: S.blank()
 

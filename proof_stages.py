@@ -14,7 +14,6 @@ from functools import reduce
 from proof_terms import Term, Unsupported, wrap
 
 RUN = "Wasm_3a_procedure__run"
-LIMIT = 400
 STARTING = ".Wasm_3a_Starting"
 CODES = {f".Wasm_3a_{x}" for x in ("Step", "Block", "Loop", "If32", "If64", "IfVoid", "IfElse", "Call")}
 
@@ -66,8 +65,8 @@ def more(fuel, turns):
 
 
 class Stages:
-    # The most turns of one lemma.
-    stride = 1
+    # The most turns of one lemma, and the most lemmas.
+    stride, limit = 1, 400
 
     def __init__(self, book, types):
         self.book, self.types = book, types
@@ -106,6 +105,14 @@ class Stages:
         """The statement of one turn. The code behind it is a variable."""
         return goal(kept)
 
+    def rewritten(self, goal, here, value, following, kept, code):
+        """The statement of one turn with a hole for a piece of code."""
+        return goal(kept, {kept[code]: Term("$_")})
+
+    def sooner(self, fuel, left, turns):
+        """The fuel before some turns that leave the given fuel."""
+        return more(left, turns)
+
     def run(self, fuel, walk, frame):
         depth, record, fields, keys, m, limit = frame
         return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
@@ -131,7 +138,7 @@ class Stages:
 
     def prove(self, fuel, walk, frame):
         """A lemma for the run from here. Return its name and the result."""
-        if self.count > LIMIT or fuel < 1:
+        if self.count > self.limit or fuel < 1:
             raise Unsupported("the run has too many turns")
         at, self.count = self.count, self.count + 1
         stride, value, runs, (kept, opened, test) = self.leap(fuel, walk, frame)
@@ -156,7 +163,7 @@ class Stages:
         for n, code in enumerate(opened):
             inner = {c: name for c, name in kept.items() if c != code}
             variables += f", same{n}: {{{ahead_of(code, inner).pretty()} == {kept[code].pretty()} : W.Code}}"
-            proof += f"%same{n} : {goal(hidden, {kept[code]: Term('$_')})}\n  "
+            proof += f"%same{n} : {self.rewritten(goal, (at, walk, frame, stride), value, zip(runs, places), hidden, code)}\n  "
             del hidden[code]
             exposed = ahead_of(code, {c: real[name] for c, name in inner.items()})
             given += f", {self.unfolding(code, exposed)}()"
@@ -176,10 +183,16 @@ class Stages:
         following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in zip(runs, places)}
         middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
         proofs = iter(name for name, _ in results)
-        here = self.standing(at, more(left, stride), walk, frame)
+        here = self.standing(at, self.sooner(fuel, left, stride), walk, frame)
         step = f"turn{at}({', '.join([*self.types, *(code.pretty() for code in real.values()), left.pretty()])}{given})"
         spoken = self.reached(result)
-        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {spoken.pretty()},\n"
+        spent, now = "", self.standing(at, more(left, stride), walk, frame)
+        if now != here:
+            # The lemma of this turn spells its fuel in another way than the ones before it.
+            hole = self.standing(at, Term("$_"), walk, frame)
+            self.helpers.append(f"def spent{at}() -> {{{now.args[-1].pretty()} == {here.args[-1].pretty()} : Nat}}:\n  {{==}}")
+            spent = f"%spent{at}() : {{{hole.pretty()} ==\n   {spoken.pretty()} : S.Value}}\n  "
+        body = (f"{spent}Equal.trans(S.Value,{now.pretty()},\n    {middle.pretty()},\n    {spoken.pretty()},\n"
                 f"    {step},\n    {self.joined(middle, result, proofs)})")
         self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {spoken.pretty()} : S.Value}}:\n  {body}")
         return f"from{at}({self.args})", result
@@ -350,6 +363,8 @@ class Named(Stages):
     def stated(self, goal, here, value, following, kept):
         at, walk, frame, stride = here
         fuel = Term("$fuel")
-        start = self.place(at, more(fuel, stride), walk, frame, kept.__getitem__)
-        after = {run: self.place(place, fuel, run.args[2], (run.args[0], *run.args[3:]), kept.__getitem__) for run, place in following}
+        # Code that these turns use up is no variable.
+        code = lambda piece: kept.get(piece) or ahead_of(piece, kept)
+        start = self.place(at, more(fuel, stride), walk, frame, code)
+        after = {run: self.place(place, fuel, run.args[2], (run.args[0], *run.args[3:]), code) for run, place in following}
         return f"{{{start.pretty()} ==\n   {replaced(value, after).pretty()} : S.Value}}"

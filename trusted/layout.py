@@ -535,7 +535,7 @@ def audit_layout(module, target, functions):
         beside = bool(fn.get("projected")) and "position" in (fn.get("writer") or {})
         deferred = bool((fn.get("writer") or {}).get("deferred"))
         plain = set(fn.get("writer") or {}) == {"name", "id", "element"}
-        fragment = "sequence" in fn.get("emission", {}) or deferred or plain
+        fragment = bool(fn.get("emission", {}).keys() & {"sequence", "steps"}) or deferred or plain
         expect((output or traced or reported or tag or beside or fragment
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and (not fn.get("writer") or beside or deferred or plain)

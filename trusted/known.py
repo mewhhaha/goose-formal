@@ -22,6 +22,8 @@ READING = {"root", "function", "source", "index", "params", "slots", "results", 
 # Effects on one record whose tables keep their lengths or gain a known number of rows.
 WRITING = {"emission", "revision", "append_field", "append_count", "keyed", "receiver", "rewrites", "guarded_push", "link"}
 NUMBERS = (1, 4, 5, 6, 7, 8, 9)
+# What says how a writer of one byte buffer fills it.
+BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "loop_bound", "deferred"}
 UPDATE = re.compile(r"G\.Update\{\d+n, (\d+)n")
 
 
@@ -54,6 +56,10 @@ def known_needs(entry, own, target):
     needs = {"offsets": [], "keys": [], "rows": [], "room": 0,
              "stack": max(target.get("scratch_bytes", 0), target.get("procedure", {}).get("stack", 0)),
              "channels": bool(target.get("empty_channels"))}
+    if "writer" in entry:
+        # A writer of one buffer lends nothing but its free bytes.
+        require(not target.get("spare_lengths"), f"the proof of {entry['function']} needs an unknown number of free bytes")
+        return {**needs, "room": target.get("spare_bytes", 0)}
     if "written" not in entry["known"]:
         return needs
     root = own["functions"][0]
@@ -77,7 +83,9 @@ def compare_known(caller, entry, own, target, needs):
 
     match(all(entry[k] == root[k] for k in ("root", "function", "source", "params", "results")), "its declaration")
     match(entry["known"]["flags"] == [f["symbol"] for f in own.get("globals", [])], "the module flags")
-    match("same" not in root and "report" not in root, "its form")
+    match("same" not in root and "report" not in root and ("writer" in entry) == ("writer" in root), "its form")
+    match("writer" not in entry or all(entry["writer"][k] == root["writer"][k] for k in entry["writer"])
+          and not root["writer"].keys() - BUFFERS and "output_globals" not in own, "its buffer")
     ours, theirs = records_of(entry), records_of(root)
     match([r["id"] for r in ours] == [r["id"] for r in theirs], "the records")
     for mine, record in zip(ours, theirs, strict=True):
@@ -132,7 +140,12 @@ class KnownCalls:
         require(not own.evidence.keys() & {"intrinsics", "output_globals"} and not any("work_list" in f for f in own.evidence["functions"])
                 and not any(r.get("variables") or r["id"] == r["element"] for r in records_of(root)),
                 "a called function has a form without an answer")
-        extra = root.keys() - READING - WRITING
+        writer = root.get("writer")
+        # A writer of one buffer, whose answer is the whole buffer.
+        require(writer is None or root["params"][:1] == [writer["id"]] and not records_of(root) and not root["results"]
+                and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS and not own.evidence.get("globals"),
+                "a called function has a form without an answer")
+        extra = root.keys() - READING - WRITING - {"writer"}
         require(not extra and root["reference"] is None and len(root["results"]) < 2,
                 "a called function has a form without an answer")
         for caller in self.active:
@@ -160,6 +173,8 @@ class KnownCalls:
             used[record["id"]] = [f["ordinal"] for f in record["observed"]]
         for param in params:
             ours = next((r for r in records if r["id"] == param["type_id"]), None)
+            if writer and param["type_id"] == writer["id"]:
+                ours = writer
             require(ours is not None or param["type_id"] in (*NUMBERS, 12), "a called function has a form without an answer")
             slot = self.bind(fn, param, 4, scope, ours)
             entry["slots"].append(slot)
@@ -175,6 +190,8 @@ class KnownCalls:
         self.functions[key] = entry
         entry["known"] = {"answers": self.answers_slot(fn), "keys": [[r["id"], used[r["id"]]] for r in theirs],
                           "flags": flags}
+        if writer:
+            entry["writer"] = {k: writer[k] for k in ("name", "id", "element")}
         written = [i for i, r in enumerate(records) if not r["name"].startswith("const ")
                    and entry["params"].index(r["id"]) in self.written_parameters(fn)]
         body = self.known_body(fn, entry, own, frame, theirs, records, written)
@@ -266,6 +283,10 @@ class KnownCalls:
         for slot, keys in reversed(frame):
             listed = "[" + ", ".join(f"{k}n" for k in keys or ()) + "]"
             places = f"G.Whole{{{slot}n, {places}}}" if keys is None else f"G.Borrowed{{{slot}n, {listed}, {places}}}"
+        if "writer" in entry:
+            places = "G.Filled{" + places.removeprefix("G.Whole{")
+            entry["known"]["shape"] = "S.Octets{}"
+            return f"G.Block{{G.Known{{{places}, S.Octets{{}}, {entry['known']['answers']}n}}}}"
         number = "" if not root["results"] else "S.Truth{}" if root["results"] == [1] else "S.Numeral{}"
         if not written:
             require(number and not root.keys() & WRITING and not any(UPDATE.search(body) for body in definitions),

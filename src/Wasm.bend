@@ -2103,6 +2103,8 @@ def pages(ls: Locals) -> Bool:
       pages(prev)
     case AnswersAt{slot,answers,prev}:
       pages(prev)
+    case ImageAt{low,mid,high,ptr,bytes,prev}:
+      pages(prev)
     case _:
       False{}
 
@@ -3551,6 +3553,8 @@ def given_slot(v: Slot) -> S.Value:
     case Header{h,Packed{p,n,xs}}: S.Good{S.View{0n,n,xs}}
     case Header{h,DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
     case Inline{DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
+    # The bytes that a writer finds in its buffer.
+    case Output{h,xs,room,Unknown{}}: S.Good{S.Buffer{xs,Nil{}}}
     case other: S.argument(scalar(other))
 
 def given_cells(+fields: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
@@ -10541,6 +10545,21 @@ def buffer_input(n: Nat, args: Stack, +out: Slot, base: Locals) -> Locals:
     case 0n EmptyStack{}: base
     case _ _: BaseLocals{}
 
+# A writer with its own proof answers with the whole buffer, so it only
+# gets the buffer and numbers.
+def known_buffer_input(n: Nat, args: Stack, +out: Slot, base: Locals) -> Locals:
+  match n args:
+    case 1n++n Push{Output{h,xs,room,image},rest}: SetAt{n,out,known_buffer_input(n,rest,out,base)}
+    case 1n++n Push{v,rest}: SetAt{n,whole_slot(v,Unknown{}),known_buffer_input(n,rest,out,base)}
+    case 0n EmptyStack{}: base
+    case _ _: BaseLocals{}
+
+# Its proof assumes these free bytes, and that it lends no record.
+def only_room(needs: Needs, k: Nat) -> Bool:
+  match needs:
+    case Needed{Nil{},Nil{},Nil{},room,stack}: Nat.is_le(room,k)
+    case _: False{}
+
 # The event table comes first in every callee that records an event. A
 # table of locals follows the event table, its flag and the code.
 def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
@@ -10598,6 +10617,10 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
     case LendLocal{+locals,rest} Call{i,+n,fn,tail}:
       result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
+    case LendBytes{+k,rest} Call{i,+n,Step{Known{places,S.Octets{},slot,needs},End{}},tail}:
+      input = known_buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls))
+      result = S.within(only_room(needs,k),known_result(places,S.Octets{},slot,input))
+      Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendBytes{+k,rest} Call{i,+n,fn,tail}:
       result = run(fn,patterns(buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls))),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}

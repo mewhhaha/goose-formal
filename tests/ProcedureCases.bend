@@ -1085,3 +1085,55 @@ def held_arms_honest() -> {held_arms(0n) == copy_and_row() : S.Value}:
 
 def held_arms_refused() -> {held_arms(48n) == S.Fault{} : S.Value}:
   {==}
+
+# A writer with its own proof gets the buffer and numbers, and its answer is
+# the whole buffer. The caller has to lend the free bytes that this proof asks
+# for, and only a buffer that is open.
+def two_bytes(xs: List<&2,Nat>) -> S.Atom:
+  S.Buffer{xs,Nil{}}
+
+def one_answer() -> S.Atom:
+  S.Pair{S.Pair{S.Pair{two_bytes([8n,9n]),S.Pair{S.Word{5n},S.EmptyRecord{}}},two_bytes([8n,9n,53n])},S.EmptyRecord{}}
+
+def told_writer(shape: S.Shape, needs: W.Needs, lent: Nat, given: Nat, plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,
+    steps([W.Get{0n},W.Load32{0n},W.Const64{given}],
+      W.Call{W.Groups{0n,0n},2n,alone([W.Known{W.Given{0n,W.Given{1n,W.Complete{}}},shape,0n,needs}]),W.End{}}),
+    W.SetAt{0n,W.Record{1000n,0n,W.Cell{0n,W.Header{2000n,W.Packed{3000n,2n,[8n,9n]}},W.Unknown{}}},
+      W.AnswersAt{0n,one_answer(),W.BaseLocals{}}},0n,
+    W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{lent,plan}}},[0n],8n,48n)
+
+def told_room(room: Nat, stack: Nat) -> W.Needs:
+  W.Needed{Nil{},Nil{},Nil{},room,stack}
+
+def told_writer_honest() ->
+  {told_writer(S.Octets{},told_room(6n,48n),6n,5n,W.Arrived{}) == S.Good{S.Field{0n,S.Buffer{[8n,9n,53n],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# One free byte less than the writer's own proof asks for.
+def told_room_refused() -> {told_writer(S.Octets{},told_room(6n,0n),5n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# More free bytes than the caller has itself.
+def told_reserve_refused() -> {told_writer(S.Octets{},told_room(6n,0n),9n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# More stack than the module leaves.
+def told_stack_refused() -> {told_writer(S.Octets{},told_room(6n,49n),6n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# A writer that also asks for free rows would change more than its buffer.
+def told_rows_refused() -> {told_writer(S.Octets{},W.Needed{Nil{},Nil{},[1n],6n,0n},6n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# An answer of another form doesn't stand for a buffer.
+def told_form_refused() -> {told_writer(S.Numeral{},told_room(6n,0n),6n,5n,W.Arrived{}) == S.Fault{} : S.Value}:
+  {==}
+
+# The answer belongs to its argument.
+def told_other_argument() -> S.Value:
+  told_writer(S.Octets{},told_room(6n,0n),6n,4n,W.Arrived{})
+
+def told_other_argument_refused() ->
+  {told_other_argument() == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}

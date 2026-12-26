@@ -281,7 +281,27 @@ const ownRelative = (p, id, depth = 0) => recalled(p, id, 10n, type => {
 const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(kind(p, id));
 const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
 
+// The C code that is written behind `out`, one byte in each row.
+function print(out, text) { for (const byte of Buffer.from(text, "ascii")) out.push(BigInt(byte)); }
+// Take the next number of a temporary in the C code.
+function serial(f) { const id = f.serial; f.serial = next(id); return id; }
+
 const UPDATES = {
+  cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
+  cc_run_writer([f], header) {
+    const raw = serial(f), array = `g_writer_array${raw}`;
+    print(f.out, `GArray ${array};memcpy(&${array},g_address(g_v${header}),sizeof(GArray));\n`);
+    print(f.out, `GImage g_writer${raw}={${array}.region->stack.top,${array}.region->stack.top,${array}.region};\n`);
+    const owner = serial(f);
+    print(f.out, `GRef g_v${owner}=0;\ng_v${owner}=g_ref(&g_writer${raw});\n`);
+    return owner;
+  },
+  cc_image_padding([f], owner, bytes) {
+    if (bytes <= 0n) return;
+    const cursor = serial(f), region = `g_pad_region${cursor}`, pad = `g_pad${cursor}`;
+    print(f.out, `GRegion *${region}=((GImage*)g_address(g_v${owner}))->region;\n`);
+    print(f.out, `uint8_t *${pad}=g_image_space(${region},${bytes});memset(${pad},0,${bytes});g_image_advance(${region},${pad}+${bytes});\n`);
+  },
   life_fp_map_clear([m]) {
     // A count beyond the list has no answer, and neither has a key outside of the table.
     for (let i = 0n; i < m.touched_len; i++) at(m.keys, at(m.touched, i));
@@ -601,6 +621,7 @@ const FRAMES = {
 };
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  cc_run_skip: {arguments: [0n, 0n, 1n, 2n]},
   life_fp_map_clear: {touched_len: [0n, 0n, 1n, 1n, 2n], touched: [0n, 0n, 1n, 2n]},
   life_depth_note: {arguments: [0n, 0n, 1n, 2n, 3n, 5n], map_depths: [1n, 2n, 3n, 4n, 5n]},
   life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
@@ -633,7 +654,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {

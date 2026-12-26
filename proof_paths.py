@@ -16,6 +16,7 @@ from itertools import product
 from pathlib import Path
 from threading import Lock
 
+import proof_answers
 import proof_callees
 import proof_search
 from proof_export import exported
@@ -229,6 +230,7 @@ class Search:
         self.uses = {}
         self.shared = {}
         self.definitions = []
+        self.holes = {}
 
     def count(self, term):
         """Detect shared subtrees. Count children once per distinct parent."""
@@ -252,7 +254,9 @@ class Search:
         if not term.args or term.name == "#":
             return term
         compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
-        if self.uses.get(term) != 2:
+        # The question of each later call repeats the bytes of all calls before it.
+        answer = term.name == "Semantics_3a_answer__bytes"
+        if self.uses.get(term) != 2 and not answer:
             return compact
         result = {
             "Semantics_3a_cell": "Nat",
@@ -269,6 +273,7 @@ class Search:
             "Semantics_3a_binary": "S.Value",
             "Semantics_3a_binary__with": "S.Value",
             "Semantics_3a_seq": "S.Value",
+            "Semantics_3a_answer__bytes": "List<&2,Nat>",
         }.get(term.name)
         if result is None:
             return compact
@@ -276,18 +281,28 @@ class Search:
         if len(text) < 70:
             return compact
         names = {a[1:] for a in variables(compact)}
-        if not names.issubset(self.params):
+        types = {**self.params, **self.holes} if answer else self.params
+        if not names.issubset(types):
             return compact
-        args = [p for p in self.params if p in names]
-        params = ", ".join(f"+{p}: {self.params[p]}" for p in args)
+        args = [p for p in types if p in names]
+        if "_" in names:
+            text = replace(compact, abstract("_"), abstract("hole")).pretty()
+        params = ", ".join(f"+{'hole' if p == '_' else p}: {types[p]}" for p in args)
         name = f"{self.prefix}Expr{len(self.definitions)}"
         definition = f"def {name}({params}) -> {result}:\n  {text}"
         self.definitions.append(definition)
         self.size += len(definition)
         return Term(name, tuple(map(abstract, args)))
 
-    def render(self, term):
+    def render(self, term, **holes):
+        """The text of a term. A hole stands for a part that a proof step replaces, given with its type."""
+        self.holes = holes
         return self.abbreviate(term).pretty()
+
+    def spell(self, term):
+        """The text of a test. Only the answers of writers make it long."""
+        answered = any(t.name == "Semantics_3a_answer__bytes" for t in terms(term))
+        return self.render(term) if answered else term.pretty()
 
     def simplify(self, t):
         if t not in self.reduced:
@@ -523,8 +538,8 @@ class Search:
                 parts = [*proof_callees.elements(first), *proof_callees.elements(second)]
                 self.used_guards.add("bytes")
                 after = Term(join, (xs, proof_callees.listed(parts)))
-                lemma = f"Parts.assoc({xs.pretty()}, {first.pretty()}, {second.pretty()})"
-                return t, after, f"Equal.sym(List<&2, Nat>, {t.pretty()}, {after.pretty()}, {lemma})"
+                lemma = f"Parts.assoc({self.spell(xs)}, {first.pretty()}, {second.pretty()})"
+                return t, after, f"Equal.sym(List<&2, Nat>, {self.spell(t)}, {self.spell(after)}, {lemma})"
         for x in data:
             # The last byte of a longer part goes into a part of its own first.
             _, steps = proof_callees.separate(x)
@@ -920,7 +935,8 @@ class Search:
         elif aligned:
             before, after, lemma = aligned
             goal = self.statement([self.render(x) for x in data])
-            motive = self.statement([self.render(replace(x, before, abstract("_"))) for x in data])
+            hole = {"_": "List<&2,Nat>"} if before.name == "Semantics_3a_concat" else {}
+            motive = self.statement([self.render(replace(x, before, abstract("_")), **hole) for x in data])
             proof = self.prove(*(self.simplify(replace(x, before, after)) for x in data))
             name = self.prefix + str(len(self.helpers))
             self.helpers.append(
@@ -929,7 +945,7 @@ class Search:
             )
             value = name + "(" + ", ".join(args) + ")"
         else:
-            goal = [self.render(replace(x, pivot, abstract("decision"))) for x in data]
+            goal = [self.render(replace(x, pivot, abstract("decision")), decision=kind) for x in data]
             body = []
             kept = pivot in self.repeated
             fact = f"f{len(self.facts)}"
@@ -939,7 +955,7 @@ class Search:
                 if BELOW_ZERO not in self.definitions:
                     self.definitions.append(BELOW_ZERO)
                 below = [self.render(replace(x, pivot, Term(".LT"))) for x in data]
-                body.append(f"    case LT{{}}:\n      belowZero({self.statement(below)}, {pivot.args[0].pretty()}, {fact})")
+                body.append(f"    case LT{{}}:\n      belowZero({self.statement(below)}, {self.spell(pivot.args[0])}, {fact})")
                 cases = [c for c in cases if c != "LT"]
             for ctor in cases:
                 specialized = tuple(
@@ -955,12 +971,12 @@ class Search:
                 self.path.pop()
                 body.append(f"    case {ctor}{{}}:\n      {proof}")
             name = self.prefix + str(len(self.helpers))
-            evidence = f", +{fact}: {{decision == {pivot.pretty()} : {kind}}}" if kept or floor else ""
+            evidence = f", +{fact}: {{decision == {self.spell(pivot)} : {kind}}}" if kept or floor else ""
             self.helpers.append(
                 f"def {name}({binders}decision: {kind}{evidence}) ->\n  {self.statement(goal)}:\n  match decision:\n"
                 + "\n".join(body)
             )
-            value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept or floor else [])]) + ")"
+            value = name + "(" + ", ".join([*args, self.spell(pivot), *(["{==}"] if kept or floor else [])]) + ")"
         self.size += len(self.helpers[-1])
         if self.size > (2_000_000 if self.remember else 800_000):
             raise Unsupported("proof generation limit reached")
@@ -1110,10 +1126,10 @@ def printed(bend, run, source, modules, expected):
         return exported(bend, run, dest)
 
 
-def named_numbers(script):
+def named_numbers(script, last="def ran("):
     """Give each larger number a name. BendTT writes a number in unary at every place where it occurs.
 
-    The last two lemmas keep their numbers. Their statements name the runner
+    The lemmas from `last` on keep their numbers. Their statements name the runner
     with the arguments of Target.bend, and the kernel sees that two runs are
     the same without running them only when the arguments are spelled alike.
     """
@@ -1125,7 +1141,7 @@ def named_numbers(script):
 
     lines = script.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("def "))
-    end = next(i for i, line in enumerate(lines) if line.startswith("def ran("))
+    end = next(i for i, line in enumerate(lines) if line.startswith(last))
     body = re.sub(r"\b(\d{2,})n\b(?!\+)", name, "\n".join(lines[start:end]))
     numbers = [f"def k{n}() -> Nat:\n  {n}n\n" for n in sorted(found)]
     return "\n".join([*lines[:start], *numbers, body, *lines[end:]])
@@ -1169,7 +1185,10 @@ def execution(book, capture, wasm, target):
     env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
     tree = book.invoke("Capture_3a_tree", ())
     source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))
-    term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
+    source_value = book.quote(source_value)
+    if stepwise(capture) and proof_answers.applies(source_value):
+        return answered(book, capture, wasm, machine, vs, source_value)
+    term = machine.obligation("Target.execution", book.quote(compiled), source_value)
     if stepwise(capture):
         helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
         machine.helpers.extend(helpers)
@@ -1463,6 +1482,35 @@ def called(book, capture, wasm, target, machine, names, slots):
                          f"def Target.execution({', '.join(types)}):\n{duplicate}  {term}"]) + "\n"
 
 
+def answered(book, capture, wasm, machine, names, value):
+    """Join a run and its source with a name for the answer of every writer that has its own proof."""
+    types = machine.params
+    book.fuel, book.nodes = 100 * book.fuel, 100 * book.nodes
+    keys, place, record, fields, parts = opened(book, capture, names)
+    stages = proof_answers.Answered(book, types)
+    value = stages.fold(value)
+    policy = Term(".Semantics_3a_Modulo", (abstract("m"),))
+    before, meaning = statements(book, types, value, policy, stages.fold)
+    source = f"G.eval(C.tree(),C.inputs({', '.join(n for n in types if re.fullmatch(r'p[0-9]+', n))}),S.Modulo{{m}})"
+
+    def agreed(result):
+        binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        settled = stages.agree(result, value, lambda *sides: machine.obligation("Target.execution", *sides))
+        before.append(f"def matched({binders}) ->\n  {{{result.pretty()} ==\n    {value.pretty()} : S.Value}}:\n  {settled}")
+        return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n"
+                f"    matched({', '.join(types)}),\n    {meaning})")
+
+    helpers, term = joined(book, capture, wasm, names, types, agreed, keys, place, record, fields, parts, stages)
+    if machine.used_guards:
+        raise Unsupported("the sides differ in more than their bytes")
+    start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
+             "import ./Parts.bend as Parts\n")
+    duplicate = "".join(f"  +{n} = {n}\n" for n in types)
+    return named_numbers("\n\n".join([
+        start, *stages.answers(), *stages.lemmas, *machine.definitions, *machine.helpers, *before, *helpers,
+        f"def Target.execution({', '.join(types)}):\n{duplicate}  {term}"]) + "\n", "def begins(")
+
+
 def staged(book, how, types, wasm, given, args, names, record, fields, order, parts, stages=None):
     """The run through all callees, turn by turn, and the lemma that joins it to the compiled function."""
     (code, plan), locals_, m = parts[0], parts[1], abstract("m")
@@ -1529,7 +1577,7 @@ def continued(+slot: Nat, +x: G.Expr, +rest: G.Expr, +env: G.Env, +policy: S.Pol
   settled(G.replaces(slot,x),slot,rest,env,policy,atom,result,next)"""
 
 
-def statements(book, types, result, policy):
+def statements(book, types, result, policy, fold=lambda x: x):
     """Evaluate the source tree one statement at a time, and compare what it leaves with a result.
 
     Each new record repeats the one before it, so the kernel cannot evaluate
@@ -1553,7 +1601,7 @@ def statements(book, types, result, policy):
     trees, turns, atom = [], [], None
     while body.name == ".Goose_3a_Let" and env.name == ".Goose_3a_Bind":
         slot, value, rest = body.args
-        execute = lambda env: book.quote(book.invoke("Goose_3a_execute", tuple(map(book.unquote, (value, env, policy)))))
+        execute = lambda env: fold(book.quote(book.invoke("Goose_3a_execute", tuple(map(book.unquote, (value, env, policy))))))
         state = execute(env)
         if state.name != ".Semantics_3a_Good":
             break
@@ -1628,7 +1676,8 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     if parts:
         if stages is None and clears_many(capture):
             stages = Named(book, types)
-        named = isinstance(stages, Named)
+        # The callable proof names what it needs of the result.
+        named = isinstance(stages, Named) and not callable(run)
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
         if named:
             lemmas, run = statements(book, types, result, Term(".Semantics_3a_Modulo", (abstract("m"),)))

@@ -1290,13 +1290,15 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        fragments = ("sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+        fragments = (bool((captured.emission or {}).keys() & {"sequence", "steps"}) or bool((captured.writer or {}).get("deferred"))
                      or set(captured.writer or {}) == {"name", "id", "element"})
         if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
+            if "steps" in (captured.emission or {}):
+                receipt["assumptions"].append("These static bytes are disjoint from all writable memory.")
         if captured.integer_slices:
             receipt["assumptions"].append(
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
@@ -1432,7 +1434,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if scratch := receipt["wasm"].get("scratch_bytes"):
             scratch = max(scratch, receipt["wasm"].get("procedure", {}).get("stack", 0))
             limits = receipt["wasm"].get("frame_limits", 1)
-            ceiling = ("at or below global 10 and " if limits & 1 else "")
+            # A called function's own proof needs its frame at or below global 10.
+            borrowed = any(entry["known"]["stack"] for entry in receipt["wasm"]["callees"] if "known" in entry)
+            ceiling = ("at or below global 10 and " if limits & 1 or borrowed else "")
             if limits & 2:
                 ceiling += "at or below 8 MiB and "
             size = f"{scratch}-byte writable scratch area"

@@ -2130,6 +2130,15 @@ the caller has no condition to prove. `--check-known` compares only these
 calls and takes partial callers. It refuses a partial proof of the called
 function.
 
+The called function can also be a writer, whose first parameter is the
+growing byte array and whose others are numbers. `cc_run_writer` calls
+`cc_number` 19 times this way. The question then holds all bytes that the
+buffer has at the call, through `G.Filled`, and the answer (`S.Octets`) is
+the whole buffer after it. The caller lends the free bytes that the writer's
+own proof asks for (`LendBytes`), and the machine traps if it has fewer left,
+if the writer wants a field or a row, or if the buffer isn't open. A writer
+that needs as many free bytes as a text is long has no such form yet.
+
 A condition can use the answers too. `["answer", ["weight", "b", "i"]]` is
 the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
@@ -2181,7 +2190,7 @@ The functions that write a number into code have a loop too. It shifts a
 is always enough.
 A called function with a proof of its own has the limits of that proof.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
-that are proved this way. Eight of them use the own proof of a function that they
+that are proved this way. Eleven of them use the own proof of a function that they
 call. Their test proves these functions again and compares the two. They are not in the compiler plan and not in its
 count. The module check refuses such a proof in a check of calls, and
 counts it apart elsewhere.
