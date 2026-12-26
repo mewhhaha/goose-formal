@@ -346,17 +346,35 @@ def run(seed, count, goosew, library=ROOT / "src"):
                 wanted.append((at, k, got))
         for path in library.glob("*.bend"):
             (work / path.name).write_bytes(path.read_bytes())
-        (work / "Sources.bend").write_text(COMPARE + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(terms) + "]\n")
-        if "KEEP" in os.environ:
-            Path(os.environ["KEEP"]).write_text((work / "Sources.bend").read_text())
-        run_ = subprocess.run(["bend", "Sources.bend"], cwd=work, capture_output=True, text=True, timeout=40)
-        got = [int(x) for x in re.findall(r"(\d+)n", run_.stdout)]
-        assert len(got) == len(terms), (run_.stdout + run_.stderr)[:2500]
+
+        def verdicts(some, limit):
+            (work / "Sources.bend").write_text(COMPARE + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(some) + "]\n")
+            if "KEEP" in os.environ:
+                Path(os.environ["KEEP"]).write_text((work / "Sources.bend").read_text())
+            run_ = subprocess.run(["bend", "Sources.bend"], cwd=work, capture_output=True, text=True, timeout=limit)
+            got = [int(x) for x in re.findall(r"(\d+)n", run_.stdout)]
+            assert len(got) == len(some), (run_.stdout + run_.stderr)[:2500]
+            return got
+
+        try:
+            got = verdicts(terms, 40)
+        except subprocess.TimeoutExpired:
+            # Bend spells numbers out and runs a long program without sharing.
+            # Each program runs alone then, so that only the slow ones are left out.
+            got = []
+            for at in dict.fromkeys(w[0] for w in wanted):
+                own = [t for t, w in zip(terms, wanted) if w[0] == at]
+                try:
+                    got += verdicts(own, 20)
+                except subprocess.TimeoutExpired:
+                    LEFT_OUT.append((seed, at))
+                    got += [None] * len(own)
+                    used -= 1
     wrong = [w for w, g in zip(wanted, got) if g == 2]
     return used, why, got.count(0), wrong, text
 
 
-STEPS, PUSHED = [0], [0]
+STEPS, PUSHED, LEFT_OUT = [0], [0], []
 
 COMPARE = """import Base
 import ./Semantics.bend as S
@@ -530,18 +548,15 @@ def check(goosew):
     for _, _, _, wrong, text in seeds:
         assert not wrong, f"{wrong[:2]} in\n{text}"
     assert sum(used for used, *_ in seeds) >= 40 and PUSHED[0] >= 6 and STEPS[0] >= 40, "too few functions were read"
+    assert len(LEFT_OUT) <= 1, f"too many functions take Bend too long: {LEFT_OUT}"
     print("Functions read one statement at a time agree with native runs")
 
 
 if __name__ == "__main__":
     first, last, count = (int(x) for x in (sys.argv[1:] or ["1", "2", "20"]))
     for seed in range(first, last):
-        try:
-            used, why, faults, wrong, text = run(seed, count, os.environ.get("GOOSEW", "goosew"))
-        except subprocess.TimeoutExpired:  # Bend spells numbers out, and a stored -1 is a very long one.
-            print("seed", seed, "took too long")
-            continue
-        print("seed", seed, "with pushes", PUSHED[0], "steps", STEPS[0], "read", used, "of", count, "faults", faults, why, "WRONG" if wrong else "ALL OK", wrong[:2], flush=True)
+        used, why, faults, wrong, text = run(seed, count, os.environ.get("GOOSEW", "goosew"))
+        print("seed", seed, "with pushes", PUSHED[0], "steps", STEPS[0], "read", used, "of", count, "faults", faults, "left out", LEFT_OUT, why, "WRONG" if wrong else "ALL OK", wrong[:2], flush=True)
         if wrong:
             print(next(l for l in text.splitlines() if l.startswith(f"fn t{wrong[0][0]}(")))
             break

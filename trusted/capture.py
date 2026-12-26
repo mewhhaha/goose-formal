@@ -192,21 +192,20 @@ class Selector:
 def read_root(ir, root, known=()):
     """Capture a function by its shape, or else with the general rule for loops.
 
-    Only a function that both refuse is read with module variables as
-    the fields of a record.
+    Loops that change the record are read one statement at a time only if
+    that rule refuses them. Only a function that all of these refuse is read
+    with module variables as the fields of a record.
     """
-    try:
-        return capture_root(ir, root, known=known)
-    except ValueError as error:
-        for tables, loops in ((ir, True), (None, False), (None, True)):
-            tables = tables or with_record(ir, root)
-            if tables is None:
-                break
+    ways = {"storing": False}, {"general": True}, {}
+    refused = None
+    for variables in (False, True):
+        tables = with_record(ir, root) if variables else ir
+        for way in ways if tables is not None else ():
             try:
-                return capture_root(tables, root, general=loops, known=known)
-            except ValueError:
-                pass
-        raise error from None
+                return capture_root(tables, root, known=known, **way)
+            except ValueError as error:
+                refused = error if way == {} and not variables else refused
+    raise refused
 
 
 def select(ir, name, params=None, module=0):
@@ -1602,13 +1601,14 @@ def payloads(n):
 class Projection(KnownCalls, GeneralLoops):
     """Capture each reachable function once. Slots are unique across frames."""
 
-    def __init__(self, ir, *, specialization=False, separate_masks=False, general=False, steps=False, known=()):
+    def __init__(self, ir, *, specialization=False, separate_masks=False, general=False, steps=False, storing=True, known=()):
         self.general = general
         # The callees that have their own proof, and whether the general rule for loops reads them.
         self.known = dict(known)
         self.own_readings = {}
         # Read the root and the callees that write its record one statement at a time.
         self.steps = steps
+        self.storing = storing  # Whether the statement rule takes loops that change the record.
         # Parameters that stand for a field of the record beside them.
         self.same, self.given = {}, {}
         self.specialization = specialization
@@ -4722,6 +4722,7 @@ class Projection(KnownCalls, GeneralLoops):
         receiver, written = record_slots(entry)[record_output(entry)], None
         state, parts = general_loops.state(changed), lambda value: general_loops.parts(changed, value)
         if self.written_parts(inside, receiver)[1]:
+            require(self.storing, "a loop that changes the record")
             require(not returns or not entry["results"], "a loop that changes the record and returns a value")
             require(not joined_records(entry), "a loop that changes one of several written records")
             written, fields = receiver, self.changed_fields(inside, receiver, scope)
@@ -13126,7 +13127,7 @@ def capture(ir, name, params=None, module=0, general=False):
     return Selector(ir).capture(name, params, module, general)
 
 
-def capture_root(ir, root, *, specialization=False, separate_masks=False, general=False, known=()):
+def capture_root(ir, root, *, specialization=False, separate_masks=False, general=False, storing=True, known=()):
     """Read a function by the rules for known shapes, or else one statement at a time.
 
     Both readings follow the same IR, so it does not matter for the proof
@@ -13139,17 +13140,17 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
         return project_root(ir, root, **options)
     except ValueError as first:
         try:
-            return project_root(ir, root, steps=True, **options)
+            return project_root(ir, root, steps=True, storing=storing, **options)
         except ValueError as second:
             if str(second) == "IR capture: expected one written record":
                 raise first
             raise ValueError(f"{first} (one statement at a time: {str(second).removeprefix('IR capture: ')})") from first
 
 
-def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, known=()):
+def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, storing=True, known=()):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
     project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
-                         separate_masks=separate_masks, general=general, steps=steps, known=known)
+                         separate_masks=separate_masks, general=general, steps=steps, storing=storing, known=known)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     if any("frame" in f for f in project.functions.values()):

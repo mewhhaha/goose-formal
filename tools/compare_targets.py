@@ -3,7 +3,7 @@
     python3 tools/compare_targets.py ../main [function ...]
 
 GOOSEW and SELFHOST name the compiler and its sources, as for the tests. For
-each function in examples/compiler.json this decodes the Wasm code, the plan of
+each function in examples/compiler.json and examples/agreed.json this decodes the Wasm code, the plan of
 a procedure, the inputs and the call of the interpreter in both checkouts. It
 also runs the part of the replay check that derives the used fields, columns
 and changes of each record from the captured source, which can refuse a proof
@@ -28,7 +28,8 @@ root, names = Path(sys.argv[1]), sys.argv[3:]
 sys.path[:0] = [str(root / "tests"), str(root)]
 import wasm_functions
 from trusted import kernel
-plan = [r for r in json.loads((root / "examples/compiler.json").read_text()) if not names or r["function"] in names]
+plans = [root / "examples" / name for name in ("compiler.json", "agreed.json")]
+plan = [r for path in plans for r in json.loads(path.read_text()) if not names or r["function"] in names]
 source, gooxedo = Path(os.environ["SELFHOST"]).resolve() / "main.goose", wasm_functions.load_gooxedo()
 with tempfile.TemporaryDirectory() as work:
     found = wasm_functions.decoded_functions(gooxedo, source, plan, Path(work))
@@ -39,7 +40,7 @@ def audited(capture, record):
     except ValueError as error:
         return str(error)
 
-requests = [r for r in gooxedo.read_plan(root / "examples/compiler.json", source) if not names or r.function in names]
+requests = [r for path in plans for r in gooxedo.read_plan(path, source) if not names or r.function in names]
 records = {}
 for request, (_, captured, _, _) in zip(requests, gooxedo.extract_many(source, requests, 2), strict=True):
     capture = json.loads(json.dumps(captured.evidence))
