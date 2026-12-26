@@ -2384,6 +2384,14 @@ nonnegative as a signed i64. A match can stop the scan at any row.
 Only a miss needs space for one more row. No bound on either stored
 word is needed.
 
+[`life_fp_map_clear`](../examples/step_writers/life_fp_map_clear.json)
+uses only the first `touched_len` entries of `touched`. Each must exist
+and name a slot in `keys`. The comparison widens the signed i32 index
+before comparing it as an unsigned word to the length, so a negative
+index fails for every Wasm32 array. Two entries may name the same slot.
+A nonpositive count clears the counters without indexing either table.
+There is no condition on the unused suffix or the old count of live keys.
+
 [`cg_abort_helper`](../examples/step_writers/cg_abort_helper.json) looks
 up an address and length. A match returns `abort_base + i`. Otherwise it
 appends the pair and returns `abort_base` plus the old length. The

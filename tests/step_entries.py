@@ -23,6 +23,22 @@ def cases(name):
         for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
                            (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
             yield (table, symbol, ty), True, True
+    elif name == "life_fp_map_clear":
+        keys = rows(rows(17), rows(23))
+        bad = (1 << 32) - 1
+        # A nonpositive count skips the loop. A repeat is a valid second store.
+        yield (rows(), rows(), 0, MAX_COUNT), True, True
+        yield (rows(), rows(rows(bad)), MINUS_ONE, 7), True, True
+        for touched in ((0,), (1,), (1, 0), (0, 0)):
+            yield (keys, rows(*(rows(i) for i in touched)), len(touched), 0), True, True
+        # Only the used prefix has to name valid keys.
+        for invalid in (2, bad, 1 << 31):
+            touched = rows(rows(0), rows(invalid))
+            yield (keys, touched, 1, MINUS_ONE), True, True
+            yield (keys, touched, 2, 1), False, False
+        # The predicate itself faults when the prefix exceeds the touched table.
+        yield (keys, rows(), 1, 7), None, False
+        yield (keys, rows(rows(1)), MAX_COUNT, 7), None, False
     elif name == "cg_abort_helper":
         table = rows(rows(3, 5), rows(3, 7), rows(4, 5))
         yield (rows(), MAX_COUNT, 0, 0), True, True
@@ -96,6 +112,7 @@ def check(name, folder):
         return adaptation(book)
     for args, allowed, answers in cases(name):
         condition = outcome(book, args, "Requires_3a_entry")
-        assert condition.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (name, args, condition)
+        expected = "S.Fault{}" if allowed is None else f"S.Good{{S.Bit{{{allowed}{{}}}}}}"
+        assert condition.pretty() == expected, (name, args, condition)
         value = outcome(book, args, "Capture_3a_tree")
         assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)

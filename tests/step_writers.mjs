@@ -974,7 +974,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (outside) counts.outside++;
     else counts.returns++;
   }
-  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency", "life_fp_map_clear"].includes(name);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
   if (abort || name === "check_note_literal_use") {
