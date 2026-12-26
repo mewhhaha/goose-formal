@@ -2356,7 +2356,7 @@ a parameter or a JSON array with the operation first.
 | `["u64.add", x, y]` | The low 64 bits of an unsigned sum |
 | `["u64.mul", x, n]` | The low 64 bits of the product of an unsigned word and a constant from 1 to 2^64 − 1, as a hash multiplies. `signed` also accepts this product, such a sum, a cast and the shifts of an unsigned word |
 | `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
-| `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
+| `["i32.add", x, y]`, `["i32.sub", x, y]`, `["i32.mul", x, y]` | Signed i32 sum, difference or product, checked for overflow under the exact policy. One operand may be a nonnegative literal |
 | `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |

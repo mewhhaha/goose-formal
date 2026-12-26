@@ -896,11 +896,13 @@ def condition(expr, args):
         # comparison has none either. The condition is not met.
         require(kinds in (["i32"], ["i64"]), "defined expects a signed integer")
         return "bit", ("G.Binary", ("S.Eq",), *terms, *terms)
-    if op in ("i32.add", "i32.sub"):
+    if op in ("i32.add", "i32.sub", "i32.mul"):
         require(len(kinds) == 2 and "i32" in kinds
                 and all(kind == "i32" or type(arg) is int and 0 <= arg < 1 << 31
                         for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i32 operands")
+        if op == "i32.mul":
+            return "i32", ("G.Binary", ("S.SignedMul32",), *terms)
         return "i32", ("G.Compute32", ("S.Plus" if op == "i32.add" else "S.Minus",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
         for i in range(2):
@@ -987,7 +989,7 @@ def describe(expr):
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
-              "i32.add", "i32.sub", "u64.add", "u64.mul"):
+              "i32.add", "i32.sub", "i32.mul", "u64.add", "u64.mul"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"
