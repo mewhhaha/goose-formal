@@ -345,6 +345,7 @@ class Search:
                     "Bits_3a_matches",
                     "Bits_3a_unsigned__below",
                     "Signed_3a_high",
+                    "Signed_3a_fits",
                     "Semantics_3a_safe",
                     "Semantics_3a_product__fits",
                     "Semantics_3a_product__fits__at",
