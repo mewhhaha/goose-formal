@@ -410,6 +410,8 @@ def record_output(function):
 
 # Calls in a procedure that write instruction bytes, alone or with an event.
 EMITTED = {"code", "choice", "record", "saved", "whole"}
+# In place of a number of added rows: the rows of every round of a loop.
+UNLIMITED = -1
 # The changes of a procedure that its evidence lists by field.
 STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears", "fits")
 
@@ -4430,6 +4432,8 @@ class Projection(KnownCalls, GeneralLoops):
         for key in STEP_EFFECTS:
             if key in effect:
                 effect[key] = sorted(set(effect[key]))
+        # A loop can add any number of rows.
+        room |= dict.fromkeys(effect.pop("repeated", ()), UNLIMITED)
         effect["rows"] = sorted([k, v] for k, v in room.items())
         tables = {ordinal_shift(entry, i) + f["ordinal"]: f["table"] for i in written or [record_output(entry)]
                   for f in projected_records(entry)[i]["observed"] if f.get("table")}
@@ -4482,7 +4486,7 @@ class Projection(KnownCalls, GeneralLoops):
             at = record_slots(entry).index(slot)
         return projected_records(entry)[at], record_slots(entry)[at], ordinal_shift(entry, at)
 
-    def procedure_body(self, fn, statements, scope, entry, final):
+    def procedure_body(self, fn, statements, scope, entry, final, place=None):
         """The value left by a statement list and the rows that it can add.
 
         A final list ends the function. Any other list leaves the record.
@@ -4493,7 +4497,7 @@ class Projection(KnownCalls, GeneralLoops):
 
         def spend(more):
             for k, v in more.items():
-                room[k] = room.get(k, 0) + v
+                room[k] = UNLIMITED if UNLIMITED in (v, room.get(k)) else room.get(k, 0) + v
 
         def done(tree):
             for step in reversed(steps):
@@ -4504,6 +4508,9 @@ class Projection(KnownCalls, GeneralLoops):
             result = general_loops.state(receivers)
             return result if value is None else f"G.Pair{{{value}, {result}}}"
 
+        def leave(value=None):
+            return f"G.Pair{{G.Boolean{{True{{}}}}, {answer(value)}}}" if place else f"G.Return{{{answer(value)}}}"
+
         for at, n in enumerate(statements):
             rest = statements[at + 1:]
             token = self.record(n)
@@ -4511,13 +4518,17 @@ class Projection(KnownCalls, GeneralLoops):
             self.lifted.clear()
             if reporter := self.ends_claim(n):
                 return done(self.stop(reporter, [n, *rest]))
+            if place and n["kind"] in (34, 35):
+                require(final and not rest, "statement behind a jump")
+                self.jump(n, place.loop)
+                return done(place.leave if n["kind"] == 34 else place.again)
             if n["kind"] == 33:
                 require(final and not rest and n["symbol"] == fn["symbol"] and n["type_id"] == 0
                         and all(n[k] == -1 for k in ("left", "right", "third", "coerced_type", "captures")),
                         "expected a final return")
                 if n["first"] == -1:
                     require(not entry["results"], "missing returned number")
-                    return done(f"G.Return{{{answer()}}}")
+                    return done(leave())
                 value = row(self.nodes, n["first"])
                 require(value["next"] == -1, "expected one returned number")
                 if not entry["results"]:
@@ -4529,14 +4540,16 @@ class Projection(KnownCalls, GeneralLoops):
                     self.lift(fn, value, scope, entry, steps, spend)
                     if self.steps and value["type_id"] == 4 and entry["results"] == [5] and value["kind"] == 17:
                         # Goose widens an i32 answer without a node of its own.
-                        return done(f"G.Return{{{answer(f'G.Widen32{{{self.term(value['id'], scope)}}}')}}}")
+                        return done(leave(f"G.Widen32{{{self.term(value['id'], scope)}}}"))
                     require(value["type_id"] == 5 and entry["results"] == [5]
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
-                    return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
+                    return done(leave(self.term(value["id"], scope)))
             if self.steps and (value is None or not entry["results"]) and self.only_computes(n):
                 # The last statement of a function without results can stand in its return.
-                self.compute_locals(fn, n, scope, entry, steps, answer, final)
+                self.compute_locals(fn, n, scope, entry, steps, answer, final, place)
+                if place and value is not None:
+                    return done(leave())
                 continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1 and n["right"] >= 0
@@ -4561,16 +4574,16 @@ class Projection(KnownCalls, GeneralLoops):
                     trees, before = [], self.spent
                     for arm, leaf in zip(arms, leaves):
                         self.spent = set(before)
-                        trees.append(self.procedure_body(fn, arm if leaf else [*arm, *rest], scope, entry, True))
+                        trees.append(self.procedure_body(fn, arm if leaf else [*arm, *rest], scope, entry, True, place))
                     for k in {*trees[0][1], *trees[1][1]}:
-                        spend({k: max(t[1].get(k, 0) for t in trees)})
+                        spend({k: UNLIMITED if any(t[1].get(k) == UNLIMITED for t in trees) else max(t[1].get(k, 0) for t in trees)})
                     # Each branch that changes a local doubles what follows it.
                     require(not rest or not (self.steps and any(map(self.sets_local, arms)))
                             or sum(len(t[0]) for t in trees) <= 65536, "too many paths behind a branch")
                     return done(f"G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}")
                 trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
                 for k in {*trees[0][1], *trees[1][1]}:
-                    spend({k: max(t[1].get(k, 0) for t in trees)})
+                    spend({k: UNLIMITED if any(t[1].get(k) == UNLIMITED for t in trees) else max(t[1].get(k, 0) for t in trees)})
                 both = f"G.Share{{G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}}}"
                 slot = receivers[0] if len(receivers) == 1 else self.hidden_slot(fn, -1 - n["left"], n)
                 steps.append(f"G.Let{{{slot}n, {both}, ")
@@ -4723,7 +4736,9 @@ class Projection(KnownCalls, GeneralLoops):
                 slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             elif value is not None and entry["results"]:
-                return done(f"G.Return{{{answer(number)}}}")
+                return done(leave(number))
+        if place and final:
+            return done(place.end)
         require(not final or not entry["results"], "missing final return")
         return done(answer())
 
@@ -4790,15 +4805,20 @@ class Projection(KnownCalls, GeneralLoops):
                 and not n["flags"] & (1 | 1 << 23))
 
     def only_computes(self, n):
-        """Whether a statement with a loop changes only locals, scalar fields and existing rows."""
-        if n["kind"] not in (27, 28, 29, 36):
+        """Whether a statement with a loop is read as one value."""
+        if n["kind"] not in (27, 28, 29, 30, 36):
             return False
         inside = [*self.below(n)]
-        if any(m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
-            return False
+        if self.has_effects(inside):
+            return n["kind"] in (28, 29, 30)
         return any(m["kind"] in (28, 29) for m in inside)
 
-    def compute_locals(self, fn, n, scope, entry, steps, answer, final):
+    def has_effects(self, inside):
+        """Whether any of these calls adds or removes rows, or writes to a record."""
+        return any(m["kind"] == 20 and (self.emission_role(m) in EMITTED or any(
+            self.builtin(m, b) for b in ("push", "pop", "clear", "append", "resize"))) for m in inside)
+
+    def compute_locals(self, fn, n, scope, entry, steps, answer, final, place=None):
         """Run such a statement as one value: the locals that it changes, and the changed fields of the record.
 
         If it can return, the value is a pair of a flag and either the answer
@@ -4813,7 +4833,13 @@ class Projection(KnownCalls, GeneralLoops):
             self.start_loops(fn)
         receiver, written = record_slots(entry)[record_output(entry)], None
         state, parts = general_loops.state(changed), lambda value: general_loops.parts(changed, value)
-        if self.written_parts(inside, receiver)[1]:
+        # The records as a whole, if a round calls a writer or adds rows.
+        full = tuple(record_slots(entry)[i] for i in joined_records(entry) or [record_output(entry)]) if self.has_effects(inside) else ()
+        if full:
+            require(self.storing, "a loop that changes the record")
+            written, changed = receiver, sorted({*changed, *full})
+            state = general_loops.state(changed)
+        elif self.written_parts(inside, receiver)[1]:
             require(self.storing, "a loop that changes the record")
             require(not returns or not entry["results"], "a loop that changes the record and returns a value")
             require(not joined_records(entry), "a loop that changes one of several written records")
@@ -4826,7 +4852,7 @@ class Projection(KnownCalls, GeneralLoops):
         done = f"G.Pair{{G.Boolean{{False{{}}}}, {state}}}" if returns else state
         # The sentinel in place of an enclosing loop gives a loop found here a value.
         tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
-            entry["results"], entry["loops"], end=done, loop=n, valued=returns, written=written))
+            entry["results"], entry["loops"], end=done, loop=n, valued=returns, written=written, steps=full))
         self.open_loops[fn["id"]] = entry["loops"]
         slot = self.hidden_slot(fn, -1 - n["left"], n)
         steps.append(f"G.Let{{{slot}n, {tree}, ")
@@ -4834,7 +4860,8 @@ class Projection(KnownCalls, GeneralLoops):
         if returns:
             value = f"G.Second{{{value}}}"
             result = value if written is not None else answer(value if entry["results"] else None)
-            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
+            leave = f"G.Pair{{G.Boolean{{True{{}}}}, {result}}}" if place else f"G.Return{{{result}}}"
+            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, {leave}, ")
         steps.extend(f"G.Let{{{k}n, {part}, " for k, part in parts(value))
 
     def append_slice(self, call, scope, entry):
@@ -4871,7 +4898,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def can_return(self, statements):
         """Whether a path through these statements ends the function."""
-        return any(n["kind"] == 33 or n["kind"] == 27 and any(map(self.can_return, self.branch_arms(n))) for n in statements)
+        return any(n["kind"] in (33, 34, 35) or n["kind"] == 27 and any(map(self.can_return, self.branch_arms(n))) for n in statements)
 
     def changes_local(self, n):
         """Whether an assignment changes a local name, not the number behind a reference."""
@@ -4885,7 +4912,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def always_returns(self, statements):
         """Whether every path through these statements ends the function."""
-        return bool(statements) and (statements[-1]["kind"] == 33 or statements[-1]["kind"] == 27
+        return bool(statements) and (statements[-1]["kind"] in (33, 34, 35) or statements[-1]["kind"] == 27
                                      and all(map(self.always_returns, self.branch_arms(statements[-1]))))
 
     def instruct(self, fn, node, role, scope, entry, steps, spend, used):

@@ -35,6 +35,7 @@ class Place:
     valued: bool = False  # Whether a return gives its answer to an enclosing loop.
     hidden: tuple = ()  # Unnamed counters and ends of the enclosing loops.
     written: int | None = None  # The slot of the record that these statements may change.
+    steps: tuple = ()  # The written records, if a round is read statement by statement, with calls and pushes.
 
 
 def rebind(items, tree):
@@ -436,8 +437,8 @@ class GeneralLoops:
         changed = {self.bindings[s]["slot"] for s in targets if s in scope}
         moving = targets & scope
         if place.written is not None:
-            fields, written = self.written_parts(inside, place.written)
-            changed |= {place.written} if written else set()
+            fields, written = (set(), True) if place.steps else self.written_parts(inside, place.written)
+            changed |= {place.written, *place.steps} if written else set()
             moving |= fields
         changed = sorted(changed)
         if n["kind"] == 29:
@@ -505,7 +506,7 @@ class GeneralLoops:
         nested = place.loop is not None or place.written is not None and any(map(self.loop_behind, tail))
         returns = any(m["kind"] == 33 for m in inside)
         # The fields that stay as they are keep their known values behind the loop.
-        fields = self.changed_fields(inside, place.written, scope) if nested and place.loop is None and place.written in changed else None
+        fields = self.changed_fields(inside, place.written, scope) if not place.steps and nested and place.loop is None and place.written in changed else None
         if nested:
             result = state(changed) if fields is None else field_state(changed, place.written, fields)
             done = f"G.Pair{{G.Boolean{{False{{}}}}, {result}}}" if returns else result
@@ -517,8 +518,13 @@ class GeneralLoops:
         else:
             later = []
             done = self.loop_statements(fn, tail, scope.copy(), replace(place, loops=later))
-        visit = self.loop_block(fn, n["right"], inner, Place(
-            place.results, found["loops"], again, n, done, again, nested and returns, hidden, place.written))
+        within = Place(place.results, found["loops"], again, n, done, again, nested and returns, hidden, place.written, place.steps)
+        if place.steps:
+            self.record(body)
+            visit, rows = self.procedure_body(fn, self.siblings(body["first"]) if body["first"] >= 0 else [], inner, entry, True, within)
+            entry["emission"].setdefault("repeated", set()).update(rows)
+        else:
+            visit = self.loop_block(fn, n["right"], inner, within)
         round_ = visit if test is None else f"G.If{{{test}, {rebind(load, visit)}, {done}}}"
         tree = rebind([*same, *zip(own, seeds)], f"{wrapper}{round_}}}")
         if not nested:
