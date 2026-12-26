@@ -20,10 +20,10 @@ extractor: $(EXTRACT)
 compare-extractors: build/extract build/extract-wtime
 	GOOSEW="$(GOOSEW)" python3 tests/extractors.py "$(SELFHOST)"
 
-build/extract-wtime: src/main.goose src/ir.goose src/lower.goose src/variables.goose Makefile tools/wtime-extractor.sh
+build/extract-wtime: src/main.goose src/ir.goose src/lower.goose src/names.goose src/variables.goose Makefile tools/wtime-extractor.sh
 	@bash tools/wtime-extractor.sh
 
-build/extract: src/main.goose src/ir.goose src/lower.goose src/variables.goose Makefile
+build/extract: src/main.goose src/ir.goose src/lower.goose src/names.goose src/variables.goose Makefile
 	@mkdir -p build
 	@"$(GOOSEW)" --version | grep -q '^goose-to-wasm v2026\.6-2 ' || { echo 'Set GOOSEW to goosew v2026.6-2' >&2; exit 1; }
 	@set -eu; \

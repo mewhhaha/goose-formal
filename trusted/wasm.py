@@ -799,6 +799,8 @@ class Target:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:
                             columns = f"W.Reserved{{{columns}}}"
+                        if capture.written_places[i]["ordinal"] in capture.emission.get("fits", ()):
+                            columns = f"W.Elastic{{{columns}}}"
                     elif capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
                             columns = f"W.Growable{{{offset}n, {columns}}}"

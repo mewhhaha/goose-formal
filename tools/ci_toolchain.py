@@ -14,7 +14,7 @@ from trusted.kernel import digest
 
 GOOSE = ROOT.parent / "goose-to-wasm"
 BIN = GOOSE / "build/bin"
-EXTRACT = ("Makefile", "tools/wtime-extractor.sh", "tools/extractor.py", "src/main.goose", "src/ir.goose", "src/lower.goose", "src/variables.goose")
+EXTRACT = ("Makefile", "tools/wtime-extractor.sh", "tools/extractor.py", "src/main.goose", "src/ir.goose", "src/lower.goose", "src/names.goose", "src/variables.goose")
 BEND = ("bin", "bend2", "bend2/effs", "guide")
 REQUIRED = {"extract-wtime", "goosew", "bendtt", "bend/bin/bend", "bend/bend2/base.bend",
             "bend/bend2/bendtt.lean", "bend/guide/GUIDE.md", "bend/guide/EFFECTS.md", "bend/guide/SHADERS.md"}

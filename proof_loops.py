@@ -2690,7 +2690,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # A writer gives the values of all loops but its last one a name of their own.
     plan.several = any(t.name == proof_unfolding.LET and t.args[1].name == ".Goose_3a_Share" and any(x.name in (".Goose_3a_LimitedRows", ".Goose_3a_Across") for x in terms(t.args[1]))
                        for t in terms(plan.normal(Term("Capture_3a_tree"))))
-    same = induct(plan, "same", params, model, answer, result, source(exact))
+    try:
+        same = induct(plan, "same", params, model, answer, result, source(exact))
+    except Apart:
+        # The loop can stand behind tests inside a called function. Follow the paths to it then.
+        plan.alone = plan.long = False
+        same = induct(plan, "same", params, model, answer, result, source(exact))
     plan.alone = False
     checked, held = [], []
     if callee:

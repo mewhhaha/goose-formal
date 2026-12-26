@@ -239,6 +239,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Header{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Rows{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Reserved{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Elastic{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.ReadOnly{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Held{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.SliceAt{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -364,6 +365,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Header{_,_}: ok
     case W.Rows{_,_,_,_}: ok
     case W.Reserved{_}: ok
+    case W.Elastic{_}: ok
     case W.ReadOnly{_}: ok
     case W.Held{_}: ok
     case W.SliceAt{_,_}: ok

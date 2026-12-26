@@ -119,6 +119,8 @@ class Trace:
         self.fresh, self.reused = False, False
         # Whether a followed node read a table of another record, or a number.
         self.loaded = False
+        # The arrays inside the record whose headers a followed node read.
+        self.headers = set()
 
     def pop(self):
         return self.stack.pop() if self.stack else NOTHING
@@ -150,6 +152,8 @@ class Trace:
                     self.published = HOLDING
             elif address and address[0] == "at" and address[3:] == ("rows",):
                 writes.append(CELLS)
+            elif address and address[0] == "at" and address[3:] == ("pool",) and (value or ())[3:] == ("lowered",):
+                writes.append(("Fitting", address[1]))
             # The length zero, then a cursor of the arena that does not come from the old one.
             elif self.rows and address and address[0] == "at" and (
                     value == ("number", 0) if len(address) == 3 else address[3] == "pool" and (value or ())[3:] != ("cursor",)):
@@ -221,6 +225,8 @@ class Trace:
         elif kind in LOAD:
             address = self.pop()
             use(address)
+            if address and address[0] == "record" and address[1] in self.inline:
+                self.headers.add(address[1])
             self.loaded |= kind == "Load64" and (not address or address[0] == "record")
             if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
                 # The open buffer has no header that is read as a whole.
@@ -307,6 +313,9 @@ class Trace:
                 if a and a[0] == "at":
                     return a
         if kind in ("Sub32", "Sub64") and left and left[0] == "at":
+            if left[3:] == ("cursor",) and not right:
+                # A shorter array moves the cursor back by a computed distance.
+                return (*left[:2], False, "lowered")
             return ("at", left[1], bool(right and right[0] == "number"), *left[3:])
         if left and left[0] == "at" and kind in ("Or32", "Or64", "Shr64", "Shl64", "And32", "And64"):
             return left
@@ -338,6 +347,8 @@ class Planner:
         self.idle = READING if looped else BYTES
         self.callees = callees
         self.opened, self.stored = {}, set()
+        # The array whose new length is not stored yet.
+        self.fitting = None
         # The part that was open when the code last set a local.
         self.homes = {}
 
@@ -361,6 +372,19 @@ class Planner:
         """Whether a table grows beside a loop, which can read the same table and so needs a part of its own."""
         return node[0] == "Block" and loops(node) and any(p[0] == "Growing" for p in parts)
 
+    def fitted(self, parts, published):
+        """The part that gives an array another length, up to the store of that length.
+
+        A longer array fills new rows in one arm, and a shorter one moves its cursor back in the other.
+        """
+        field = next((p[1] for p in parts if p[0] == "Fitting"), None)
+        if field is None and self.fitting is not None and parts == [("Growing", self.fitting)] and published == self.fitting:
+            field = self.fitting
+        if field is None:
+            return parts
+        self.fitting = None if published == field else field
+        return list(dict.fromkeys(("Fitting", field) if p == ("Growing", field) else p for p in parts))
+
     def items(self, code):
         """Annotate a sequence: parts written, storage used, operands below."""
         found = []
@@ -369,13 +393,16 @@ class Planner:
             trace = self.trace
             before = dict(trace.locals), list(trace.stack)
             row = trace.fresh, trace.kept
-            trace.stored, trace.published, trace.loaded = False, None, False
+            trace.stored, trace.published, trace.loaded, trace.headers = False, None, False, set()
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
             if HOLDING in parts:
                 # The frame is closed in a part of its own.
                 self.idle = READING
-            published, loaded, inside, arms = trace.published, trace.loaded, None, None
+            published, loaded, read, inside, arms = trace.published, trace.loaded, trace.headers, None, None
+            fitting = self.fitting
+            parts = self.fitted(parts, published)
+            resizes = node[0] in ("Block", "IfVoid") and any(p[0] == "Fitting" for p in parts)
             lent = self.lent(node)
             if loops(node) and not trace.stored:
                 parts = [READING]
@@ -384,12 +411,13 @@ class Planner:
             elif loops(node) and self.rows_only(parts) and not self.calls(node):
                 # The part of all existing rows also copies one row over another.
                 parts = [CELLS]
-            elif lent is None and (len(parts) > 1 or self.calls(node) or self.grows_behind_loop(node, parts)):
+            elif lent is None and (len(parts) > 1 or resizes or self.calls(node) or self.grows_behind_loop(node, parts)):
                 if node[0] not in ("Block", "IfVoid", "IfElse", "If32"):
                     raise Unplanned(f"a {node[0]} writes several parts")
                 # The body is followed again, from the state before the node.
                 trace.locals, trace.stack = before
                 trace.fresh, trace.kept = row
+                self.fitting = fitting
                 body = nodes(node[1])
                 if node[0] == "IfVoid":
                     body = [["Step", ["Eqz32"]], ["Step", ["BrIf", 0]]] + body
@@ -412,7 +440,7 @@ class Planner:
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
-                          "headers": headers, "rows": rows, "published": published, "loaded": loaded, "stored": set(self.stored), "mentions": list(mentions(node))})
+                          "headers": headers, "rows": rows, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node))})
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
             found.append({"height": len(self.trace.stack), "parts": [], "uses": set(), "inside": None, "lent": None,
@@ -438,7 +466,8 @@ class Planner:
             else:
                 part = item["parts"][0] if item["parts"] else None
             if part:
-                return part
+                # The part of a new length only opens where the lengths are compared.
+                return None if part[0] == "Fitting" else part
             if item["lent"]:
                 return None
         return None
@@ -554,8 +583,16 @@ class Planner:
                     k = len(run)
                     break
                 cut = k
-                if part is not None:
-                    old = self.field(part, code)
+                if new[0] == "Fitting":
+                    # This part can't read the rows of other tables, so it opens where the old length is loaded.
+                    last = next((n for n in range(want - 1, k, -1) if new[1] in run[n]["read"]), k)
+                    cut = next((n for n in range(last, k, -1) if not run[n]["height"]), k)
+                    if part is None and cut > k:
+                        part = self.quiet
+                        switch(part, i + k)
+                elif part is not None:
+                    # Nothing that the part of a new length computes is used behind the store of the length.
+                    old = None if part[0] == "Fitting" else self.field(part, code)
                     for n in range(k, want):
                         if run[n]["parts"] or old in run[n]["uses"] and self.field(new, code) != old:
                             cut = n + 1

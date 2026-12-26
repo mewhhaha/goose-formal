@@ -2,6 +2,7 @@ import Base
 import ./Semantics.bend as S
 import ./Guard.bend as H
 import ./ListLinks.bend as K
+import ./Mask.bend as M
 import ./NarrowSum.bend as N
 import ./Bits.bend as B
 import ./Signed.bend as Z
@@ -269,12 +270,43 @@ def allowed_value(+guard: S.Value, +actual: S.Value,
   %allowed : (&a:S.Atom -> {S.choose(met(_),actual,S.word(0n)) == S.Good{a} : S.Value})
   proof
 
+# A number compared with itself, such as a length that was read twice.
+def level(n: Nat) -> {EQ{} == Nat.cmp(n,n) : Cmp}:
+  match n:
+    case 0n: {==}
+    case 1n+k: level(k)
+
 # A row that was just appended is inside its table.
 def newest(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) ->
   {LT{} == Nat.cmp(S.rows(xs),S.rows(S.extend_cells(xs,cells))) : Cmp}:
   match xs:
     case Nil{}: {==}
     case h <> t: newest(t,cells)
+
+def first_bit(+b: Bool, +xs: List<&2,Bool>) -> {B.push(b,B.value(xs)) == B.value(b <> xs) : Nat}:
+  Equal.sym(Nat,B.value(b <> xs),B.push(b,B.value(xs)),B.prepend(b,xs))
+
+# Compiled code joins the bits of two narrow values at 32 bits and stores the low ones.
+def narrow_or(n: Nat, +k: Nat, +a: Nat, +b: Nat) ->
+  {B.value(B.union(B.digits(n,a),B.digits(n,b))) ==
+    B.low(n,B.value(B.union(B.digits(Nat.add(n,k),a),B.digits(Nat.add(n,k),b)))) : Nat}:
+  match n:
+    case 0n: {==}
+    case 1n+m:
+      +m = m
+      +c = Bool.or(B.odd(a),B.odd(b))
+      +few = B.union(B.digits(m,B.half(a)),B.digits(m,B.half(b)))
+      +all = B.union(B.digits(Nat.add(m,k),B.half(a)),B.digits(Nat.add(m,k),B.half(b)))
+      +whole = B.value(all)
+      %first_bit(c,all) : {B.value(c <> few) == B.value(B.odd(_) <> B.digits(m,B.half(_))) : Nat}
+      %Equal.sym(Bool,B.odd(B.push(c,whole)),c,M.low_bit(c,whole)) :
+        {B.value(c <> few) == B.value(_ <> B.digits(m,B.half(B.push(c,whole)))) : Nat}
+      %Equal.sym(Nat,B.half(B.push(c,whole)),whole,M.rest(c,whole)) :
+        {B.value(c <> few) == B.value(c <> B.digits(m,_)) : Nat}
+      %first_bit(c,few) : {_ == B.value(c <> B.digits(m,whole)) : Nat}
+      %first_bit(c,B.digits(m,whole)) : {B.push(c,B.value(few)) == _ : Nat}
+      %narrow_or(m,k,B.half(a),B.half(b)) : {B.push(c,B.value(few)) == B.push(c,_) : Nat}
+      {==}
 
 # Appending a row preserves every index that was inside the old table.
 def retained(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>, i: Nat,
