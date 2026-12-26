@@ -22,6 +22,8 @@ from .obligations import conditional_run
 
 
 VERDICT = "ALL PROOFS CHECK"
+# Aborted or killed, as a signal or as a shell reports it.
+CRASHED = (-6, -9, 134, 137)
 
 
 def digest(data):
@@ -47,11 +49,17 @@ def kernel_path():
     raise ValueError("set BENDTT to your compiled BendTT kernel, or run bend --verdict first")
 
 
-def kernel_check(folder, kernel=None):
+class KernelCrash(ValueError):
+    """The kernel process did not return a verdict."""
+
+
+def kernel_check(folder, kernel=None, *, pass_fds=()):
     kernel = kernel or kernel_path()
     env = dict(os.environ, LEAN_STACK_SIZE_KB="4194304")
     result = subprocess.run([kernel, folder / "Proof.bendtt"], env=env, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=pass_fds)
+    if result.returncode in CRASHED:
+        raise KernelCrash(f"BendTT crashed (exit {result.returncode})\n{result.stdout.strip()}".rstrip())
     if result.returncode or result.stdout.strip() != VERDICT:
         raise ValueError(f"BendTT rejected the saved proof\n{result.stdout.strip()}")
     return {"sha256": digest(kernel.read_bytes())}

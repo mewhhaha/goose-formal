@@ -177,13 +177,13 @@ class Attempts(unittest.TestCase):
                 return True
             return False
 
-    def elaborate(self, codes, *, later=False):
+    def elaborate(self, codes, *, later=False, kernel_codes=(0,)):
         cli = runpy.run_path(str(ROOT / "gooxedo"))
         if later:
             with (self.folder / "PROOF.bend").open("wb") as script:
                 script.truncate(cli["LARGE_PROOF"] + 1)
         self.calls = []
-        self.checked = False
+        self.checks = []
 
         def run(command, *, cwd, env, pass_fds):
             self.assertTrue(pass_fds)
@@ -195,21 +195,59 @@ class Attempts(unittest.TestCase):
             stdout = b"" if code else cli["VERDICT"].encode()
             return subprocess.CompletedProcess(command, code, stdout, b""), 1
 
-        def check(folder, kernel):
-            self.checked = True
-            self.assertTrue(self.exclusive())
-            self.assertEqual(self.proof.read_text(), "complete")
+        def check(command, *, pass_fds, **kwargs):
+            self.assertTrue(pass_fds)
+            self.assertFalse(self.proof.exists())
+            self.assertEqual(command[1], self.calls[-1][1])
+            self.assertEqual(command[1].read_text(), "complete")
+            self.checks.append(self.exclusive())
+            code = kernel_codes[len(self.checks) - 1]
+            return subprocess.CompletedProcess(command, code, "" if code else cli["VERDICT"])
 
-        elaborate = cli["elaborate"]
-        with mock.patch.object(memory, "run", run), mock.patch.dict(elaborate.__globals__, kernel_check=check):
-            elaborate(self.folder, "bend", "kernel", self.proof, False, None, None, "small")
+        with mock.patch.object(memory, "run", run), mock.patch.object(subprocess, "run", check):
+            cli["elaborate"](self.folder, "bend", Path(sys.executable), self.proof, False, None, None, "small")
 
     def test_retry_stays_exclusive_through_delayed_kernel(self):
         self.elaborate([134, 0], later=True)
         self.assertEqual([alone for alone, path in self.calls], [False, True])
         self.assertNotEqual(self.calls[0][1], self.calls[1][1])
-        self.assertTrue(self.checked)
+        self.assertEqual(self.checks, [True])
         self.assertEqual(self.proof.read_text(), "complete")
+
+    def test_killed_kernel_gets_one_fresh_exclusive_attempt(self):
+        self.elaborate([0, 0], later=True, kernel_codes=(-9, 0))
+        self.assertEqual(self.checks, [False, True])
+        self.assertNotEqual(self.calls[0][1], self.calls[1][1])
+        self.assertEqual(self.proof.read_text(), "complete")
+
+    def test_bend_and_kernel_share_one_retry(self):
+        with self.assertRaisesRegex(ValueError, "BendTT crashed"):
+            self.elaborate([134, 0], later=True, kernel_codes=(137,))
+        self.assertEqual(self.checks, [True])
+        self.assertFalse(self.proof.exists())
+
+    def test_kernel_refusal_never_publishes_or_retries(self):
+        with self.assertRaisesRegex(ValueError, "BendTT rejected"):
+            self.elaborate([0], later=True, kernel_codes=(1,))
+        self.assertEqual(self.checks, [False])
+        self.assertFalse(self.proof.exists())
+
+    def test_saved_book_is_rechecked_unchanged_after_abort(self):
+        cli = runpy.run_path(str(ROOT / "gooxedo"))
+        self.proof.write_bytes(b"saved")
+        checks = []
+
+        def check(command, *, pass_fds, **kwargs):
+            self.assertTrue(pass_fds)
+            self.assertEqual(command[1].read_bytes(), b"saved")
+            checks.append(self.exclusive())
+            if len(checks) == 1:
+                return subprocess.CompletedProcess(command, -6, "")
+            return subprocess.CompletedProcess(command, 0, cli["VERDICT"])
+
+        with mock.patch.dict(os.environ, BENDTT=sys.executable), mock.patch.object(subprocess, "run", check):
+            cli["check_saved"](self.folder, "small")
+        self.assertEqual(checks, [False, True])
 
     def test_two_crashes_leave_no_partial_book(self):
         with self.assertRaisesRegex(ValueError, "exit 137"):
