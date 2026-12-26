@@ -316,6 +316,12 @@ function print(out, text) { for (const byte of Buffer.from(text, "ascii")) out.p
 // Take the next number of a temporary in the C code.
 function serial(f) { const id = f.serial; f.serial = next(id); return id; }
 
+// A function of examples/two_writers that others call.
+function addRow(book, key) {
+  book.count = word64(book.count + 1n);
+  return BigInt(book.rows.push({next: -1n, key, on: 0n}) - 1);
+}
+
 const UPDATES = {
   cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
   cc_run_writer([f], header) {
@@ -522,6 +528,35 @@ const UPDATES = {
     e.count = e.last;
     e.last = i;
   },
+  // Calls of functions that write some of these records.
+  append_first([b, e], key) { e.first = addRow(b, key); e.last = e.first; },
+  attach([b, e], key) {
+    const id = addRow(b, key);
+    at(b.rows, id).key = b.count;
+    e.first = id;
+    if (e.last < id) { e.last = id; e.count = word64(e.count + 1n); }
+    return id;
+  },
+  pass_on([e, g, b], key) {
+    g.last = e.first;
+    UPDATES.append_first([b, e], key);
+    g.last = word64(g.last + e.last);
+  },
+  seek([b, e], key) {
+    let id = BigInt(b.rows.findIndex(row => row.key === key));
+    if (id < 0n) id = addRow(b, key);
+    e.last = id;
+    return id;
+  },
+  count_in([b], k) {
+    if (k > b.count) { b.count = k; b.open = true; }
+    if (k === BigInt(b.rows.length)) b.count = word64(b.count * 2n - 5n);
+    b.count = word64(b.count + 1n);
+    if (b.count > 30n) { b.count = 0n; b.open = !b.open; return; }
+    b.count = word64(b.count * 2n + k);
+  },
+  tally([b, e], k) { e.last = k; UPDATES.count_in([b], k); e.first = b.count; },
+  enlist([e, b], k) { UPDATES.tally([b, e], k); },
   exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
   restart([b], i, key) {
     if (at(b.flags, i)) return;
