@@ -282,6 +282,24 @@ const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(k
 const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
 
 const UPDATES = {
+  life_fp_map_clear([m]) {
+    // A count beyond the list has no answer, and neither has a key outside of the table.
+    for (let i = 0n; i < m.touched_len; i++) at(m.keys, at(m.touched, i));
+    for (let i = 0n; i < m.touched_len; i++) m.keys[Number(m.touched[Number(i)])] = -1n;
+    m.touched_len = 0n;
+    m.count = 0n;
+  },
+  life_depth_note([l], depths, depth) {
+    if (depth <= 0n) return;
+    const rows = l.map_depths, end = BigInt(rows.length);
+    let place = depths;
+    while (place < end && at(rows, place) < depth) place++;
+    if (place < end && at(rows, place) === depth) return;
+    rows.push(depth);
+    for (let slot = end; slot > place; slot--) rows[Number(slot)] = at(rows, slot - 1n);
+    at(rows, place);
+    rows[Number(place)] = depth;
+  },
   life_summary_insert([l], key, index, frame) {
     const slots = l.summary_slots, mask = BigInt(slots.length) - 1n;
     let slot = key & mask;
@@ -583,6 +601,8 @@ const FRAMES = {
 };
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  life_fp_map_clear: {touched_len: [0n, 0n, 1n, 1n, 2n], touched: [0n, 0n, 1n, 2n]},
+  life_depth_note: {arguments: [0n, 0n, 1n, 2n, 3n, 5n], map_depths: [1n, 2n, 3n, 4n, 5n]},
   life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
   cg_image_owner: IMAGES,
   cg_region_value: IMAGES,
@@ -613,7 +633,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -703,7 +723,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         memory.fill(0, pool, pool + 16);
         memory.writeUInt32LE(data, pool + 8);
         state[field.name] =
-          Array.from({length}, () => fields.length ? Object.fromEntries(columns.map(c => [c.name, value(c.type, c.name)])) : value(element));
+          Array.from({length}, () => fields.length ? Object.fromEntries(columns.map(c => [c.name, value(c.type, c.name)])) : value(element, field.name));
         tables.push(bytes => {
           bytes.writeUInt32LE(state[field.name].length, header + 4);
           bytes.writeUInt32LE(data + state[field.name].length * stride, pool);

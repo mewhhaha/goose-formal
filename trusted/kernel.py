@@ -1144,6 +1144,13 @@ def rebuilt_array(field, row, outer, nodes, tokens, record, owners):
     return found
 
 
+def small_constant(n, nodes):
+    """A written number, which Goose stores in an i32 without a conversion if it fits."""
+    if (n["kind"], n["integer"]) == (18, 22):
+        n = nodes[n["left"]]
+    return n["kind"] == 12 and n["type_id"] == 5
+
+
 def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=False):
     """Check every assignment to an element of one integer table. A record can hold the table by reference."""
     found = False
@@ -1159,8 +1166,8 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=Fal
             continue
         op = (tokens[action["token"]], action["integer"])
         if (action["symbol"] != -1 or index["type_id"] != ty or index["third"] != -1
-                or nodes[action["right"]]["type_id"] != ty or header["type_id"] != outer["id"]
-                or op not in ((("=", 36), ("|=", 32), ("&=", 31)) if ty in (5, 9) else (("=", 36),))
+                or nodes[action["right"]]["type_id"] != ty and not (ty == 4 and small_constant(nodes[action["right"]], nodes))
+                or header["type_id"] != outer["id"] or op not in ((("=", 36), ("|=", 32), ("&=", 31)) if ty in (5, 9) else (("=", 36),))
                 or ref is not header and not (borrowed and ref["integer"] == 23 and ref["type_id"] == outer["element"])
                 or not receiver_member(header, nodes, record, owners)):
             raise ValueError("invalid existing-element assignment")
@@ -1249,7 +1256,7 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
                 or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
                 or (item["type_id"], item["coerced_type"], item["captures"]) != (record["id"], -1, -1)
                 or not (row_of_field(index, field, outer, record, nodes, owner, owners)
-                        and row_of_field(item, field, outer, record, nodes, owner, owners) if copies else
+                        and row_of_field(item, field, outer, record, nodes, owner, owners) if copies or item["kind"] == 22 else
                         item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
                         or item["kind"] == 17 and item["symbol"] in values)):
             raise ValueError("invalid assignment of a whole row")
@@ -1835,7 +1842,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             element_stores(field, outer, ty, nodes, tokens, record_owner, owners)
             if mode != "inline":
                 raise ValueError("expected an exclusive embedded integer table")
-            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "revise": True, "push": True,
+            if stepped and ty not in (4, 5):
+                raise ValueError("unsupported scalar row write")
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "revise": True, "append" if stepped else "push": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         if entries:
             changed = entry_array(field, outer, mode, ty, nodes, tokens, types, record_owner, owners, views)
@@ -1856,7 +1865,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         layout = {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
         # The caller refuses a store to a table that is not listed as revised.
         if revision:
-            borrowed = copied and not stepped and mode == "dynamic" and not outer["flags"]
+            borrowed = copied and mode == "dynamic" and not outer["flags"]
             if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners, borrowed):
                 raise ValueError("missing existing-element assignment")
             if mode != "inline" and not borrowed or not columns:
