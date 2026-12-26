@@ -3840,7 +3840,9 @@ class Projection(KnownCalls, GeneralLoops):
     def row_bound(self, params, statements):
         """Find the row that a query binds, or reads its first local from, after any entry guards."""
         first = next((n for n in statements if n["kind"] != 27), None)
-        if first is None or not self.plain_statements(statements) or first["kind"] != 10 or first["right"] < 0:
+        if first is None or first["kind"] != 10 or first["right"] < 0:
+            return None
+        if not self.plain_statements(statements, guarded=len(params) == 3):
             return None
         index = row(self.nodes, first["right"])
         if index["kind"] == 18 and index["integer"] == 49 or index["kind"] == 21:

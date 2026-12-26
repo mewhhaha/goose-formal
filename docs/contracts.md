@@ -846,6 +846,16 @@ fields. Tuples use only their own list, and padding fields need no type.
 ./gooxedo batch "$src/main.goose" examples/compiler.json --only cg_from_bytes_needs_check --wasm -O2
 ```
 
+[`model_zero_is_value`](../examples/codegen/recursive/zero-value.json)
+starts with an empty list. A struct or enum uses the list on its
+declaration, if present. A tuple uses its own list. Only fixed arrays
+follow their element, and padding fields skip their type. The proof
+counts the rows along these paths, so the condition also checks them
+when the depth guard or an early answer would stop the query sooner.
+For example, in `struct Cell { next: Cell&, key: i64, }`, the reference
+is a leaf. It requires a value other than zero. The query never follows
+the link from the reference back to `Cell`.
+
 Some queries read the first row without a test for a negative index, such
 as [`cg_field_defaults`](../examples/codegen/recursive/field-defaults.json).
 Their links end in `"required"`, and a second part, joined to the `ends`

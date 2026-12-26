@@ -9912,9 +9912,12 @@ fn row_bound(ir: IR, f: Node) -> i64 {
         last = param;
         param = ir.nodes[param].next;
     }
+    // A row and a depth can also select a guarded cursor with the
+    // calls bounded by rows. Keep the one-row descent reader separate.
+    if numbers < 1 || numbers > 4 || !plain_statements(ir, id, numbers == 2) { return -1; }
     // With more than one row, a guard on the depth in the first statement
     // leaves the bound to it.
-    if numbers < 1 || numbers > 4 || !plain_statements(ir, id) || numbers > 2 && depth_limit(ir, id, ir.nodes[last].symbol) >= 0 { return -1; }
+    if numbers > 2 && depth_limit(ir, id, ir.nodes[last].symbol) >= 0 { return -1; }
     while id >= 0 && ir.nodes[id].kind == N_IF { id = ir.nodes[id].next; }
     if id < 0 { return -1; }
     let first = ir.nodes[id];

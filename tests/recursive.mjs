@@ -395,6 +395,19 @@ export const recursiveQueries = {
       return [BOOL, FLOAT, SLICE, TYPE_FN].includes(t.kind) || t.kind === INT && t.storage === 0;
     },
   },
+  model_zero_is_value: {
+    types: [{kind: INT}, {kind: REF}], numbers: i => [[i, 0], [i, 63], [i, 64], [i, 65], [i, -1]],
+    answer: function zero({nodes, types}, i, depth) {
+      if (i < 0 || depth > 64) return true;
+      const t = at(types, i), inner = i => zero({nodes, types}, i, depth + 1);
+      if (t.kind === REF) return !!(t.flags & OPTIONAL);
+      if (t.kind === INT) return t.indexType < 0;
+      if (t.kind === TYPE_ARRAY) return t.array !== 0 || inner(t.element);
+      const first = [TYPE_STRUCT, TYPE_ENUM].includes(t.kind) && t.declaration >= 0
+        ? at(nodes, t.declaration).first : t.kind === TYPE_TUPLE ? t.first : -1;
+      return !child(nodes, first, j => !(at(nodes, j).flags & PAD) && !inner(nodes[j].type));
+    },
+  },
   cg_from_bytes_needs_check: {
     types: [{kind: INT}, {kind: REF}],
     answer: function check(tables, i) {
@@ -556,6 +569,11 @@ function typeQuery(name, call, programTables, frame) {
     // Both a one-row cycle and a reference back to an enclosing struct.
     check([], [type({kind: REF, element: 0})]);
     check([node({type: 1})], [type({kind: TYPE_STRUCT, first: 0}), type({kind: REF, element: 0})]);
+  }
+  if (name === "model_zero_is_value") {
+    const nodes = [node({type: 0}), node({type: 1}), node({first: 1})];
+    check(nodes, [type({kind: REF}), type({kind: REF, flags: OPTIONAL}), type({kind: INT, indexType: 0}),
+                  type({kind: TYPE_STRUCT, first: 0, declaration: 2}), type({kind: TYPE_TUPLE, first: 0, declaration: 2})]);
   }
 
   for (let round = 0; round < 200; round++) {
