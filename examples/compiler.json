@@ -2417,5 +2417,9 @@
   {"function": "check_interval_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_interval_push.json"},
   {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},
-  {"function": "cg_value_array_adaptation", "module": "codegen.goose", "auto": true}
+  {"function": "cg_value_array_adaptation", "module": "codegen.goose", "auto": true},
+  {"function": "cg_forward_span", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_forward_span.json"},
+  {"function": "cg_canonical_address", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_canonical_address.json"},
+  {"function": "cg_sp_slot_addr", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_slot_addr.json"},
+  {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_load64.json"}
 ]

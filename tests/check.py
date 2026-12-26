@@ -1651,7 +1651,8 @@ def compiler_runtime(name, folder):
         keywords.check(folder)
     else:
         if name in ("check_binding_push", "check_interval_push", "check_push_type_chain",
-                    "opt_watch_dependency", "cg_value_array_adaptation"):
+                    "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)

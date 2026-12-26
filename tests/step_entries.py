@@ -15,7 +15,36 @@ def rows(*items):
 
 
 def cases(name):
-    if name == "opt_watch_dependency":
+    if name == "cg_forward_span":
+        # A skipped helper never records an event. With the helper present,
+        # all three operands may enter the signed 32-bit event fields.
+        start = (0, rows(), wrap("True"), rows(127), 0)
+        yield (*start, 0, 127, 128), True, True
+        yield (*start, (1 << 31) - 1, (1 << 64) - (1 << 31), 0), True, True
+        for i in range(3):
+            values = [0, 1, 2]
+            values[i] = 1 << 31
+            yield (*start, *values), False, False
+        yield (MINUS_ONE, *start[1:], 0, 1 << 31, 0), False, True
+    elif name in ("cg_sp_slot_addr", "cg_sp_load64"):
+        # Both local reads can be logged. The signed constant for the
+        # offset comes after them and never enters a recorded operand.
+        for wide in (wrap("True"), wrap("False")):
+            start = (rows(), wrap("True"), rows(127), 0)
+            for off in (0, 1, MINUS_ONE, MAX_COUNT):
+                yield (*start, 0, 128, off, wide), True, True
+            yield (*start, (1 << 31) - 1, (1 << 64) - (1 << 31), 0, wide), True, True
+            yield (*start, 1 << 31, 0, 0, wide), False, False
+            yield (*start, 0, 1 << 31, 0, wide), False, False
+            yield (rows(), wrap("False"), rows(), 0, 1 << 31, 0, 0, wide), False, True
+    elif name == "cg_canonical_address":
+        # The signed encoder always has its own ten-byte scratch area.
+        # Both outcomes of the publication test accept every byte count.
+        for wide in (wrap("True"), wrap("False")):
+            for omit, helper, number in ((False, 0, MAX_COUNT), (True, 1, 128),
+                                         (False, MINUS_ONE, 1), (False, 0, 0), (False, 127, MINUS_ONE)):
+                yield (wrap(str(omit)), helper, rows(65), number, wide), True, True
+    elif name == "opt_watch_dependency":
         head = rows(rows(0))
         watch = rows(rows(3, MINUS_ONE))
         # A new head, a repeated summary and a distinct summary.

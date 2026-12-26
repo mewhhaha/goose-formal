@@ -104,8 +104,16 @@ function note(f, opcode, operand) {
   if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: narrow(operand), opcode});
 }
 function get(f, slot) {
-  if (slot >= f.params) note(f, 0x20n, slot);
+  // -O2 keeps the low 32 bits of the recorded operand. The instruction
+  // itself uses the whole slot, even outside the source entry condition.
+  if (slot >= f.params) note(f, 0x20n, word(slot));
   op(f, 0x20n, slot);
+}
+function slotAddress(f, wide, address, index, offset) {
+  get(f, address);
+  get(f, index);
+  f.code.push(0x42n, 3n, 0x86n, ...wide ? [0x7cn] : [0xa7n, 0x6an]);
+  if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
 }
 function save(f, type) {
   const slot = f.params + BigInt(f.locals.length);
@@ -427,11 +435,11 @@ const UPDATES = {
     access(f, {1: 0x2dn, 2: 0x2fn, 4: 0x28n}[bytes] ?? 0x29n, 0n);
     if (![1, 2, 4].includes(bytes)) f.code.push(0xa7n);
   },
+  cg_sp_slot_addr([f, {cg_wide: wide}], address, index, offset) {
+    slotAddress(f, wide, address, index, offset);
+  },
   cg_sp_load64([f, {cg_wide: wide}], address, index, offset) {
-    get(f, address);
-    get(f, index);
-    f.code.push(0x42n, 3n, 0x86n, ...wide ? [0x7cn] : [0xa7n, 0x6an]);
-    if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
+    slotAddress(f, wide, address, index, offset);
     access(f, 0x29n, 3n);
   },
   cg_canonical_address([m, f, {cg_wide: wide}], bytes) {
@@ -837,6 +845,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
   const links = {first: 0, previous: 0};
+  const slots = {cg_forward_span: 3, cg_sp_slot_addr: 2, cg_sp_load64: 2}[name];
+  if (slots) counts.outside = 0;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -924,6 +934,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    // The test buffers are short enough for all the recorded positions.
+    // Keep checking the complete memory even if a slot is out of range.
+    const outside = slots && args.slice(0, slots).some(x => word(x) !== x);
     if (linked) {
       // The machine can also write a self-link at the newly appended index
       // or wrap an overflowing count. Neither counts as a valid input here.
@@ -958,12 +971,17 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
     if (stack) assert.equal(instance.exports.s.value, frame);
-    counts.returns++;
+    if (outside) counts.outside++;
+    else counts.returns++;
   }
   const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
-  const total = ["check_push_type_chain", "cg_value_array_adaptation"].includes(name);
+  if (slots) {
+    assert(counts.outside > 0 && counts.returns >= 18000, `${name} missed a slot boundary`);
+    assert.equal(counts.faults, 0);
+  }
+  const total = ["check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);

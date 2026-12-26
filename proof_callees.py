@@ -1185,8 +1185,10 @@ def branched(book, value, types, prefix, helpers):
     """The value with its open tests in front, and a proof that it is the same value."""
     if open_tests(value):
         return value, None
+    # Only the test moves outside the enclosing expression. Its arms can
+    # contain local bindings and erased type arguments such as List<&2,Nat>.
     inner = next((t for t in subterms(value) if t.name == CHOOSE and test_of(t) is not None
-                  and not any(v.startswith("$") and v[1:] not in types for v in variables(t))), None)
+                  and all(v[1:] in types for v in variables(test_of(t)))), None)
     if inner is None:
         return value, None
     test, hole = test_of(inner), Term("$test")
