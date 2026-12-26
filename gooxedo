@@ -463,11 +463,8 @@ def callees_first(tables, roots):
 
 def known_parts(tables, captured):
     """The part of the extractor's selector that names the callees with their own proof."""
-    order, parts = dict(captured.order), []
-    for root, general in order.items():
-        own, alone = capture_callee(tables, root, general, before(order, root))
-        parts.append(f":{'!' if alone else ''}{own.reading}{root}")
-    return parts
+    order = dict(captured.order)
+    return [f":{capture_callee(tables, root, general, before(order, root)).reading}{root}" for root, general in order.items()]
 
 
 def read_plan(plan, source):

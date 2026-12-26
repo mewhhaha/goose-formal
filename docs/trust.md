@@ -2216,7 +2216,7 @@ isn't part of its proof, and the answer doesn't have it.
 A proof that is used this way can use further proofs. The caller's plan entry
 names those too, although it doesn't call them itself, so that both readers
 read each function as its own proof does. Where a named function has
-no reading with the names before it, both readers read it without them.
+no reading with the names before it, [capture.py](../trusted/capture.py) reads it without them.
 Nothing enforces that an entry is complete. The readers
 follow the body of a function that the entry leaves out, and what the caller
 assumes is compared with the receipt in both cases. `order` in the capture
