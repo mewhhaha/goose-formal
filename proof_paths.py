@@ -347,6 +347,7 @@ class Search:
                     "Signed_3a_high",
                     "Semantics_3a_safe",
                     "Semantics_3a_product__fits",
+                    "Semantics_3a_product__fits__at",
                     "Semantics_3a_negative__equal",
                     "Semantics_3a_bound__safe",
                 ) or (t.name.startswith("$") and self.params.get(t.name[1:]) == "Bool"):

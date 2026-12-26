@@ -862,7 +862,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Remainder.bend as Remainder\n" + modules["Verify.bend"]
         if "S.SignedDiv{" in modules["Capture.bend"]:
             modules["Verify.bend"] = "import ./Divide.bend as Divide\n" + modules["Verify.bend"]
-        if "S.SignedMul{" in modules["Capture.bend"]:
+        if "S.SignedMul{" in modules["Capture.bend"] or "S.SignedMul32{" in modules["Capture.bend"]:
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:

@@ -1,6 +1,7 @@
 [
   {"function": "add_u8", "proofs": "add_u8"},
   {"function": "add_letter", "proofs": "add_letter"},
+  {"function": "mul_i32", "proofs": "mul_i32", "contracts": "mul_i32/conditions.json"},
   {"function": "negate_i32", "proofs": "negate_i32", "contracts": "negate_i32/conditions.json"},
   {"function": "add_mixed", "proofs": "add_mixed", "contracts": "add_mixed/conditions.json"},
   {"function": "sub_mixed", "proofs": "sub_mixed", "contracts": "sub_mixed/conditions.json"},
