@@ -755,10 +755,6 @@ class Target:
             a = entry["address"]
             data = byte_list(entry["bytes"])
             locals_ = f"W.GlobalView{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {data}, {locals_}}}"
-        for i, entry in enumerate(self.metadata.get("static_views", [])):
-            a = entry["address"]
-            data = byte_list(entry["bytes"])
-            locals_ = f"W.ImageAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, image{i}, {data}, {locals_}}}"
         ordinary = len(parameters) - len(capture.globals)
         for i, (_, _, slot) in enumerate(capture.known, ordinary - len(capture.known)):
             locals_ = f"W.AnswersAt{{{slot}n, p{i}, {locals_}}}"
@@ -766,6 +762,10 @@ class Target:
             a = flag["address"]
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
+        for i, entry in enumerate(self.metadata.get("static_views", [])):
+            a = entry["address"]
+            data = byte_list(entry["bytes"])
+            locals_ = f"W.ImageAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, image{i}, {data}, {locals_}}}"
         slots, shown, twice = {}, {}, set()
         root = capture.evidence["functions"][0]
         joined, starts = joined_records(root), [0, *accumulate(len(leaves(layout)) for layout in capture.records)]
@@ -1340,9 +1340,12 @@ def text_input(function, position, field):
             + next(i for i, f in enumerate(records[which]["observed"]) if f["ordinal"] == ordinal))
 
 
-def writer_space(ir, functions, index=0):
-    """Fixed maximum over early exits, plus every possible slice length."""
-    nodes, sizes = ir["nodes"], {}
+def writer_space(ir, functions, index=0, rooms=None):
+    """Fixed maximum over early exits, plus every possible slice length.
+
+    `rooms` gives the bytes that writers with their own proof need.
+    """
+    nodes, sizes = ir["nodes"], {root: (room, []) for root, room in (rooms or {}).items()}
     scratch = {b for f in functions for b in f.get("writer", {}).get("scratch_blocks", ())}
     # A counted digit loop only fills its own array. Its append then
     # copies at most the whole array.
@@ -1781,7 +1784,9 @@ def decode(ir, captured, source, indices, module):
                    and not captured.link and not captured.emission and not captured.product and not captured.built)
             # A writer without modes of its own appends its literals to one buffer.
             plain = captured.writer and (captured.projected or set(captured.writer) == {"name", "id", "element"})
-            expect((captured.results == [1] or tag or returned_slice or plain)
+            # A procedure hands its literals to the writers that it calls.
+            steps = "steps" in (captured.emission or {})
+            expect((captured.results == [1] or tag or returned_slice or plain or steps)
                    and not captured.globals
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
@@ -1912,8 +1917,10 @@ def decode(ir, captured, source, indices, module):
             if variables:
                 meta["variable_step"] = module.variable_step([located[i][1] for i in bodies])
                 moved = dict(places(captured.records[0], meta["variable_step"]))
+            rooms = {f["root"]: located[indices[f["root"]]][1]["known"]["room"] for f in functions
+                     if "known" in f and "writer" in f and indices.get(f["root"]) in located}
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48),
+                                               lambda index: writer_space(ir, functions, index, rooms), frame_peaks(bodies, main, 48),
                                                moved if variables else None)
             meta["spare_bytes"] = meta["procedure"]["room"]
             if appends := emission.get("appends"):
@@ -1981,6 +1988,10 @@ def decode(ir, captured, source, indices, module):
         global_limit = any("W.ReadLimit{}" in b.code for b in bodies.values())
         fixed_limit = any("W.Literal32{[0n, 0n, 0n, 4n]}" in b.code for b in bodies.values())
         meta["frame_limits"] = int(global_limit) + 2 * int(fixed_limit)
+    elif any(b.stack for b in bodies.values()):
+        # Only functions with their own proof have frames, and those state the limit of the stack.
+        meta["scratch_bytes"] = frame_peaks(bodies, main)[1][main]
+        meta["frame_limits"] = 0
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]

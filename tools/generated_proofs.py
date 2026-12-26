@@ -44,8 +44,10 @@ def generate(job):
         folder = Path(folder)
         try:
             GOOXEDO.prepare(folder, model, captured, target, receipt, request.proofs, request.contracts, GOOXEDO.FORMAT)
-        except ValueError as error:
-            return request.function, None, str(error).splitlines()[0]
+        except Exception as error:
+            # A mistake of the search in one function must not hide the others.
+            reason = str(error).splitlines()[0] if isinstance(error, ValueError) else repr(error)
+            return request.function, None, reason
         found = hashlib.sha256()
         for path in sorted(folder.rglob("*.bend")):
             found.update(f"{path.relative_to(folder)}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())

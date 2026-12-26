@@ -228,6 +228,12 @@ def audit_known(capture):
 def answer_shape(fn, capture):
     """The form of an answer: the result, then each field that may change."""
     known, results = fn["known"], fn["results"]
+    if "writer" in fn:
+        # The answer of a writer is its whole buffer.
+        if (results or fn["params"][:1] != [fn["writer"]["id"]] or set(fn["writer"]) != {"name", "id", "element"}
+                or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in fn["params"][1:]) or known["keys"] or known["flags"] or "written" in known):
+            raise ValueError("a called writer changes more than its buffer")
+        return "S.Octets{}"
     if len(results) > 1 or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in results):
         raise ValueError("a called function returns no single number")
     number = {0: "", 1: "S.Truth{}"}.get(results[0], "S.Numeral{}") if results else ""
@@ -256,6 +262,9 @@ def audit_known_source(capture, source):
         for slot, ty in reversed(list(zip(fn["slots"], fn["params"], strict=True))):
             listed = ", ".join(f"{k}n" for k in keys.get(ty, ()))
             places = f"G.Borrowed{{{slot}n, [{listed}], {places}}}" if ty in keys else f"G.Whole{{{slot}n, {places}}}"
+        if "writer" in fn:
+            # The buffer is the first parameter.
+            places = "G.Filled{" + places.removeprefix("G.Whole{")
         body = re.search(rf"^def body{fn['index']}\(\) -> G\.Expr:\n  (.+)$", source, re.M)
         updates = re.findall(r"G\.Update\{(\d+)n, (\d+)n, G\.Member\{\d+n, (\d+)n\}\}", body[1]) if body else []
         record = fn["slots"][fn["params"].index(known["written"])] if "written" in known else None
@@ -278,7 +287,7 @@ def audit_known_code(kernel, capture, entry):
     written = known.get("written")
     if (needs["keys"] != keys.get(written, []) or needs["offsets"] != [offsets[written][k] for k in needs["keys"]]
             or needs["rows"] != [dict(fn.get("emission", {}).get("rows", [])).get(k, 0) for k in needs["keys"]]
-            or written is None and needs["room"]):
+            or written is None and "writer" not in fn and needs["room"]):
         raise ValueError("a called function lends other fields than its proof uses")
 
     def listed(values):
@@ -3894,7 +3903,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     plain = bool(writer) and set(writer) == {"name", "id", "element"}
     if images and (flags or ref or writer and not (beside or deferred or plain) or revision is not None and not queried
                    or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred or plain
-                           or emission and "sequence" in emission)):
+                           or emission and emission.keys() & {"sequence", "steps"})):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
         a = image["address"]

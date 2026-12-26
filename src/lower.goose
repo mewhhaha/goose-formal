@@ -14857,6 +14857,7 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
     var given: u8[>..] = [];
     var changed: i64[>..] = [];
     var written = -1;
+    var buffer = false;
     var count = 0;
     var id = f.first;
     while id >= 0 {
@@ -14889,8 +14890,10 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
                 }
             }
         } else {
-            if !answer_number(p.ty) && p.ty != BYTES { reject(ir, p, "a called function has a form without an answer"); }
-            given.append(str("S.argument(v", count, ")"));
+            // A writer of one buffer gets the bytes so far and numbers. Its answer is the whole buffer.
+            if count == 0 && buffer_type(ir, p.ty) { buffer = true; }
+            else if !answer_number(p.ty) && (buffer || p.ty != BYTES) { reject(ir, p, "a called function has a form without an answer"); }
+            given.append(str(if count == 0 && buffer { "S.contents(v" } else { "S.argument(v" }, count, ")"));
         }
         given.append(", ");
         id = p.next;
@@ -14911,9 +14914,10 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
     }
     given.append("S.blank()");
     for i in pairs { given.push(')'); }
-    let number = if f.left < 0 { "" } else if ir.nodes[f.left].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
+    if buffer && (f.left >= 0 || written >= 0 || pairs > count) { reject(ir, f, "a called function has a form without an answer"); }
+    let number = if buffer { "S.Octets{}" } else if f.left < 0 { "" } else if ir.nodes[f.left].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
     if written < 0 {
-        if f.left < 0 { reject(ir, f, "a called function changes no single record"); }
+        if f.left < 0 && !buffer { reject(ir, f, "a called function changes no single record"); }
         out.append(") -> S.Value:\n  ");
         for i in count { out.append(str("S.seq(v", i, ", ")); }
         out.append(str("S.answered(", number, ", S.Good{a", callee.function, "}, "));

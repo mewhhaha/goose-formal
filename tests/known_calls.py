@@ -109,11 +109,10 @@ def pairs(members):
 def receipts(members, work):
     """Change the parts of one finished proof, so that they no longer belong together."""
     folder, _ = members["mark_both"]
-    receipt, capture = load(folder)
-    proof, source = (folder / "Proof.bendtt").read_text(), (folder / "Capture.bend").read_text()
+    receipt, _ = load(folder)
+    proof = (folder / "Proof.bendtt").read_text()
     index = next(c["function_index"] for c in receipt["wasm"]["callees"] if "known" in c)
     body = re.search(rf"^Target_3a_callee{index} : Wasm_3a_Code =\n(  .*)$", proof, re.M)[1]
-    keep = lambda *_: None
 
     def target(change):
         return dict(target=lambda w: change(next(c for c in w["callees"] if "known" in c)["known"]))
@@ -148,6 +147,15 @@ def receipts(members, work):
         "a fixed list of answers": dict(proof=("(.Wasm_3a_AnswersAt, ", "(.Wasm_3a_SetAt, ")),
     }
 
+    return forge(folder, changes, work)
+
+
+def forge(folder, changes, work):
+    """Make each of these changes in a copy of a finished proof. All but "nothing" have to be refused."""
+    receipt, capture = load(folder)
+    proof, source = (folder / "Proof.bendtt").read_text(), (folder / "Capture.bend").read_text()
+    keep = lambda *_: None
+
     def audit(item):
         name, change = item
         with tempfile.TemporaryDirectory(dir=work) as directory:
@@ -165,7 +173,8 @@ def receipts(members, work):
             (case / "capture.json").write_text(json.dumps(evidence))
             (case / "Capture.bend").write_text(texts["source"])
             (case / "Proof.bendtt").write_text(texts["proof"])
-            check = lambda: kernel.audit(case, wasm, receipt["signature"], receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=True)
+            check = lambda: kernel.audit(case, wasm, receipt["signature"], receipt["function"], receipt.get("contracts"), receipt.get("returns"),
+                                         pin=True, partial=receipt.get("partial", False))
             if name == "nothing":
                 check()
                 return
@@ -178,6 +187,62 @@ def receipts(members, work):
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(audit, changes.items()))
     return len(changes) - 1
+
+
+def writers(caller, callee, work):
+    """Forge the proof of a function that hands its byte buffer to a writer with its own proof.
+
+    Both folders are finished proofs: cc_run_skip prints a number with cc_number.
+    """
+    proofs = {load(folder)[1]["root"]: load(folder) for folder in (caller, callee)}
+    (outer, inner), differs = proofs, "differs from its proof in"
+    assert modulecheck.match_known(proofs) == 1
+    entry = lambda p: next(f for f in p[outer][1]["functions"] if "known" in f)
+    needs = lambda p: next(c for c in p[outer][0]["wasm"]["callees"] if "known" in c)["known"]
+    pairs = {
+        "less room": (differs, lambda p: needs(p).update(room=needs(p)["room"] - 1)),
+        "less stack": (differs, lambda p: needs(p).update(stack=0)),
+        "a lent row": (differs, lambda p: needs(p).update(rows=[1])),
+        "another buffer": (differs, lambda p: entry(p)["writer"].update(id=5)),
+        "no buffer": (differs, lambda p: entry(p).pop("writer")),
+        "a buffer in a record": (differs, lambda p: p[inner][1]["functions"][0]["writer"].update(position=1)),
+        "a written module variable": (differs, lambda p: p[inner][1].update(output_globals=[])),
+        "another number": (differs, lambda p: entry(p).update(params=[entry(p)["params"][0], 4])),
+        "room by a length": ("assumes more than a call can state", lambda p: p[inner][0]["wasm"].update(spare_lengths=[0])),
+        "partial proof": ("incomplete proof", lambda p: p[inner][0].update(partial=True)),
+    }
+    for name, (message, change) in pairs.items():
+        forged = copy.deepcopy(proofs)
+        change(forged)
+        refused(name, message, lambda: modulecheck.match_known(forged))
+
+    def target(change):
+        return dict(target=lambda w: change(next(c for c in w["callees"] if "known" in c)["known"]))
+
+    def stated(change):
+        return dict(capture=lambda c: change(next(f for f in c["functions"] if "known" in f)))
+
+    given = "G.Known{G.Filled{8n, G.Whole{9n, G.Complete{}}}, S.Octets{}, 8000n}"
+    changes = {
+        "nothing": {},
+        "less room": target(lambda n: n.update(room=0)),
+        "more room": target(lambda n: n.update(room=n["room"] + 1)),
+        "no stack": target(lambda n: n.update(stack=0)),
+        "a free row": target(lambda n: n.update(rows=[1])),
+        "a field": target(lambda n: n.update(keys=[0], offsets=[0])),
+        "another form of the answer": stated(lambda f: f["known"].update(shape="S.Numeral{}")),
+        "an answer beside the buffer": stated(lambda f: f.update(results=[5])),
+        "a buffer in another place": stated(lambda f: f.update(params=f["params"][::-1])),
+        "a changed field": stated(lambda f: f["known"].update(written=0, changes=[0])),
+        "another buffer": stated(lambda f: f["writer"].update(id=5)),
+        "a frame of its own": stated(lambda f: f["writer"].update(scratch_blocks=[1])),
+        "no writer": stated(lambda f: f.pop("writer")),
+        "the buffer as a plain value": dict(source=("G.Filled{8n, ", "G.Whole{8n, ")),
+        "the number as a buffer": dict(source=("G.Whole{9n, ", "G.Filled{9n, ")),
+        "a number as the answer": dict(source=("S.Octets{}", "S.Numeral{}")),
+        "no number": dict(source=(given, given.replace("G.Whole{9n, G.Complete{}}", "G.Complete{}"))),
+    }
+    return len(pairs), forge(caller, changes, work)
 
 
 REFUSED = """struct Row { key: i64 }
