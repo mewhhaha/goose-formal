@@ -1373,8 +1373,15 @@ any number.
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
 | Source and calls | [FrameSource](../src/FrameSource.bend) follows the source with `cc_root_component_size` inside it, [FrameNested](../src/FrameNested.bend) its other queries, and [FrameRoot](../src/FrameRoot.bend) joins them to the captured tree |
 | Totality | [FrameTotal](../src/FrameTotal.bend) and [FrameCases](../src/FrameCases.bend) show that an admitted query answers within its weight |
+| Repeat lookup | [FrameReadback](../src/FrameReadback.bend) proves that a write sets the matching tag and bit 21 and stores the entire answer. [FrameRetry](../src/FrameRetry.bend) shows that a repeat leaves the returned program unchanged, even for stale hits. |
 | Linked body | [FrameLinked](../src/FrameLinked.bend) and [FrameHelper](../src/FrameHelper.bend) rebuild both functions around their calls |
 | Wasm | [FrameArms](../src/FrameArms.bend) joins the four loops, [FrameSearch](../src/FrameSearch.bend) follows one level, [FrameInduction](../src/FrameInduction.bend) the descent and [FrameExecution](../src/FrameExecution.bend) equates it with the source |
+
+For [open arrays](../examples/memo/frame_size/README.md#fresh-computation-for-open-arrays),
+clearing the requested row’s memo word and rerunning the query gives 24.
+A matching live frame therefore agrees with this computation if it holds
+24. No other row is consulted for its layout. The repeat law alone does
+not establish agreement for other kinds of type.
 
 The [receipt test](../tests/frame_size.py) compares all memory after each
 call of both functions with the same separate model as for the tails.

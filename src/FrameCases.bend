@@ -27,10 +27,16 @@ def fields(s: S.Schedule) -> S.Schedule:
     case S.Exhausted{}: S.Exhausted{}
     case S.Visit{a,b}: S.Visit{a,b}
 
-def miss(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> W.Reply:
+def with_image(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,image: X.Reply) -> W.Reply:
   +s = plan(xs,ys)
-  F.write(i,R.allow(U.Plain{S.Exact{}},SB.small(i),R.image(U.Plain{S.Exact{}},xs,i,R.imaged(U.Plain{S.Exact{}},xs,ys,i),
-    P.next(S.schedule(S.rows(ys),1n+S.rows(xs)),U.Plain{S.Exact{}},xs),+h => +zs => +j => +a => R.run(fields(s),U.Plain{S.Exact{}},h,xs,zs,j,a))))
+  R.allow(U.Plain{S.Exact{}},SB.small(i),R.image(U.Plain{S.Exact{}},xs,i,image,
+    P.next(S.schedule(S.rows(ys),1n+S.rows(xs)),U.Plain{S.Exact{}},xs),+h => +zs => +j => +a => R.run(fields(s),U.Plain{S.Exact{}},h,xs,zs,j,a)))
+
+def compute(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> W.Reply:
+  with_image(xs,ys,i,R.imaged(U.Plain{S.Exact{}},xs,ys,i))
+
+def miss(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> W.Reply:
+  F.write(i,compute(xs,ys,i))
 
 def outside(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,out: {X.outside(i,ys) == True{} : Bool}) ->
   {reply(U.Plain{S.Exact{}},xs,ys,i) == W.Width{0n,ys} : W.Reply}:
