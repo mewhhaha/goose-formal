@@ -26,9 +26,30 @@ def flag(~f: Nat -> Bool, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> 
   %equal(x,k,h) : {f(k) == f(_) : Bool}
   {==}
 
+def number(~f: Nat -> Nat, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> {f(k) == f(x) : Nat}:
+  %equal(x,k,h) : {f(k) == f(_) : Nat}
+  {==}
+
 def order(~f: Nat -> Cmp, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> {f(k) == f(x) : Cmp}:
   %equal(x,k,h) : {f(k) == f(_) : Cmp}
   {==}
+
+# A number with a bit from 2^k on is greater than every smaller literal.
+def over(x: Nat, a: Nat, b: Nat, h: {True{} == Nat.is_ge(x,b) : Bool}, lt: {Nat.is_lt(a,b) == True{} : Bool}) ->
+  {GT{} == Nat.cmp(x,a) : Cmp}:
+  match x a b:
+    case 0n 0n 0n: Empty.absurd({GT{} == EQ{} : Cmp},V.never(lt))
+    case 0n 1n+q 0n: Empty.absurd({GT{} == LT{} : Cmp},V.never(lt))
+    case 1n+p 0n _: {==}
+    case 1n+p 1n+q 0n: Empty.absurd({GT{} == Nat.cmp(p,q) : Cmp},V.never(lt))
+    case 0n 0n 1n+r: Empty.absurd({GT{} == EQ{} : Cmp},V.never(Equal.sym(Bool,True{},False{},h)))
+    case 0n 1n+q 1n+r: Empty.absurd({GT{} == LT{} : Cmp},V.never(Equal.sym(Bool,True{},False{},h)))
+    case 1n+p 1n+q 1n+r: over(p,q,r,h,lt)
+
+def wide(+x: Nat, +a: Nat, +k: Nat, h: {True{} == Z.high(k,x) : Bool}, lt: {Nat.is_lt(a,Z.weight(k)) == True{} : Bool}) ->
+  {GT{} == Nat.cmp(x,a) : Cmp}:
+  over(x,a,Z.weight(k),
+    %Z.sign_threshold(k,x) : {True{} == _ : Bool} h,lt)
 
 # `(1 << n) - 1` does not overflow. The kernel would write out the power of
 # two if it had to evaluate this test.
