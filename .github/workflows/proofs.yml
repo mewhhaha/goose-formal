@@ -51,10 +51,12 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      # Only a run on main can save tools that every PR may restore. Run the
-      # complete gate there once whenever the pins change.
       run: ${{ steps.find.outputs.run }}
-      hit: ${{ steps.find.outputs.hit == 'true' && steps.tools.outputs.cache-hit == 'true' }}
+      hit: ${{ steps.find.outputs.hit }}
+      # Only a run on main can save tools that every PR may restore. If they
+      # are missing, for new pins or after GitHub dropped them, Readiness
+      # builds them there. The proofs of this tree still count.
+      tools: ${{ steps.tools.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,7 +90,7 @@ jobs:
   readiness:
     name: Readiness
     needs: proven
-    if: ${{ !cancelled() && needs.proven.outputs.hit != 'true' && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
+    if: ${{ !cancelled() && (needs.proven.outputs.hit != 'true' || needs.proven.outputs.tools != 'true') && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -188,8 +190,8 @@ jobs:
   # GitHub combines unique job output keys independently of completion order.
   compiler_parts:
     name: ${{ matrix.shard }}
-    needs: readiness
-    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
+    needs: [proven, readiness]
+    if: ${{ !cancelled() && needs.proven.outputs.hit != 'true' && needs.readiness.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -293,8 +295,8 @@ jobs:
 
   regression_parts:
     name: ${{ matrix.shard }}
-    needs: readiness
-    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
+    needs: [proven, readiness]
+    if: ${{ !cancelled() && needs.proven.outputs.hit != 'true' && needs.readiness.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -334,8 +336,8 @@ jobs:
   # missing verdict is only proved again, and nightly runs read none.
   example_parts:
     name: ${{ matrix.shard }}
-    needs: [readiness, compiler_parts]
-    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
+    needs: [proven, readiness, compiler_parts]
+    if: ${{ !cancelled() && needs.proven.outputs.hit != 'true' && needs.readiness.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
