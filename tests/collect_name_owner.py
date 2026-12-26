@@ -109,6 +109,10 @@ def check(folder, compiler):
     callers(compiler)
     original(folder)
     receipt = json.loads((folder / "receipt.json").read_bytes())
+    # Inlining still leaves a source call, checked against the writer's own entry condition.
+    path = Path(__file__).resolve().parents[1] / "examples/step_writers/opt_collect_dep_val.json"
+    assert "calls" in receipt["checks"]
+    assert json.loads((folder / "contracts.json").read_bytes())[1:] == json.loads(path.read_bytes())
     evidence(folder, receipt)
     comparisons(folder)
     reject_wasm(folder, receipt, [
