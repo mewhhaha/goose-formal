@@ -30,7 +30,7 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: '30'
   BEND_NO_TELEMETRY: '1'
   # Nightly and manual runs record every verdict afresh and read none.
-  CI_MEMO_REUSE: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  CI_MEMO_REUSE: 'false'
   CC: clang-18
 
 defaults:
