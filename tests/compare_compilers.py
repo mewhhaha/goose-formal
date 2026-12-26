@@ -6,10 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.compare_compilers import (Function, Source, changes, declaration, function_names,
-                                     named_indices, plan, report)
+from tools.compare_compilers import (Function, Reader, Source, changes, declaration, function_names,
+                                     helper_difference, named_indices, plan, report, runtime_changes)
 
 
 class Declarations(unittest.TestCase):
@@ -92,6 +93,59 @@ class Names(unittest.TestCase):
                       [dict(site, line=13)], [dict(site, id=99)]):
             with self.subTest(sites=sites):
                 self.assertEqual(indices(sites, {"f": [4]}), {8: None})
+
+
+class Runtime(unittest.TestCase):
+    def test_exact_local_and_leb_encoding(self):
+        old = "sig\n218001\n208001\n0b"
+        self.assertEqual(helper_difference("$read_image", old, old), "same")
+        self.assertEqual(helper_difference("$read_image", old, "sig\n228001\n0b"), "local.tee")
+        for other in ("228101", "2280", "22800100", "218001", "228001\n0b"):
+            with self.subTest(other=other):
+                self.assertIsNone(helper_difference("$read_image", old, "sig\n" + other + "\n0b"))
+
+    def test_forward_call_and_operands(self):
+        old = "sig\n2000\n4104\ncall $forward\n0b"
+        new = "sig\n0b"
+        for name in ("$reserve", "$append_image"):
+            self.assertEqual(helper_difference(name, old, new), "omitted $forward")
+        self.assertIsNone(helper_difference("$other", old, new))
+        for key, changed in (("2000", "2001"), ("4104", "4105"), ("call $forward", "call $resolve")):
+            self.assertIsNone(helper_difference("$reserve", old.replace(key, changed), new))
+
+    @staticmethod
+    def module(*functions):
+        class Binary:
+            imported = 0
+            exports = {0: ["_start"]}
+            bodies = ("", *functions)
+
+            def active_segments(self):
+                return ()
+
+            def body(self, i):
+                return Reader(bytes.fromhex(self.bodies[i])), (b"", b""), {"local_groups": []}
+        return Binary()
+
+    @patch("tools.compare_compilers.helpers.check", return_value={1: "$append_uleb", 2: "$append_image"})
+    def test_indices_are_local_to_each_build(self, _):
+        old = self.module("210120010b", "10010b")
+        new = self.module("10020b", "22010b")
+        rows, missing = runtime_changes(old, new)
+        self.assertEqual(missing, [])
+        self.assertEqual([row[:3] for row in rows], [(1, "$append_image", "same"), (2, "$append_uleb", "local.tee")])
+        self.assertEqual(runtime_changes(old, self.module("22010b"))[1], ["$append_image"])
+
+    @patch("tools.compare_compilers.helpers.check", return_value={1: "$read_image"})
+    def test_refuse_unexplained_dependencies_and_duplicates(self, _):
+        old = self.module("210120010b")
+        for bodies in (("10010b",), ("10020b", "10010b"), ("10000b",), ("22020b",), ("22010b", "22010b")):
+            with self.subTest(bodies=bodies), self.assertRaises(ValueError):
+                runtime_changes(old, self.module(*bodies))
+        new = self.module("22010b")
+        new.exports = {}
+        with self.assertRaisesRegex(ValueError, "start wrapper"):
+            runtime_changes(old, new)
 
 
 class Comparisons(unittest.TestCase):

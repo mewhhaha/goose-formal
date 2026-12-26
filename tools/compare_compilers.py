@@ -15,6 +15,7 @@ import csv
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from trusted import helpers
 from trusted.layout import Reader, checked_indices, layout
 from trusted.modulecheck import declarations, hosted_flags, SELFHOST_PAGES
 from trusted.syntax import Source
@@ -131,6 +133,85 @@ def named_indices(declared, sources, stats, names):
     return indices
 
 
+def expanded(text):
+    """Expand local.tee to local.set and local.get of the very same local."""
+    result = []
+    for line in text.splitlines():
+        # helpers.text puts each instruction on a separate line.
+        if re.fullmatch(r"22(?:[8-f][0-9a-f])*[0-7][0-9a-f]", line):
+            result.extend(("21" + line[2:], "20" + line[2:]))
+        else:
+            result.append(line)
+    return tuple(result)
+
+
+def helper_difference(name, old, new):
+    """Classify two bodies for review. Dropping a call needs a semantic review."""
+    if old == new:
+        return "same"
+    before, after = expanded(old), expanded(new)
+    if before == after:
+        return "local.tee"
+    if name in ("$append_image", "$reserve"):
+        for i in range(len(before) - 2):
+            if (before[i:i+3] == ("2000", "4104", "call $forward")
+                    and before[:i] + before[i+3:] == after):
+                return "omitted $forward"
+    return None
+
+
+def runtime_indices(binary):
+    """These library builds emit their runtime functions after the unique start wrapper."""
+    starts = [i for i, labels in binary.exports.items() if "_start" in labels]
+    if len(starts) != 1 or starts[0] < binary.imported:
+        raise ValueError("expected one defined _start wrapper")
+    return range(starts[0] + 1, binary.imported + len(binary.bodies))
+
+
+def runtime_changes(before, after):
+    """Match helper descriptions independently of indices and addresses.
+
+    Start with the pinned helper names. Only propagate a candidate name to
+    its caller if there is exactly one match. A match here never extends
+    the set of digests that the proof checker accepts.
+    """
+    names = helpers.check(before, runtime_indices(before))
+    segments = list(before.active_segments())
+
+    def old_name(i):
+        return f"import {before.function_imports[i]}" if i < before.imported else names[i]
+
+    original = {name: helpers.text(before, segments, i, old_name) for i, name in names.items()}
+    segments = list(after.active_segments())
+    indices = runtime_indices(after)
+    found, active = {}, set()
+
+    def identify(i):
+        if i < after.imported:
+            return f"import {after.function_imports[i]}"
+        if i in found:
+            return found[i][0]
+        if i not in indices or i in active:
+            raise ValueError(f"unexpected dependency on function {i} in a runtime helper")
+        active.add(i)
+        text = helpers.text(after, segments, i, identify)
+        active.remove(i)
+        matches = [(name, change) for name, old in original.items()
+                   if (change := helper_difference(name, old, text))]
+        if len(matches) != 1:
+            raise ValueError(f"expected a unique match for runtime helper {i}, got {len(matches)}")
+        name, change = matches[0]
+        found[i] = name, change, sha256(text.encode()).hexdigest()
+        return name
+
+    for index in indices:
+        identify(index)
+    labels = {row[0] for row in found.values()}
+    if len(labels) != len(found):
+        raise ValueError("repeated runtime helper")
+    return [(i, *found[i]) for i in indices], sorted(set(original) - labels)
+
+
 def snapshot(root, selected):
     """Compile the whole library, then resolve names separately in each build."""
     root = root.resolve()
@@ -152,7 +233,7 @@ def snapshot(root, selected):
             names = function_names(plain, named.read_bytes(), binary.imported, len(binary.bodies))
         ir = json.loads(subprocess.check_output([*flags, "--check", "--dump-ir", source]))
         stats = json.loads(stats.read_bytes())
-    return collect(ir, tree, selected, binary, stats, names)
+    return collect(ir, tree, selected, binary, stats, names), binary
 
 
 def collect(ir, tree, selected, binary, stats, names):
@@ -224,10 +305,19 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--plans", type=Path, default=ROOT / "examples",
                         help="directory with compiler.json, agreed.json and reported.json")
+    parser.add_argument("--helpers", action="store_true", help="compare runtime helpers to the pinned release")
     args = parser.parse_args()
     selected = plan(args.plans)
-    old = snapshot(args.baseline, selected)
-    new = snapshot(args.candidate, selected)
+    old, baseline = snapshot(args.baseline, selected)
+    new, candidate = snapshot(args.candidate, selected)
+    if args.helpers:
+        helpers_found, absent = runtime_changes(baseline, candidate)
+        print(f"Compared {len(helpers_found)} runtime helpers.", file=sys.stderr)
+        for i, name, change, digest in helpers_found:
+            if change != "same":
+                print(i, name, change, digest, file=sys.stderr)
+        for name in absent:
+            print("Missing helper", name, file=sys.stderr)
     rows = list(changes(selected, old, new))
     report(rows, sys.stdout, sys.stderr)
 

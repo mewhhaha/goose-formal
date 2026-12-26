@@ -46,6 +46,47 @@ compiler sets up a frame can change the bytes without changing an answer.
   runtime helpers before changing their digests. Update the hoist tests
   and run the complete proof gate without saved verdicts.
 
+## Runtime helpers
+
+Both releases have 26 helpers after the start wrapper of this library.
+The pinned build has 27. The candidates omit `$allocate` and change
+four descriptions. The [comparison](../tools/compare_compilers.py) uses
+the original helper names only when the instruction sequences and their
+dependencies identify one match. It expands `local.tee i` to `local.set i`
+followed by `local.get i` for the comparison.
+
+| Helper | v2026.6-25 index | v2026.6-31 index | Other instruction changes after expansion |
+| --- | ---: | ---: | --- |
+| `$append_image` | 2751 | 2917 | Drops `local.get 0`, `i32.const 4`, `call $forward` |
+| `$read_image` | 2752 | 2918 | None |
+| `$append_uleb` | 2753 | 2919 | None |
+| `$reserve` | 2754 | 2920 | Drops `local.get 0`, `i32.const 4`, `call $forward` |
+
+The four new digests are identical between the candidates. Reproduce
+them with `--helpers` below. Before admitting these helpers, check when
+the caller supplies an already resolved address to the two writers.
+The comparison leaves [the trusted list](../trusted/helpers.py) unchanged.
+
+## Load motion
+
+Run the five [load motion regressions](../tests/hoists.py) without the
+observer so that each release uses its own backend. The expected
+answers come from the fixtures. Both candidates give those answers at
+both optimization levels. The pinned compiler gives them only at `-O0`.
+
+| Fixture | Expected | Pinned `-O2` |
+| --- | --- | --- |
+| `hoist_results` | 924 | 1224 |
+| `hoist_bindings` | 924 | 1224 |
+| `hoist_defer` | 2, 3 | 1, 3 |
+| `hoist_defer_loop` | 4, 3 | 2, 3 |
+| `hoist_defer_pointer` | 7, 8, 6 | 1, 2, 6 |
+
+The regular test still requires the observer to reject each wrong
+optimization in the pinned compiler. After the move the observer must
+also check the new compiler's decisions. Correct output on five programs
+alone cannot establish that property.
+
 ## Reproduce the comparison
 
 Use the [comparison command](../GUIDE.md#compare-compiler-releases)
@@ -69,9 +110,14 @@ for plan in compiler agreed reported
 do
   git show "820b3291810989b8d6c69afc7c26b670ae00669a:examples/$plan.json" > "build/plans-411/$plan.json"
 done
-python3 tools/compare_compilers.py ../goose-to-wasm ../candidate --plans build/plans-411 > build/release.csv
+python3 tools/compare_compilers.py ../goose-to-wasm ../candidate --plans build/plans-411 --helpers > build/release.csv
 diff -u docs/compiler-migration.csv build/release.csv
+python3 tests/hoists.py --check-fixes ../candidate/build/bin/goosew
 ```
 
-Omit `--plans` to include functions added since the comparison.
+Omit `--plans` to include functions added since the comparison. Omit
+`--helpers` when comparing another pair of compilers. This optional
+check requires the pinned baseline and stops at any helper change
+outside the patterns listed above. It prints its findings to standard
+error, keeping the per-function CSV unchanged.
 The report grants no proof credit.

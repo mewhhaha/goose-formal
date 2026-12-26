@@ -13,23 +13,57 @@ sys.path.insert(0, str(HERE.parent))
 from trusted import hoists
 
 
+# The program's answer, the current optimized answer and the observer's reason.
+REGRESSIONS = (
+    ("results", ["924"], ["1224"], "across pop at"),
+    ("bindings", ["924"], ["1224"], "across pop at"),
+    ("defer", ["2", "3"], ["1", "3"], "used outside its loop"),
+    ("defer_loop", ["4", "3"], ["2", "3"], "used outside its loop"),
+    ("defer_pointer", ["7", "8", "6"], ["1", "2", "6"], "copied outside its loop"),
+)
+
+
 def name(ir, function):
     symbol = ir["symbols"][ir["nodes"][function]["symbol"]]
     return ir["tokens"][symbol["name_token"]]["text"]
 
 
-def execute(compiler, binary):
-    runner = compiler.parents[2] / "scripts/run_wasm.mjs"
+def execute(compiler, binary, runner=None):
+    if runner is None:
+        runner = compiler.parents[2] / "scripts/run_wasm.mjs"
     return subprocess.run(["node", runner, binary], stdin=subprocess.DEVNULL, check=True,
                           capture_output=True, text=True, timeout=60).stdout.split()
 
 
+def ordinary(work, compiler, source, level, runner=None):
+    """Run the compiler without inserting the load observer."""
+    binary = Path(tempfile.mkdtemp(dir=work)) / "plain.wasm"
+    subprocess.run([compiler, "--no-daemon", "--stdlib", compiler.parent / "stdlib", level, source, "-o", binary],
+                   check=True, stdout=subprocess.DEVNULL)
+    return execute(compiler, binary, runner)
+
+
 def reference(work, compiler, source):
     """The compiler moves no loads at -O0."""
-    binary = Path(tempfile.mkdtemp(dir=work)) / "plain.wasm"
-    subprocess.run([compiler, "--no-daemon", "--stdlib", compiler.parent / "stdlib", "-O0", source, "-o", binary],
-                   check=True, stdout=subprocess.DEVNULL)
-    return execute(compiler, binary)
+    return ordinary(work, compiler, source, "-O0")
+
+
+def check_fixes(work, compiler):
+    """Exercise a candidate release without relying on the pinned observer or accepting its stale answers."""
+    compiler = Path(compiler).resolve()
+    # Release archives ship the runner alongside the compiler.
+    bundled = compiler.with_name("run_wasm.mjs")
+    runner = bundled if bundled.is_file() else None
+    failures = []
+    for case, expected, _, _ in REGRESSIONS:
+        source = HERE / f"hoist_{case}.goose"
+        for level in ("-O0", "-O2"):
+            answer = ordinary(work, compiler, source, level, runner)
+            print(source.name, level, *answer)
+            if answer != expected:
+                failures.append(f"{source.name} {level} gave {answer}, expected {expected}")
+    if failures:
+        raise SystemExit("\n".join(failures))
 
 
 def compile_program(work, compiler, observer, source, mutant=0, flags=()):
@@ -122,12 +156,7 @@ def aliases(work, compiler, observer):
     print("Refused loads moved across aliasing writes by three broken compilers.")
 
     # The pinned compiler itself gets these wrong.
-    for case, expected, wrong, message in (
-            ("results", ["924"], ["1224"], "across pop at"),
-            ("bindings", ["924"], ["1224"], "across pop at"),
-            ("defer", ["2", "3"], ["1", "3"], "used outside its loop"),
-            ("defer_loop", ["4", "3"], ["2", "3"], "used outside its loop"),
-            ("defer_pointer", ["7", "8", "6"], ["1", "2", "6"], "copied outside its loop")):
+    for case, expected, wrong, message in REGRESSIONS:
         source = HERE / f"hoist_{case}.goose"
         ir, events, binary = compile_program(work, compiler, observer, source)
         refuses(ir, events, message)
@@ -183,4 +212,9 @@ def check(work, compiler, selfhost, cc=None):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(directory), sys.argv[1], sys.argv[2])
+        if len(sys.argv) != 3:
+            raise SystemExit("usage: hoists.py GOOSEW SELFHOST | hoists.py --check-fixes GOOSEW")
+        if sys.argv[1] == "--check-fixes":
+            check_fixes(Path(directory), sys.argv[2])
+        else:
+            check(Path(directory), sys.argv[1], sys.argv[2])
