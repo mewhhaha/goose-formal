@@ -1209,7 +1209,14 @@ def execution(book, capture, wasm, target):
         return answered(book, capture, wasm, machine, vs, source_value)
     term = machine.obligation("Target.execution", book.quote(compiled), source_value)
     if stepwise(capture):
-        helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
+        try:
+            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
+        except Unsupported:
+            # A test in a called function decides which code runs next. The
+            # goal is split at each test, so the run is followed in one go.
+            if run[-1] is None or clears_many(capture):
+                raise
+            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run[:-1], None)
         machine.helpers.extend(helpers)
     duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
