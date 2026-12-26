@@ -59,6 +59,11 @@ VALUES = [
     (["signed<", ["i32.add", "a", 1], 4], False),
     (["signed<=", ["i32.sub", "a", 1], 2], True),
     (["==", ["i32.mul", "a", 3], 9], True),
+    (["==", ["i32.mul", "a", 8192], 24576], True),
+    # Products with zero must succeed for every compact literal shape.
+    (["defined", ["i32.mul", ["i32.sub", "a", "a"], 8192]], True),
+    (["defined", ["i32.mul", 8193, ["i32.sub", "a", "a"]]], True),
+    (["defined", ["i32.mul", ["i32.sub", "a", "a"], (1 << 31) - 1]], True),
     (["defined", ["i32.sub", "a", 1]], True),
     (["add-safe", "b", ["signed", "c"]], True),
     (["==", ["u64.mul", ["unsigned", "b"], 5], 15], True),

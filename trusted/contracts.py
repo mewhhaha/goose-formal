@@ -902,6 +902,11 @@ def condition(expr, args):
                         for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i32 operands")
         if op == "i32.mul":
+            # The signed product expects words. Decode any large literal
+            # from its 32 bits instead of passing a symbolic limit or mask.
+            terms = [("G.WidenUnsigned", 32, 64, ("G.Literal32", leb(arg)))
+                     if type(arg) is int and arg > 8191 else term
+                     for arg, term in zip(expr[1:], terms)]
             return "i32", ("G.Binary", ("S.SignedMul32",), *terms)
         return "i32", ("G.Compute32", ("S.Plus" if op == "i32.add" else "S.Minus",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
