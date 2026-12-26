@@ -72,6 +72,14 @@ STEPPED = [
                     "    byte(f.code, value); return at;\n}\nfn target(")],
     [ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start += 1; f.events[kind].operand = f.code.len as i32; }")],
 ]
+# Both readers distinguish a second output even beside an emitted byte
+# stream. The kernel still refuses to prove that combination.
+JOINED = [
+    ([PLAIN, (DEPTH, "p.limit = 2;")], ("stores", 6)),
+    ([PLAIN, (DEPTH, "p.sizes.push(1);")], ("pushes", 7)),
+    ([PLAIN, (DEPTH, "raised(p, f);"),
+      ("fn target(", "inline fn raised(p: Prog&, f: Body&) { control(f, 3); p.limit = 2; }\nfn target(")], ("stores", 6)),
+]
 # Every copy is a valid program. Both readers have to refuse it.
 REFUSED = [
     ([ROW, (DEPTH, "f.events.push(Event { start: deeper(f, 1) as i32, operand: kind as i32, opcode: kind as u8 });")], "unsupported push initializer"),
@@ -80,11 +88,7 @@ REFUSED = [
     ([ROW, (BRANCH, "if kind < f.events.len { let e: const Event& = f.events[kind]; f.events.push(Event { start: kind as i32, operand: kind as i32, opcode: kind as u8 }); f.depth = e.start as i64; }")], "a row is borrowed from a table that changes"),
     ([ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start += deeper(f, 1) as i32; }")], "effect in an assignment to a row"),
     ([SECOND], "expected records of different types"),
-    ([PLAIN, (DEPTH, "p.limit = 2;")], "table access in an update"),
-    ([PLAIN, (DEPTH, "p.sizes.push(1);")], "table access in an update"),
     ([PLAIN, (DEPTH, "p.sizes[0] = 1;")], "table access in an update"),
-    ([PLAIN, (DEPTH, "raised(p, f);"),
-      ("fn target(", "inline fn raised(p: Prog&, f: Body&) { control(f, 3); p.limit = 2; }\nfn target(")], "table access in an update"),
     ([BEFORE, (BRANCH, "while deeper(f, 1) < 9 { control(f, 5); }")], "expected a direct emission call"),
     ([(DEPTH, "f.depth += deeper(f, 1);")], "effect in a compound assignment"),
     # A slice before the call would have the length from after it.
@@ -136,7 +140,7 @@ def edited(changes):
     return text
 
 
-def read(goosew, changes):
+def read(goosew, changes, joined=None):
     """The error of the capture, if any, and whether the second reader accepts."""
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "procedures.goose"
@@ -146,21 +150,36 @@ def read(goosew, changes):
         root, = (n["id"] for n in ir["nodes"] if n["kind"] == 3 and words[n["token"]] == "target")
         model = subprocess.run([ROOT / "gooxedo", "model", "--library", path, "target"], capture_output=True)
         try:
-            capture.capture_root(ir, root)
+            evidence = capture.capture_root(ir, root).evidence
         except ValueError as error:
             return str(error), model.returncode == 0
+        if joined is not None:
+            entry = evidence["functions"][0]
+            emission = entry["emission"]
+            assert emission["joined"] == [0, 1] and emission["code"] == 2, emission
+            effect, field = joined
+            assert field in emission[effect], emission
+            groups = [(0, record["observed"]) for record in capture.projected_records(entry)]
+            try:
+                kernel.audit_procedure(evidence, entry, emission, groups, None)
+            except ValueError as error:
+                assert "invalid joined records of a procedure" in str(error), error
+            else:
+                raise AssertionError("accepted joined records with a code stream")
         return None, model.returncode == 0
 
 
 def sources(goosew):
-    trials = [(c, None) for c in ACCEPTED + STEPPED] + REFUSED
+    trials = [(c, None, None) for c in ACCEPTED + STEPPED]
+    trials += [(c, None, effect) for c, effect in JOINED] + [(c, why, None) for c, why in REFUSED]
     with ThreadPoolExecutor(4) as pool:
-        for (changes, why), (error, second) in zip(trials, pool.map(lambda t: read(goosew, t[0]), trials)):
+        results = pool.map(lambda t: read(goosew, t[0], t[2]), trials)
+        for (changes, why, _), (error, second) in zip(trials, results):
             if why is None:
                 assert error is None and second, (changes, error, second)
             else:
                 assert error and why in error and not second, (changes, error, second)
-    print("Read", len(ACCEPTED + STEPPED), "procedures and refused", len(REFUSED), "edited copies")
+    print("Read", len(ACCEPTED) + len(STEPPED) + len(JOINED), "procedures and refused", len(REFUSED), "edited copies")
 
 
 def bodies():
