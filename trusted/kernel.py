@@ -12,7 +12,7 @@ from . import reference, slots
 from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
                       limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
                       projected_records, query_bound, query_loops,
-                      read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
+                      read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
@@ -1894,7 +1894,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             borrowed = copied and mode == "dynamic" and not outer["flags"]
             if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners, borrowed):
                 raise ValueError("missing existing-element assignment")
-            if mode != "inline" and not borrowed or not columns:
+            if mode != "inline" and not borrowed and not (stepped and mode == "mutable" and ty == 4) or not columns:
                 raise ValueError("expected an exclusive embedded integer table")
             layout["revise"] = True
         return layout
@@ -2929,7 +2929,8 @@ def audit_procedure(capture, root, emission, groups, target):
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline", "slice")
+                or not (len(fns) == 1 and slice_and_vector(root)) and any(
+                       t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline", "slice")
                        for k, t in tables.items())
                 # A slice may show rows of any table of its kind, so none of these may change.
                 or any(t["mode"] == "slice" and (k == code or t["row"] in moved) for k, t in tables.items())
@@ -2987,6 +2988,7 @@ def audit_procedure(capture, root, emission, groups, target):
             or target.get("spare_bytes") != plan["room"]
             or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
             or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
+            or slice_and_vector(root) and free != [[observed[grown[0]]["offset"], 1]]
             or target.get("spare_lengths", []) != spare_slices(root)
             or any(k in target for k in ("reserved_local_bytes", "reserved_row_bytes",
                                          "reserved_rows", "emission_sites"))):
@@ -4000,6 +4002,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     if count:
                         columns = constructor("Wasm_3a_Reserved", columns)
+                    if table["mode"] == "mutable":
+                        columns = constructor("Wasm_3a_SliceAt", offset, columns)
                     if shifts[position] + field["ordinal"] in emission.get("fits", ()):
                         columns = constructor("Wasm_3a_Elastic", columns)
                 elif rebuild:

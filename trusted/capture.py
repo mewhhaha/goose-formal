@@ -257,6 +257,23 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def slice_and_vector(entry):
+    """One exclusive i32 slice and one growing vector. Other slices only supply lengths."""
+    effect = entry.get("emission") or {}
+    records = projected_records(entry)
+    if (not effect.get("steps") or len(records) != 1 or entry["results"]
+            or entry["params"] != [records[0]["id"], 4] or effect["calls"] or effect["pops"]
+            or len(effect["revises"]) != 1 or len(effect["pushes"]) != 1
+            or effect.keys() & {"fits", "clears", "code", "appends"}
+            or effect["rows"] != [[effect["pushes"][0], 1]]):
+        return False
+    fixed, vector = effect["revises"][0], effect["pushes"][0]
+    tables = {f["ordinal"]: f["table"] for f in records[0]["observed"] if "table" in f}
+    return (fixed != vector and {fixed, vector} <= tables.keys()
+            and all(t["row"] == 4 and t["mode"] == ("dynamic" if k == vector else "mutable")
+                    and (k in (fixed, vector) or not t["columns"]) for k, t in tables.items()))
+
+
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
@@ -4460,7 +4477,8 @@ class Projection(KnownCalls, GeneralLoops):
             moved = {tables[k]["row"] for k in {*changed, *([effect["code"]] if "code" in effect else [])}}
             require(not any(t["mode"] == "slice" and t["row"] in moved for t in tables.values()),
                     "a slice is read beside a table that changes")
-            require(all(t["mode"] in ("dynamic", "slice") or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
+            require((root is entry and slice_and_vector(entry) or all(
+                        t["mode"] in ("dynamic", "slice") or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items()))
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -13341,7 +13359,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     # A helper is captured before its caller's written records are known.
     looping = any(own_loops(project.functions[i]) for i in project.loop_writers)
     require(looping or not project.copied_row, "expected a loop beside a copied row")
-    require("stores" in fn or looping or not project.element_store, "expected an element store beside another written record")
+    require("stores" in fn or looping or not project.element_store or slice_and_vector(fn),
+            "expected an element store beside another written record")
     require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:

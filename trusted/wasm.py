@@ -799,6 +799,10 @@ class Target:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:
                             columns = f"W.Reserved{{{columns}}}"
+                        # The packed slice keeps its field offset across stores.
+                        # A length-only slice has no columns to load or replace.
+                        if table["mode"] == "mutable":
+                            columns = f"W.SliceAt{{{offset}n, {columns}}}"
                         if capture.written_places[i]["ordinal"] in capture.emission.get("fits", ()):
                             columns = f"W.Elastic{{{columns}}}"
                     elif capture.rebuild:

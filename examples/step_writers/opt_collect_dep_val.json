@@ -1,0 +1,9 @@
+[
+  {"function": "opt_collect_dep_val",
+   "requires": ["||", ["==", "val", ["field", "c", "last_dep"]],
+     ["||", ["==", ["len", ["field", "c", "slots"]], 0],
+       ["||", ["==", ["field", "c", "dep_used"], ["len", ["field", "c", "dep_edges"]]],
+         ["&&",
+           ["<", ["field", "c", "dep_used"], ["len", ["field", "c", "dep_edges"]]],
+           ["add-safe", ["field", "c", "dep_used"], 1]]]]]}
+]

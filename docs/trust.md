@@ -1118,6 +1118,16 @@ The captured evidence marks such a function with `steps`. The kernel derives
 the pushed, popped and revised tables and the written fields from the
 captured statements again, and compares them.
 
+One form of update combines a store to an exclusive `i32[:]` with a
+push to a separate `i32[>..]&`. It takes one record and an i32, returns
+no scalar, calls no other procedures and needs at most one new row. Any
+other observed table must be an i32 slice used only for its length.
+The [kernel](../trusted/kernel.py) checks the receiver of the element
+assignment and requires exactly one reserved row for the vector.
+A `const` slice of the same row type beside a changing table is still
+refused. This leaves `opt_collect_name_owner` and `opt_collect_name`
+outside the proof of [the dependency update](../examples/step_writers/opt_collect_dep_val.json).
+
 A local variable without `var` can also hold a copy of a row, as in
 [`opt_snap_discard`](../examples/step_writers/opt_snap_discard.json). It keeps
 the old values when the row changes later. Both readers refuse a second
