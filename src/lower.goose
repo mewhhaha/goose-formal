@@ -2838,8 +2838,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     // Convert the signed argument before binding its bit
                     // pattern at a bounded loop entry. A widened i32 is
                     // already a bit pattern, and an index within a record
-                    // loop is a word already.
-                    let bits = !widen && !(recursive_edge && work.deep) && (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0;
+                    // loop is a word already. A callee with its own proof has
+                    // no loop here, and its question names the number itself.
+                    let bits = !widen && !(recursive_edge && work.deep) && (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0 &&
+                               known_reading(ir, s.declaration) < 0;
                     if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
                     let compact = !bits && !widen && ir.nodes[arg_id].kind == N_INTEGER &&
                                   wrapped_input(ir, f, ir.nodes[param_id]);
