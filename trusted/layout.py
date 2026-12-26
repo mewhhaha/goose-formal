@@ -352,6 +352,7 @@ def describe(function):
 # First two unsigned comparisons of the single-argument resolver.
 # This locates a candidate. The complete body is encoded and executed.
 PAGE_PREFIX = bytes.fromhex("20 00 23 07 49 20 00 23 06 4f 72 04 40")
+PAGE_RETURN = bytes.fromhex("20 00 0f 0b")
 
 
 def saves_page_mark(reader):
@@ -558,10 +559,14 @@ def audit_layout(module, target, functions):
                "unsupported code beside several written records")
         records, positions = projected_records(functions[0]), record_positions(functions[0])
         entered = {entry["function_index"] for entry in [target, *target.get("callees", [])]}
+        resolvers = set()
         for i in entered:
-            parsed.body(i)
+            reader, _, _ = parsed.body(i)
+            # Without a mapped page, this start returns the argument.
+            if target.get("empty_pages") and reader.data[reader.i:].startswith(PAGE_PREFIX + PAGE_RETURN):
+                resolvers.add(i)
         stays_inside(parsed.checked, target["function_index"], {positions[i]: records[i]["bytes"] for i in joined}, entered,
-                     target.get("empty_channels") is True)
+                     target.get("empty_channels") is True, resolvers)
     pages = False
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])

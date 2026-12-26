@@ -28,7 +28,7 @@ import proof_search
 from proof_export import exported
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
 from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, var, variables
-from trusted.capture import query_loops
+from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
 from proof_terms import FUNCTION, Book, Neutral, Pair, Term, Unsupported
 
@@ -2556,15 +2556,21 @@ def procedure(capture, target, started, limits):
     """The run of a procedure with loops, as W.run_looped in the statement of the theorem."""
     number = lambda n: Term("#", (n,))
     keys = Term(".Nil")
-    for f in reversed(capture.projected["observed"]):
+    for f in reversed(capture.written_fields):
         keys = Term(".Con", (number(f["ordinal"]), keys))
     lengths = [Term("Semantics_3a_count", (var(f"p{i}"),)) for i in target.get("spare_lengths", [])]
     room = number(target["spare_bytes"]) if target["spare_bytes"] or not lengths else None
     for n in lengths:
         room = Term("Nat.add", (room, n)) if room else n
     place = capture.written if capture.written is not None else 0
-    return Term("Wasm_3a_run__looped", (
-        number(place), number(target["procedure"]["depth"]), Term("Target_3a_code"), started, var("m"),
+    name, sizes = "Wasm_3a_run__looped", ()
+    if joined_sizes(capture.evidence["functions"][0]):
+        sizes = Term(".Nil")
+        for n in reversed(joined_sizes(capture.evidence["functions"][0])):
+            sizes = Term(".Con", (number(n), sizes))
+        name, sizes = "Wasm_3a_run__joined__looped", (sizes,)
+    return Term(name, (
+        *sizes, number(place), number(target["procedure"]["depth"]), Term("Target_3a_code"), started, var("m"),
         Term("Target_3a_plan"), keys, room, number(target["procedure"]["stack"]), *limits))
 
 

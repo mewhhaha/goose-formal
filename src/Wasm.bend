@@ -10832,14 +10832,26 @@ def choice_input(args: Stack, record: Slot) -> Locals:
       SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,record,BaseLocals{}}}}
     case _: BaseLocals{}
 
+# A later one of several joined records lies behind the first one. The lent
+# fields keep their places, so the callee gets the address as it is.
+def lent_at(at: Nat, record: Slot) -> Slot:
+  match record:
+    case Record{r,0n,fields}: Record{r,at,fields}
+    case _: Unknown{}
+
 def whole_slot(v: Slot, record: Slot) -> Slot:
   match v:
     case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,Held{_}}: Unknown{}
     case Record{_,0n,_}: record
+    case Record{_,1n+at,RowData{_,_}}: Unknown{}
+    case Record{_,1n+at,ReadOnly{_}}: Unknown{}
+    case Record{_,1n+at,Held{_}}: Unknown{}
+    case Record{_,1n+at,_}: lent_at(1n+at,record)
     # The same address, left behind by a part that opened single fields.
     case Mutable{_,0n,_}: record
+    case Mutable{_,1n+at,_}: lent_at(1n+at,record)
     case Packed{ptr,n,data}: Packed{ptr,n,data}
     # Only the address counts. The callee has to bind it to a field.
     case Header{h,_}: Header{h,Unknown{}}
@@ -11268,6 +11280,11 @@ def split_records(+sizes: List<&2,Nat>, result: S.Value) -> S.Value:
 def run_joined(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
                +room: Nat, +limit: Nat) -> S.Value:
   split_records(sizes,run_beside(at,depth,code,ls,m,plan,keys,room,limit))
+
+# The same with a limit for each loop.
+def run_joined_looped(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+                      +room: Nat, +limit: Nat, +width: Nat, +trips: Trips, +callees: Callees) -> S.Value:
+  split_records(sizes,run_looped(at,depth,code,ls,m,plan,keys,room,limit,width,trips,callees))
 
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,
