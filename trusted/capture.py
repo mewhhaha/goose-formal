@@ -257,7 +257,7 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
-def slice_and_vector(entry):
+def slice_and_vector(entry, *, lent=None):
     """One exclusive i32 slice and one growing vector. Other slices only supply lengths."""
     effect = entry.get("emission") or {}
     records = projected_records(entry)
@@ -269,9 +269,54 @@ def slice_and_vector(entry):
         return False
     fixed, vector = effect["revises"][0], effect["pushes"][0]
     tables = {f["ordinal"]: f["table"] for f in records[0]["observed"] if "table" in f}
+    if lent is not None:
+        # A caller's projection can include a const map that the callee never sees.
+        maps = [k for k, t in tables.items() if t["mode"] == "slice" and t["row"] == 4]
+        if len(maps) != 1 or maps[0] in lent or not {fixed, vector} <= set(lent):
+            return False
+        del tables[maps[0]]
     return (fixed != vector and {fixed, vector} <= tables.keys()
             and all(t["row"] == 4 and t["mode"] == ("dynamic" if k == vector else "mutable")
                     and (k in (fixed, vector) or not t["columns"]) for k, t in tables.items()))
+
+
+def vector_caller(functions, nodes):
+    """The only write is one call on the second record. A const map stays with the caller."""
+    if len(functions) != 2:
+        return False
+    root, leaf = functions
+    records = projected_records(root)
+    effect = root.get("emission") or {}
+    if (len(records) != 2 or effect.get("written") != 1 or not effect.get("steps")
+            or root["params"] != [records[0]["id"], records[1]["id"], 5] or root["results"]
+            or leaf.get("projected") != records[1] or len(effect["calls"]) != 1):
+        return False
+    call, = effect["calls"]
+    if (call.get("kind") != "whole" or call.get("function") != 1
+            or not slice_and_vector(leaf, lent=call.get("fields", ()))
+            or effect != {**leaf["emission"], "written": 1, "calls": [call]}):
+        return False
+
+    def body(fn):
+        pending, seen = [nodes[fn["root"]]["right"]], set()
+        while pending:
+            i = pending.pop()
+            if i in seen or i not in nodes:
+                continue
+            seen.add(i)
+            n = nodes[i]
+            yield n
+            pending.extend(n[k] for k in ("left", "right", "first", "third", "next"))
+
+    # No store in the caller, even to a field already in the callee's
+    # effects. Apart from the one call, only i64 queries are permitted.
+    actions = [n for n in body(root) if n["kind"] == 36 or n["kind"] == 20 and n["type_id"] != 5]
+    if (len(actions) != 1 or actions[0]["kind"] != 20
+            or actions[0]["symbol"] != nodes[leaf["root"]]["symbol"]):
+        return False
+    # Recover the fields actually used by the callee from its own body.
+    members = {n["symbol"] for n in body(leaf) if n["kind"] == 21}
+    return call["fields"] == [i for i, member in enumerate(records[1]["fields"]) if member in members]
 
 
 # The evidence of functions that only read. A record passed by value allows
@@ -4473,6 +4518,11 @@ class Projection(KnownCalls, GeneralLoops):
             for key in ("clears", "fits"):
                 if not effect[key]:
                     del effect[key]
+            callee = (root is not entry and root.get("emission", {}).get("written") == 1
+                      and slice_and_vector(entry, lent=self.used_fields(fn["id"], entry)))
+            caller = root is entry and vector_caller(list(self.functions.values()), self.projection)
+            if callee or caller:
+                return tree
             # The rows of a slice can lie in a table of the same kind, so none of these may change.
             moved = {tables[k]["row"] for k in {*changed, *([effect["code"]] if "code" in effect else [])}}
             require(not any(t["mode"] == "slice" and t["row"] in moved for t in tables.values()),
@@ -13359,7 +13409,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     # A helper is captured before its caller's written records are known.
     looping = any(own_loops(project.functions[i]) for i in project.loop_writers)
     require(looping or not project.copied_row, "expected a loop beside a copied row")
-    require("stores" in fn or looping or not project.element_store or slice_and_vector(fn),
+    require("stores" in fn or looping or not project.element_store or slice_and_vector(fn)
+            or vector_caller(list(project.functions.values()), project.projection),
             "expected an element store beside another written record")
     require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []

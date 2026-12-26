@@ -673,6 +673,13 @@ const UPDATES = {
       {type_id, header, lifetime, elements, normal, escape, construction: state, open0,
        publication: -1n, entry, start: -1n}) - 1);
   },
+  opt_collect_name_owner([p, c], sym) {
+    if (sym < 0n || sym >= BigInt(p.symbols.length)) return;
+    const owner = at(p.symbols, sym).owner;
+    if (owner < 0n || owner === c.cur_fn || owner >= BigInt(c.fn_to_idx.length)) return;
+    const oi = at(c.fn_to_idx, owner).value;
+    if (oi >= 0n) UPDATES.opt_collect_dep_val([c], -1n - oi);
+  },
   opt_collect_dep_val([c], val) {
     if (val === c.last_dep) return;
     c.last_dep = val;
@@ -963,9 +970,13 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
-    if (name === "opt_collect_dep_val") {
-      const [c] = model;
-      if (c.last_dep === args[0]) outcomes.add("duplicate");
+    if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
+      const c = model.at(-1), [arg] = args;
+      const owner = model[0].symbols?.[arg]?.owner;
+      const oi = c.fn_to_idx?.[owner]?.value;
+      const val = name === "opt_collect_dep_val" ? arg : owner !== c.cur_fn && oi >= 0n ? -1n - oi : undefined;
+      if (val === undefined) outcomes.add("skip");
+      else if (c.last_dep === val) outcomes.add("duplicate");
       else if (!c.slots.length) outcomes.add("append");
       else if (c.dep_used === BigInt(c.dep_edges.length)) outcomes.add("overflow");
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
@@ -998,8 +1009,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (stack) assert.equal(instance.exports.s.value, frame);
     counts.returns++;
   }
-  if (name === "opt_collect_dep_val") {
-    assert.equal(outcomes.size, 4);
+  if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
+    assert.equal(outcomes.size, name === "opt_collect_dep_val" ? 4 : 5, [...outcomes].join(", "));
     assert(counts.faults > 0);
   }
   // Keep the length writers' previous coverage and exercise their index check too.

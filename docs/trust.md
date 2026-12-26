@@ -1124,9 +1124,18 @@ no scalar, calls no other procedures and needs at most one new row. Any
 other observed table must be an i32 slice used only for its length.
 The [kernel](../trusted/kernel.py) checks the receiver of the element
 assignment and requires exactly one reserved row for the vector.
-A `const` slice of the same row type beside a changing table is still
-refused. This leaves `opt_collect_name_owner` and `opt_collect_name`
-outside the proof of [the dependency update](../examples/step_writers/opt_collect_dep_val.json).
+The [dependency writer](../examples/step_writers/opt_collect_dep_val.json)
+cannot read a `const` slice of i32 beside these updates.
+
+Its [caller](../examples/step_writers/opt_collect_name_owner.json)
+can read one such slice. The two records in this case have different
+types. Only a single call can write the second one. The caller has no
+assignments of its own. Both readers check the fields used by the
+callee against its body, because its projection also contains fields
+used only by the caller. The map must be absent from the fields the
+callee uses. As with other read-only slices, its rows must be disjoint
+from the writable rows and remain constant for the entire call. This
+does not yet cover the two calls in `opt_collect_name`.
 
 A local variable without `var` can also hold a copy of a row, as in
 [`opt_snap_discard`](../examples/step_writers/opt_snap_discard.json). It keeps
