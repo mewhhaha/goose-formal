@@ -68,6 +68,9 @@ def layouts():
                     book((0, "word", "3n"), (1, "word", "3n"), (2, "bit", "False{}"), (3, "table", "[[4n]]")))],
         "early": [("False{},[[9n,0n,1n]],1n", book((2, "bit", "True{}"), (3, "table", "[[9n,0n,1n]]"))),
                   ("False{},[[9n,0n,1n]],0n", book((2, "bit", "True{}"), (3, "table", "[[9n,5n,0n]]")))],
+        "looped": [("6n,[[4n],[5n],[9n]],2n", rows("[[6n],[7n],[9n]]", n="8n")),
+                   ("6n,[[4n]],0n", rows("[[4n]]", n="6n")),
+                   ("6n,[[4n]],2n", "S.Fault{}")],
     }
     for name, cases in goals.items():
         folder = Path(subprocess.check_output([ROOT / "gooxedo", "goals", SOURCE, name], text=True).splitlines()[-1])
@@ -85,9 +88,7 @@ def refused():
         refuse(name, lambda: capture.capture_root(ir, roots[name]), "IR capture: ")
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
-    # The general rule for loops reads this one. See loop_writers.py.
-    refuse("looped", lambda: capture.capture_root(ir, roots["looped"]), "IR capture: ")
-    print("Rejected", len(names) + 1, "functions outside the rule")
+    print("Rejected", len(names), "functions outside the rule")
 
 
 def in_range(table, index):

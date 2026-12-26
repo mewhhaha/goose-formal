@@ -469,6 +469,12 @@ class GeneralLoops:
                              and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
 
             index = moved(inside)
+            if index is None:
+                # The index can be a name that each round sets from a moving one, as in a binary search.
+                for m in inside:
+                    if m["kind"] == 10 and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"]))):
+                        moving = moving | {m["symbol"]}
+                index = moved(inside)
             require(index is not None, "expected a loop that moves through a table")
             # In `roots[alts[i].root]` the loop goes through `alts`.
             while inner_index := moved(self.below(self.node(index["right"]))):

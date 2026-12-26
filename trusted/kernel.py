@@ -1522,6 +1522,21 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
+def fitted_array(field, mode, ty, nodes, tokens, views):
+    """Check every resize of a field in a record procedure, which gives the array any new length.
+
+    A plain array can have a fill value. An array of records can only become shorter.
+    """
+    calls = array_calls("resize", nodes, tokens, field, views)
+    for call in calls:
+        target = nodes[nodes[call["first"]]["next"]]
+        fill = nodes.get(target["next"])
+        if (mode != "inline" or call["type_id"] != 0 or target["type_id"] != 5
+                or fill is not None and (fill["next"] != -1 or ty not in (1, 4, 5, 6, 8, 9) or fill["type_id"] not in (ty, 5))):
+            raise ValueError("unsupported array length")
+    return bool(calls)
+
+
 def grows_inside(loop, field, nodes, tokens, views):
     """Whether the loop body, or a function that it calls, changes the length of the given table."""
     declared = {n["symbol"]: n["id"] for n in nodes.values() if n["kind"] == 3}
@@ -1806,7 +1821,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
-        if stepped and any(array_calls("clear", nodes, tokens, field, views)):
+        if stepped and any(array_calls(k, nodes, tokens, field, views) for k in ("clear", "resize")):
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "clear": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]}
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
@@ -1861,7 +1876,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if changed:
                 layout.update(grow=True, columns=[{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}])
             return layout
-        if enlarged_array(field, mode, ty, nodes, tokens, views):
+        if stepped and fitted_array(field, mode, ty, nodes, tokens, views):
+            columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        elif enlarged_array(field, mode, ty, nodes, tokens, views):
             if append or outer["flags"]:
                 raise ValueError("expected one kind of array update")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "grow": True,
@@ -2901,19 +2918,25 @@ def audit_procedure(capture, root, emission, groups, target):
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
+        fitted = [k for k, t in tables.items() if fitted_array(members[k], t["mode"], t["row"], nodes, tokens, {})]
+        emptied = {*cleared, *fitted}
+        moved = {tables[k]["row"] for k in {*changed, *emptied, *([] if code is None else [code])} & set(tables)}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
                 | ({"written"} if len(groups) > 1 else set())
-                | {k for k in ("code", "appends", "clears", "joined") if k in emission}
+                | {k for k in ("code", "appends", "clears", "fits", "joined") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline")
+                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline", "slice")
                        for k, t in tables.items())
+                # A slice may show rows of any table of its kind, so none of these may change.
+                or any(t["mode"] == "slice" and (k == code or t["row"] in moved) for k, t in tables.items())
                 or emission.get("clears", []) != cleared or "clears" in emission and not cleared
-                or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
-                or any(t.get("clear") for k, t in tables.items() if k not in cleared)
-                or code in cleared
+                or emission.get("fits", []) != fitted or "fits" in emission and not fitted
+                or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in emptied)
+                or any(t.get("clear") for k, t in tables.items() if k not in emptied)
+                or code in emptied
                 or any(t["row"] == 6 for k, t in tables.items() if k in changed)
                 or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
                 or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
@@ -3921,6 +3944,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
     procedure = emission if emission and emission.get("procedure") else None
     joined = {i: base for i, _, base in joined_records(root)} if procedure else {}
+    shifts = {i: shift for i, shift, _ in joined_records(root)} if procedure else {}
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
         beside = procedure and position not in joined
@@ -3963,6 +3987,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     if count:
                         columns = constructor("Wasm_3a_Reserved", columns)
+                    if shifts[position] + field["ordinal"] in emission.get("fits", ()):
+                        columns = constructor("Wasm_3a_Elastic", columns)
                 elif rebuild:
                     if field["ordinal"] != rebuild["extent"]:
                         columns = constructor("Wasm_3a_Growable", offset, columns)

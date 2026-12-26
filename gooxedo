@@ -561,7 +561,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         called = [] if checked[-1] is None else known_parts(tables, checked[-1])
         selectors.extend([request.function, mark + str(node["id"]) + "".join(called)])
     if archive:
-        modulecheck.require_selection(tables, [int(i.lstrip("$+=").split(":")[0]) for i in selectors[1::2]], tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("$@+=").split(":")[0]) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -569,7 +569,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1].lstrip("$+=").split(":")[0])]
+        root = tables["nodes"][int(selectors[1].lstrip("$@+=").split(":")[0])]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -1081,7 +1081,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
         taken = procedure["pops"] if procedure else []
-        cleared = procedure.get("clears", []) if procedure else []
+        cleared = [*procedure.get("clears", []), *procedure.get("fits", [])] if procedure else []
 
         lost = {i for i, f in captured.written_places.items() if f["ordinal"] in {*taken, *cleared}} if procedure else set()
         for i, table in captured.tables.items():
@@ -1292,6 +1292,19 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                  "all other inputs. " if hidden and len(captured.records) == 1 else
                  "The referenced record is exclusive and disjoint from all other inputs. ")
                 + "The result is the final projection of every read or written field.")
+    if "steps" in (captured.emission or {}):
+        slices = [f["name"] for layout in captured.records for f in layout["observed"] if f.get("table", {}).get("mode") == "slice"]
+        if slices:
+            receipt["assumptions"].append(
+                f"The rows of the slices {', '.join(slices)} are live and lie apart from every written record, its tables, "
+                "their free space and scratch. They stay constant during the call.")
+    if target is not None and (captured.emission or {}).get("fits"):
+        fitted = [f["name"] for f in captured.written_fields if f["ordinal"] in captured.emission["fits"]]
+        receipt["assumptions"].append(
+            f"The function gives {', '.join(fitted)} other lengths. Each of these arrays owns its pool, whose cursor is the end "
+            "of its last row and at or above the pool floor. The remaining reservation holds every row that the code adds at any time, "
+            "beside the free rows listed for pushes. It lies below the pool control block and within current memory of fewer "
+            "than 65536 pages. It is writable and disjoint from everything above.")
     if captured.returns_view:
         receipt["assumptions"].append(
             "Slice results expose their offset, length and backing bytes. The pointer of a literal empty "

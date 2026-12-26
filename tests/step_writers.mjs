@@ -8,15 +8,45 @@ function at(rows, i) {
   if (i < 0n || i >= BigInt(rows.length)) throw new Fault();
   return rows[Number(i)];
 }
+const T_EOF = 0n, T_GT = 40n, T_INVALID = 255n;
+// Skip the tokens that the lexer refused.
+function refresh(cursor) {
+  let place = cursor.at, kind = T_EOF;
+  if (place < cursor.end) {
+    kind = at(cursor.tokens, place).kind;
+    while (kind === T_INVALID && place + 1n < cursor.end) kind = at(cursor.tokens, ++place).kind;
+  }
+  Object.assign(cursor, {at: place, kind});
+}
+function advance(cursor) {
+  const token = cursor.at, following = exact(token + 1n);
+  cursor.half_angle = false;
+  if (following < cursor.end) {
+    cursor.at = following;
+    cursor.kind = at(cursor.tokens, following).kind;
+    if (cursor.kind === T_INVALID) refresh(cursor);
+  } else refresh(cursor);
+  return token;
+}
 // Remove every row of the listed arrays, or of all arrays, and set the listed scalars.
 function reset(record, values = {}) {
   for (const [name, old] of Object.entries(record)) if (Array.isArray(old)) record[name] = [];
   for (const name of Object.keys(values)) assert(name in record, name);
   Object.assign(record, values);
 }
+// The most rows that a resized array has room for in the test. Nothing is claimed about more.
+const ROOM = 1100;
+// Give an array another length. New rows hold the fill value.
+function resize(rows, length, fill) {
+  if (length < 0n || length > BigInt(ROOM)) throw new Fault();
+  while (rows.length < Number(length)) rows.push(fill);
+  rows.length = Number(length);
+}
 const word = x => BigInt.asIntN(32, x);
 // A checked conversion to 32 bits, which stops when the number does not fit.
 function narrow(x) { if (word(x) !== x) throw new Fault(); return x; }
+// A sum of 64 bits, which stops when it overflows.
+function exact(x) { if (word64(x) !== x) throw new Fault(); return x; }
 // The number of an entry, which is added when it has none.
 function intern(numbers, entries, id) {
   const known = at(numbers, id);
@@ -342,6 +372,26 @@ const UPDATES = {
     if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
     return Number(indirect(p, id) || composite(p, id) && ownRelative(p, id));
   },
+  // The place where a library node was inlined, found by a binary search.
+  location_token([p], node) {
+    if (node < 0n || node >= BigInt(p.nodes.length)) return -1n;
+    const token = p.nodes[Number(node)].token, sites = p.inline_sites;
+    if (!sites.length || node < sites[0].first) return token;
+    if (token < 0n || token >= BigInt(p.tokens.length) || !at(p.sources, p.tokens[Number(token)].source).library) return token;
+    let low = 0, high = sites.length;
+    while (low < high) {
+      const middle = low + high >> 1;
+      if (sites[middle].first <= node) low = middle + 1; else high = middle;
+    }
+    return low > 0 && node < sites[low - 1].end ? sites[low - 1].site : token;
+  },
+  parse_refresh([c]) { refresh(c); },
+  parse_next([c]) { return advance(c); },
+  parse_accept([c], kind) {
+    if ((c.half_angle ? T_GT : c.kind) !== kind) return 0;
+    advance(c);
+    return 1;
+  },
   operation_return([p], body, value, token) {
     const id = node(p, N_RETURN, word(token));
     append(p, id, value);
@@ -422,6 +472,32 @@ const UPDATES = {
     let i = m.abort_helpers.findIndex(x => x.address === address && x.length === length);
     if (i < 0) i = m.abort_helpers.push({address, length}) - 1;
     return word64(m.abort_base + BigInt(i));
+  },
+  life_bump_gval_cell([l], cell) {
+    if (l.discovery || cell < 0n) return;
+    l.gcell_any_val_epoch = next(l.gcell_any_val_epoch);
+    if (BigInt(l.gcell_val_epoch.length) <= cell) resize(l.gcell_val_epoch, next(cell), 0n);
+    l.gcell_val_epoch[Number(cell)] = l.gcell_any_val_epoch;
+  },
+  life_mark_cell_read([l], cell) {
+    if (l.cls_act <= 0n || l.cls_self_dirty || cell < 0n || at(l.cells, cell).frame !== l.island) return;
+    if (BigInt(l.cell_read_act.length) <= cell) resize(l.cell_read_act, BigInt(l.cells.length), 0n);
+    l.cell_read_act[Number(cell)] = l.cls_act;
+  },
+  // The marks lie in blocks of 1024, which are added when they are needed.
+  life_par_vis_mark([st], node) {
+    const chunk = node >> 10n;
+    if (chunk >= BigInt(st.vis_keys.length)) resize(st.vis_keys, chunk + 64n, -1n);
+    let base = at(st.vis_keys, chunk);
+    if (base < 0n) {
+      base = BigInt(st.vis_gen.length);
+      resize(st.vis_gen, base + 1024n, 0n);
+      st.vis_keys[Number(chunk)] = word(base);
+    }
+    const place = base + (node & 1023n);
+    if (at(st.vis_gen, place) === st.vis_cur) return 0;
+    st.vis_gen[Number(place)] = st.vis_cur;
+    return 1;
   },
   // The functions of examples/step_rows.
   // The functions of examples/two_writers.
@@ -620,11 +696,24 @@ const FRAMES = {
   cc_memo_flags: [0n, 4n, 5n, 6n, 1n << 24n | 5n, 1n << 24n | 20n | 1n << 21n, 1n << 24n | 5n | 1n << 21n, 1n << 24n | 21n | 2n << 10n | 1n << 21n],
 };
 // Values that a table field often has, so that many calls get past the tests.
+// A cursor of the parser in a list of up to four tokens.
+const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
 const COMMON = {
+  life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
+  life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
+  life_par_vis_mark: {
+    arguments: [0n, 0n, 1n, 2n, 3n, 1023n, 1024n, 3072n, 5121n], vis_keys: [-1n, -1n, 0n, 1n, 2n], vis_gen: [0n, 1n, 2n], vis_cur: [0n, 1n, 2n],
+  },
   cc_run_skip: {arguments: [0n, 0n, 1n, 2n]},
   life_fp_map_clear: {touched_len: [0n, 0n, 1n, 1n, 2n], touched: [0n, 0n, 1n, 2n]},
   life_depth_note: {arguments: [0n, 0n, 1n, 2n, 3n, 5n], map_depths: [1n, 2n, 3n, 4n, 5n]},
   life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
+  parse_refresh: TOKENS,
+  parse_next: TOKENS,
+  parse_accept: TOKENS,
+  location_token: {
+    arguments: [0n, 1n, 2n, 3n], token: [0n, 1n, 2n], source: [0n, 1n], first: [0n, 0n, 1n, 2n], end: [2n, 3n, 4n],
+  },
   cg_image_owner: IMAGES,
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
@@ -654,7 +743,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -708,7 +797,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
-  const counts = {returns: 0, faults: 0}, answers = new Set(), page = 16384;
+  const resized = signature.emission?.fits ?? [];
+  const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -734,7 +824,17 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         const {mode, stride, columns, fields, row: element} = field.table;
         const length = common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
-        const spare = field.ordinal === buffer ? room : stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
+        const spare = field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
+          stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
+        if (mode === "slice") {
+          // An address and a length in one word. Nothing of it changes.
+          const rows = Array.from({length}, () => Object.fromEntries(columns.map(c => [c.name, value(c.type, c.name)])));
+          const data = take(length * stride);
+          state[field.name] = rows;
+          places.push(() => [[5, pos, BigInt(length) << 32n | BigInt(data)],
+            ...rows.flatMap((row, i) => columns.map(c => [c.type, data + i * stride + c.offset, row[c.name]]))]);
+          continue;
+        }
         assert(["dynamic", "inline"].includes(mode));
         const header = mode === "inline" ? pos : take(24), data = take(length * stride + spare + 16), pool = data + length * stride + spare;
         if (mode === "dynamic") memory.writeUInt32LE(header, pos);
