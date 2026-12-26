@@ -23,7 +23,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from trusted.layout import checked_indices, layout
+from trusted.layout import Reader, checked_indices, layout
 from trusted.modulecheck import declarations, hosted_flags, SELFHOST_PAGES
 from trusted.syntax import Source
 
@@ -33,6 +33,7 @@ class Function:
     source: str
     signature: tuple | None
     body: str | None
+    ambiguous: bool = False
 
 
 def plan(examples=ROOT / "examples"):
@@ -70,6 +71,66 @@ def declaration(data, source, name, block):
     raise ValueError(f"unterminated function at {name['text']}")
 
 
+def function_names(plain, named, imported, defined):
+    """Read the extra name section only if it labels exactly the library we compared.
+
+    The release backend writes imports, then every live Goose function in
+    index order up to _start. Some runtime helpers after _start have no name.
+    """
+    if not named.startswith(plain):
+        raise ValueError("--wasm-names changed the program")
+    suffix = Reader(named[len(plain):])
+    if suffix.byte() != 0:
+        raise ValueError("expected a custom section")
+    section = suffix.part()
+    suffix.done()
+    if section.vector() != b"name" or section.byte() != 1:
+        raise ValueError("expected Wasm function names")
+    names = section.part()
+    section.done()
+    entries = {}
+    for _ in range(names.u32()):
+        index, name = names.u32(), names.vector().decode()
+        if index in entries or index >= imported + defined:
+            raise ValueError("duplicate or out-of-range Wasm name index")
+        entries[index] = name
+    names.done()
+    start = [i for i, name in entries.items() if name == "_start" and i >= imported]
+    if len(start) != 1 or any(i not in entries for i in range(start[0])):
+        raise ValueError("incomplete Wasm function names")
+    by_name = defaultdict(list)
+    for index in range(imported, start[0]):
+        by_name[entries[index]].append(index)
+    return by_name
+
+
+def named_indices(declared, sources, stats, names):
+    """The newer backend drops functions after checking reachability.
+
+    Statistics give declaration sites but include functions that disappeared.
+    The name section gives indices but omits source locations. Only identify
+    a body if both halves of this join are unambiguous. None means ambiguous,
+    a missing key means the function was not emitted.
+    """
+    reached = defaultdict(list)
+    for entry in stats["function_names"]:
+        reached[entry["name"]].append(entry)
+    indices = {}
+    for node, (name, line, module) in declared.items():
+        if name not in names:
+            continue
+        sites = reached[name]
+        if len(sites) != 1 or len(names[name]) != 1:
+            indices[node] = None
+            continue
+        entry = sites[0]
+        if (entry["id"], entry["source"], entry["line"]) != (node, sources[module], line):
+            indices[node] = None
+            continue
+        indices[node] = names[name][0]
+    return indices
+
+
 def snapshot(root, selected):
     """Compile the whole library, then resolve names separately in each build."""
     root = root.resolve()
@@ -77,16 +138,29 @@ def snapshot(root, selected):
     source = tree / "main.goose"
     version = subprocess.check_output([compiler, "--version"], text=True).splitlines()[0]
     print(f"{root.name}: {version}", file=sys.stderr, flush=True)
+    help_text = subprocess.check_output([compiler, "--help"], stderr=subprocess.STDOUT)
     flags = [compiler, "--library", "-O2", *hosted_flags(SELFHOST_PAGES)]
     with tempfile.TemporaryDirectory() as work:
         wasm, stats = Path(work) / "library.wasm", Path(work) / "stats.json"
         subprocess.run([*flags, source, "--wasm-stats", stats, "-o", wasm], check=True, stdout=subprocess.DEVNULL)
-        binary = layout(wasm.read_bytes())
+        plain = wasm.read_bytes()
+        binary = layout(plain)
+        names = None
+        if b"--wasm-names" in help_text.split():
+            named = Path(work) / "named.wasm"
+            subprocess.run([*flags, "--wasm-names", source, "-o", named], check=True, stdout=subprocess.DEVNULL)
+            names = function_names(plain, named.read_bytes(), binary.imported, len(binary.bodies))
         ir = json.loads(subprocess.check_output([*flags, "--check", "--dump-ir", source]))
-        bindings = checked_indices(ir, binary, json.loads(stats.read_bytes()))
+        stats = json.loads(stats.read_bytes())
+    return collect(ir, tree, selected, binary, stats, names)
 
+
+def collect(ir, tree, selected, binary, stats, names):
+    declared = declarations(ir, tree)
+    bindings = (checked_indices(ir, binary, stats) if names is None
+                else named_indices(declared, ir["sources"], stats, names))
     grouped = defaultdict(list)
-    for root_id, (name, _, module) in declarations(ir, tree).items():
+    for root_id, (name, _, module) in declared.items():
         path = Path(ir["sources"][module])
         key = path.relative_to(tree).as_posix(), name
         if key in selected:
@@ -102,10 +176,14 @@ def snapshot(root, selected):
             block = ir["tokens"][ir["nodes"][node["right"]]["token"]]
             text = declaration(data, src, name, block)
             signature, code = None, None
-            if root_id in bindings:
-                body, signature, _ = binary.body(bindings[root_id])
-                code = sha256(body.data).hexdigest()
-            found[key].append(Function(sha256(text).hexdigest(), signature, code))
+            if (index := bindings.get(root_id)) is not None:
+                # Compare full body bytes even for opcodes outside the proof interpreter.
+                rank = index - binary.imported
+                _, offset, size = binary.bodies[rank]
+                code = sha256(binary.code[offset:offset + size]).hexdigest()
+                signature = binary.signatures[rank]
+            ambiguous = root_id in bindings and index is None
+            found[key].append(Function(sha256(text).hexdigest(), signature, code, ambiguous))
     return found
 
 
@@ -120,6 +198,9 @@ def changes(selected, before, after):
             continue
         a, b = old[0], new[0]
         text = "same" if a.source == b.source else "changed"
+        if b.ambiguous:
+            yield (*key, kind, text, "ambiguous", "ambiguous")
+            continue
         if b.body is None:
             yield (*key, kind, text, "not emitted", "not emitted")
             continue
@@ -141,8 +222,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--plans", type=Path, default=ROOT / "examples",
+                        help="directory with compiler.json, agreed.json and reported.json")
     args = parser.parse_args()
-    selected = plan()
+    selected = plan(args.plans)
     old = snapshot(args.baseline, selected)
     new = snapshot(args.candidate, selected)
     rows = list(changes(selected, old, new))

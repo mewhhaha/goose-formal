@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.compare_compilers import Function, Source, changes, declaration, plan, report
+from tools.compare_compilers import (Function, Source, changes, declaration, function_names,
+                                     named_indices, plan, report)
 
 
 class Declarations(unittest.TestCase):
@@ -53,6 +54,46 @@ class Plans(unittest.TestCase):
                 plan(folder)
 
 
+class Names(unittest.TestCase):
+    plain = b"\0asm\1\0\0\0"
+
+    @classmethod
+    def named(cls, rows):
+        def segment(data):
+            return bytes([len(data)]) + data
+        names = bytes([len(rows)]) + b"".join(bytes([i]) + segment(n) for i, n in rows)
+        return cls.plain + b"\0" + segment(segment(b"name") + b"\1" + segment(names))
+
+    def test_imports_start_and_helpers_are_not_source_functions(self):
+        data = self.named([(0, b"f"), (1, b"f"), (2, b"g"), (3, b"f"),
+                           (4, b"_start"), (6, b"f")])
+        self.assertEqual(function_names(self.plain, data, 1, 6), {"f": [1, 3], "g": [2]})
+
+    def test_reject_incomplete_or_unrelated_names(self):
+        for rows in ([(0, b"f")], [(1, b"_start")], [(0, b"f"), (0, b"_start")],
+                     [(0, b"_start"), (1, b"_start")], [(0, b"_start"), (2, b"helper")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                function_names(self.plain, self.named(rows), 0, 2)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            function_names(self.plain, b"X" + self.named([(0, b"_start")]), 0, 1)
+        with self.assertRaises(ValueError):
+            function_names(self.plain, self.named([(0, b"_start")]) + b"X", 0, 1)
+
+    def test_only_unique_matching_sites_get_bodies(self):
+        declared = {8: ("f", 15, 0), 9: ("unused", 20, 0)}
+        site = {"id": 8, "line": 15, "name": "f", "source": "a.goose"}
+
+        def indices(sites, names):
+            return named_indices(declared, ["a.goose"], {"function_names": sites}, names)
+        self.assertEqual(indices([site], {"f": [4]}), {8: 4})
+        self.assertEqual(indices([site], {}), {})
+        self.assertEqual(indices([site], {"f": [4, 5]}), {8: None})
+        for sites in ([], [site, dict(site, id=12)], [dict(site, source="other.goose")],
+                      [dict(site, line=13)], [dict(site, id=99)]):
+            with self.subTest(sites=sites):
+                self.assertEqual(indices(sites, {"f": [4]}), {8: None})
+
+
 class Comparisons(unittest.TestCase):
     def setUp(self):
         self.one, self.other = ("a.goose", "f"), ("b.goose", "f")
@@ -75,6 +116,9 @@ class Comparisons(unittest.TestCase):
         after[self.one] = [Function("a", None, None)]
         self.assertEqual(next(changes(self.plan, self.before, after)),
                          (*self.one, "full", "same", "not emitted", "not emitted"))
+        after[self.one] = [Function("a", None, None, ambiguous=True)]
+        self.assertEqual(next(changes(self.plan, self.before, after)),
+                         (*self.one, "full", "same", "ambiguous", "ambiguous"))
 
     def test_csv_counts_all_rows_and_keeps_diagnostics_separate(self):
         rows = list(changes(self.plan, self.before, {self.other: [self.original]}))

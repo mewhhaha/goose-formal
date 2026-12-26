@@ -1174,10 +1174,20 @@ A missing or ambiguous match needs manual review. A declaration without
 a compiled body is marked `not emitted`. An incomplete baseline stops the
 comparison. Record both checkout revisions alongside the CSV.
 
+For the pinned compiler, the checked declarations determine the Wasm
+indices. Newer compilers can omit bodies after reachability analysis.
+When the compiler supports `--wasm-names`, the tool builds a second time
+with names. It requires the complete first binary followed by just a name
+section. It matches each body to a unique entry in the build statistics
+and checks the node, file and line against the declaration in the IR.
+Duplicate declarations and uncertain body identities are reported separately.
+This extra lookup is confined to the comparison tool.
+
 A renumbered call can change the bytes without changing the result.
 Conversely, an unchanged body can call a changed function or use a new
 record layout. Use the report to plan proof repairs. Changing the pin
-still needs a full run with fresh proofs.
+still needs a full run with fresh proofs. See the [release comparison for
+issue #411](docs/compiler-migration.md) for the first 741 entries.
 
 ### Measure the compiler plan separately
 
