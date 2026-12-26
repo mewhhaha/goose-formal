@@ -2508,13 +2508,26 @@ def compare_float_bits(op: Op, +frac: Nat, +exp: Nat, +a: List<&2,Bool>, +b: Lis
   valid = Bool.and(Bool.not(nan_bits(frac,exp,a)),Bool.not(nan_bits(frac,exp,b)))
   float_test(op,valid,float_order(Nat.add(frac,exp),a,b))
 
-def float_compare(other: Value, op: Op, width: Nat, x: Nat) -> Value:
-  match other width:
-    case Good{Float{32n,y}} 32n:
+# Only comparisons inspect the other operand of a floating value.
+# In particular, logical and/or fault even if its width or right
+# operand is not yet known in a proof of a short-circuit expression.
+def float_relation(op: Op) -> Bool:
+  match op:
+    case Eq{}: True{}
+    case Ne{}: True{}
+    case Lt{}: True{}
+    case Gt{}: True{}
+    case Le{}: True{}
+    case Ge{}: True{}
+    case _: False{}
+
+def float_compare(enabled: Bool, other: Value, op: Op, width: Nat, x: Nat) -> Value:
+  match enabled other width:
+    case True{} Good{Float{32n,y}} 32n:
       compare_float_bits(op,23n,8n,B.digits(32n,x),B.digits(32n,y))
-    case Good{Float{64n,y}} 64n:
+    case True{} Good{Float{64n,y}} 64n:
       compare_float_bits(op,52n,11n,B.digits(64n,x),B.digits(64n,y))
-    case _ _: Fault{}
+    case _ _ _: Fault{}
 
 def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
@@ -2525,7 +2538,8 @@ def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
     case Good{Word{x}}:
       right(op, policy, x, b)
     case Good{Float{width,x}}:
-      float_compare(b,op,width,x)
+      +op = op
+      float_compare(float_relation(op),b,op,width,x)
     case Good{Limit{low,k}}:
       from_boundary(b,low,op,k)
     case Good{Power{n}}:

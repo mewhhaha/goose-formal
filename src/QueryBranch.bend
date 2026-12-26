@@ -45,12 +45,8 @@ def share(+x: S.Value, +hit: Bool, +n: Nat, +yes: S.Value, +no: S.Value, +p: S.P
           {==}
     case S.Good{S.Int{w,n}}:
       {==}
-    case S.Good{S.Float{w,value}}:
-      match hit:
-        case True{}:
-          {==}
-        case False{}:
-          {==}
+    case S.Good{S.Float{w,n}}:
+      {==}
     case S.Good{S.Limit{False{},bits}}:
       match hit:
         case True{}:

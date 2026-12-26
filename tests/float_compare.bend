@@ -102,12 +102,33 @@ def mixed_zeros(+n: Nat, +m: Nat) ->
     {Bool.pick(Cmp,_,LT{},EQ{}) == EQ{} : Cmp}
   {==}
 
+# A float cannot be the left operand of a short-circuit expression.
+# The result is a fault even when the right operand is still unknown.
+def blocked(+op: S.Op,p: S.Policy,+w: Nat,+x: Nat,+right: S.Value,off: {S.float_relation(op) == False{} : Bool}) ->
+  {S.binary(op,p,S.Good{S.Float{w,x}},right) == S.Fault{} : S.Value}:
+  %Equal.sym(Bool,S.float_relation(op),False{},off) :
+    {S.float_compare(_,right,op,w,x) == S.Fault{} : S.Value}
+  {==}
+
+def logic(+w: Nat,+x: Nat,+other: S.Value) ->
+  {S.binary(S.And{},S.Exact{},S.Good{S.Float{w,x}},other) == S.Fault{} : S.Value} &
+  {S.binary(S.Or{},S.Exact{},S.Good{S.Float{w,x}},other) == S.Fault{} : S.Value}:
+  (blocked(S.And{},S.Exact{},w,x,other,{==}),blocked(S.Or{},S.Exact{},w,x,other,{==}))
+
+def enabled() ->
+  {[S.float_relation(S.Eq{}),S.float_relation(S.Ne{}),S.float_relation(S.Lt{}),S.float_relation(S.Gt{}),
+    S.float_relation(S.Le{}),S.float_relation(S.Ge{})] == [True{},True{},True{},True{},True{},True{}] : List<&2,Bool>}:
+  {==}
+
 # The compact bit-list tests below the ABI cover the actual source
 # operation on the represented words, without evaluating huge naturals.
 def binary32(+op: S.Op, +a: List<&2,Bool>, +b: List<&2,Bool>,
+             allowed: {S.float_relation(op) == True{} : Bool},
              wa: {B.width(a) == 32n : Nat}, wb: {B.width(b) == 32n : Nat}) ->
   {S.binary(op,S.Exact{},S.f32(B.value(a)),S.f32(B.value(b))) == S.compare_float_bits(op,23n,8n,a,b) : S.Value}:
   +want = S.compare_float_bits(op,23n,8n,a,b)
+  %Equal.sym(Bool,S.float_relation(op),True{},allowed) :
+    {S.float_compare(_,S.f32(B.value(b)),op,32n,B.value(a)) == want : S.Value}
   %wa : {S.compare_float_bits(op,23n,8n,B.digits(_,B.value(a)),B.digits(32n,B.value(b))) == want : S.Value}
   %wb : {S.compare_float_bits(op,23n,8n,B.digits(B.width(a),B.value(a)),B.digits(_,B.value(b))) == want : S.Value}
   +x = B.digits(B.width(a),B.value(a))
@@ -117,9 +138,12 @@ def binary32(+op: S.Op, +a: List<&2,Bool>, +b: List<&2,Bool>,
   {==}
 
 def binary64(+op: S.Op, +a: List<&2,Bool>, +b: List<&2,Bool>,
+             allowed: {S.float_relation(op) == True{} : Bool},
              wa: {B.width(a) == 64n : Nat}, wb: {B.width(b) == 64n : Nat}) ->
   {S.binary(op,S.Exact{},S.f64(B.value(a)),S.f64(B.value(b))) == S.compare_float_bits(op,52n,11n,a,b) : S.Value}:
   +want = S.compare_float_bits(op,52n,11n,a,b)
+  %Equal.sym(Bool,S.float_relation(op),True{},allowed) :
+    {S.float_compare(_,S.f64(B.value(b)),op,64n,B.value(a)) == want : S.Value}
   %wa : {S.compare_float_bits(op,52n,11n,B.digits(_,B.value(a)),B.digits(64n,B.value(b))) == want : S.Value}
   %wb : {S.compare_float_bits(op,52n,11n,B.digits(B.width(a),B.value(a)),B.digits(_,B.value(b))) == want : S.Value}
   +x = B.digits(B.width(a),B.value(a))
