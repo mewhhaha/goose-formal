@@ -1148,6 +1148,37 @@ declarations under the source file's directory. Use `--coverage DIR` to
 choose a different scope. The whole-module check still requires every
 declaration in scope.
 
+### Compare compiler releases
+
+Before changing the compiler pin, bootstrap both checkouts with
+`python3 scripts/bootstrap.py --verify` in each one. The first checkout
+should match the current proof plans. With the candidate in a second
+directory, run this from the proof repository.
+
+```sh
+python3 tools/compare_compilers.py ../goose-to-wasm ../candidate > changes.csv
+```
+
+The [comparison](tools/compare_compilers.py) builds each checkout's own
+`selfhost/main.goose` as an optimized Wasm library with the same memory
+settings. It matches planned functions by relative module path and
+function name. The CSV includes both the full and partial plans. For
+each match it compares three things separately.
+
+* The declaration from its modifiers through its closing brace, including
+  comments and whitespace inside it.
+* The Wasm parameter and result types.
+* The bytes of the body, including local declarations and call indices.
+
+A missing or ambiguous match needs manual review. A declaration without
+a compiled body is marked `not emitted`. An incomplete baseline stops the
+comparison. Record both checkout revisions alongside the CSV.
+
+A renumbered call can change the bytes without changing the result.
+Conversely, an unchanged body can call a changed function or use a new
+record layout. Use the report to plan proof repairs. Changing the pin
+still needs a full run with fresh proofs.
+
 ### Measure the compiler plan separately
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
