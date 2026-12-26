@@ -101,12 +101,12 @@ const constant = (f, number, wide) => { f.code.push(wide ? 0x42n : 0x41n, ...sig
 const ADDRESS = wide => wide ? 0x7en : 0x7fn;
 // Notes where an instruction begins, so that a later pass can change it.
 function note(f, opcode, operand) {
-  if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: narrow(operand), opcode});
-}
-function get(f, slot) {
   // -O2 keeps the low 32 bits of the recorded operand. The instruction
   // itself uses the whole slot, even outside the source entry condition.
-  if (slot >= f.params) note(f, 0x20n, word(slot));
+  if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: word(operand), opcode});
+}
+function get(f, slot) {
+  if (slot >= f.params) note(f, 0x20n, slot);
   op(f, 0x20n, slot);
 }
 function slotAddress(f, wide, address, index, offset) {
@@ -116,8 +116,7 @@ function slotAddress(f, wide, address, index, offset) {
   if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
 }
 function save(f, type) {
-  const slot = f.params + BigInt(f.locals.length);
-  if (slot !== word64(slot)) throw new Fault();
+  const slot = word64(f.params + BigInt(f.locals.length));
   f.locals.push(type);
   note(f, 0x21n, slot);
   op(f, 0x21n, slot);
@@ -846,7 +845,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
   const links = {first: 0, previous: 0};
   const slots = {cg_forward_span: 3, cg_sp_slot_addr: 2, cg_sp_load64: 2}[name];
-  if (slots) counts.outside = 0;
+  const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
+  if (slots || saves) counts.outside = 0;
+  let secondOnly = 0;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -920,6 +921,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     let args = integers && draw();
     ALIKE[name]?.(model, ...args, pick);
+    // Force the last encodable slot, with a second recorded save just beyond it.
+    if (saves === 2 && run === 0) {
+      const [f, flags] = model;
+      f.params = (1n << 31n) - 1n - BigInt(f.locals.length);
+      f.record_events = flags.cg_dynamic_heap = 1n;
+    }
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
     if (stack) {
@@ -936,7 +943,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     args ??= draw();
     // The test buffers are short enough for all the recorded positions.
     // Keep checking the complete memory even if a slot is out of range.
-    const outside = slots && args.slice(0, slots).some(x => word(x) !== x);
+    const firstSlot = saves && model[0].params + BigInt(model[0].locals.length);
+    const outside = slots ? args.slice(0, slots).some(x => word(x) !== x) :
+      saves && (word(firstSlot) !== firstSlot || (saves === 2 && word(firstSlot + 1n) !== firstSlot + 1n));
     if (linked) {
       // The machine can also write a self-link at the newly appended index
       // or wrap an overflowing count. Neither counts as a valid input here.
@@ -971,14 +980,16 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
     if (stack) assert.equal(instance.exports.s.value, frame);
+    if (saves === 2 && outside && word(firstSlot) === firstSlot && model[0].record_events && model[1].cg_dynamic_heap) secondOnly++;
     if (outside) counts.outside++;
     else counts.returns++;
   }
   const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
-  if (slots) {
-    assert(counts.outside > 0 && counts.returns >= 18000, `${name} missed a slot boundary`);
+  if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");
+  if (slots || saves) {
+    assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);
     assert.equal(counts.faults, 0);
   }
   const total = ["check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
