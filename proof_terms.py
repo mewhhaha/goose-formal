@@ -495,6 +495,7 @@ class Book:
         if fn in (
             "Semantics_3a_trailing",
             "Semantics_3a_product__fits",
+            "Semantics_3a_product__fits__at",
             "Semantics_3a_quotient",
             "Semantics_3a_endpoint__quotient",
             "Semantics_3a_rem__signed",

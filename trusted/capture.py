@@ -12799,12 +12799,15 @@ class Projection(KnownCalls, GeneralLoops):
             else:
                 op = "S.SignedDiv{False{}}" if quotient else "S.SignedRem{}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
-        if k == 19 and t["text"] == "*" and ty == 5:
+        if k == 19 and t["text"] == "*" and ty in (4, 5):
             factor, value = row(nodes, n["left"]), row(nodes, n["right"])
-            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == 23
-                    and factor["type_id"] == value["type_id"] == 5
+            require(n["aux"] == ty and sym == -1 and n["integer"] == t["kind"] == 23
+                    and factor["type_id"] == value["type_id"] == ty
                     and factor["coerced_type"] == value["coerced_type"] == -1,
-                    "expected an unconverted i64 product")
+                    "expected an unconverted signed product")
+            if ty == 4:
+                self.arithmetic = True
+                return f"G.Binary{{S.SignedMul32{{}}, {term(n['left'])}, {term(n['right'])}}}"
             owner = bindings.get(factor["symbol"], {}).get("owner")
             if (factor["kind"] == 17 and value["kind"] == 12 and value["integer"] in (4, 8)
                     and self.functions.get(owner, {}).get("writer")):
