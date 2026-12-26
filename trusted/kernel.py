@@ -3166,6 +3166,18 @@ def audit_report(capture, target):
         raise ValueError("unlisted error report")
 
 
+def audit_stops(capture, source, partial):
+    """A proof that ends at error reports names each function called there, and leaves open when there is an answer."""
+    if "stops" not in capture:
+        return
+    stops, tokens = capture["stops"], {t["id"]: t["text"] for t in capture["tokens"]}
+    read = {f["root"] for f in capture["functions"]}
+    called = {tokens.get(n["token"]) for n in capture["nodes"] if n["kind"] == 3 and n["id"] not in read}
+    if (not partial or not isinstance(stops, list) or not stops or any(type(n) is not str for n in stops) or stops != sorted(set(stops))
+            or not set(stops) <= called or "report" in capture["functions"][0] or "G.Abort{}" not in source):
+        raise ValueError("invalid list of error reports that end the claim")
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -4753,6 +4765,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         source = (folder / "Capture.bend").read_text()
         audit_tree(kernel, source, capture["functions"])
         audit_known_source(capture, source)
+        audit_stops(capture, source, partial)
         if not slices_unchanged(capture["functions"][0], source):
             raise ValueError("unsupported slice or stored reference beside a write")
         if scope is not None:

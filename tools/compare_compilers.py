@@ -36,14 +36,15 @@ class Function:
 
 
 def plan(examples=ROOT / "examples"):
-    """Read both proof plans, keeping module names in the keys."""
+    """Read all compiler plans, keeping module names in the keys."""
     selected = {}
-    for filename, kind in (("compiler.json", "full"), ("agreed.json", "partial")):
+    for filename, kind in (("compiler.json", "full"), ("agreed.json", "partial"), ("reported.json", "reported")):
         for row in json.loads((examples / filename).read_bytes()):
             key = row["module"], row["function"]
             if key in selected:
                 raise ValueError(f"duplicate planned function {key}")
-            if row.get("partial", False) is not (kind == "partial"):
+            if (row.get("partial", False) is not (kind != "full")
+                    or bool(row.get("assumes")) != (kind == "reported")):
                 raise ValueError(f"wrong plan for {key}")
             selected[key] = kind
     return selected

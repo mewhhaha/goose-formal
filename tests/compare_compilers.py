@@ -36,7 +36,15 @@ class Plans(unittest.TestCase):
             (folder / "compiler.json").write_text(json.dumps([full]))
             agreed = folder / "agreed.json"
             agreed.write_text(json.dumps([partial]))
-            self.assertEqual(plan(folder), {("a.goose", "visit"): "full", ("b.goose", "visit"): "partial"})
+            reported = folder / "reported.json"
+            guarded = dict(partial, module="c.goose", assumes="diagnose")
+            reported.write_text(json.dumps([guarded]))
+            self.assertEqual(plan(folder), {("a.goose", "visit"): "full", ("b.goose", "visit"): "partial",
+                                            ("c.goose", "visit"): "reported"})
+            reported.write_text(json.dumps([dict(guarded, assumes="")]))
+            with self.assertRaisesRegex(ValueError, "wrong plan"):
+                plan(folder)
+            reported.write_text(json.dumps([guarded]))
             agreed.write_text(json.dumps([dict(full, partial=True)]))
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 plan(folder)

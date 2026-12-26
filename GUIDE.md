@@ -1162,8 +1162,8 @@ python3 tools/compare_compilers.py ../goose-to-wasm ../candidate > changes.csv
 The [comparison](tools/compare_compilers.py) builds each checkout's own
 `selfhost/main.goose` as an optimized Wasm library with the same memory
 settings. It matches planned functions by relative module path and
-function name. The CSV includes both the full and partial plans. For
-each match it compares three things separately.
+function name. The CSV lists full proofs, partial proofs and proofs up to an
+error report separately. For each match it compares three things.
 
 * The declaration from its modifiers through its closing brace, including
   comments and whitespace inside it.

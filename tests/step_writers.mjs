@@ -8,7 +8,7 @@ function at(rows, i) {
   if (i < 0n || i >= BigInt(rows.length)) throw new Fault();
   return rows[Number(i)];
 }
-const T_EOF = 0n, T_GT = 40n, T_INVALID = 255n;
+const T_EOF = 0n, T_GT = 40n, T_SHR = 44n, T_INVALID = 255n;
 // Skip the tokens that the lexer refused.
 function refresh(cursor) {
   let place = cursor.at, kind = T_EOF;
@@ -27,6 +27,13 @@ function advance(cursor) {
     if (cursor.kind === T_INVALID) refresh(cursor);
   } else refresh(cursor);
   return token;
+}
+// The proof says nothing about inputs that lead to an error report.
+function report() { throw new Fault(); }
+function parseError(cursor) {
+  cursor.failed = true;
+  const reported = cursor.at < cursor.end && at(cursor.tokens, cursor.at).kind === T_EOF && (at(cursor.tokens, cursor.at).flags & 1n) !== 0n;
+  if (!cursor.tentative && !reported) report();
 }
 // Remove every row of the listed arrays, or of all arrays, and set the listed scalars.
 function reset(record, values = {}) {
@@ -398,6 +405,17 @@ const UPDATES = {
     advance(c);
     return 1;
   },
+  parse_error([p, c]) { parseError(c); },
+  parse_angle_end([p, c]) {
+    if (UPDATES.parse_accept([c], T_GT)) return;
+    if (c.kind !== T_SHR) return parseError(c);
+    c.half_angle = true;
+  },
+  parse_expect([p, c], kind) {
+    const token = c.at;
+    if (!UPDATES.parse_accept([c], kind)) parseError(c);
+    return token;
+  },
   operation_return([p], body, value, token) {
     const id = node(p, N_RETURN, word(token));
     append(p, id, value);
@@ -746,6 +764,9 @@ const COMMON = {
   parse_refresh: TOKENS,
   parse_next: TOKENS,
   parse_accept: TOKENS,
+  parse_error: {...TOKENS, tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
+  parse_angle_end: {...TOKENS, kind: [0n, 40n, 44n, 44n, 255n], tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
+  parse_expect: {...TOKENS, tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
   location_token: {
     arguments: [0n, 1n, 2n, 3n], token: [0n, 1n, 2n], source: [0n, 1n], first: [0n, 0n, 1n, 2n], end: [2n, 3n, 4n],
   },
@@ -778,7 +799,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -891,6 +912,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     // A slice of i32 numbers is an address and a length in one word.
     const draw = () => params.map(type => {
+      if (type === 12) {
+        const text = Array.from({length: pick(5)}, () => value(6)), pos = take(text.length);
+        places.push(() => text.map((x, i) => [6, pos + i, x]));
+        lists.set(text, BigInt(text.length) << 32n | BigInt(pos));
+        return text;
+      }
       if (type !== integers) return value(type, "arguments");
       const numbers = Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
       places.push(() => numbers.map((x, i) => [4, pos + 4 * i, x]));
@@ -905,7 +932,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       }
       model.push(values);
     }
-    let args = integers && draw();
+    let args = (integers || params.includes(12)) ? draw() : undefined;
     ALIKE[name]?.(model, ...args, pick);
     const frame = take(stack);
     assert(next < first + page && next < memory.length);

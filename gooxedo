@@ -406,7 +406,7 @@ class Request:
     proofs: Path | None = None
     contracts: Path | None = None
     returns: object | None = None
-    # The unproved function whose call ends the proof. None if there is none.
+    # The unproved function whose call ends the proof, or several with commas. None if there is none.
     assumes: str | None = None
     # Whether to skip the known shapes and capture each loop with the general rule.
     general: bool = False
@@ -585,10 +585,12 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     checked = [captured or lookup.read(r.function, r.params, index, r.general, known_roots(tables, r.known))
                for captured, r, index in zip(checked, requests, indices)]
     for request, captured in zip(requests, checked):
-        reporter = captured.reporter if captured.report is not None else None
+        reporter = ",".join(modulecheck.unproved_calls(captured.evidence) or ()) or None
         if request.assumes != reporter:
             raise ValueError(f"{request.function} is proved only up to its call of {reporter}, so its plan entry has to say so"
                              if reporter else f"{request.function} does not call {request.assumes}")
+        if "stops" in captured.evidence and not request.partial:
+            raise ValueError(f"{request.function} has no result where it calls {reporter}, so only a partial proof can end there")
         if len(captured.known) != len(request.known):
             raise ValueError(f"{request.function} does not call every function that its plan entry calls known")
     if options:
@@ -1007,6 +1009,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "The theorem does not say for which inputs the source has an answer. "
             "For the others it says nothing about the code. An input counts as having none "
             "also if a sum overflows or a loop is still running at its limit.")
+        if "stops" in captured.evidence:
+            receipt["assumes"] = captured.evidence["stops"]
+            receipt["assumptions"].append(
+                f"The theorem says nothing about inputs that reach a call of {' or '.join(receipt['assumes'])}, "
+                "which has no proof here. They count as having no answer.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
         if captured.writer.get("record"):
@@ -1511,7 +1518,8 @@ def automatic_claims(claims, checks, post):
 
 def report_scope(record):
     if "assumes" in record:
-        print("Incomplete, holds only up to the call of " + ", ".join(record["assumes"]))
+        print("Incomplete, " + ("says nothing about inputs that reach a call of " if "partial" in record else "holds only up to the call of ")
+              + " or ".join(record["assumes"]))
     if "returns" in record:
         print("Returns " + describe(record["returns"]))
     elif "proofs" in record and record["proofs"] is None:
@@ -1663,7 +1671,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", [None]), "general" in receipt, "partial" in receipt, tuple(receipt.get("known", ())))
+                   ",".join(receipt.get("assumes", ())) or None, "general" in receipt, "partial" in receipt, tuple(receipt.get("known", ())))
 
 
 def reproduce(receipt, request, extraction):
