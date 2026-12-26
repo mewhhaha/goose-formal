@@ -59,3 +59,16 @@ def rows() -> {[write(W.StoreByte{},W.AllOnes32{},cell(8n)), write(W.StoreByte{}
                 write(W.Store64{},W.Limit{True{},0n},cell(8n)), write(W.Store64{},W.Limit{True{},1n},cell(4n))]
             == [S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
   {==}
+
+# A byte that is no flag. The compiler still spells the bytes 0 and 1 as flags.
+def octet(i: W.Instr, v: W.Slot) -> S.Value:
+  +cells : W.Slot = W.Entry{0n,0n,W.Small{5n},W.Unknown{}}
+  after(W.step(i,W.Push{v,W.Push{W.Mutable{0n,0n,cells},W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},cells},0n))
+
+def one(n: Nat) -> S.Value:
+  S.put(0n,S.word(n),S.blank())
+
+def octets() -> {[octet(W.StoreByte{},W.Small{7n}), octet(W.StoreByte{},W.Flag{False{}}), octet(W.StoreByte{},W.Flag{True{}}),
+                  octet(W.Store32{0n},W.Flag{False{}}), octet(W.Store64{},W.Long{0n}), octet(W.StoreByte{},W.Full32{7n})]
+              == [one(7n),one(0n),one(1n),S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
+  {==}

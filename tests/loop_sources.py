@@ -109,7 +109,7 @@ class Gen:
         r = self.rng
         n = self.name()
         inner = {k: list(v) for k, v in s.items()}
-        kind = r.choice(["range", "part", "rows", "nums", "xs", "indexed", "while", "short", "plain"])
+        kind = r.choice(["range", "part", "rows", "nums", "xs", "indexed", "while", "short", "plain", "search"])
         if kind in ("range", "part"):
             inner["at"].append(n)
             low = r.choice(["0", "0", "1", "x", *s["at"]])
@@ -124,6 +124,15 @@ class Gen:
             body = self.block(inner, depth, False).replace("continue;", "break;")
             test = f"{n} < t.nums.len" + (f" && ({self.cond(s)})" if r.random() < 0.3 else "")
             return f"var {n} = {r.choice(['0', '1'])}; while {test} {{ let {self.name()} = t.nums[{n}]; {body} {step} }}"
+        elif kind == "search":
+            # A binary search. Its index is a name that each round sets.
+            low, high = self.name(), self.name()
+            inner["at"].append(n)
+            table = r.choice(["t.rows", "t.nums"])
+            test = f"{table}[{n}]{'.a' if table == 't.rows' else ''} {r.choice(['<', '<=', '>', '=='])} {self.value(s)}"
+            text = f"let {n} = ({low} + {high}) / 2; {self.block(inner, depth, False)} if {test} {{ {low} = {n} + 1; }} else {{ {high} = {n}; }}"
+            s["num"] += [low, high]
+            return f"var {low} = 0; var {high} = {table}.len; while {low} < {high} {{ {text} }}"
         elif kind == "plain":
             # Without a test, only a jump leaves the loop. A return as its only way out ends the block.
             inner["at"].append(n)

@@ -271,7 +271,7 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
                ir.nodes[n.first].symbol == path.receiver { return true; }
             if fills_field(ir, n, path.receiver) { return true; }
-            if ir.steps && (clear_builtin(ir, n) || push_builtin(ir, n)) && changes_field(ir, n, path.receiver) { return true; }
+            if ir.steps && (clear_builtin(ir, n) || push_builtin(ir, n) || resize_builtin(ir, n)) && changes_field(ir, n, path.receiver) { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -3584,6 +3584,54 @@ fn resize_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     expr(c, header.next, work, out);
     out.append(str(", S.apply(~S.row_cell, S.boundary(False{}, 32n), S.Good{S.PendingRow{Nil{}}}))), v",
                    slot, ", ", key, "n)"));
+}
+
+// The checked program can leave a constant fill value as i64. Zero and minus
+// one are the same number in every width. Gives 0 for zero, 1 for minus one
+// and -1 for every other value.
+fn constant_fill(ir: IR, id: i64, element: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.ty != I64 || n.coerced >= 0 || element == BOOL { return -1; }
+    if n.kind == N_INTEGER { return if n.integer == 0 { 0 } else { -1 }; }
+    if n.kind != N_UNARY || n.integer != 22 || n.left < 0 || (element != I32 && element != I64) { return -1; }
+    let one = ir.nodes[n.left];
+    return if one.kind == N_INTEGER && one.integer == 1 && one.ty == I64 && one.coerced < 0 { 1 } else { -1 };
+}
+
+// Give an array of the record any new length. New elements hold the fill
+// value. Without one the array can only become shorter.
+fn fit_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let array = if n.first >= 0 { ir.nodes[n.first] } else { n };
+    if n.ty != 0 || n.coerced >= 0 || n.right >= 0 || n.third >= 0 || array.kind != N_MEMBER || array.next < 0 ||
+       ir.types[array.ty].kind != 5 || ir.types[array.ty].flags != 0 {
+        reject(ir, n, "expected an exclusive growing array");
+    }
+    let target = ir.nodes[array.next];
+    if target.ty != I64 || target.coerced >= 0 { reject(ir, target, "expected an i64 array length"); }
+    choose_record(ir, c.bindings, n.first, work);
+    let slot, key = member(c, array, work, true);
+    if slot != work.edited { reject(ir, n, "expected a table of the record"); }
+    let element = row_type(ir, array.ty);
+    if element == U8 { work.cleared_bytes.push(array.symbol); }
+    work.row_push = true;
+    out.append(str("S.update(S.apply(~S.fit, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+    expr(c, array.next, work, out);
+    out.append(", ");
+    if target.next >= 0 {
+        let fill = ir.nodes[target.next];
+        let constant = constant_fill(ir, target.next, element);
+        if fill.next >= 0 || (fill.ty != element && constant < 0) || fill.coerced >= 0 || emits_inside(ir, target.next, 32, true) ||
+           (element != BOOL && element != I32 && element != I64 && element != U8 && element != U32 && element != U64) {
+            reject(ir, fill, "expected a fill value");
+        }
+        out.append("R.cons(");
+        if constant == 0 { out.append("S.word(0n)"); }
+        else if constant == 1 { out.append(if element == I32 { "S.boundary(False{}, 32n)" } else { "S.boundary(False{}, 64n)" }); }
+        else { stored_value(c, target.next, work, out); }
+        out.append(", R.empty())");
+    } else { out.append("R.empty()"); }
+    out.append(str(")), v", slot, ", ", key, "n)"));
 }
 
 fn edit_element(c: Context, n: Node, work: Work&, out: u8[>..]&) {
@@ -10277,13 +10325,38 @@ recursive fn assigns_field(ir: IR, id: i64, field: i64, owner: i64) -> bool {
 
 // The first index with one of these locals, or with a scalar field that
 // the body of the loop assigns. Inside an index, the first such name.
-struct Moving { targets: i64, body: i64, owner: i64 }
+// With `named` also a name that each round sets from such a name, as in a
+// binary search.
+struct Moving { targets: i64, body: i64, owner: i64, named: bool }
+
+// The declaration of a name inside a statement.
+recursive fn declared_inside(ir: IR, id: i64, symbol: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.kind == N_VARIABLE && n.symbol == symbol { return id; }
+    for part in [n.left, n.right, n.third] {
+        if part >= 0 {
+            let found = declared_inside(ir, part, symbol);
+            if found >= 0 { return found; }
+        }
+    }
+    var child = n.first;
+    while child >= 0 {
+        let found = declared_inside(ir, child, symbol);
+        if found >= 0 { return found; }
+        child = ir.nodes[child].next;
+    }
+    return -1;
+}
 
 recursive fn moving_index(ir: IR, id: i64, bindings: const Binding[:], moving: Moving, inside: bool) -> i64 {
     let n = ir.nodes[id];
     if inside && n.kind == N_NAME {
         let slot = latest(bindings, n.symbol);
         if slot >= 0 && (moving.targets >> slot) & 1 == 1 { return id; }
+        if moving.named {
+            let set = declared_inside(ir, moving.body, n.symbol);
+            if set >= 0 && ir.nodes[set].right >= 0 && moving_index(ir, ir.nodes[set].right, bindings, moving, true) >= 0 { return id; }
+        }
     }
     if inside && n.kind == N_MEMBER && moving.owner >= 0 && assigns_field(ir, moving.body, n.symbol, moving.owner) { return id; }
     if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 {
@@ -10599,9 +10672,14 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
     if limit.end == 0 {
         // Any choice is safe, because too few rounds are a fault.
         if ranged { bs.push(Binding { ir.nodes[n.first].symbol, I64 }); }
-        let places = Moving { moving, n.right, if work.written >= 0 { bs[work.written].symbol } else { -1 } };
+        let places = Moving { moving, n.right, if work.written >= 0 { bs[work.written].symbol } else { -1 }, false };
         var found = if n.kind == N_WHILE { moving_index(ir, n.left, bs, places, false) } else { -1 };
         if found < 0 { found = moving_index(ir, n.right, bs, places, false); }
+        if found < 0 {
+            let named = Moving { places.targets, places.body, places.owner, true };
+            if n.kind == N_WHILE { found = moving_index(ir, n.left, bs, named, false); }
+            if found < 0 { found = moving_index(ir, n.right, bs, named, false); }
+        }
         if ranged { bs.pop(); }
         if found < 0 { reject(ir, n, "expected a loop that moves through a table"); }
         out.append("S.visits(");
@@ -12302,7 +12380,8 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         }
         let n = ir.nodes[at];
         work.lifted.clear();
-        if ir.steps && !returned && only_computes(ir, at) {
+        if ir.steps && (!returned || f.left < 0) && only_computes(ir, at) {
+            // The last statement of a function without results can stand in its return.
             close += compute_locals(ir, f, bindings, at, final, work, out);
             id = ir.nodes[id].next;
             continue;
@@ -12316,6 +12395,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             close += lift(ir, f, bindings, n.right, true, work, out);
         }
         else if push_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
+        else if resize_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
         else if n.kind == N_VARIABLE { close += lift(ir, f, bindings, n.right, false, work, out); }
         else { close += lift(ir, f, bindings, at, false, work, out); }
         let ctx = Context { ir, bindings, f, -1 };
@@ -12432,6 +12512,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append(str("S.chain(S.update(S.clear(S.member(v", work.edited, ", ", key, "n)), v", work.edited, ", ", key, "n), +v",
                            work.edited, " => "));
             close++;
+        } else if ir.steps && resize_builtin(ir, n) {
+            out.append("S.chain(");
+            fit_table(ctx, n, work, out);
+            out.append(str(", +v", work.edited, " => "));
+            close++;
         } else if push_builtin(ir, n) || pop_builtin(ir, n) {
             let pushes = push_builtin(ir, n);
             if n.first < 0 || ir.types[ir.nodes[n.first].ty].flags != 0 ||
@@ -12473,7 +12558,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             }
             if n.kind == N_VARIABLE {
                 if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_value(n.ty) || n.ty == U8 || n.ty == U32 || n.ty == U64))) ||
-                   (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || ir.nodes[n.right].ty != n.ty {
+                   (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || (ir.nodes[n.right].ty != n.ty && !widens_name(ir, n)) {
                     reject(ir, n, "expected an immutable i64 name");
                 }
                 call = n.right;
@@ -12481,20 +12566,21 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             let kind = emission_kind(ir, call, 32);
             let number = n.kind == N_VARIABLE || (returned && f.left >= 0);
             // Goose widens an i32 answer without a node of its own.
-            let widened = ir.steps && kind == NOT_EMISSION && n.kind == N_NAME && n.ty == I32 && returned && f.left >= 0 && ir.nodes[f.left].ty == I64;
-            if returned && f.left >= 0 && !widened && n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
+            let widens = ir.steps && kind == NOT_EMISSION && n.kind == N_NAME && n.ty == I32 && returned && f.left >= 0 && ir.nodes[f.left].ty == I64;
+            if returned && f.left >= 0 && !widens && n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
+            if kind != NOT_EMISSION && n.kind == N_VARIABLE && ir.nodes[call].ty != n.ty { reject(ir, n, "a converted answer of a writer"); }
             if kind == NOT_EMISSION {
                 if !number { reject(ir, n, "expected a direct emission call"); }
                 if n.kind == N_VARIABLE {
                     out.append("S.chain(");
-                    expr(ctx, call, work, out);
+                    if ir.nodes[call].ty != n.ty { widened(ctx, call, work, out); } else { expr(ctx, call, work, out); }
                     out.append(str(", +v", bindings.len, " => "));
                     bindings.push(Binding { n.symbol, n.ty });
                     close++;
                 } else {
-                    out.append(if widened { "S.apply(~S.pair, S.widen32(" } else { "S.apply(~S.pair, " });
+                    out.append(if widens { "S.apply(~S.pair, S.widen32(" } else { "S.apply(~S.pair, " });
                     expr(ctx, at, work, out);
-                    if widened { out.push(')'); }
+                    if widens { out.push(')'); }
                     out.append(", ");
                     written_records(work, out);
                     out.push(')');
@@ -12531,6 +12617,12 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
     }
     for i in close { out.push(')'); }
     bindings.resize(saved, Binding { -1, -1 });
+}
+
+// An i64 name that starts from a narrower number.
+fn widens_name(ir: IR, n: Node) -> bool {
+    let from = ir.nodes[n.right].ty;
+    return ir.steps && n.ty == I64 && (from == I32 || from == U8 || from == U16);
 }
 
 // One call, then the fields that it changed. Returns the open parentheses.

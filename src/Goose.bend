@@ -91,6 +91,8 @@ type Expr is Data:
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
+  # Any new length, not only a longer one.
+  Fit{table: Expr, change: Expr}
   Clear{table: Expr}
   # Whether a list threaded through a table has a row with given columns.
   Linked{table: Expr, probe: Expr}
@@ -335,6 +337,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Share{value}: True{}
     case Update{i,c,Revise{x,y}}: True{}
     case Update{i,c,Resize{x,y}}: True{}
+    case Update{i,c,Fit{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
     case Update{i,c,First{x}}: True{}
     case Update{i,c,Settle{x}}: True{}
@@ -548,6 +551,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
     case Resize{x, y}:
       S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
+    case Fit{x, y}:
+      S.apply(~S.fit, execute(x, env, policy), execute(y, env, policy))
     case Clear{x}:
       S.clear(execute(x, env, policy))
     case Linked{x, y}:
@@ -724,6 +729,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case Revise{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Resize{x, y}:
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
+    case Fit{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Clear{x}:
       expands(x,fixed,tables)
@@ -1010,6 +1017,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Revise{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Resize{x, y}:
       Resize{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Fit{x, y}:
+      Fit{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Clear{x}:
       Clear{unfold(n,scoped,x,env)}
     case _ Linked{x, y}:

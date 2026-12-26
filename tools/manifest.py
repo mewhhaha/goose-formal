@@ -17,6 +17,7 @@ from trusted import modulecheck, syntax
 from trusted.capture import TABLES, Projection, ReadTable, behind_rows, called_functions, chain, read_root
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
+from trusted.names import with_fields
 
 
 class Trace(Projection):
@@ -97,8 +98,10 @@ def diagnose(ir, root, sources):
     try:
         cap = read_root(ir, root)
     except ValueError as exc:
-        tables = {name: ReadTable(ir[name]) for name in TABLES}
-        trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
+        # read_root gives the reason of its last reading, with names for slices read as the slices.
+        shared = with_fields(ir, root) or ir
+        tables = {name: ReadTable(shared[name]) for name in TABLES}
+        trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes"), names=shared.get("names", ())))
         try:
             trace.function(ir["nodes"][root])
         except ValueError as repeated:

@@ -535,7 +535,34 @@ def accepts(old: Value, new: Scalar) -> Bool:
     case Number{Ones{_}} Ones{_}: True{}
     case Number{Small{_}} Small{_}: True{}
     case Number{Flag{_}} Flag{_}: True{}
+    case Number{Small{_}} Flag{_}: True{}
     case _ _: False{}
+
+# The compiler spells the bytes 0 and 1 as flags. Stored into a byte, a flag
+# becomes its number.
+def flagged(old: Value, b: Bool) -> Scalar:
+  match old:
+    case Number{Small{_}}: Small{bit(b)}
+    case _: Flag{b}
+
+def settled(old: Value, v: Scalar) -> Scalar:
+  match v:
+    case Long{x}: Long{x}
+    case Ones{x}: Ones{x}
+    case Small{x}: Small{x}
+    case Flag{b}: flagged(old,b)
+
+def settled_width(old: Value, v: Scalar) -> {width(v) == width(settled(old,v)) : T.Width}:
+  match old v:
+    case _ Long{_}: {==}
+    case _ Ones{_}: {==}
+    case _ Small{_}: {==}
+    case Number{Long{_}} Flag{_}: {==}
+    case Number{Ones{_}} Flag{_}: {==}
+    case Number{Small{_}} Flag{_}: {==}
+    case Number{Flag{_}} Flag{_}: {==}
+    case Part{_} Flag{_}: {==}
+    case Other{_} Flag{_}: {==}
 
 def held(at: Nat, key: Nat, v: Value, out: Maybe<&2,Record>) -> Maybe<&2,Record>:
   match out:
@@ -553,7 +580,7 @@ def change(r: Record, +at: Nat, +v: Scalar) -> Maybe<&2,Record>:
   match r:
     case End{}: None{}
     case Field{+key,+k,+old,+rest}:
-      put(Nat.is_eq(key,at),accepts(old,v),Field{key,k,Number{v},rest},held(key,k,old,change(rest,at,v)))
+      put(Nat.is_eq(key,at),accepts(old,v),Field{key,k,Number{settled(old,v)},rest},held(key,k,old,change(rest,at,v)))
 
 def image(out: Maybe<&2,Record>) -> W.Slot:
   match out:
@@ -562,7 +589,7 @@ def image(out: Maybe<&2,Record>) -> W.Slot:
 
 def swap(+at: Nat, +k: Nat, old: Value, v: Scalar, +rest: Record) ->
   {W.replace_field(slot(old),scalar(v),wide(v),at,k,writable(rest)) ==
-   image(put(True{},accepts(old,v),Field{at,k,Number{v},rest},None{})) : W.Slot}:
+   image(put(True{},accepts(old,v),Field{at,k,Number{settled(old,v)},rest},None{})) : W.Slot}:
   match old v:
     case Number{Long{_}} Long{_}: {==}
     case Number{Long{_}} Ones{_}: {==}
@@ -575,7 +602,8 @@ def swap(+at: Nat, +k: Nat, old: Value, v: Scalar, +rest: Record) ->
     case Number{Small{_}} Long{_}: {==}
     case Number{Small{_}} Ones{_}: {==}
     case Number{Small{_}} Small{_}: {==}
-    case Number{Small{_}} Flag{_}: {==}
+    case Number{Small{_}} Flag{True{}}: {==}
+    case Number{Small{_}} Flag{False{}}: {==}
     case Number{Flag{_}} Long{_}: {==}
     case Number{Flag{_}} Ones{_}: {==}
     case Number{Flag{_}} Small{_}: {==}
@@ -636,7 +664,7 @@ def written(r: Record, +at: Nat, +v: Scalar) ->
     case End{}: {==}
     case Field{+key,+k,+old,+rest}:
       +more = change(rest,at,v)
-      join(Nat.is_eq(key,at),accepts(old,v),Field{key,k,Number{v},rest},held(key,k,old,more),
+      join(Nat.is_eq(key,at),accepts(old,v),Field{key,k,Number{settled(old,v)},rest},held(key,k,old,more),
         W.keep_field(key,k,slot(old),W.overwrite(writable(rest),at,scalar(v),wide(v))),
         W.replace_field(slot(old),scalar(v),wide(v),key,k,writable(rest)),
         swap(key,k,old,v,rest),
@@ -952,7 +980,7 @@ def far(r: Record, +v: Scalar, +at: Nat, +key: Nat, +n: Nat, +ok: {clear(r,key,n
     case Field{+k2,+o,+old,+rest}:
       +p = F.apart(key,n,k2,size(old))
       +q = clear(rest,key,n)
-      far_put(Nat.is_eq(k2,at),accepts(old,v),Field{k2,o,Number{v},rest},held(k2,o,old,change(rest,at,v)),v,at,key,n,
+      far_put(Nat.is_eq(k2,at),accepts(old,v),Field{k2,o,Number{settled(old,v)},rest},held(k2,o,old,change(rest,at,v)),v,at,key,n,
         same => fine => met(k2,at,old,v,key,n,equal(k2,at,same),widths(old,v,fine),left(p,q,ok)),
         far_held(k2,o,old,change(rest,at,v),v,at,key,n,far(rest,v,at,key,n,right(p,q,ok))))
 
@@ -974,18 +1002,32 @@ def fresh(+v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>, valid: Valid(
     %exact : {F.load(width(v),Nat.add(base,at),patched(base,at,v,memory)) == F.Loaded{_} : F.Access}
     F.back(width(v),Nat.add(base,at),number(v),memory,fit))
 
+# The bytes of a flag are the bytes of its number.
+def settle(old: Value, v: Scalar, +at: Nat, +memory: List<&2,Nat>, here: Holds(Number{v},at,memory)) ->
+  Holds(Number{settled(old,v)},at,memory):
+  match old v:
+    case _ Long{_}: here
+    case _ Ones{_}: here
+    case _ Small{_}: here
+    case Number{Long{_}} Flag{_}: here
+    case Number{Ones{_}} Flag{_}: here
+    case Number{Small{_}} Flag{_}: here
+    case Number{Flag{_}} Flag{_}: here
+    case Part{_} Flag{_}: here
+    case Other{_} Flag{_}: here
+
 def hit(+key: Nat, +k: Nat, +old: Value, +v: Scalar, +rest: Record, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
         same: {key == at : Nat}, +fine: {accepts(old,v) == True{} : Bool}, valid: Valid(v),
         apart: {clear(rest,key,size(old)) == True{} : Bool},
         here: Holds(old,Nat.add(base,key),memory), there: Placed(rest,base,memory)) ->
-  Outcome(Some{Field{key,k,Number{v},rest}},v,at,base,memory):
-  %same : Outcome(Some{Field{key,k,Number{v},rest}},v,_,base,memory)
+  Outcome(Some{Field{key,k,Number{settled(old,v)},rest}},v,at,base,memory):
+  %same : Outcome(Some{Field{key,k,Number{settled(old,v)},rest}},v,_,base,memory)
   +a = Nat.add(base,key)
   +fit : {F.fits(a,T.bytes(width(v)),memory) == True{} : Bool} =
     %widths(old,v,fine) : {F.fits(a,_,memory) == True{} : Bool}
     room(old,a,memory,here)
   (F.choose(F.Stored{patched(base,key,v,memory)},F.fits(a,T.bytes(width(v)),memory),fit),
-    (fresh(v,key,base,memory,valid,fit),
+    (settle(old,v,Nat.add(base,key),patched(base,key,v,memory),fresh(v,key,base,memory,valid,fit)),
      others(rest,v,key,base,memory,%widths(old,v,fine) : {clear(rest,key,_) == True{} : Bool} apart,there)))
 
 def chosen(b: Bool, ok: Bool, +key: Nat, +k: Nat, +old: Value, +v: Scalar, +rest: Record, +at: Nat, +base: Nat,
@@ -994,7 +1036,7 @@ def chosen(b: Bool, ok: Bool, +key: Nat, +k: Nat, +old: Value, +v: Scalar, +rest
            apart: {clear(rest,key,size(old)) == True{} : Bool}, away: Far(out,v,at,key,size(old)),
            here: Holds(old,Nat.add(base,key),memory), there: Placed(rest,base,memory),
            next: Valid(v) -> Placed(rest,base,memory) -> Outcome(out,v,at,base,memory)) ->
-  Outcome(put(b,ok,Field{key,k,Number{v},rest},held(key,k,old,out)),v,at,base,memory):
+  Outcome(put(b,ok,Field{key,k,Number{settled(old,v)},rest},held(key,k,old,out)),v,at,base,memory):
   match b ok:
     case True{} True{}: hit(key,k,old,v,rest,at,base,memory,same({==}),fine,valid,apart,here,there)
     case True{} False{}: Unit{}
@@ -1025,9 +1067,10 @@ def Alike(out: Maybe<&2,Record>, +xs: List<&2,Nat>) -> Type:
 
 def alike_put(b: Bool, ok: Bool, +at: Nat, +k: Nat, +old: Value, +v: Scalar, +rest: Record, out: Maybe<&2,Record>,
               fine: {accepts(old,v) == ok : Bool}, next: Alike(out,layout(rest))) ->
-  Alike(put(b,ok,Field{at,k,Number{v},rest},held(at,k,old,out)),at <> size(old) <> layout(rest)):
+  Alike(put(b,ok,Field{at,k,Number{settled(old,v)},rest},held(at,k,old,out)),at <> size(old) <> layout(rest)):
   match b ok out:
     case True{} True{} _:
+      %settled_width(old,v) : {at <> T.bytes(_) <> layout(rest) == at <> size(old) <> layout(rest) : List<&2,Nat>}
       %widths(old,v,fine) : {at <> _ <> layout(rest) == at <> size(old) <> layout(rest) : List<&2,Nat>}
       {==}
     case True{} False{} _: Unit{}

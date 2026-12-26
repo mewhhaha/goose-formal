@@ -90,6 +90,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Header{_,_},fields}: match ok:
     case Call{} W.Editing{W.Rows{_,_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Reserved{_},fields}: match ok:
+    case Call{} W.Editing{W.Elastic{_},fields}: match ok:
     case Call{} W.Editing{W.ReadOnly{_},fields}: match ok:
     case Call{} W.Editing{W.SliceAt{_,_},fields}: match ok:
     case Call{} W.Editing{W.Growable{_,_},fields}: match ok:
@@ -199,6 +200,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Header{_,_},fields}: match ok:
     case Member{} W.Editing{W.Rows{_,_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Reserved{_},fields}: match ok:
+    case Member{} W.Editing{W.Elastic{_},fields}: match ok:
     case Member{} W.Editing{W.ReadOnly{_},fields}: match ok:
     case Member{} W.Editing{W.SliceAt{_,_},fields}: match ok:
     case Member{} W.Editing{W.Growable{_,_},fields}: match ok:
@@ -307,6 +309,7 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Header{_,_}: match ok:
     case W.Rows{_,_,_,_}: match ok:
     case W.Reserved{_}: match ok:
+    case W.Elastic{_}: match ok:
     case W.ReadOnly{_}: match ok:
     case W.SliceAt{_,_}: match ok:
     case W.Growable{_,_}: match ok:

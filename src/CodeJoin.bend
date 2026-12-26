@@ -179,6 +179,7 @@ def arms_in(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Header{_,_}: reject_in(t,m,limit,budget)
     case W.Rows{_,_,_,_}: reject_in(t,m,limit,budget)
     case W.Reserved{_}: reject_in(t,m,limit,budget)
+    case W.Elastic{_}: reject_in(t,m,limit,budget)
     case W.ReadOnly{_}: reject_in(t,m,limit,budget)
     case W.Held{_}: reject_in(t,m,limit,budget)
     case W.SliceAt{_,_}: reject_in(t,m,limit,budget)

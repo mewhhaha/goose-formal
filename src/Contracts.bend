@@ -252,6 +252,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Revise{enforce(x, rules), enforce(y, rules)}
     case G.Resize{x, y}:
       G.Resize{enforce(x, rules), enforce(y, rules)}
+    case G.Fit{x, y}:
+      G.Fit{enforce(x, rules), enforce(y, rules)}
     case G.Clear{x}:
       G.Clear{enforce(x, rules)}
     case G.Linked{x, y}:
