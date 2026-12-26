@@ -28,7 +28,7 @@ from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, before, by_value, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
-from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
+from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
 from trusted.obligations import conditional_run, require_total
 from trusted.wasm import decode
@@ -748,8 +748,6 @@ def copy_helpers(folder):
 
 # The size of the proof scripts from which Bend and BendTT run one after the other.
 LARGE_PROOF = 4_000_000
-# Aborted or killed, as a signal or as a shell reports it.
-CRASHED = (-6, -9, 134, 137)
 
 
 def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
@@ -760,46 +758,80 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     size = sum(f.stat().st_size for f in map(folder.__truediv__, ("PROOF.bend", "BACKEND.bend")) if f.is_file())
     later = size > LARGE_PROOF and proof == (folder / "Proof.bendtt").resolve()
     env = dict(os.environ, BENDTT=str(ROOT / "trusted" / ("record_later.py" if later else "record.py")),
-               GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
+               GOOXEDO_KERNEL=str(kernel))
     command = elaborator.command(bend, folder, env)
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
-    name = label.split()[0]
+    name = label.split()[-1] if label.startswith(("bytes of ", "predicate for ")) else label.split()[0]
+    if os.path.lexists(proof):
+        raise ValueError(f"proof already exists for {label}")
     for alone in (False, True):
-        with memory.share(name, alone), ci_timing.phase("bend", proof=proof, case=f"proof:{name}"):
-            result, peak = memory.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env)
-        ci_timing.note(f"peak-kb proof:{name} {peak}")
-        if result.returncode not in CRASHED:
-            break
-        # A crash says nothing about the proof, and it is mostly a lack of
-        # memory. Check it once more from the start, with nothing beside it.
-        print(f"Bend crashed (exit {result.returncode}) for {label}", file=sys.stderr)
-        if not alone:
-            proof.unlink(missing_ok=True)
-    # Keep each worker's Bend diagnostic together in parallel batches.
-    prefix = f"Bend failed for {label}\n".encode() if result.returncode else b""
-    sys.stderr.buffer.write(prefix + result.stderr + (result.stdout if result.returncode else b""))
-    if result.returncode:
-        message = f"bend failed (exit {result.returncode}) for {label}"
-        if law_source is not None:
-            hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
-            message += (f"\n{hint}\nInspect the generated proofs in {folder} "
-                        "or supply a directory with LAWS.bend and PROOF.bend.")
-        elif generate:
-            message += f". Automatic proof did not close. See the goals in {folder}"
-        raise ValueError(message)
-    verdict = result.stdout.decode().strip()
-    if verdict != VERDICT or not proof.is_file():
-        raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
-    if later:
-        with memory.share(name), ci_timing.phase("bendtt", proof=proof):
-            before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-            kernel_check(folder, kernel)
-        # The system only tells the largest child of this worker so far.
-        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        if peak > before:
+        # A late adapter from a crashed attempt cannot write into its successor.
+        with memory.share(name, alone) as locks, tempfile.TemporaryDirectory(dir=folder) as temp:
+            attempt = Path(temp).resolve() / "Proof.bendtt"
+            env["GOOXEDO_PROOF"] = str(attempt)
+            with ci_timing.phase("bend", proof=attempt, case=f"proof:{name}"):
+                result, peak = memory.run([*command, "Verify.bend", "--verdict"], cwd=folder,
+                                          env=env, pass_fds=locks)
             ci_timing.note(f"peak-kb proof:{name} {peak}")
+            if result.returncode in CRASHED:
+                print(f"Bend crashed (exit {result.returncode}) for {label}", file=sys.stderr)
+                continue
+            if result.returncode:
+                break
+            sys.stderr.buffer.write(result.stderr)
+            verdict = result.stdout.decode().strip()
+            if verdict != VERDICT or not attempt.is_file():
+                raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
+            if later:
+                # Both stages share one retry. Check the private book before publishing it.
+                try:
+                    check_later(attempt, kernel, name, locks)
+                except KernelCrash as error:
+                    if alone:
+                        raise
+                    print(f"{label} failed in BendTT\n{error}", file=sys.stderr)
+                    continue
+            # Link on the same filesystem without overwriting an existing book.
+            os.link(attempt, proof)
+            return
+    bend_failure(result, label, proofs, law_source, generate, folder)
+
+
+def check_later(proof, kernel, name, locks):
+    with ci_timing.phase("bendtt", proof=proof):
+        before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        kernel_check(proof.parent, kernel, pass_fds=locks)
+    # The system only tells the largest child of this worker so far.
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    if peak > before:
+        ci_timing.note(f"peak-kb proof:{name} {peak}")
+
+
+def check_saved(folder, name):
+    """Reuse the same saved bytes after a crash. A refusal remains final."""
+    for alone in (False, True):
+        with memory.share(name, alone) as locks:
+            try:
+                return kernel_check(folder, pass_fds=locks)
+            except KernelCrash as error:
+                if alone:
+                    raise
+                print(f"{name} failed in BendTT\n{error}", file=sys.stderr)
+
+
+def bend_failure(result, label, proofs, law_source, generate, folder):
+    # Keep each worker's Bend diagnostic together in parallel batches.
+    sys.stderr.buffer.write(f"Bend failed for {label}\n".encode() + result.stderr + result.stdout)
+    message = f"bend failed (exit {result.returncode}) for {label}"
+    if law_source is not None:
+        hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
+        message += (f"\n{hint}\nInspect the generated proofs in {folder} "
+                    "or supply a directory with LAWS.bend and PROOF.bend.")
+    elif generate:
+        message += f". Automatic proof did not close. See the goals in {folder}"
+    raise ValueError(message)
 
 
 def prepare(folder, model, captured, target, receipt, proofs, conditions, version, *, draft=False):
@@ -983,12 +1015,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         except ValueError:
             if os.environ.get("BENDTT"):
                 raise
-            run(bend, "Signed.bend", "--verdict", cwd=folder)
+            with memory.share("Signed"):
+                run(bend, "Signed.bend", "--verdict", cwd=folder)
             kernel = kernel_path()
     proof = (folder / "Proof.bendtt").resolve()
     keys = checkpoints.fingerprints(folder, receipt, tool, kernel, version, progress.legacy) if progress else ()
     if progress and progress.restore(keys, proof):
-        kernel_check(folder)
+        check_saved(folder, receipt["function"])
         print(f"Rechecked checkpoint proof for {receipt['function']}", file=sys.stderr, flush=True)
     else:
         member = captured.evidence
@@ -1659,7 +1692,7 @@ def audit_archive(path, kernel_only, current):
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
     if kernel_only:
-        kernel_check(folder)
+        check_saved(folder, receipt["function"])
     claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
                            receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8,
                            partial="partial" in receipt)
@@ -2130,7 +2163,7 @@ def replay_projection(path, saved, label, model):
     proof = path.parent / "Proof.bendtt"
     frontend.compare_projection(saved, frontend.projection_receipt(model.FORMAT, inputs, report, level, proof))
     model.audit(inputs["shapes"], proof)
-    kernel_check(path.parent)
+    check_saved(path.parent, label)
     _, generated = frontend_proof(label, model.proofs(inputs["shapes"]), model.LIBRARIES, report)
     compare(saved["proof_sha256"], digest(generated.read_bytes()), "regenerated projection proof")
     count = len(inputs["shapes"])
@@ -2650,7 +2683,8 @@ def main():
                 if not re.search(r"^Check_3a_emitted : ", proof.read_text(), re.M):
                     raise ValueError("missing source-to-Wasm theorem")
             else:
-                compare(VERDICT, run(bend, "Check.bend", "--verdict", cwd=folder).decode().strip(), "predicate proof")
+                with memory.share(record["function"]):
+                    compare(VERDICT, run(bend, "Check.bend", "--verdict", cwd=folder).decode().strip(), "predicate proof")
         target = "captured IR and modeled Wasm" if args.wasm else "captured IR"
         print(f"Source predicate agrees with {target} for {record['function']}")
         return
