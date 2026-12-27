@@ -10,6 +10,7 @@ import tempfile
 from prefix_frames import HERE, ROOT, manifest, sources
 import diagnostic_rows
 import diagnostic_query
+import diagnostic_modular
 from decimal_initializer import reject
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
 from trusted.specializations import checked_json
@@ -176,12 +177,17 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--query", action="store_true",
                       help="check both source readers, row updates and the optimized empty-input paths")
+    mode.add_argument("--modular", action="store_true",
+                      help="check the execution-side source translation for all inputs and moduli")
     mode.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
     args = parser.parse_args()
-    data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest, args.rows, args.query)
+    data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest,
+                             args.rows, args.query or args.modular)
     gc.collect()
     with tempfile.TemporaryDirectory() as work:
-        if args.query:
+        if args.modular:
+            diagnostic_modular.prove(Path(work), companion)
+        elif args.query:
             diagnostic_query.prove(data, Path(work), companion)
         else:
             prove(data, Path(work), companion)

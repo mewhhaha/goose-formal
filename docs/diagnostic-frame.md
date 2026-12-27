@@ -310,6 +310,34 @@ One sizes the outer loop from the second slice in the captured tree.
 The other makes the model read the previous row twice during rotation.
 The unchanged proof must check before each altered version fails.
 
+## Modular source evaluation
+
+The [modular check](../tests/diagnostic_modular.py) reuses the query
+projection and runs independently of `--query`.
+
+```sh
+make extractor
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --modular
+```
+
+The execution theorem needs modular source evaluation even when the
+entry condition is false. This check introduces an auxiliary model
+`M` with a policy parameter `m` and proves
+
+```text
+M.run(m, xs, ys, limit) == G.eval(C.tree(), C.inputs(xs, ys, limit), S.Modulo{m})
+```
+
+for every input and modulus. BendTT checks all four loop inductions
+again under this policy. The script audits the captured program, input
+bindings, interpreter profile and literal statement of the conclusion.
+Two controls recheck the complete dependencies of the inner-loop proof.
+The first changes `prev[j] + 1` to checked arithmetic. The second uses
+`lower(b[j-1])` where the transposition test needs `lower(b[j-2])`.
+Each original proof must pass and the corresponding modified proof
+must fail at the inner-loop induction.
+
 ## Remaining work
 
 The operation proofs cover the pinned optimized program. A

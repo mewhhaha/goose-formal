@@ -87,8 +87,8 @@ def reject_changes(book, source, functions, raw, evidence):
     reject("contract: unexpected entry definition in BendTT", changed.audit, book, kernel.contract_nat, kernel.constructor)
 
 
-def prove(data, work, companion):
-    cap, meta, declarations, source, digest = companion
+def prepare(work, companion):
+    cap, _, _, source, digest = companion
     for folder in (ROOT / "src", PROOFS):
         for path in folder.glob("*.bend"):
             shutil.copyfile(path, work / path.name)
@@ -102,6 +102,12 @@ def prove(data, work, companion):
     model = subprocess.check_output([*extractor.command(len(raw)), NAME, "+89472"], input=raw)
     del raw
     (work / "Model.bend").write_bytes(model)
+    return modules
+
+
+def prove(data, work, companion):
+    cap, meta, declarations, _, _ = companion
+    modules = prepare(work, companion)
     raw = (PROOFS / "condition.json").read_bytes()
     contracts = parse_contracts(raw, cap.evidence)
     (work / "Requires.bend").write_text(contracts.program())
