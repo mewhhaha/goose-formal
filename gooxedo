@@ -348,6 +348,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "FrameTurns.bend", "FrameWasm.bend",
                      "FrameAgree.bend", "FrameBody.bend", "FrameCache.bend", "FrameCacheSource.bend",
                      "FrameCalls.bend", "FrameCases.bend", "FrameCode.bend", "FrameFields.bend",
+                     "FrameCold.bend", "FrameAgreement.bend", "FrameInvariant.bend", "FramePosted.bend",
                      "FrameForMachine.bend", "FrameForSource.bend", "FrameFresh.bend", "FrameGraph.bend", "FrameHistory.bend",
                      "FrameMagnitude.bend", "FrameNested.bend", "FrameOutcome.bend", "FramePlain.bend",
                      "FrameProbe.bend", "FrameQueries.bend", "FrameReadback.bend", "FrameRetry.bend",

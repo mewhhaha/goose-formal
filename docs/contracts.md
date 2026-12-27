@@ -1400,14 +1400,30 @@ any number.
 | Source and calls | [FrameSource](../src/FrameSource.bend) follows the source with `cc_root_component_size` inside it, [FrameNested](../src/FrameNested.bend) its other queries, and [FrameRoot](../src/FrameRoot.bend) joins them to the captured tree |
 | Totality | [FrameTotal](../src/FrameTotal.bend) and [FrameCases](../src/FrameCases.bend) show that an admitted query answers within its weight |
 | Repeat lookup | [FrameReadback](../src/FrameReadback.bend) proves that a write sets the matching tag and bit 21 and stores the entire answer. [FrameRetry](../src/FrameRetry.bend) shows that a repeat leaves the returned program unchanged, even for stale hits. |
+| Fresh lookup | [FrameCold](../src/FrameCold.bend) proves that the ordinary fields survive every nested write. [FramePosted](../src/FramePosted.bend) connects a cold miss to its published frame. |
 | Linked body | [FrameLinked](../src/FrameLinked.bend) and [FrameHelper](../src/FrameHelper.bend) rebuild both functions around their calls |
 | Wasm | [FrameArms](../src/FrameArms.bend) joins the four loops, [FrameSearch](../src/FrameSearch.bend) follows one level, [FrameInduction](../src/FrameInduction.bend) the descent and [FrameExecution](../src/FrameExecution.bend) equates it with the source |
+
+For [any admitted cold computation](../examples/memo/frame_size/README.md#fresh-computation-after-publication)
+at a valid in-range key, the published frame agrees with running again
+after clearing all four C memo fields in every returned row. The fresh
+call also recreates the entire returned table.
+
+In a [partially populated frame cache](../examples/memo/frame_size/README.md#partially-populated-caches),
+a live entry must pass the [uncached layout check](../src/FrameInvariant.bend).
+The empty cache meets this condition. Installing a checked frame
+preserves it. Every hit at a valid in-range key then agrees in value
+with recomputation on the cold table, even when the latter writes
+other rows. The [backend proof](../examples/memo/frame_size/BACKEND.bend)
+applies this comparison to the linked Wasm bodies. These laws cover
+hits and independently certified insertions. A miss in a partially
+populated table can also read other kinds of memo entries. Their
+validity requires separate checks.
 
 For [open arrays](../examples/memo/frame_size/README.md#fresh-computation-for-open-arrays),
 clearing the requested row’s memo word and rerunning the query gives 24.
 A matching live frame therefore agrees with this computation if it holds
-24. No other row is consulted for its layout. The repeat law alone does
-not establish agreement for other kinds of type.
+24. No other row is consulted for its layout.
 
 The [receipt test](../tests/frame_size.py) compares all memory after each
 call of both functions with the same separate model as for the tails.
