@@ -212,6 +212,7 @@ checker_lifetimes.goose,life_reset_validation,full,same,same,changed
 checker_lifetimes.goose,life_root_class,full,same,same,changed
 checker_lifetimes.goose,life_root_hash,full,same,not emitted,not emitted
 checker_lifetimes.goose,life_root_is_slot_container,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_root_relation,partial,same,not emitted,not emitted
 checker_lifetimes.goose,life_same,full,same,same,changed
 checker_lifetimes.goose,life_same_list,full,missing,,
 checker_lifetimes.goose,life_set_has_nonstatic,full,missing,,
@@ -343,6 +344,7 @@ codegen.goose,cg_record_initializer,full,same,same,changed
 codegen.goose,cg_region_value,partial,changed,same,changed
 codegen.goose,cg_relative_type,full,changed,same,changed
 codegen.goose,cg_replayable,full,missing,,
+codegen.goose,cg_resolve_pointer,partial,same,same,changed
 codegen.goose,cg_resolver_body,full,same,same,changed
 codegen.goose,cg_restore_publications,full,same,same,changed
 codegen.goose,cg_result_at,full,same,same,changed
@@ -700,6 +702,7 @@ sources.goose,source_path_spelling,full,same,same,changed
 sources.goose,source_shader_stage,full,same,same,changed
 sources.goose,source_spmd_find_file,partial,missing,,
 sources.goose,source_spmd_find_seen,full,missing,,
+thread_plan.goose,thread_queue_declaration,partial,same,same,changed
 wasm.goose,wb_byte,full,ambiguous,,
 wasm.goose,wb_copy,full,ambiguous,,
 wasm.goose,wb_counted_section_header,full,same,same,changed
