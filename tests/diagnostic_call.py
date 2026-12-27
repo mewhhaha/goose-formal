@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import proof_machine
+from changes import elaborate_bodies, reached
 from trusted import kernel, reference, wasm
 from trusted.layout import Reader, checked_indices, layout
 
@@ -154,7 +155,38 @@ def source(+xs: List<&2,List<&2,Nat>>,+i: Nat) -> List<&2,Nat>:
 """
 
 
-def quote(raw, resolver, source, offset, callee, calls):
+def sections(declaration, linked=False):
+    """Split the same instructions before the two calls in either quotation."""
+    definitions = {m[1]: proof_machine.parse(m[2]) for m in re.finditer(
+        r"^def (code\w*)\((?:last: W\.Code)?\) -> W\.Code:\n((?:  .*\n)+)", declaration, re.M)}
+    top = proof_machine.sequence(proof_machine.expand(definitions["code"], definitions))
+
+    def inside(items, i):
+        return proof_machine.sequence(items[i][1][0])
+
+    def position(items, name):
+        for i, (head, args) in enumerate(items):
+            if name == "call":
+                if linked and head == "W.Call" and args[1] == "5n":
+                    return i
+                if not linked and head == "W.Step" and args[0][0] == "W.DeadCall":
+                    return i
+            elif head == "W.Step" and args[0][0] == "W." + name:
+                return i
+        raise ValueError(f"missing diagnose {name}")
+
+    at, = [i for i, (head, _) in enumerate(top) if head == "W.Block"]
+    arms = inside(inside(top, at), 0)
+    hit = inside(arms, 0)
+    test, first, second = position(hit, "BrIf"), position(hit, "call"), position(arms, "call")
+    pieces = {"frame": top[:at], "guard": hit[:test + 1], "copy": hit[test + 1:first],
+              "fallback": arms[1:second], "close": top[at + 1:]}
+    target = "A." if linked else ""
+    return "".join(f"\ndef {name}() -> W.Code:\n  {proof_machine.body(items, 'W.End{}').replace('Target.', target)}\n"
+                   for name, items in pieces.items())
+
+
+def quote(raw, resolver, program, callee, calls):
     """Quote the body, name its pieces and leave diagnose_at unlinked."""
     def link(i):
         if i == RESOLVER:
@@ -166,24 +198,7 @@ def quote(raw, resolver, source, offset, callee, calls):
 
     body = wasm.Body.read(Reader(raw), link, calls)
     declaration = body.declaration(None)
-    definitions = {m[1]: proof_machine.parse(m[2]) for m in re.finditer(
-        r"^def (code\w*)\((?:last: W\.Code)?\) -> W\.Code:\n((?:  .*\n)+)", declaration, re.M)}
-    top = proof_machine.sequence(proof_machine.expand(definitions["code"], definitions))
-
-    def inside(items, i):
-        return proof_machine.sequence(items[i][1][0])
-
-    def position(items, name):
-        return next(i for i, (_, args) in enumerate(items) if proof_machine.show(args[0]).startswith("W." + name))
-
-    at, = [i for i, (head, _) in enumerate(top) if head == "W.Block"]
-    arms = inside(inside(top, at), 0)
-    hit = inside(arms, 0)
-    test, first, second = position(hit, "BrIf"), position(hit, "DeadCall"), position(arms, "DeadCall")
-    pieces = {"frame": top[:at], "guard": hit[:test + 1], "copy": hit[test + 1:first],
-              "fallback": arms[1:second], "close": top[at + 1:]}
-    text = "".join(f"\ndef {name}() -> W.Code:\n  {proof_machine.body(items, 'W.End{}').replace('Target.', '')}\n"
-                   for name, items in pieces.items())
+    text = sections(declaration)
     return f"""import Base
 import ./Bits.bend as B
 import ./Signed.bend as Z
@@ -196,15 +211,9 @@ import ./Encode.bend as E
 
 {declaration}
 
-def callee() -> W.Instr:
-  W.DeadCall{{{wasm.groups(callee)}}}
-{text}{source.program(offset)}"""
-
-
-def prove(folder, target):
-    (folder / "Target.bend").write_text(target)
-    return subprocess.run(["bend", "DiagnosticCall.bend", "-o", "Proof.bendtt"], cwd=folder,
-                          capture_output=True, text=True)
+def invoke(tail: W.Code) -> W.Code:
+  W.Step{{W.DeadCall{{{wasm.groups(callee)}}},tail}}
+{text}{program}"""
 
 
 @contextmanager
@@ -283,10 +292,9 @@ def changes(data, callee):
     yield "restored frame", [(at(b"\x20\x03\x24\0\x0b") + 1, 5)], "after"
 
 
-def check(folder):
-    raw = (folder / "Module.wasm").read_bytes()
+def programs(folder, module):
+    """Release the full checked IR before compiling any proof."""
     ir, stats = (json.loads((folder / name).read_bytes()) for name in ("Checked.json", "Stats.json"))
-    module = layout(raw)
     indices = checked_indices(ir, module, stats)
     root, = [f["id"] for f in stats["function_names"] if f["name"] == "diagnose"]
     source = Source(ir, root)
@@ -294,7 +302,45 @@ def check(folder):
     assert source.text(ir["nodes"][declared]) == "diagnose_at"
     callee = indices[declared]
     offset = ir["nodes"][source.table]["integer"]
-    reader, sig, entry = module.body(indices[root])
+    count, different = rejected_sources(ir, root, source)
+    alternatives = {name: other.program(offset) for name, other in different.items()}
+    return indices[root], callee, source.program(offset), count, alternatives
+
+
+def reject_variants(work, proof, original, variants):
+    """Requote the changes together and check each execution lemma separately."""
+    fresh, alternatives = elaborate_bodies(work, [original, *(code for code, _, _ in variants)])
+    encoding = "Target_3a_encoding"
+    code = "Target_3a_code"
+    path = work / "Probe.bendtt"
+    for text, label, lemma in variants:
+        goal = "DiagnosticCall_3a_" + lemma
+        used = reached(proof, [goal])
+        needed = used | reached(proof, [encoding])
+        pieces = {name for name in needed if name.startswith("Target_3a_")}
+        changed = alternatives[text]
+        # All definitions besides the requoted target come from the
+        # checked proof. Compare the original in this same elaboration.
+        for name in pieces:
+            assert alternatives[original][name] == proof[name], name
+            for dep in reference.TOKEN.findall(changed[name]):
+                if dep in fresh:
+                    assert fresh[dep] == proof[dep], dep
+        assert any(proof[name] != changed[name] for name in pieces & used), label
+        if changed[code] != proof[code]:
+            assert changed[encoding] != proof[encoding], label
+        terms = [changed[name] if name in pieces else term for name, term in proof.items() if name in needed]
+        path.write_text("\n\n".join(terms) + "\n")
+        result = subprocess.run([kernel.kernel_path(), path], capture_output=True, text=True)
+        assert result.returncode == 1 and result.stdout.startswith(
+            f"SOME PROOFS FAIL\nIn {goal}:\nexpected: "), (label, result.stdout[:200], result.stderr[:200])
+
+
+def check(folder):
+    raw = (folder / "Module.wasm").read_bytes()
+    module = layout(raw)
+    index, callee, source, count, different = programs(folder, module)
+    _, sig, entry = module.body(index)
     assert sig == (b"\x7f\x7e\x7e", b"") and entry["local_groups"] == [[4, "i32"], [2, "i64"]]
     assert module.body(callee)[1] == (b"\x7f\x7e\x7e\x7e\x7e", b"")
     resolve, abi, child = module.body(RESOLVER)
@@ -303,7 +349,7 @@ def check(folder):
     start, end = entry["instruction_offset"], entry["end_offset"]
     data = raw[start:end]
     calls = []
-    target = quote(data, resolver, source, offset, callee, calls)
+    target = quote(data, resolver, source, callee, calls)
     links = ", ".join(f"E.Link{{{wasm.groups(i)},{a}n,callee{i}()}}" for i, a in calls)
     linkage = f"""
 law linkage:
@@ -317,8 +363,7 @@ def linkage():
         for path in (ROOT / "src").glob("*.bend"):
             shutil.copyfile(path, work / path.name)
         shutil.copyfile(ROOT / "tests/DiagnosticCall.bend", work / "DiagnosticCall.bend")
-        run = prove(work, target + linkage)
-        assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
+        (work / "Target.bend").write_text(target + linkage)
         # Keep the module names that the auditors look up.
         (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticCall.bend as D\n")
         subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=work, check=True, stdout=subprocess.DEVNULL)
@@ -331,12 +376,8 @@ def linkage():
         terms = reference.declarations(book)
         assert {"DiagnosticCall_3a_" + name for name in ("split", "passed", "after")} <= terms.keys()
 
-        count, different = rejected_sources(ir, root, source)
-        for label, other in different.items():
-            run = prove(work, quote(data, resolver, other, offset, callee, []))
-            assert run.returncode and "Location: copied" in run.stdout + run.stderr, (label, run.stdout + run.stderr)
-        print("diagnose: checked both argument lists, rejected", count + len(different), "source changes")
-
+        variants = [(quote(data, resolver, other, callee, []) + linkage, label, "copied")
+                    for label, other in different.items()]
         cases = list(changes(data, callee))
         bodies = []
         for label, edits, lemma in cases:
@@ -352,9 +393,10 @@ def linkage():
                 assert str(error) == "Wasm instructions differ from the BendTT encoding theorem"
             else:
                 raise AssertionError(f"accepted changed bytes: {label}")
-            run = prove(work, quote(bytes(changed), resolver, source, offset, callee, []))
-            assert run.returncode and f"Location: {lemma}\n" in run.stdout + run.stderr, (
-                label, (run.stdout + run.stderr)[-2000:])
+            variants.append((quote(bytes(changed), resolver, source, callee, []) + linkage, label, lemma))
+
+        reject_variants(work, terms, target + linkage, variants)
+        print("diagnose: checked both argument lists, rejected", count + len(different), "source changes")
         print("diagnose: rejected", len(cases), "requoted instruction changes")
     subprocess.run(["node", ROOT / "tests/diagnostic_call.mjs", str(callee), str(RESOLVER)], check=True,
                    input=json.dumps([[None, list(data)], *bodies]).encode())
