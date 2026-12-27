@@ -501,13 +501,19 @@ def reading(+i: Nat, +k: Nat, +tail: W.Code, +ls: W.Locals, +first: Bool, +v: Na
     case True{}: {==}
     case False{}: {==}
 
+# The comparison rules also accept offsets with a second operand.
+# Split the untouched stack so the machine can select the constant
+# and shift steps in both cases.
 def consume(+by: Counter, +tail: W.Code, +ls: W.Locals, +s: W.Stack, +x: Nat, +m: Nat) ->
   {after_operand(amount(by),tail,ls,s,W.Offset{x},m) ==
    resume(tail,data(ls,full(shifted(x,amount(by)),s)),m) : S.Value}:
-  match by:
-    case Raw{}: {==}
-    case Index{}: {==}
-    case Mutation{}: {==}
+  match by s:
+    case Raw{} W.EmptyStack{}: {==}
+    case Raw{} W.Push{_,_}: {==}
+    case Index{} W.EmptyStack{}: {==}
+    case Index{} W.Push{_,_}: {==}
+    case Mutation{} W.EmptyStack{}: {==}
+    case Mutation{} W.Push{_,_}: {==}
 
 def take(+i: Nat, +by: Counter, +tail: W.Code, +ls: W.Locals, +first: Bool, +v: Nat, +prev: Nat, +x: Nat, +m: Nat,
          -out: S.Value, ok: {W.get(ls,i) == W.Offset{x} : W.Slot},
