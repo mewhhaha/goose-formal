@@ -11,6 +11,7 @@ from prefix_frames import HERE, ROOT, manifest, sources
 import diagnostic_rows
 import diagnostic_query
 import diagnostic_modular
+import diagnostic_trip
 from decimal_initializer import reject
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
 from trusted.specializations import checked_json
@@ -67,7 +68,7 @@ def inputs(module, checkout, expected, rows, query=False):
     return data, companion
 
 
-def prove(data, work, companion=None):
+def quote(data, *, runtime):
     binary = layout.layout(data)
     reader, sig, entry = binary.body(595)
     assert sig == (b"\x7e" * 3, b"\x7e") and entry["instruction_offset"] == 1502916
@@ -85,8 +86,9 @@ def prove(data, work, companion=None):
     code = body.instructions
     assert len(calls) == 45 and len(code) == 1979 and code.index(b"\x24\0") + 2 == 77
     assert code[77:93] == bytes.fromhex("230121162015211720154188046a2118")
-    subprocess.run(["node", HERE / "diagnostic_distance.mjs"], input=data, check=True)
-    subprocess.run(["node", HERE / "diagnostic_offset.mjs"], input=code[85:91], check=True)
+    if runtime:
+        subprocess.run(["node", HERE / "diagnostic_distance.mjs"], input=data, check=True)
+        subprocess.run(["node", HERE / "diagnostic_offset.mjs"], input=code[85:91], check=True)
     prefix = wasm.Body.read(layout.Reader(code[:77] + b"\x0b"), None, [])
     prepare = wasm.Body.read(layout.Reader(code[77:90] + b"\x0b"), None, [])
     after = wasm.Body.read(layout.Reader(code[91:]), lambda _: 2, [])
@@ -122,12 +124,17 @@ def prepare() -> W.Code:
 def after() -> W.Code:
   {after.code}
 """
+    return target, body, entry, calls, child
+
+
+def prove(data, work, companion=None):
+    target, body, entry, calls, child = quote(data, runtime=True)
     for stem in ("Bits", "Encode", "Goose", "Semantics", "Signed", "Wasm", "SelectedFlow", "CodeJoin",
                  "Positive", "Bounds", "Refine", "Arithmetic", "Residue", "SignedOrder", "SignedMath",
                  "Complement", "Groups", "Leb", "Mask", "Slices", "Threshold"):
         shutil.copyfile(ROOT / "src" / (stem + ".bend"), work / (stem + ".bend"))
     (work / "Target.bend").write_text(target)
-    shutil.copyfile(HERE / "frame_allocation.bend", work / "Allocation.bend")
+    diagnostic_rows.allocation(work)
     for name in ("DiagnosticOffset.bend", "WordSpans.bend"):
         shutil.copyfile(HERE / name, work / name)
     (work / "Verify.bend").write_text(
@@ -179,13 +186,17 @@ if __name__ == "__main__":
                       help="check both source readers, row updates and the optimized empty-input paths")
     mode.add_argument("--modular", action="store_true",
                       help="check the execution-side source translation for all inputs and moduli")
+    mode.add_argument("--initializers", action="store_true",
+                      help="check the three fills and copies under the actual loop schedule")
     mode.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
     args = parser.parse_args()
     data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest,
-                             args.rows, args.query or args.modular)
+                             args.rows, args.query or args.modular or args.initializers)
     gc.collect()
     with tempfile.TemporaryDirectory() as work:
-        if args.modular:
+        if args.initializers:
+            diagnostic_trip.prove(Path(work), data, companion, quote(data, runtime=False)[0])
+        elif args.modular:
             diagnostic_modular.prove(Path(work), companion)
         elif args.query:
             diagnostic_query.prove(data, Path(work), companion)
