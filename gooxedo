@@ -1066,11 +1066,6 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     return receipt
 
 
-def loop_result(captured):
-    """The packed result of a query read with the bounded loop rule."""
-    return captured.built if "loops" in captured.evidence["functions"][0] else None
-
-
 def state_scope(receipt, captured):
     """Derive caller obligations and exclusions from the checked input and ABI."""
     target = receipt.get("wasm")
@@ -1570,7 +1565,7 @@ def state_scope(receipt, captured):
                 "memory of fewer than 65536 pages. The new row, cursor and header length are writable "
                 "and disjoint from each other, existing rows, scratch and other live fields.")
         if receipt["wasm"].get("result_abi") == "indirect":
-            if result := loop_result(captured):
+            if result := captured.built:
                 receipt["assumptions"].append(
                     f"The extra output address denotes a writable {result['bytes']}-byte {result['name']} record "
                     "disjoint from all inputs, their tables and the frame.")
@@ -1639,7 +1634,7 @@ def audit_growth_scope(receipt, captured):
 
 
 def audit_result_scope(receipt, captured):
-    if loop_result(captured):
+    if captured.built and receipt.get("wasm") is not None:
         rebuilt = receipt.copy()
         state_scope(rebuilt, captured)
         for key in ("assumptions", "excluded"):
@@ -1760,8 +1755,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("missing function signature")
     if version < 8 and "table_snapshot" in (receipt.get("wasm") or {}):
         raise ValueError("a table copy requires a format 8 receipt")
-    if 4 <= version < 8 and "built" in receipt["signature"] and "loops" in (receipt.get("wasm") or {}):
-        raise ValueError("a loop returning a record requires a format 8 receipt")
+    if 4 <= version < 8 and "built" in receipt["signature"] and receipt.get("wasm") is not None:
+        raise ValueError("a returned record requires a format 8 receipt")
     if 4 <= version < 8 and "growth_field" in (receipt["signature"].get("writer") or {}):
         raise ValueError("field growth requires a format 8 receipt")
     if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):

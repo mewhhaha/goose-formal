@@ -5111,8 +5111,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
         if pin:
             audit_profile(module, target, functions, signature)
-        elif root.get("built") and "loops" in root:
-            raise ValueError("a loop returning a record requires a pinned result layout")
+        elif root.get("built"):
+            raise ValueError("a returned record requires a pinned result layout")
         elif root.get("emission") and any("OpenList" in tags for tags, _ in functions.values()):
             raise ValueError("a table copy requires a pinned channel reservation")
         if "\nEncode_3a_scratch :" in kernel:

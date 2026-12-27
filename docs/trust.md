@@ -2753,6 +2753,13 @@ answer if the caller passed the input's own address, as in `a = f(a)`. A
 record parameter without `&` is an address as well. The proof of a
 function doesn't check its callers.
 
+For a record built by the function, Wasm receipts must use format 8.
+Both full and kernel-only replay rebuild the caller conditions from the
+checked rows and the verified ABI. The conditions must name the record,
+give its packed size and require the separation above. Regenerate older
+receipts that described such an output as a 16-byte cursor. A function
+that actually returns a cursor keeps its original calling convention.
+
 The proof also assumes that the reserved frame fits above the incoming
 stack pointer. The compiler emits a check for it, but neither the check
 nor its place before the first store is part of the theorem.

@@ -1,9 +1,7 @@
 """A counted walk followed by a whole-row return."""
 import json
-from pathlib import Path
-import runpy
-import tempfile
 
+from built_records import result_scope
 from changes import checked_rows, reject_wasm
 from trusted import capture, kernel
 
@@ -100,37 +98,11 @@ def budgets(folder, receipt):
             raise AssertionError("an altered round limit reused a proof")
 
 
-def scope(folder, receipt):
-    captured = capture.replay_rows(folder)
-    cli = runpy.run_path(str(Path(__file__).resolve().parents[1] / "gooxedo"))
-    verify = cli["audit_result_scope"]
-    verify(receipt, captured)
-    name = "25-byte TypeBinding" if receipt["function"] == "check_binding_at" else "41-byte CheckInterval"
-    assumptions = [s for s in receipt["assumptions"] if name not in s]
-    assert len(assumptions) + 1 == len(receipt["assumptions"])
-    assert not any("16-byte cursor" in s for s in receipt["assumptions"])
-    for key, changed in (("assumptions", assumptions), ("excluded", [])):
-        try:
-            verify({**receipt, key: changed}, captured)
-        except ValueError as exc:
-            assert f"record result {key} mismatch" in str(exc), exc
-        else:
-            raise AssertionError(f"weakened {key}")
-    with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "receipt.json"
-        path.write_text(json.dumps({**receipt, "format": 7}))
-        try:
-            cli["audit_archive"](path, True, False)
-        except ValueError as exc:
-            assert "a loop returning a record requires a format 8 receipt" in str(exc), exc
-        else:
-            raise AssertionError("downgraded record result")
-
-
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     assert receipt["partial"] and receipt["general"] and "total" not in receipt["checks"]
     controls(folder)
-    scope(folder, receipt)
+    size, name = (25, "TypeBinding") if receipt["function"] == "check_binding_at" else (41, "CheckInterval")
+    result_scope(folder, receipt, size, name)
     budgets(folder, receipt)
     reject_wasm(folder, receipt, changes(receipt["signature"]["built"]["bytes"]), "BACKEND.runs")

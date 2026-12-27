@@ -4493,6 +4493,10 @@ def library_checks(work):
     reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]
     for init in (readers["reader"], verify(LIBRARY, "reader", ROOT / "examples/reader_init", "--wasm", "-O0")):
         run("node", ROOT / "tests/wasm.mjs", init)
+        receipt = json.loads((init / "receipt.json").read_bytes())
+        outputs = [s for s in receipt["assumptions"] if s.startswith("The extra output address")]
+        obligation = "The extra output address denotes a writable 16-byte cursor disjoint from all inputs."
+        assert outputs == ([obligation] if receipt["wasm"]["result_abi"] == "indirect" else [])
     borrow, consume = readers["read_bytes", "const u8[:],i64,i64"], readers["read_bytes", "Reader&,i64"]
     field, name_cursor = readers["read_name", "const u8[:],i64,i64"], readers["read_name", "Reader&,i64"]
     run(CLI, "replay", name_cursor / "receipt.json")
