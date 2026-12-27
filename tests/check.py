@@ -1421,7 +1421,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
-    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+    elif name in ("expansion_hide", "life_named_result_push", "wchk_add_mdep", "ws_push_unique_i32", "cg_ws_push_unique_res"):
         import array_push
         array_push.check(folder)
     elif name in ("life_paged_set", "life_par_sr_set", "life_par_ss_set"):

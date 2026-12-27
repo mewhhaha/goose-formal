@@ -531,13 +531,25 @@ A function may also search the array before it pushes, as
 [cg_ws_push_unique_res](../examples/lists/push-unique-from/LAWS.bend) do.
 The source projection accepts one such loop, over the elements or over
 `start..array.len`, whose only action is to return at an element that
-passes a test. The interpreter runs the compiled loop only if its body has
-no store, frame, or memory growth. Each visit has to leave the loop, leave
+passes a test. The interpreter forbids stores to the array, frame changes
+and memory growth in the loop. Each visit has to leave the loop, leave
 the function or continue with another cursor. A visit may read the array
 and the read-only records. The visits that go on are at most as many as the
 array has elements, then one more visit may leave the loop. Anything longer
 is a fault. A search that starts at a negative index has no result unless
 it returns early, even if its test reads no element.
+
+[wchk_add_mdep](../examples/lists/push-dependency/LAWS.bend) compares
+two identifiers in the same row. A negative identifier or an existing
+pair leaves the array unchanged. Otherwise the function appends the pair.
+The compiler reserves a 16-byte frame. A visit can copy a single eight-byte
+row into the first half. The interpreter checks the current row index and
+two consecutive four-byte columns. The copy is private to the visit. A
+load at byte zero or four requires the copy, and a call or nested loop
+cannot make the store. A miss builds the pending row in the second half
+at bytes eight and twelve. The append must copy both columns together
+after the pool reservation. These are the only scratch writes admitted
+by this search and append path.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its

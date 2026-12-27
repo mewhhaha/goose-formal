@@ -43,6 +43,7 @@ LARGE = {
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
     "parse_next": 4,
+    "wchk_add_mdep": 4,
 }
 
 

@@ -2378,6 +2378,8 @@
   {"function": "expansion_hide", "module": "expansion_bind.goose", "proofs": "expansion/hide"},
   {"function": "life_named_result_push", "module": "checker_lifetimes.goose", "proofs": "lifetimes/named-push",
    "contracts": "lifetimes/named-push/conditions.json"},
+  {"function": "wchk_add_mdep", "module": "checker.goose", "proofs": "lists/push-dependency",
+   "contracts": "lists/push-dependency/conditions.json"},
   {"function": "ws_push_unique_i32", "module": "watch_session.goose", "proofs": "lists/push-unique",
    "contracts": "lists/push-unique/conditions.json"},
   {"function": "cg_ws_push_unique_res", "module": "codegen.goose", "proofs": "lists/push-unique-from",
