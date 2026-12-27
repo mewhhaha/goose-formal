@@ -24,7 +24,8 @@ PARTIAL = ROOT / "examples/known/partial.goose"
 ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
 # These callers have full-memory checks in step_writers.mjs.
 COMPILER = ENGINE | {"cg_resolve_pointer", "opt_collect_name",
-                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span"}
+                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
+                     "cc_indirect", "cc_transfer_width", "cc_map_value"}
 
 
 def command(*args):
