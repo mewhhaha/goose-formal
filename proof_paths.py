@@ -429,6 +429,9 @@ class Search:
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
                     if answer := self.earlier_answer(data, t):
                         return answer, "Bool", ["True", "False"]
+                    # A flag that goes to a callee and is settled later would leave this test about another call.
+                    if asked := next((f for f in terms(t) if f in chosen and self.params.get(f.name[1:]) == "Bool"), None):
+                        return asked, "Bool", ["True", "False"]
                     return t, "Cmp", ["LT", "EQ", "GT"]
                 if t.name in (
                     "Bits_3a_test",
@@ -1021,10 +1024,23 @@ class Search:
             if not variables(t) and (value := folded(t)).name == "#":
                 self.used_guards.add("literal")
                 return t, value, f"Literal.counted({value.pretty()}, {t.pretty()}, {{==}})"
+        return self.literal_number(data, parts)
+
+    def joins_questions(self, data, number, value):
+        """Whether two questions to a callee become the same one with the literal for the number."""
+        questions = {t for x in data for t in terms(x) if t.name == "Semantics_3a_recall"}
+        return len({self.simplify(replace(q, number, value)) for q in questions}) < len(questions)
+
+    def literal_number(self, data, parts=(), only=("Nat.cmp", "Signed_3a_compare")):
+        """A number that the path has found equal to a literal, or arithmetic with it."""
+        if not self.sizes:
+            return None
         for test, outcome in self.decided.items():
-            if test.name != "Nat.cmp" or outcome != "EQ" or test.args[1].name != "#":
+            if test.name not in only or outcome != "EQ" or test.args[1].name != "#":
                 continue
             number, value = test.args
+            if test.name != "Nat.cmp" and not self.joins_questions(data, number, value):
+                continue
             for t in (*parts, *({number: None} if any(number in set(terms(x)) for x in data) else ())):
                 if number not in set(terms(t)):
                     continue
@@ -1033,7 +1049,10 @@ class Search:
                     self.keep(test)
                     self.used_guards.add("literal")
                     use = replace(t, number, abstract("number")).pretty()
-                    return t, after, f"Literal.number(~number => {use}, {number.pretty()}, {value.pretty()}, {self.facts[test][0]})"
+                    fact = self.facts[test][0]
+                    if test.name != "Nat.cmp":
+                        fact = f"Literal.signed({number.pretty()}, {value.pretty()}, {fact})"
+                    return t, after, f"Literal.number(~number => {use}, {number.pretty()}, {value.pretty()}, {fact})"
         return None
 
     def low_mask(self, pivot, number, value):
@@ -1108,6 +1127,8 @@ class Search:
         coverage = None
         flags = self.compared_flags(data)
         aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data)
+        # Equal numbers in the questions to a callee make them the same question.
+        aligned = aligned or self.literal_number(data, only=("Signed_3a_compare",))
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.
@@ -1416,14 +1437,18 @@ def execution(book, capture, wasm, target):
         return answered(book, capture, wasm, machine, vs, source_value)
     term = machine.obligation("Target.execution", book.quote(compiled), source_value)
     if stepwise(capture):
+        sides = None
+        if "W.Between{" in target:
+            # Both arms of a condition go on with the same code, so the kernel follows each program in a lemma of its own.
+            sides = [machine.render(full_width(side)) for side in (book.quote(compiled), source_value)]
         try:
-            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
+            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run, sides=sides)
         except Unsupported:
             # A test in a called function decides which code runs next. The
             # goal is split at each test, so the run is followed in one go.
             if run[-1] is None or clears_many(capture):
                 raise
-            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run[:-1], None)
+            helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run[:-1], None, sides=sides)
         machine.helpers.extend(helpers)
     duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
@@ -1710,6 +1735,9 @@ def answered(book, capture, wasm, machine, names, value):
 
     def agreed(result):
         binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        if sizes := joined_sizes(capture.evidence["functions"][0]):
+            # The machine lists the fields of all written records one after the other.
+            result = Term("Wasm_3a_split__records", (book.quote(naturals(sizes)), result))
         settled = stages.agree(result, value, lambda *sides: machine.obligation("Target.execution", *sides))
         before.append(f"def matched({binders}) ->\n  {{{result.pretty()} ==\n    {value.pretty()} : S.Value}}:\n  {settled}")
         return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n"
@@ -1872,8 +1900,10 @@ def translated(book, params, result):
             f"  %modeled({names}) : {{_ == {source} : S.Value}}\n  {proof}"]
 
 
-def joined(book, capture, wasm, names, types, run, keys, place, record, fields, parts, stages=None):
-    """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once."""
+def joined(book, capture, wasm, names, types, run, keys, place, record, fields, parts, stages=None, sides=None):
+    """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once.
+
+    With `sides`, the values of the compiled run and of the source, a run in one go and the evaluation are lemmas too."""
     how, args = wasm["procedure"], ", ".join([*names, "m"])
     binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
     inputs = f"Target.inputs({', '.join(names)})"
@@ -1902,6 +1932,13 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
                f"    {{{apart.format('_')} == {source} : S.Value}}\n  agreed({args})" if sizes else
                f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"
                f"    {whole},\n    agreed({args}))")
+    if sides and not parts:
+        begun, (left, right) = apart.format(f"P.begun({given},{fields.pretty()})"), sides
+        before = [f"def compiled({binders}) ->\n  {{{begun} ==\n    {left} : S.Value}}:\n  {{==}}",
+                  f"def evaluated({binders}) ->\n  {{{right} ==\n    {source} : S.Value}}:\n  {{==}}",
+                  f"def compared({binders}) ->\n  {{{left} ==\n    {right} : S.Value}}:\n  {run}"]
+        run = (f"Equal.trans(S.Value,{begun},\n    {left},\n    {source},\n    compiled({args}),\n"
+               f"    Equal.trans(S.Value,{left},\n    {right},\n    {source},\n    compared({args}),evaluated({args})))")
     helpers = [
         *before,
         f"def place({binders}) ->\n  {{{found} == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",

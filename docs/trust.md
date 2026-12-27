@@ -1176,8 +1176,9 @@ A condition whose arms call or change different parts has a plan for each arm.
 The [open part](../examples/known/calls.goose) decides the condition, as in
 `open_row(b, i, first) || open_row(b, i, second)`. Both answers are run. Each
 arm starts with an empty stack and ends with one value if the condition
-gives one, or else with none. What waits below the condition keeps only its
-numbers, so no address in it outlives a change in an arm. A branch may leave an arm
+gives one, or else with none. What waits below the condition keeps its
+numbers and the address of the written record, but nothing that was read through that address.
+The address of a row is forgotten, since a push in an arm can move the row. A branch may leave an arm
 of a condition without a value, and may leave more blocks from either kind.
 The runner faults on a branch to the end of a condition with a value.
 
