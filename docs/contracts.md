@@ -2258,6 +2258,23 @@ the signed cursor test and assignment, both backedges, the two distinct
 breaks and the single frame call. Nine stack-valid edits test these
 checks, including replacing a break with a return before the setter.
 
+The [loop proof](../tests/guarded_steps/FlatScanReach.bend) starts
+at the loop in the linked Wasm. It checks the signed cursor test at
+every visit. A [negative cursor](../tests/guarded_steps/FlatScanOuter.bend)
+leaves the loop without reading a field or changing locals or memory.
+A cursor of zero passes the sign test and still needs a bounds check.
+Changing the quoted test from `i32.lt_s` to `i32.le_s` fails an
+independent kernel check.
+
+For each nonnegative cursor the proof requires agreement for the
+remaining field instructions, starting with the owner load. The
+[restart proof](../tests/guarded_steps/FlatScanRestarted.bend)
+carries the returned locals and revised table into the next visit.
+It checks the receiver, key, cursor, relative and success flags, alias
+flag and shared base. There is no premise for a field after a break
+or fault. Proving these per-field results for all linked calls remains
+open.
+
 The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
 captured expression, lowered model and linked Wasm on the same signed
 test for arbitrary node and type tables, key and ABI addresses. It uses
