@@ -2412,8 +2412,6 @@ def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
         case other: Pattern{B.expand(other,32n)}
     case _: Pattern{B.expand(groups,32n)}
 
-# Every comparison that needs no other rule. Matching the two operands
-# here keeps their cases out of the branch of each instruction below.
 def same_literal(xs: List<&2,Bool>, ys: List<&2,Bool>) -> Bool:
   match xs ys:
     case Nil{} Nil{}: True{}
@@ -2432,6 +2430,8 @@ def below_literal(+x: Nat, +ys: List<&2,Bool>) -> Bool:
 def largest_order(k: Nat, answer: Slot) -> Slot:
   Bool.pick(Slot,Nat.is_lt(k,64n),answer,Unknown{})
 
+# Every comparison that needs no other rule. Matching the two operands
+# here keeps their cases out of the branch of each instruction below.
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
   match right left:
     case Small{b} Small{a}:
