@@ -1262,10 +1262,14 @@ def state_scope(receipt, captured):
                 + ("The result pairs the returned number with the" if captured.results else "The result is the")
                 + " complete projected receiver. Earlier stores are visible to later loads.")
         elif captured.resized:
+            if joined:
+                owner = ("The two exclusive 24-byte array headers, payloads and pools are pairwise disjoint. "
+                         "The result contains both final arrays as fields 1 and 2, in parameter order. ")
+            else:
+                owner = ("The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
+                         "pairwise disjoint. The result is the receiver projected onto every enlarged array. ")
             receipt["assumptions"].append(
-                "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
-                "pairwise disjoint. The result is the receiver projected onto every enlarged array. "
-                "Each array owns its pool, whose cursor is the end of its last element. "
+                owner + "Each array owns its pool, whose cursor is the end of its last element. "
                 "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
             if captured.lists is not None:

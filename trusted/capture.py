@@ -539,14 +539,23 @@ def publishes(function):
     return "receiver" in function and len(function["results"]) == 1
 
 
+def array_pair(function):
+    """Two exclusive array arguments share one result record when both are updated."""
+    return "resized" in function and len(projected_records(function)) == 2
+
+
 def joined_records(function):
-    """The written records of a procedure that writes several, in parameter order. Else an empty list."""
+    """The written records whose fields the machine joins, in parameter order."""
+    if array_pair(function):
+        return [0, 1]
     return (function.get("emission") or {}).get("joined", [])
 
 
 def ordinal_shift(function, index):
     """Effects of a later written record are listed behind the fields of the ones before it."""
     records = projected_records(function)
+    if array_pair(function):
+        return function["resized"][index]
     return sum(len(records[i]["fields"]) for i in joined_records(function) if i < index)
 
 
@@ -3586,6 +3595,9 @@ class Projection(KnownCalls, GeneralLoops):
             entry["link"] = "chain"
             entry["traversal"] = True
             tree = self.chain_body(fn, statements, scope, entry)
+        elif (not entry["index"] and not results and len(references) == 2 and positions == [0, 1]
+              and all(self.exclusive_array(r["id"]) for r in references)):
+            tree = self.update_pair(fn, entry, params, scope)
         elif cells or (projected and not results and not entry["index"] and len(params) == 3
                      and len(references) == 2 and params[-1]["type_id"] == 5
                      and [v["kind"] for v in statements] == [10, 20, 27, 36, 36]):
@@ -7652,6 +7664,25 @@ class Projection(KnownCalls, GeneralLoops):
         _, table, key = self.owned_array(member, scope, slot)
         self.components[ref["id"]] = ref
         return key, table
+
+    def update_pair(self, fn, entry, params, scope):
+        """Bind two exclusive headers as fields 1 and 2, as in an inlined array update."""
+        require(all(p["right"] == -1 for p in params) and all(1 <= t <= 9 for t in entry["params"][2:])
+                and entry["slots"][:2] == [0, 1], "expected two array parameters followed by scalars")
+        self.editable.add(0)
+        # Inputs remain independent one-field records. The array body
+        # can access these arguments only through its two views.
+        tables = [record["observed"][0]["table"] for record in projected_records(entry)]
+        for i, p in enumerate(params[:2]):
+            self.views[p["symbol"]] = 0, i + 1, tables[i], p["type_id"]
+        body = self.array_actions(fn, [row(self.nodes, fn["right"])], scope - self.views.keys(), 0)
+        self.views.clear()
+        require(self.edits.get(0) == {1, 2} and any(t.get("grow") for t in tables)
+                and len(self.functions) == 1 and not self.inlined, "expected updates to both arrays and a resize")
+        for table in tables:
+            table["grow"] = True
+        entry["resized"] = [1, 2]
+        return "G.Let{0n, G.Fields{1n, G.Member{0n, 0n}, G.Fields{2n, G.Member{1n, 0n}, G.EmptyFields{}}}, " + body + "}"
 
     def inline_arrays(self, call, scope, slot):
         """Run a void helper on distinct arrays embedded in the edited record.

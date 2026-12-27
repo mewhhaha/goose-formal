@@ -61,6 +61,7 @@
   {"function": "life_paged_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged", "contracts": "tables/paged/conditions.json"},
   {"function": "life_par_sr_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/sr.json"},
   {"function": "life_par_ss_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/ss.json"},
+  {"function": "life_paged_set", "module": "checker_lifetimes.goose", "proofs": "lifetimes/paged-set", "contracts": "lifetimes/paged-set/conditions.json"},
   {"function": "life_par_sr_set", "module": "checker_lifetimes.goose", "proofs": "lifetimes/source-roots", "contracts": "lifetimes/source-roots/conditions.json"},
   {"function": "life_par_ss_set", "module": "checker_lifetimes.goose", "proofs": "lifetimes/source-sets", "contracts": "lifetimes/source-sets/conditions.json"},
   {"function": "life_par_set_wl_r2s", "module": "checker_lifetimes.goose", "proofs": "lifetimes/root-source", "contracts": "lifetimes/root-source/conditions.json"},

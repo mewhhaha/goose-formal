@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
+from .capture import (TEXT_LIMIT, array_pair, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, offset_base, ordinal_shift, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions, vector_probe)
 from .known import ANSWERS, known_needs
@@ -859,7 +859,8 @@ class Target:
                 elif not writable:
                     cells = f"W.Cell{{{offset}n, {slot}, {cells}}}"
                 else:
-                    cells = f"W.Entry{{{offset}n, {field['ordinal']}n, {slot}, {cells}}}"
+                    key = root["resized"][index] if array_pair(root) else field["ordinal"]
+                    cells = f"W.Entry{{{offset}n, {key}n, {slot}, {cells}}}"
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
@@ -1997,7 +1998,8 @@ def decode(ir, captured, source, indices, module):
                    for i in bodies)
     # An inlined call on a root record can still save and restore the
     # forwarding list even after its last resolver call has disappeared.
-    saves_aliases = bool(joined_records(functions[0]) and functions[0]["emission"]["calls"] and
+    saves_aliases = bool(joined_records(functions[0]) and not array_pair(functions[0])
+                         and functions[0]["emission"]["calls"] and
                          any("W.ReadAliases{}" in b.code or "W.RestoreAliases{}" in b.code for b in bodies.values()))
     if saves_aliases:
         module.check_globals(12, (11,))

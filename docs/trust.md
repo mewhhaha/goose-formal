@@ -315,13 +315,23 @@ members of the exclusive receiver. The [receipt evidence](../trusted/capture.py)
 lists every inlined helper, and the [syntax check](../trusted/syntax.py)
 reads its source as well. The compiler inlines the same helper at -O2.
 
+The [direct helper](../examples/lifetimes/paged-set/LAWS.bend) also has its
+own proof at -O2. Two exclusive array references can be passed independently.
+Each argument points to its own 24-byte header. The headers, payloads and
+pools must be pairwise disjoint, with space for the new page. The source
+and machine proofs collect the final directory and pool as fields 1 and 2
+in parameter order. In the machine model the entries are adjacent. The
+[layout check](../trusted/reach.py) tracks both pointers through the actual
+code and rejects a load or store crossing either header, since their real
+addresses can be far apart or in either order.
+
 The directory is stored into but not enlarged, so its header and rows
 are compared at the end as well. The [interpreter](../src/Wasm.bend) can
 also read an element through the header of its array and then sees every
-earlier store and enlargement. These two bodies read their page number
+earlier store and enlargement. All three bodies read their page number
 before any store.
 
-Both laws state the whole record after the store. The stored key reads
+The laws state the whole projected result after the store. The stored key reads
 back its value, and every other key reads as it did before. The entry
 condition asks that the key is not negative, its page has a directory
 entry, the value fits i32, the pool has fewer than 2^31 slots and an
