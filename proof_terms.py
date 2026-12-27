@@ -446,7 +446,7 @@ class Book:
         if fn == "Bits_3a_disjoin":
             expr = self.wrap_call(fn, args)
             width, left, right = expr.args
-            if width == Term("#", (64,)) and left.name == right.name == "#":
+            if width in (Term("#", (32,)), Term("#", (64,))) and left.name == right.name == "#":
                 mask = left.args[0] | right.args[0]
                 if mask <= 8191:
                     return natural(mask)

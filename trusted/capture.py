@@ -257,7 +257,7 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
-def slice_and_vector(entry, *, lent=None):
+def slice_and_vector(entry, *, lent=None, nested=False, probe=()):
     """One exclusive i32 slice and one growing vector. Other slices only supply lengths."""
     effect = entry.get("emission") or {}
     records = projected_records(entry)
@@ -275,16 +275,31 @@ def slice_and_vector(entry, *, lent=None):
         if len(maps) != 1 or maps[0] in lent or not {fixed, vector} <= set(lent):
             return False
         del tables[maps[0]]
+        if nested:
+            # The outer caller reads one other slice, of records, and passes
+            # three disjoint mutable tables to the separately proved probe.
+            other = [k for k, t in tables.items() if t["mode"] == "slice" and t["row"] != 4]
+            if len(other) != 1 or other[0] in lent:
+                return False
+            del tables[other[0]]
+            for k in probe:
+                if k not in tables or tables[k]["mode"] != "mutable" or k in (fixed, vector):
+                    return False
+                del tables[k]
     return (fixed != vector and {fixed, vector} <= tables.keys()
             and all(t["row"] == 4 and t["mode"] == ("dynamic" if k == vector else "mutable")
                     and (k in (fixed, vector) or not t["columns"]) for k, t in tables.items()))
 
 
-def vector_caller(functions, nodes):
-    """The only write is one call on the second record. A const map stays with the caller."""
-    if len(functions) != 2:
+def vector_caller(functions, nodes, *, pending=False):
+    """Check a dependency writer, its wrapper and an optional caller of a probe."""
+    nested = len(functions) == (3 if pending else 4)
+    if not nested and len(functions) != 2:
         return False
-    root, leaf = functions
+    if any(fn.get("index") != index for index, fn in enumerate(functions)):
+        return False
+    root, leaf = functions[1:3] if nested else functions
+    probe = functions[3].get("emission", {}).get("revises", ()) if nested and not pending else ()
     records = projected_records(root)
     effect = root.get("emission") or {}
     if (len(records) != 2 or effect.get("written") != 1 or not effect.get("steps")
@@ -292,8 +307,8 @@ def vector_caller(functions, nodes):
             or leaf.get("projected") != records[1] or len(effect["calls"]) != 1):
         return False
     call, = effect["calls"]
-    if (call.get("kind") != "whole" or call.get("function") != 1
-            or not slice_and_vector(leaf, lent=call.get("fields", ()))
+    if (call.get("kind") != "whole" or call.get("function") != leaf["index"]
+            or not slice_and_vector(leaf, lent=call.get("fields", ()), nested=nested, probe=probe)
             or effect != {**leaf["emission"], "written": 1, "calls": [call]}):
         return False
 
@@ -310,13 +325,54 @@ def vector_caller(functions, nodes):
 
     # No store in the caller, even to a field already in the callee's
     # effects. Apart from the one call, only i64 queries are permitted.
-    actions = [n for n in body(root) if n["kind"] == 36 or n["kind"] == 20 and n["type_id"] != 5]
-    if (len(actions) != 1 or actions[0]["kind"] != 20
-            or actions[0]["symbol"] != nodes[leaf["root"]]["symbol"]):
+    def actions(fn):
+        return sorted(n["symbol"] if n["kind"] == 20 else -1 for n in body(fn)
+                      if n["kind"] == 36 or n["kind"] == 20 and n["type_id"] != 5)
+
+    def members(fn):
+        symbols = {n["symbol"] for n in body(fn) if n["kind"] == 21}
+        return {i for i, m in enumerate(records[1]["fields"]) if m in symbols}
+
+    if actions(root) != [nodes[leaf["root"]]["symbol"]] or call["fields"] != sorted(members(leaf)):
         return False
-    # Recover the fields actually used by the callee from its own body.
-    members = {n["symbol"] for n in body(leaf) if n["kind"] == 21}
-    return call["fields"] == [i for i, member in enumerate(records[1]["fields"]) if member in members]
+    if not nested or pending:
+        return True
+
+    outer, _, _, known = functions
+    output = outer.get("emission", {})
+    record = records[1]["id"]
+    args = known.get("known", {})
+    changed = known.get("emission", {})
+    writes = changed.get("stores", [])
+    shared = set(probe) & members(leaf)
+    if (len(probe) != 3 or len(shared) != 1 or not writes or known["params"] != [record, 5, 8, 4]
+            or known["results"] or known.get("projected") != records[1]
+            or outer["params"] != [*root["params"], 1] or outer["results"]
+            or outer.get("projected") != root["projected"] or args.get("written") != record
+            or args.get("keys") != [[record, sorted(probe + writes)]] or args.get("changes") != sorted(probe + writes)
+            or changed != {"allocates": False, "procedure": True, "steps": True, "calls": [], "pushes": [],
+                           "pops": [], "stores": writes, "revises": probe, "clears": [], "rows": []}):
+        return False
+    # The only table used on both sides is the i32 slot slice. The
+    # dependency writer uses it for its length, never as an indexed row.
+    slot, = shared
+    table = next(f["table"] for f in records[1]["observed"] if f["ordinal"] == slot)
+    reads = {n["id"] for n in body(leaf) if n["kind"] == 21 and n["symbol"] == records[1]["fields"][slot]}
+    lengths = {n["first"] for n in body(leaf) if n["kind"] == 20 and n["type_id"] == 5}
+    if table["row"] != 4 or members(root) & set(probe) or not reads <= lengths:
+        return False
+    calls = [{"kind": "whole", "function": 1, "fields": sorted(members(root) | members(leaf))},
+             {"kind": "whole", "function": 3, "fields": sorted(probe + writes)}]
+    return (actions(outer) == sorted(nodes[f["root"]]["symbol"] for f in (root, known))
+            and output == {**effect, "calls": calls, "revises": sorted(effect["revises"] + probe),
+                           "stores": sorted(set(effect["stores"] + writes))})
+
+
+def vector_probe(evidence):
+    """The mixed procedure that keeps a disjoint immutable row across its calls."""
+    functions = evidence["functions"]
+    return bool(evidence.get("known") and len(functions) == 4 and
+                vector_caller(functions, {n["id"]: n for n in evidence["nodes"]}))
 
 
 # The evidence of functions that only read. A record passed by value allows
@@ -4617,8 +4673,11 @@ class Projection(KnownCalls, GeneralLoops):
                 if not effect[key]:
                     del effect[key]
             callee = (root is not entry and root.get("emission", {}).get("written") == 1
-                      and slice_and_vector(entry, lent=self.used_fields(fn["id"], entry)))
-            caller = root is entry and vector_caller(list(self.functions.values()), self.projection)
+                      and slice_and_vector(entry, lent=self.used_fields(fn["id"], entry), nested=len(self.functions) == 3))
+            # A wrapper can be captured before the caller reaches the probe.
+            # Recheck the whole projection when the root finishes.
+            caller = ((root is entry or len(self.functions) == 3)
+                      and vector_caller(list(self.functions.values()), self.projection, pending=root is not entry))
             if callee or caller:
                 return tree
             # The rows of a slice can lie in a table of the same kind, so none of these may change.

@@ -308,7 +308,9 @@ def quoting(folder, record, target, callee=None):
                                  record["wasm"].get("streams"),
                                  longest=wasm.longest_text(evidence, "streams" in record["wasm"] or "report" in record["wasm"]),
                                  variables=variables, copies=bool(copies))
-        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
+        words = {f["function"] for f in evidence.get("functions", []) if "known" in f and f["params"][-1:] in ([4], [8])}
+        last = {e["function_index"] for e in record["wasm"].get("callees", []) if e.get("name") in words}
+        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
 

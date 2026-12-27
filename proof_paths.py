@@ -23,7 +23,7 @@ import proof_search
 from proof_export import exported
 from proof_stages import Named, Sections, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
-from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, walk_parameter
+from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, vector_probe, walk_parameter
 from trusted.contracts import shape_term
 
 
@@ -287,8 +287,21 @@ def differing(*data):
     return left, right
 
 
+def free_names(term):
+    """The free variables in a branch, leaving lambda arguments local."""
+    if term.name.startswith("$"):
+        return {term.name[1:]}
+    if term.name == "#":
+        return set()
+    if term.name == FUNCTION:
+        name, body = term.args
+        return free_names(body) - {name.name[1:]}
+    return set().union(*(free_names(x) for x in term.args))
+
+
 class Search:
-    def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False):
+    def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False, probe=False):
+        self.probe = probe
         self.path = []
         self.share_records = share_records
         # A store can bring back a test that the path has already
@@ -346,7 +359,9 @@ class Search:
         # A resize followed by a row store repeats the intermediate record
         # in different branches, even if a single branch uses it once.
         record = self.share_records and term.name == ".Semantics_3a_Good" and term.args[0].name == ".Semantics_3a_Field"
-        if self.uses.get(term) != 2 and not (answer or record):
+        # The probe itself and its arguments recur in both continuations
+        # of every branch. Share even the first occurrence of each.
+        if not self.probe and self.uses.get(term) != 2 and not (answer or record):
             return compact
         result = {
             "Semantics_3a_cell": "Nat",
@@ -374,13 +389,33 @@ class Search:
                 ".Wasm_3a_Entry": "W.Slot",
                 ".Wasm_3a_Cell": "W.Slot",
             }.get(term.name, result)
+        if result is None and self.probe:
+            result = {
+                "Semantics_3a_recall": "S.Atom",
+                "Goose_3a_execute": "S.Value",
+                "Goose_3a_walk": "G.Expr",
+                ".Goose_3a_Bind": "G.Env",
+                "Semantics_3a_stage": "S.Value",
+                "Semantics_3a_widen32": "S.Value",
+                "Semantics_3a_right": "S.Value",
+                "Semantics_3a_calculate__at": "S.Value",
+                ".Semantics_3a_Field": "S.Atom",
+                "Bits_3a_masked": "Nat",
+                "Semantics_3a_sum": "Nat",
+                "Semantics_3a_difference": "Nat",
+                "Semantics_3a_checked": "S.Value",
+                "Semantics_3a_safe": "Bool",
+                "Semantics_3a_apply:pair": "S.Value",
+                "Semantics_3a_row__at": "List<&2,Nat>",
+                "RowEdit_3a_met": "S.Value",
+            }.get(term.name)
         if result is None:
             return compact
         text = compact.pretty()
-        if len(text) < 70:
+        if len(text) < (78 if self.probe else 70):
             return compact
-        names = {a[1:] for a in variables(compact)}
-        types = {**self.params, **self.holes} if answer else self.params
+        names = free_names(compact) if self.probe else {a[1:] for a in variables(compact)}
+        types = {**self.params, **self.holes} if answer or self.probe else self.params
         if not names.issubset(types):
             return compact
         args = [p for p in types if p in names]
@@ -401,7 +436,7 @@ class Search:
     def spell(self, term):
         """The text of a test. Only the answers of writers make it long."""
         answered = any(t.name == "Semantics_3a_answer__bytes" for t in terms(term))
-        return self.render(term) if answered else term.pretty()
+        return self.render(term) if answered or self.probe else term.pretty()
 
     def simplify(self, t):
         if t not in self.reduced:
@@ -423,6 +458,12 @@ class Search:
         # A constant divisor rules out overflow independently of the
         # dividend. Resolve that guard before comparing the quotient
         # on one side while the other side still waits on the guard.
+        if self.probe and len(data) == 1 and data[0].name == "Semantics_3a_choose" and data[0].args[0].name == "RowEdit_3a_met":
+            # The probe can stay symbolic once the answer is known.
+            try:
+                return self.pivot((data[0].args[1],))
+            except Unsupported:
+                pass
         if "unsigned" in self.used_guards:
             for t in terms(data[1]):
                 if (t.name == "Bool.and" and t.args[1] == Term(".False")
@@ -1137,16 +1178,87 @@ class Search:
                                     f"{first}, {self.facts[upper][0]})")
 
     def known(self):
-        return [f"+{name}: {{{ctor}{{}} == {pivot.pretty()} : {kind}}}"
+        return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.probe else pivot.pretty()} : {kind}}}"
                 for pivot, (name, ctor, kind) in self.facts.items()]
 
+    def probe_call(self, data):
+        """Apply the probe induction to the guard and the guarded call.
+
+        Start at the initial hash. The lemma fixes both walk bodies.
+        Its hypotheses compare only fields the walk uses, so dependency
+        writes are allowed between the two probes.
+        """
+        if self.prefix != "calls" or len(data) != 2:
+            return
+        left, right = data
+        choose = "Semantics_3a_choose"
+        fault = Term(".Semantics_3a_Fault")
+        stage = "Semantics_3a_stage"
+        if (left.name != choose or right.name != choose or left.args[0] != right.args[0]
+                or left.args[2] != fault or right.args[2] != fault):
+            return
+        root, call, _ = left.args
+        yes = right.args[1]
+        if (yes.name != ".Semantics_3a_Good" or call.name != stage or call.args[0] != Term(".True")
+                or call.args[1].name != choose or call.args[1].args[1:] != (yes, fault)):
+            return
+        other = call.args[1].args[0]
+
+        if root.name != stage or other.name != stage or root.args[1] != other.args[1]:
+            return
+        v = root.args[1]
+
+        def find(t):
+            if t.name == "Goose_3a_execute" and t.args[0].name == "Goose_3a_walk":
+                return t
+            if t.name != "#":
+                for child in t.args:
+                    if found := find(child):
+                        return found
+
+        root, other = find(root), find(other)
+        if not root or not other or root.args[0].args[0] != other.args[0].args[0]:
+            return
+        n = root.args[0].args[0]
+        # The first visit is already unfolded inside both continuations.
+        envs = []
+        for term, slot in ((root, 4), (other, 16)):
+            x, env, policy = term.args
+            if (env.name != ".Goose_3a_Bind" or policy != Term(".Semantics_3a_Exact")
+                    or x.args[1] != Term("#", (slot,)) or env.args[0] != x.args[1]
+                    or env.args[2].name != ".Goose_3a_Bind"):
+                return
+            envs.append(env.args[2].args[2])
+        a, b = envs
+
+        def key(term, env):
+            body = term.args[0].args[3]
+            if body.name != ".Goose_3a_Let" or body.args[2].name != ".Goose_3a_Binary":
+                raise Unsupported("unexpected probe key")
+            expr = body.args[2].args[2]
+            return self.simplify(Term("Goose_3a_execute", (expr, env, term.args[2])))
+
+        self.used_guards.add("probe")
+        same = self.prove(key(root, a), key(other, b))
+        values = [self.render(t) for t in (n, a, b, v, yes.args[0])]
+        return "Probe.initial(" + ", ".join([*values, "{==}", "{==}", "{==}", same, "{==}"]) + ")"
+
     def prove(self, *data):
+        if self.probe:
+            if lemma := self.probe_call(data):
+                return lemma
+            if len(data) == 1 and data[0].name == "Semantics_3a_choose":
+                guard, yes, no = data[0].args
+                if guard.name == "RowEdit_3a_met" and yes.name == no.name == ".Semantics_3a_Good" and not self.predicate:
+                    self.used_guards.add("probe")
+                    values = (guard.args[0], yes.args[0], no.args[0])
+                    return "Probe.selected(" + ", ".join(self.render(t) for t in values) + ")"
         # A visible Good supplies an existential witness even when its
         # payload is an arbitrary expression in the theorem parameters.
         if len(data) == 1 and data[0].name == ".Semantics_3a_Good":
             answer = data[0].args[0]
             if not self.predicate:
-                return f"({answer.pretty()},{{==}})"
+                return f"({self.render(answer) if self.probe else answer.pretty()},{{==}})"
             if answer.name == ".Semantics_3a_Bit":
                 return f"({answer.args[0].pretty()},{{==}})"
         key = (data, tuple(self.facts.items())) if self.facts else data
@@ -1455,7 +1567,7 @@ def execution(book, capture, wasm, target, *, compact=False):
         vs = re.findall(r"(\w+): ", stated[1])
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture), share_records=compact)
+                     remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence))
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
@@ -1592,7 +1704,8 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    total = Search(book, params, "total", capture.predicate, remember)
+    probe = vector_probe(capture.evidence)
+    total = Search(book, params, "total", capture.predicate, remember, probe=probe)
     partial = entry and remember and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
     if partial:
         # A checked sum in the condition can lack a value.
@@ -1623,7 +1736,7 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls", remember=remember)
+        check = Search(book, params, "calls", remember=remember, probe=probe)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -1655,6 +1768,8 @@ import ./Assume.bend as U
         script[0] += "import ./Tables.bend as T\n"
     if "decimal" in guards:
         script[0] += "import ./DecimalGuard.bend as Digit\n"
+    if "probe" in guards:
+        script[0] += "import ./ProbePath.bend as Probe\n"
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
     if "literal" in guards:

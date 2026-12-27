@@ -12,7 +12,7 @@ from . import reference, slots
 from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
                       limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
                       projected_records, query_bound, query_loops,
-                      read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged, vector_caller,
+                      read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged, vector_caller, vector_probe,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
@@ -4079,6 +4079,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Reserved", columns)
                     if table["mode"] == "mutable":
                         columns = constructor("Wasm_3a_SliceAt", offset, columns)
+                    elif table["mode"] == "slice" and vector_probe(capture):
+                        columns = constructor("Wasm_3a_ReadOnly", columns)
                     if shifts[position] + field["ordinal"] in emission.get("fits", ()):
                         columns = constructor("Wasm_3a_Elastic", columns)
                 elif rebuild:

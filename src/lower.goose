@@ -13550,7 +13550,8 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             let ty = given.ty;
             // An i32 or a shorter unsigned number can stand for the i64 with the same value.
             let widens = !bytes && widens_argument(ty) && formal.ty == I64 && given.coerced < 0;
-            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
+            let mask = ty == U32 && known_reading(ir, root) >= 0;
+            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && (step_value(ty) || mask)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }
