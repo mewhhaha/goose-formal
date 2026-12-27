@@ -1965,15 +1965,28 @@ class Projection(KnownCalls, GeneralLoops):
         self.memory = True
         return {"name": name, "id": ty, "fields": [f["id"] for f in fields]}
 
-    def built_record(self, ty):
-        """The layout of a plain record of numbers and Booleans that the function returns."""
+    def built_record(self, ty, *, local=False):
+        """The layout of a plain record the function keeps or returns."""
         table = row(self.types, ty)
         decl, fields, sizes, offsets, size, _ = self.record_layout(table)
         require(not decl["flags"] & (1 << 43), "expected a plain record as the result")
-        widths = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
+        # A local copy of a token keeps its unsigned source index. The
+        # return ABI has no corresponding two-byte field rule.
+        allowed = (1, 4, 5, 6, 7, 8, 9) if local else (1, 4, 5, 6, 8, 9)
         for field, width in zip(fields, sizes, strict=True):
-            require(widths.get(field["type_id"]) == width, "unsupported field in a returned record")
-            self.check_type(field["type_id"])
+            part = field["type_id"]
+            if local and field["next"] == -1 and self.value_parameter(part):
+                # Only a final field can expand into columns without
+                # changing the ordinal of any following field.
+                inner = self.built_record(part)
+                item = row(self.types, part)
+                require(inner["bytes"] == width and item["storage"] == 0
+                        and item["tail"] == item["length_storage"] == -1, "invalid local record field")
+                self.built.setdefault(part, inner)
+                continue
+            require(part in allowed and element_bytes(part) == width,
+                    "unsupported field in a local record" if local else "unsupported field in a returned record")
+            self.check_type(part)
         self.components[ty] = table
         self.memory = True
         return {"name": self.record(decl)["text"], "id": ty, "declaration": decl["id"],
@@ -4458,6 +4471,22 @@ class Projection(KnownCalls, GeneralLoops):
             result = f"G.RowCell{{{cell}, {result}}}"
         return result
 
+    def suffix_cells(self, slot, ordinal, decl, table):
+        """Store the members of a final record field in consecutive columns."""
+        inner = self.built[decl["type_id"]]
+        prefix = self.record(decl)["text"]
+        for i, index in enumerate(inner["fields"]):
+            field = row(self.nodes, index)
+            self.components[field["type_id"]] = row(self.types, field["type_id"])
+            info = {"ordinal": ordinal + i, "offset": decl["integer"] + field["integer"],
+                    "type": field["type_id"], "name": prefix + "." + self.record(field)["text"]}
+            if info not in table["columns"]:
+                table["columns"].append(info)
+            # Shadow the local only for this cell. The next column
+            # still reads the original record.
+            value = f"G.Let{{{slot}n, G.Share{{G.Member{{{slot}n, {ordinal}n}}}}, G.Member{{{slot}n, {i}n}}}}"
+            yield f"G.If{{{value}, G.Integer{{1n}}, G.Integer{{0n}}}}" if field["type_id"] == 1 else value
+
     def given_cells(self, item, table, scope):
         """Every field of a record passed by value, which becomes a row of a table as a whole."""
         slot, ref = self.ref_name(item, scope)
@@ -4466,6 +4495,10 @@ class Projection(KnownCalls, GeneralLoops):
         cells = []
         for ordinal, field in enumerate(ref["fields"]):
             decl = row(self.nodes, field)
+            if decl["type_id"] in self.built and decl["type_id"] not in TYPES:
+                require(item["symbol"] in self.drafts and decl["next"] == -1, "expected a final record field of a local")
+                cells.extend(self.suffix_cells(slot, ordinal, decl, table))
+                continue
             self.check_type(decl["type_id"])
             require(self.observe_field(decl, table) == ordinal, "wrong column order")
             if item["symbol"] not in self.drafts:
@@ -5249,8 +5282,10 @@ class Projection(KnownCalls, GeneralLoops):
         value, ty = row(self.nodes, n["right"]), n["type_id"]
         require(n["left"] == n["first"] == n["third"] == -1 and value["type_id"] == ty
                 and value["coerced_type"] == value["captures"] == -1, "conversion of a local record")
-        layout = self.built.get(ty) or self.built_record(ty)
+        layout = self.built.get(ty) or self.built_record(ty, local=True)
         self.built[ty] = layout
+        if layout["types"][-1] not in TYPES:
+            require(value["kind"] == 26 and not n["flags"] & 1, "expected a fixed record literal")
         steps = []
         if value["kind"] == 22:
             # The columns of the row become the fields of the record.
@@ -5265,10 +5300,9 @@ class Projection(KnownCalls, GeneralLoops):
                 if made not in entry.setdefault("packed_constructors", []):
                     entry["packed_constructors"].append(made)
         slot = self.bind(fn, n, 10, scope, {"name": layout["name"]}, mutable=bool(n["flags"] & 1))
-        widths = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
         self.drafts.setdefault(n["symbol"], {
             "id": ty, "name": layout["name"], "element": ty, "fields": layout["fields"],
-            "sizes": [widths[t] for t in layout["types"]], "observed": []})
+            "sizes": [row(self.types, t)["size"] for t in layout["types"]], "observed": []})
         steps.append(f"G.Let{{{slot}n, G.Share{{{start}}}, ")
         return steps
 
