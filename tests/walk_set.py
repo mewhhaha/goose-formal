@@ -2,7 +2,7 @@
 import json
 import sys
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
 
@@ -43,20 +43,25 @@ def examples():
 
 
 def changes(folder):
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     # Change the checked operator while retaining its token. Cover both
     # hash products, the shift, the mask and all tests of the probed row.
     other = {21: 22, 22: 21, 23: 21, 37: 38, 38: 37, 44: 43, 49: 51, 51: 49, 52: 53}
-    edits = []
+    edits, literals = [], []
     for node in ir["nodes"].values():
         value = node["integer"]
         if node["kind"] == 19:
             edits.append((node, "integer", other[value]))
-        elif node["kind"] == 12 and (value < 0 or value == 29):
-            # Large unsigned literals carry signed bits in the checked IR.
+        elif node["kind"] == 12 and value == 29:
             edits.append((node, "integer", value + 1))
-    assert len(edits) == 16
-    reject_ir(ir, root, edits)
+        elif node["kind"] == 12 and value < 0:
+            # The signed bits still denote a readable u64. Only the source
+            # check compares the new magnitude to the original spelling.
+            literals.append((node, "integer", value + 1))
+    assert (len(edits), len(literals)) == (14, 2)
+    assert original.reading == "+"
+    reject_ir(ir, root, edits, general=True)
+    reject_stale_source(folder, ir, root, original, literals, function="life_walk_hash")
 
 
 def check(folder):
