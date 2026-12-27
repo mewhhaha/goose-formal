@@ -2243,9 +2243,9 @@ the record or either array.
 
 Many functions end by passing an error to `diagnose`, whose body has no
 proof yet. [`W.run_reported`](../src/Wasm.bend) runs such a body up to
-that call. The decoder quotes the call as `DeadCall`, which every other
-runner refuses. This runner accepts it once, with the leading record as the
-first operand, no open frame and no pending store. It records the token
+that call. The decoder quotes the call as `DeadCall`. This runner accepts
+it once, with the leading record as the first operand, no open frame and
+no pending store. It records the token
 and the bytes of the message. The unproved function can change any memory, so
 only constants, locals and branches may follow. A later load, store, loop or
 call of an unproved function faults.
@@ -2260,6 +2260,32 @@ The path search proves the agreement of source and target on its own, also
 beside a manual proof of the source laws. [`region_sum`](../examples/reports/region_sum)
 needs such a proof: its guard `left > MAX - right` excludes the overflow of
 `left + right`.
+
+A caller can build one local `u8[>..]` from an empty initializer and a
+sequence of borrowed byte slices. The readers keep the local out of scope
+while reading those slices. Only the final report can borrow the whole text
+as a slice or use its length as the token. In
+[`diag_tok_err`](../examples/reports/diag_tok_err) the message consists of
+the prefix, the bytes of `token_text(p, name_tok)` and the suffix. A missing
+name contributes no bytes. For a present name, the
+[entry condition](../examples/reports/diag_tok_err/entry.json) requires
+ordered offsets within the source text.
+
+[`W.run_text_report`](../src/Wasm.bend) keeps the 24-byte header in a
+private frame. The usual minimum scratch reservation is 48 bytes. The
+caller also supplies a separate free channel with enough space for every
+appended byte and its 16-byte control block. As for local arrays,
+`OpenList` and `ListReady` check initialization. Each `AppendText` quotes
+the inline checks for a contiguous array, length overflow, channel bounds
+and page capacity, the byte copy from the same packed slice, and the two
+stores publishing the cursor and length. The encoding proof covers those
+instructions and the failure paths. They cannot fail under the caller
+conditions. Even an empty `memory.copy` checks its source address. The
+decoder and the independent kernel audit both check empty literal addresses
+against the initial memory size. A packed message from before the last
+append cannot stand for the final text. The trace takes the message while the channel is live. If
+the reporter returns, the epilogue must restore the channel and frame
+without reading memory again.
 
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.

@@ -2122,7 +2122,7 @@ recursive fn format_parts(c: Context, first: i64, work: Work&, out: u8[>..]&) {
 }
 
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
-                  shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
+                  shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -2869,7 +2869,19 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if !allow_effect && returns_receiver(ir, f) {
                 reject(ir, n, "receiver update outside a binding");
             }
-            if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
+            if text_slice {
+                // Appending only reads a helper's result. The resolved
+                // signature can freeze its declared mutable byte slice.
+                if f.left < 0 || ir.nodes[f.left].next >= 0 { reject(ir, n, "expected one result"); }
+                let declared = ir.nodes[f.left].ty;
+                let before = ir.types[declared];
+                let after = ir.types[n.ty];
+                if !byte_slice(before) || !byte_slice(after) || ir.types[f.ty].element != n.ty ||
+                   (declared != n.ty && (before.array_kind != 5 || after.array_kind != 5 ||
+                                         before.flags != 0 || after.flags != 4)) {
+                    reject(ir, n, "expected one byte slice from the appended call");
+                }
+            } else if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
             if work.tailing && n.symbol == c.function.symbol {
@@ -11562,17 +11574,80 @@ fn emit_loop_function(ir: IR, f: Node, inputs: const Binding[:], first: i64, sta
     work.list_limit = Text { .. };
 }
 
+fn text_name(ir: IR, n: Node, local: i64) -> bool {
+    n.kind == N_NAME && n.symbol == ir.nodes[local].symbol && n.ty == ir.nodes[local].ty &&
+        n.coerced < 0 && n.captures < 0 && n.left < 0 && n.right < 0 && n.third < 0 && n.first < 0
+}
+
+// The one text is private until it becomes the last argument of the report.
+// All appended views come from the original inputs, so the model can build
+// the complete value before binding the name.
+fn text_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    let ty = ir.types[n.ty];
+    if c.function.left >= 0 || work.ordinal != 0 || n.left < 0 || n.right < 0 || n.symbol < 0 ||
+       n.third >= 0 || n.first >= 0 || (n.flags & (F_VAR | F_MULTI)) != F_VAR || n.coerced >= 0 || n.captures >= 0 ||
+       ir.symbols[n.symbol].declaration != id || ty.kind != 5 || ty.array_kind != 3 || ty.element != U8 ||
+       ty.count != -1 || ty.storage != 0 || ty.flags != 0 || ty.size != 24 {
+        reject(ir, n, "expected a private growing text");
+    }
+    let label = ir.nodes[n.left];
+    let init = ir.nodes[n.right];
+    if label.kind != N_TYPE_ARRAY || label.integer != 3 || label.ty != n.ty || label.left < 0 ||
+       ir.nodes[label.left].kind != N_TYPE_NAME || ir.nodes[label.left].ty != U8 ||
+       label.right >= 0 || label.third >= 0 || label.first >= 0 || init.kind != N_ARRAY || init.ty != n.ty ||
+       init.first >= 0 || init.left >= 0 || init.right >= 0 || init.third >= 0 || init.captures >= 0 || init.coerced >= 0 {
+        reject(ir, n, "expected an empty local text");
+    }
+    out.append("S.bind(");
+    var at = n.next;
+    while at >= 0 && append_builtin(ir, ir.nodes[at]) {
+        out.append("S.apply(~S.splice, ");
+        at = ir.nodes[at].next;
+    }
+    out.append("S.buffer(Nil{})");
+    var next = n.next;
+    while next != at {
+        let call = ir.nodes[next];
+        let dest = ir.nodes[call.first];
+        if call.ty != 0 || call.left < 0 || call.right >= 0 || call.third >= 0 || call.captures >= 0 ||
+           call.coerced >= 0 || ir.nodes[call.left].kind != N_NAME || ir.nodes[call.left].symbol != call.symbol ||
+           ir.nodes[call.left].token != call.token || !ir.tokens[call.token].append_name ||
+           !text_name(ir, dest, id) || dest.next < 0 {
+            reject(ir, call, "expected append to the local text");
+        }
+        let piece = ir.nodes[dest.next];
+        if piece.next >= 0 || piece.ty < 0 || piece.coerced >= 0 || piece.captures >= 0 ||
+           (piece.kind != N_NAME && piece.kind != N_CALL && piece.kind != N_SLICE && piece.kind != N_STRING) ||
+           !byte_slice(ir.types[piece.ty]) { reject(ir, piece, "expected an appended byte slice"); }
+        out.append(", S.part(");
+        expr(c, dest.next, work, out, false, false, -1, false, piece.kind == N_CALL);
+        out.append("))");
+        next = call.next;
+    }
+    if at < 0 || ir.nodes[at].next >= 0 { reject(ir, n, "expected a final report with the local text"); }
+    if ir.nodes[at].kind == N_RETURN {
+        if ir.nodes[at].symbol != c.function.symbol || ir.nodes[at].first < 0 { reject(ir, n, "expected a final void action"); }
+        at = ir.nodes[at].first;
+    }
+    if ir.nodes[at].kind != N_CALL || ir.nodes[at].next >= 0 { reject(ir, n, "expected one final report"); }
+    out.append(str(", +v", c.bindings.len, " => "));
+    emit_report(c, at, work, out, id);
+    out.push(')');
+}
+
 // The call that reports an error lists its token and message. Whatever
 // the reporter stores is unknown, so the path ends there or returns a
 // constant or a local.
-fn emit_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+fn emit_report(c: Context, id: i64, work: Work&, out: u8[>..]&, local: i64 = -1) {
     let ir = c.ir;
     let n = ir.nodes[id];
     let callee = direct_callee(ir.nodes, ir.symbols, n);
     if callee < 0 || n.ty != 0 || n.coerced >= 0 || n.captures >= 0 { reject(ir, n, "expected an error report"); }
     let f = ir.nodes[callee];
     if !ir.tokens[f.token].reporter {
-        if !reports(ir, f) || f.left >= 0 { reject(ir, n, "expected an error report"); }
+        if local >= 0 || !reports(ir, f) || f.left >= 0 { reject(ir, n, "expected an error report"); }
         expr(c, id, work, out, true);
         return;
     }
@@ -11585,16 +11660,26 @@ fn emit_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let formal = ir.nodes[param.next];
     if token.next < 0 || formal.next < 0 || formal.ty != I64 || (token.ty != I64 && token.ty != I32) ||
        ir.nodes[token.next].next >= 0 || ir.nodes[formal.next].next >= 0 || !byte_slice(ir.types[ir.nodes[formal.next].ty]) ||
-       !byte_slice(ir.types[ir.nodes[token.next].ty]) {
+       (if local >= 0 { !text_name(ir, ir.nodes[token.next], local) } else { !byte_slice(ir.types[ir.nodes[token.next].ty]) }) {
         reject(ir, n, "expected a token and a message");
     }
     work.memory = true;
     out.append("S.apply(~S.pair, S.apply(~S.pair, ");
     if token.ty == I32 { out.append("S.widen32("); }
-    expr(c, owner.next, work, out);
+    if local >= 0 && token.kind == N_CALL {
+        if token.ty != I64 || !length_builtin(ir, token) || token.first < 0 || token.left < 0 ||
+           token.coerced >= 0 || token.captures >= 0 || token.right >= 0 || token.third >= 0 ||
+           ir.nodes[token.left].kind != N_NAME || ir.nodes[token.left].symbol != token.symbol ||
+           ir.nodes[token.left].token != token.token || !ir.tokens[token.token].len_name ||
+           !text_name(ir, ir.nodes[token.first], local) || ir.nodes[token.first].next >= 0 {
+            reject(ir, token, "expected the length of the local text");
+        }
+        out.append(str("S.length(S.argument(v", c.bindings.len, "))"));
+    } else { expr(c, owner.next, work, out); }
     if token.ty == I32 { out.push(')'); }
     out.append(", ");
-    expr(c, token.next, work, out);
+    if local >= 0 { out.append(str("S.argument(v", c.bindings.len, ")")); }
+    else { expr(c, token.next, work, out); }
     out.append("), S.bit(True{}))");
 }
 
@@ -11967,7 +12052,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append("  ");
         for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
         let count = bindings.len;
-        report_path(ir, f, id, -1, bindings, work, out);
+        if id >= 0 && ir.nodes[id].kind == N_VARIABLE && ir.nodes[id].ty >= 0 &&
+           ir.types[ir.nodes[id].ty].array_kind == 3 {
+            text_report(Context { ir, bindings, f, -1 }, id, work, out);
+        } else { report_path(ir, f, id, -1, bindings, work, out); }
         for i in count { out.push(')'); }
         out.append("\n\n");
         return;

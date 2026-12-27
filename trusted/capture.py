@@ -1176,7 +1176,8 @@ class Capture:
             out, err = target["streams"]
             return f"W.run_traced({args}, {self.trace}n, {out}n, {err}n)"
         if self.report is not None:
-            return f"W.run_reported({args}, {target['report']}n)"
+            runner = "run_text_report" if "local_text" in self.evidence["functions"][0] else "run_reported"
+            return f"W.{runner}({args}, {target['report']}n)"
         if self.emission and "record" in self.emission:
             # The query runs on the first record, the writes on the second.
             own = len(self.projected["observed"])
@@ -3221,6 +3222,76 @@ class Projection(KnownCalls, GeneralLoops):
         self.reporters[fn["id"]] = found
         return found
 
+    def local_text_name(self, ref, local):
+        require(ref["kind"] == 17 and ref["symbol"] == local["symbol"] and ref["type_id"] == local["type_id"]
+                and all(ref[k] == -1 for k in ("left", "right", "third", "first", "captures", "coerced_type"))
+                and self.record(ref)["text"] == self.bindings[local["symbol"]]["name"], "expected the local text")
+
+    def text_builtin(self, call, local, name):
+        sym = row(self.symbols, call["symbol"])
+        ref = row(self.nodes, call["left"])
+        self.record(ref)
+        require(call["kind"] == 20 and call["type_id"] == (5 if name == "len" else 0)
+                and all(call[k] == -1 for k in ("right", "third", "captures", "coerced_type"))
+                and ref["kind"] == 17 and ref["symbol"] == sym["id"] and ref["token"] == call["token"]
+                and all(ref[k] == -1 for k in ("left", "right", "third", "first", "next", "coerced_type", "captures"))
+                and sym["flags"] == 65 and sym["node"] == sym["owner"] == -1
+                and self.record(call)["text"] == row(self.tokens, sym["name_token"])["text"] == name,
+                f"expected local text {name}")
+        args = list(chain(self.nodes, call["first"]))
+        require(len(args) == (1 if name == "len" else 2), "wrong local text argument count")
+        self.local_text_name(args[0], local)
+        return args[-1]
+
+    def text_report(self, fn, statements, scope, prefixes):
+        """An empty text, appends of borrowed slices, then one report by value."""
+        local, *writes, report = statements
+        ty = row(self.types, local["type_id"])
+        init = row(self.nodes, local["right"])
+        label = row(self.nodes, local["left"])
+        elem = row(self.nodes, label["left"])
+        for n in (init, label, elem):
+            self.record(n)
+        require(ty["kind"] == 5 and ty["array_kind"] == 3 and ty["element"] == 6 and ty["count"] == -1
+                and ty["storage"] == ty["flags"] == 0 and ty["size"] == 24
+                and label["kind"] == 39 and label["integer"] == 3 and elem["kind"] == 38 and elem["type_id"] == 6
+                and not local["flags"] & 8388608 and local["third"] == local["first"] == local["captures"] == -1
+                and label["right"] == label["third"] == label["first"] == -1
+                and init["kind"] == 24 and init["type_id"] == label["type_id"] == local["type_id"]
+                and all(init[k] == -1 for k in ("first", "left", "right", "third", "coerced_type", "captures")),
+                "expected an empty growing local text")
+        self.components[ty["id"]] = ty
+        self.check_type(6)
+        # No appended expression can read or alias the unfinished message.
+        slot = self.bind(fn, local, 10, set(scope), {"name": "u8[>..]"}, mutable=True)
+        value = "G.EmptyBytes{}"
+        for write in writes:
+            arg = self.text_builtin(write, local, "append")
+            require(arg["kind"] in (14, 17, 20, 23) and arg["coerced_type"] == arg["captures"] == -1
+                    and byte_view(row(self.types, arg["type_id"])), "expected an appended byte slice")
+            if arg["kind"] == 20:
+                self.record(arg)
+                # A helper declared u8[:] may return a frozen slice. This
+                # expression only reads it, using the resolved call type.
+                callee = row(self.nodes, row(self.symbols, arg["symbol"])["node"])
+                result = row(self.nodes, callee["left"])
+                before = row(self.types, result["type_id"])
+                after = row(self.types, arg["type_id"])
+                require(callee["kind"] == 3 and result["next"] == -1 and byte_view(before)
+                        and (before["id"] == after["id"] or before["array_kind"] == after["array_kind"] == 5
+                             and before["flags"] == 0 and after["flags"] == 4)
+                        and row(self.types, callee["type_id"])["element"] == arg["type_id"],
+                        "expected one byte slice from the appended call")
+                piece = self.call(arg, scope, results=[result["type_id"]])
+            else:
+                piece = self.term(arg["id"], scope)
+            value = f"G.Append{{{value}, G.Part{{{piece}}}}}"
+        prefixes.append(f"G.Let{{{slot}n, {value},")
+        entry = self.functions[fn["id"]]
+        entry["local_text"] = {"node": local["id"], "slot": slot, "appends": [w["id"] for w in writes]}
+        self.record(report)
+        return self.reported(fn, report, [], [], scope, f"G.Return{{{NO_REPORT}}}", local)
+
     def report_body(self, fn, statements, results, scope, prefixes):
         """A read-only body in which an error report can only come last."""
         require(statements, "empty reporting body")
@@ -3232,17 +3303,23 @@ class Projection(KnownCalls, GeneralLoops):
             require(not results and last["symbol"] == fn["symbol"] and value["next"] == -1,
                     "expected a final void action")
             statements = [*statements[:-1], value]
+        first = statements[0]
+        if first["kind"] == 10 and row(self.types, first["type_id"])["array_kind"] == 3:
+            require(not results and len(statements) >= 2 and not self.functions[fn["id"]]["index"],
+                    "expected one local text in the reporting root")
+            return self.text_report(fn, statements, scope, prefixes)
         return self.statements(fn, statements, results, scope, prefixes,
                                after=None if results else f"G.Return{{{NO_REPORT}}}")
 
-    def reported(self, fn, call, rest, results, scope, after):
+    def reported(self, fn, call, rest, results, scope, after, local=None):
         """List the token and the message of an error. No read can follow."""
-        require(call["type_id"] == 0 and call["right"] == call["third"] == call["coerced_type"] == call["captures"] == -1,
+        require(call["kind"] == 20 and call["type_id"] == 0 and call["right"] == call["third"] == call["coerced_type"] == call["captures"] == -1,
                 "expected an error report")
         symbol, ref = row(self.symbols, call["symbol"]), row(self.nodes, call["left"])
         callee = row(self.nodes, symbol["node"])
         entry = self.functions[fn["id"]]
         if callee["id"] != entry["report"]:
+            require(local is None, "expected a direct report of the local text")
             trace = self.call(call, scope, results=[], effect=True, output=True)
             require(self.functions[callee["id"]].get("report") == entry["report"], "expected one kind of error report")
         else:
@@ -3261,13 +3338,23 @@ class Projection(KnownCalls, GeneralLoops):
                     and [p["type_id"] for p in params[:-1]] == [entry["projected"]["id"], 5]
                     and all(p["kind"] == 4 and p["right"] == -1 for p in params)
                     and len(params) == len(args) == 3 and args[1]["type_id"] in (4, 5)
-                    and all(byte_view(row(self.types, x[2]["type_id"])) for x in (params, args)), "unsupported error reporter")
+                    and byte_view(row(self.types, params[2]["type_id"]))
+                    and (local is not None or byte_view(row(self.types, args[2]["type_id"]))), "unsupported error reporter")
             require(self.ref_name(args[0], scope)[0] == entry["slots"][0], "expected a report to the same record")
-            token = self.term(args[1]["id"], scope)
+            if local is not None:
+                self.local_text_name(args[2], local)
+                message = f"G.AsSlice{{G.Name{{{entry['local_text']['slot']}n}}}}"
+            if local is not None and args[1]["kind"] == 20:
+                self.text_builtin(args[1], local, "len")
+                token = f"G.Length{{{message}}}"
+            else:
+                token = self.term(args[1]["id"], scope)
             if args[1]["type_id"] == 4:
                 token = f"G.Widen32{{{token}}}"
             self.memory = True
-            trace = f"G.Pair{{G.Pair{{{token}, {self.term(args[2]['id'], scope)}}}, {NO_REPORT}}}"
+            if local is None:
+                message = self.term(args[2]["id"], scope)
+            trace = f"G.Pair{{G.Pair{{{token}, {message}}}, {NO_REPORT}}}"
         if not rest:
             require(not results and after == f"G.Return{{{NO_REPORT}}}", "expected an error report at the end")
             return f"G.Return{{{trace}}}"
@@ -3646,8 +3733,9 @@ class Projection(KnownCalls, GeneralLoops):
             tree = self.link_body(fn, statements, scope, entry, cells)
         elif projected and (reporter := self.reporter(fn)) is not None:
             require(len(references) == 1 and leading_records(entry) and results in ([], [5])
-                    and all(p["right"] == -1 for p in params),
-                    "expected one leading record beside an error report")
+                    and all(p["right"] == -1 or (not entry["index"] and p is params[-1] and p["type_id"] == 12
+                        and statements and statements[0]["kind"] == 10 and row(self.types, statements[0]["type_id"])["array_kind"] == 3)
+                            for p in params), "expected one leading record beside an error report")
             entry["report"] = reporter["id"]
             tree = self.report_body(fn, statements, results, scope, prefixes)
         # Longer top-level sequences use the ordinary procedure plan below.

@@ -151,6 +151,21 @@ def open_list(+copy: Nat, +header: Nat, +block: Nat, +low: Nat, +size: Nat, +non
     raw([32n,block,40n,2n,4n,34n,block],enlarge(block,line,memory,cleared)))
   raw([35n,3n,34n,block,35n,8n,79n,4n,64n],failure(channels,line,11n <> bounds))
 
+# Copy the bytes of a view into an open, contiguous local text. The
+# checked failure paths stay in the encoding, as they do for open_list.
+def append_text(source: Nat, +view: Nat, +header: Nat, +length: Nat, +word: Nat, +size: Nat,
+                +block: Nat, +low: Nat, +after: Nat, +line: List<&2,Nat>, segment: W.Immediate,
+                memory: W.Immediate, +full: W.Immediate, tail: List<&2,Nat>) -> List<&2,Nat>:
+  done = raw([32n,low,32n,view,167n,32n,length,252n,10n,0n,0n,32n,block,32n,after,54n,2n,0n,32n,header,32n,size,54n,2n,4n],tail)
+  move = raw([32n,low,32n,word,167n,106n,34n,after],enlarge(after,line,memory,done))
+  room = raw([32n,header,40n,2n,8n,34n,block,40n,2n,0n,34n,low,32n,block,40n,2n,8n,73n,32n,low,32n,block,75n,114n],
+    raw([32n,word,32n,block,32n,low,107n,173n,86n,114n,4n,64n],failure(full,line,11n <> move)))
+  bytes = raw([32n,word,167n,33n,size,32n,length,173n,66n,1n,126n,33n,word],room)
+  sum = raw([66n,32n,136n,167n,11n,173n,32n,length,173n,124n,34n,word,66n,255n,255n,255n,255n,15n,86n,4n,64n],
+    failure(full,line,11n <> bytes))
+  raw([source,view,66n,32n,136n,167n,33n,length,32n,header,40n,2n,20n,69n,4n,127n,32n,header,40n,2n,4n,5n,32n,header,65n],
+    magnitude(line,16n <> target(segment,sum)))
+
 def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
   match i:
     case W.Get{n}:
@@ -198,6 +213,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       36n <> 3n <> tail
     case W.OpenList{copy,header,block,low,size,none,count,line,channels,memory,full}:
       open_list(copy,header,block,low,size,none,count,line,channels,memory,full,tail)
+    case W.AppendText{source,view,header,length,word,size,block,low,after,line,segment,memory,full}:
+      append_text(source,view,header,length,word,size,block,low,after,line,segment,memory,full,tail)
     case W.ListReady{+header,size,block}:
       raw([32n,header,32n,size,54n,2n,12n,32n,header,65n,0n,54n,2n,20n,32n,header,40n,2n,8n,32n,block,54n,2n,0n],tail)
     case W.ReadAliases{}:

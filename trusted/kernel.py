@@ -163,6 +163,13 @@ def list_setup(copy, header, block, low, size, none, count, *rest):
             and count < 2 and 0 < len(line) < 5 and payloads(rest))
 
 
+def text_append(source, view, header, length, word, size, block, low, after, *rest):
+    # The source local survives until memory.copy. Other locals are
+    # temporaries whose values must not alias the header or one another.
+    return (source in (0x20, 0x22) and list_locals(view, header, length, word, size, block, low, after)
+            and 0 < len(rest[:-6]) < 5 and payloads(rest))
+
+
 # Encode.bend writes these operands as given. Outside these ranges a byte
 # can set the LEB continuation bit and absorb the next opcode, or carry a
 # sign that the interpreter does not see. The encoding theorem then holds
@@ -189,6 +196,7 @@ OPERANDS = {
     "Unentered": (LIST, lambda *xs: len(xs) > 0 and all(n < 256 for n in xs)),
     # The setup of a local array is one instruction for the interpreter.
     "OpenList": (BYTE * 7 + LIST + PAIR * 3, list_setup),
+    "AppendText": (BYTE * 9 + LIST + PAIR * 3, text_append),
     "ListReady": (BYTE * 3, list_locals),
     "Negative32": (LIST + BYTE, lambda *xs: payloads(xs) and len(xs) < 5 and xs[-1] < 64),
 }
@@ -321,7 +329,7 @@ def audit_known_code(kernel, capture, entry):
     return digest(step.encode())
 
 
-def audit_code(kernel, label):
+def audit_code(kernel, label, empty_limit=None):
     """Check what the bytes of one function leave open in its code term.
 
     Require literal operands within the ranges that Encode.bend encodes
@@ -359,8 +367,13 @@ def audit_code(kernel, label):
                 values = [int(n) for field in operand.groups() for n in re.findall(r"[0-9]+", field)]
                 if not check(*values):
                     raise ValueError(f"{tag} operand outside its encoded range")
+                # Even a zero-length memory.copy checks its source address.
+                if tag == "EmptyView" and empty_limit is not None:
+                    low, mid, high = values
+                    if low + 128 * mid + 16384 * high > empty_limit:
+                        raise ValueError("empty text source outside initial memory")
                 at = operand.end()
-                if tag == "OpenList":
+                if tag in ("OpenList", "AppendText"):
                     plain.add(tag)
                 if tag == "Call":
                     callee = CALLEE.match(term, at)
@@ -409,6 +422,11 @@ def audit_profile(module, target, functions, signature):
         # Wasm.layered links the queries inside a query as well.
         if "layered" not in target and reached.intersection(nested) != {i}:
             raise ValueError("nested query calls another recursive query")
+    text = signature.get("local_text")
+    if (target.get("local_text") is not text
+            or text and ("OpenList" not in functions[main][0] or target.get("scratch_bytes") != 48)
+            or any("AppendText" in tags and (i != main or not text) for i, (tags, _) in functions.items())):
+        raise ValueError("invalid local text frame or append")
     snapshot = signature.get("emission") and any("OpenList" in tags for tags, _ in functions.values())
     if target.get("table_snapshot") is not (True if snapshot else None):
         raise ValueError("wrong channel reservation for a table copy")
@@ -419,7 +437,7 @@ def audit_profile(module, target, functions, signature):
             raise ValueError("missing runtime forwarding assumption")
 
 
-def audit_encoding(kernel, module, target, callee=None, functions=None):
+def audit_encoding(kernel, module, target, callee=None, functions=None, empty_limit=None):
     # Reconstruct the expected kernel statement from the actual byte span.
     # This never consults the decoded instructions or the Bend source.
     start, end = target["instruction_offset"], target["end_offset"]
@@ -431,7 +449,7 @@ def audit_encoding(kernel, module, target, callee=None, functions=None):
     statement = f"Target_3a_encoding{suffix} : {{(Encode_3a_bytes Target_3a_{label}) == "
     if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
         raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
-    code = audit_code(kernel, label)
+    code = audit_code(kernel, label, empty_limit)
     if functions is not None:
         functions[target["function_index"]] = code
     return digest(data)
@@ -705,7 +723,7 @@ def recursive_edge(code, index, arity, marks=False):
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
 
 
-def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None):
+def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None, empty_limit=None):
     callees = {}
     for entry in target["callees"]:
         i = entry["function_index"]
@@ -829,7 +847,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
             if functions is not None:
                 functions[i] = set(), set()
         else:
-            found[str(i)] = audit_encoding(kernel, module, entry, i, functions)
+            found[str(i)] = audit_encoding(kernel, module, entry, i, functions, empty_limit)
     return found
 
 
@@ -3296,6 +3314,22 @@ def audit_report(capture, target):
     """Match an error report with its reporter, beside no other effect."""
     root = capture["functions"][0]
     projected, report = root.get("projected"), root.get("report")
+    if any("local_text" in fn for fn in capture["functions"][1:]):
+        raise ValueError("a local text can only be opened by the reporting function")
+    if "local_text" in root:
+        # The checked row replay also rebuilds the exact sequence of appends.
+        nodes = {n["id"]: n for n in capture["nodes"]}
+        body = nodes[nodes[root["root"]]["right"]]
+        local, *writes, last = siblings(body["first"], nodes)
+        slot = capture["symbols"][str(local["symbol"])]
+        ty = next((t for t in capture["components"] if t["id"] == local["type_id"]), {})
+        if (report is None or root["results"] or local["kind"] != 10 or slot["node"] != local["id"]
+                or slot["owner"] != root["root"] or slot["type"] != "u8[>..]"
+                or root["local_text"] != {"node": local["id"], "slot": slot["slot"], "appends": [w["id"] for w in writes]}
+                or [ty.get(k) for k in ("kind", "element", "array_kind", "storage", "size", "count", "flags")]
+                   != [5, 6, 3, 0, 24, -1, 0]
+                or any(w["kind"] != 20 or nodes[w["first"]]["symbol"] != local["symbol"] for w in writes)):
+            raise ValueError("invalid local text in an error report")
     if "report" in root:
         # The record is only read, and the proof ends at the call of the
         # reporter. Every callee that reports passes its errors to the same one.
@@ -3988,6 +4022,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
+            or signature.get("local_text") is not (True if "local_text" in root else None)
             or signature.get("report") != report or type(signature.get("report")) is not type(report)
             or signature.get("rewrites") != rewrites
             or signature.get("rebuild") != rebuild or signature.get("placed") != placed
@@ -4624,7 +4659,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
                       f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
         elif signature.get("report") is not None:
-            runner = f"(Wasm_3a_run__reported +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
+            report = "text__report" if signature.get("local_text") else "reported"
+            runner = f"(Wasm_3a_run__{report} +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
         elif deep is not None or limited:
             if len(limited) != len(wasm.get("limited", [])) or walk is not None and walk not in tables:
                 raise ValueError("missing recursive query or loop bound")
@@ -5113,7 +5149,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         if target.get("push_arena") is not (arena if "pushes" in root else None):
             raise ValueError("wrong storage for a pushed array")
         functions = {}
-        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target, functions=functions)
+        empty_limit = layout(module).page_limits()["initial"] * 65536 if "local_text" in root else None
+        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target, functions=functions, empty_limit=empty_limit)
         # A call carries the body that the interpreter runs. A receipt that
         # leaves out its calls must not skip the comparison with the module.
         if pin and not all(isinstance(target.get(key), list) for key in ("calls", "callees")):
@@ -5122,9 +5159,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
             checks["encoded_callees_sha256"] = audit_links(
                 kernel, module, target, functions, capture.get("functions", [{}])[0].get("deep"),
                 limited_queries(capture["functions"]) if capture.get("functions") else (),
-                "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
+                "record" in capture.get("functions", [{}])[0].get("emission", {}), capture, empty_limit)
         if pin:
             audit_profile(module, target, functions, signature)
+        elif "local_text" in root:
+            raise ValueError("a local text requires a pinned channel reservation")
         elif root.get("built"):
             raise ValueError("a returned record requires a pinned result layout")
         elif root.get("emission") and any("OpenList" in tags for tags, _ in functions.values()):

@@ -48,6 +48,8 @@ type Instr is Data:
   OpenList{copy: Nat, header: Nat, block: Nat, low: Nat, size: Nat, none: Nat, count: Nat,
            line: List<&2,Nat>, channels: Immediate, memory: Immediate, full: Immediate}
   ListReady{header: Nat, size: Nat, block: Nat}
+  AppendText{source: Nat, view: Nat, header: Nat, length: Nat, word: Nat, size: Nat, block: Nat,
+             low: Nat, after: Nat, line: List<&2,Nat>, segment: Immediate, memory: Immediate, full: Immediate}
   ReadAliases{}
   RestoreAliases{}
   ReadBuckets{}
@@ -262,6 +264,10 @@ type ListPart is Data:
   ListSpace{pushes: Nat}
   ListTotal{pushes: Nat}
   ListLonger{pushes: Nat}
+  TextOpen{buffer: S.Value}
+  TextView{version: Nat}
+  TextLength{version: Nat}
+  TextLive{}
   Rebuild{part: RebuildPart}
 
 # Symbolic quantities in one enlargement of an embedded array. The array
@@ -4989,6 +4995,7 @@ def read_steps(code: Code, +scratch: Bool) -> Bool:
     case Step{StoreNext64{},_}: False{}
     case Step{StorePair{},_}: False{}
     case Step{Copy{},_}: False{}
+    case Step{AppendText{_,_,_,_,_,_,_,_,_,_,_,_,_},_}: False{}
     case Step{CopyEight{},_}: False{}
     case Step{Fill{},_}: False{}
     case Step{Grow{},_}: False{}
@@ -11051,6 +11058,94 @@ def work_step(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +xs: List<&2,L
         Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,Push{Frame{at},t},ls,base,m,budget)),Trap{}))
     case op stack part:
       Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+# One empty text in a 24-byte frame. Its bytes live in a fresh channel,
+# disjoint from every input. An append must fit the channel and its length
+# must fit a u32. Encode.append_text checks both tests, the byte stride,
+# the copy from the same view and both publications. No other instruction
+# can write the text. Keep the revision with every read of the header.
+def text_state(buffer: S.Value, version: Nat, base: State) -> State:
+  work_state(TextOpen{buffer},Nil{},version,Frame{0n},base)
+
+def append_view(home: Slot, +value: Slot, view: Nat, length: Nat, word: Nat, size: Nat, block: Nat, low: Nat, after: Nat,
+                buffer: S.Value, version: Nat, ls: Locals, base: State) -> Flow:
+  piece = S.part(result(Push{value,EmptyStack{}}))
+  # All scratch locals have changed. None of their old contents can
+  # serve as a pointer, a length or a token after the copy.
+  saved : Locals = SetAt{view,value,ls}
+  temps : Locals = SetAt{word,Unknown{},SetAt{length,Unknown{},SetAt{size,Unknown{},saved}}}
+  end : Locals = SetAt{block,Unknown{},SetAt{low,Unknown{},SetAt{after,Unknown{},temps}}}
+  Bool.pick(Flow,work_home(home,0n),Run{end,EmptyStack{},text_state(S.apply(~S.splice,buffer,piece),1n+version,base)},Trap{})
+
+def text_size(value: S.Value, ls: Locals, s: Stack, st: State) -> Flow:
+  match value:
+    case S.Good{S.Word{n}}: Run{ls,Push{Long{n},s},st}
+    case _: Trap{}
+
+def text_instr(+i: Instr,+s: Stack,+ls: Locals,+buffer: S.Value,+version: Nat,+base: State,
+               m: Nat,budget: Nat,saved: State,st: State) -> Flow:
+  match i s:
+    case AppendText{32n,+view,h,length,word,size,block,low,after,line,segment,memory,full} EmptyStack{}:
+      append_view(get(ls,h),get(ls,view),view,length,word,size,block,low,after,buffer,version,ls,base)
+    case AppendText{34n,view,h,length,word,size,block,low,after,line,segment,memory,full} Push{value,EmptyStack{}}:
+      append_view(get(ls,h),value,view,length,word,size,block,low,after,buffer,version,ls,base)
+    case AppendText{_,_,_,_,_,_,_,_,_,_,_,_,_} _: Trap{}
+    case Load32{20n} Push{Frame{0n},t}: Run{ls,Push{Flag{False{}},t},st}
+    case Load32{4n} Push{Frame{0n},t}: Run{ls,Push{Listed{TextLength{version}},t},st}
+    case Extend32{} Push{Listed{TextLength{when}},t}:
+      Bool.pick(Flow,Nat.is_eq(when,version),text_size(S.length(S.argument(buffer)),ls,t,st),Trap{})
+    case Load64{} Push{Frame{0n},t}: Run{ls,Push{Listed{TextView{version}},t},st}
+    case ReadChannels{} t: Run{ls,Push{Listed{TextLive{}},t},st}
+    case WriteChannels{} Push{Listed{TextLive{}},t}: Run{ls,t,st}
+    case WriteChannels{} _: Trap{}
+    case DeadCall{target} Push{Listed{TextView{when}},Push{token,Push{Record{ptr,0n,cells},EmptyStack{}}}}:
+      pair = S.apply(~S.pair,scalar(token),S.argument(buffer))
+      from : S.Value = S.Good{S.Pair{S.Word{report_target(target)},S.Word{ptr}}}
+      event = S.apply(~S.pair,from,S.apply(~S.pair,pair,S.bit(True{})))
+      Bool.pick(Flow,Nat.is_eq(when,version),Run{ls,EmptyStack{},FinalAppend{Listed{TextLive{}},24n,event}},Trap{})
+    case DeadCall{_} _: Trap{}
+    case +op stack: Bool.pick(Flow,reads_only(Step{op,End{}}),beside(saved,advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def text_action(+i: Instr, +s: Stack, +ls: Locals, +buffer: S.Value, +version: Nat, +base: State, m: Nat, budget: Nat) -> Flow:
+  +saved : State = Revising{Listed{TextOpen{buffer}},Nil{},version,Frame{0n}}
+  text_instr(i,s,ls,buffer,version,base,m,budget,saved,Stores{saved,base})
+
+# The report itself has no proof. After it only the saved channel count
+# and stack pointer can be restored. The body cannot use the text again.
+def text_exit(i: Instr,s: Stack,ls: Locals,part: ListPart,event: S.Value) -> Flow:
+  match i s part:
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} _:
+      Run{ls,EmptyStack{},FinalAppend{Listed{ListClosed{}},24n,event}}
+    case WriteFrame{} Push{Frame{0n},EmptyStack{}} ListClosed{}:
+      Run{ls,EmptyStack{},FinalAppend{Saved{},0n,event}}
+    case op stack phase: report_exit(op,stack,ls,Listed{phase},24n,event)
+
+def text_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{Revising{Listed{ListBefore{}},Nil{},0n,Unknown{}},base}:
+      work_step(i,s,ls,ListBefore{},Nil{},0n,Unknown{},base,m,budget)
+    case Stores{Revising{Listed{ListSetUp{0n}},Nil{},0n,Frame{0n}},Copying{Saved{},24n,Unknown{}}}:
+      work_step(i,s,ls,ListSetUp{0n},Nil{},0n,Frame{0n},Copying{Saved{},24n,Unknown{}},m,budget)
+    case Stores{Revising{Listed{ListOpen{0n}},Nil{},0n,Frame{0n}},base}:
+      text_action(i,s,ls,S.buffer(Nil{}),0n,base,m,budget)
+    case Stores{Revising{Listed{TextOpen{buffer}},Nil{},version,Frame{0n}},base}:
+      text_action(i,s,ls,buffer,version,base,m,budget)
+    case FinalAppend{Listed{phase},24n,event}: text_exit(i,s,ls,phase,event)
+    case _: Trap{}
+
+# The only loops are in runtime helpers that return on the first pass.
+def text_loop(body: Code,ls: Locals,state: State,first: Flow,m: Nat,limit: Nat) -> Flow:
+  once(first)
+
+def text_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  match state:
+    case FinalAppend{_,_,_}: Trap{}
+    case _: normal
+
+def run_text_report(+code: Code, +ls: Locals, m: Nat, target: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},Plain{Saved{}})}
+  after = dispatch(~text_step,~text_loop,~text_call,code,start,m,10n,10n,allowance(code))
+  report_result(get(ls,0n),after,target)
 
 # In a rebuild, keep the old table until the code has copied it into
 # a fresh local array. The list setup and the tests of the control block

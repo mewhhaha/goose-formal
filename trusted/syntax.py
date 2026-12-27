@@ -464,8 +464,8 @@ class Checked:
                     array = self.types[n["type_id"]]
                     element = array["element"]
                     require(array["kind"] == 5 and array["array_kind"] == 3 and label["type_id"] == n["type_id"]
-                            and (element == 5 or self.types[element]["kind"] == 8),
-                            "expected a growing array of integers or records")
+                            and (element in (5, 6) or self.types[element]["kind"] == 8),
+                            "expected a growing array of integers, bytes or records")
                     spelling = self.field_type(element) + "[>..]"
                 else:
                     element = self.nodes[self.nodes[right]["first"]]["type_id"]

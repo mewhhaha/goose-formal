@@ -73,7 +73,7 @@ def tell_apart(ir, root, original, changes):
         node[key] = prior
 
 
-def reject_stale_source(folder, ir, root, original, changes):
+def reject_stale_source(folder, ir, root, original, changes, *, reading=None):
     """A different procedure may be readable, but cannot reuse the original source."""
     data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
     syntax.check_syntax(original.evidence, original.checked_rows, data)
@@ -84,7 +84,7 @@ def reject_stale_source(folder, ir, root, original, changes):
         node[key] = wrong
         try:
             other = capture.capture_root(ir, root)
-            expected = "$=" if "module_record" in ir else "="
+            expected = reading if reading is not None else "$=" if "module_record" in ir else "="
             assert other.reading == expected and other.modules()["Capture.bend"] != saved
             try:
                 syntax.check_syntax(other.evidence, other.checked_rows, data)
@@ -313,7 +313,8 @@ def quoting(folder, record, target, callee=None):
                                  variables=variables, copies=bool(copies))
         words = {f["function"] for f in evidence.get("functions", []) if "known" in f and f["params"][-1:] in ([4], [8])}
         last = {e["function_index"] for e in record["wasm"].get("callees", []) if e.get("name") in words}
-        changed = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last)
+        changed = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last,
+                                 local_text=callee is None and "local_text" in evidence["functions"][0])
         if any("loops" in fn for fn in evidence["functions"]):
             changed.loop_products()
         code = changed.declaration(index)

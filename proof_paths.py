@@ -1593,7 +1593,8 @@ def execution(book, capture, wasm, target, *, compact=False):
         compiled = book.invoke(runner, (code, locals_, modulus))
     else:
         index = book.unquote(Term("#", (reporter,)))
-        compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
+        runner = "Wasm_3a_run__text__report" if "local_text" in capture.evidence["functions"][0] else "Wasm_3a_run__reported"
+        compiled = book.invoke(runner, (code, locals_, modulus, index))
     env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
     tree = book.invoke("Capture_3a_tree", ())
     source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))

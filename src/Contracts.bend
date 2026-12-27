@@ -216,6 +216,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Constant{slot, n}
     case G.Length{x}:
       G.Length{enforce(x, rules)}
+    case G.AsSlice{x}:
+      G.AsSlice{enforce(x, rules)}
     case G.Part{x}:
       G.Part{enforce(x, rules)}
     case G.Index{x, y}:
