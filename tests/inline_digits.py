@@ -1,6 +1,6 @@
 """Check the signed format sites in the pinned optimized selfhost.
 
-The compiler suite checks the complete cache, stage and thread image writers.
+The compiler suite checks the complete cache, storage type, stage and thread image writers.
 Running this file also checks the extracted sites in all five functions independently.
 """
 import gc
@@ -34,11 +34,13 @@ def check_writer(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     target = record["wasm"]
     name = record["function"]
-    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught")
+    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
     module = (folder / "Module.wasm").read_bytes()
     subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"]), name],
                    input=module, check=True)
-    if name in ("cc_thread_emit_image", "cc_stage_caught"):
+    if name == "cc_storage_type":
+        storage_inputs(folder, record)
+    if name in ("cc_thread_emit_image", "cc_stage_caught", "cc_storage_type"):
         changes = repeated_edits(module, target, name)
         reject_wasm(folder, record, changes, goal="BACKEND.linked")
         return
@@ -50,6 +52,30 @@ def check_writer(folder):
         ("digit position", "41016b2207200a", "41016a2207200a"),
         ("minus sign", "412d3a", "412b3a"),
     ], goal="BACKEND.linked")
+
+
+def storage_inputs(folder, record):
+    """Distinguish the kind check and the three reads of the stored length."""
+    from changes import checked_rows, reject_ir
+
+    assert set(record["claims"]) == {"emit"} and "partial" not in record
+    assert {"satisfiable", "total", "execution"} <= record["checks"].keys()
+    assert record["contracts"]["entry"]
+    ir, root, capture = checked_rows(folder)
+    by_text = {}
+    for item in capture.evidence["nodes"]:
+        word = ir["tokens"][item["token"]]["text"]
+        by_text.setdefault(word, []).append(ir["nodes"][item["id"]])
+    scale, = by_text["8"]
+    kind, = by_text["7"]
+    reference, relative, product = by_text["length_storage"][1:]
+    assert scale["integer"] == 8 and kind["integer"] == 7
+    reject_ir(ir, root, [
+        (scale, "integer", 4), (kind, "integer", 6),
+        (reference, "symbol", -1), (relative, "symbol", -1), (product, "symbol", -1),
+        *((operator, "integer", 38) for operator in by_text["=="]),
+        *((operator, "integer", 53) for operator in by_text["&&"]),
+    ])
 
 
 def repeated_edits(module, target, name):
@@ -64,6 +90,15 @@ def repeated_edits(module, target, name):
             (4, "second value position", "41016b22082009", "41016a22082009"),
         ]
         prefix, count = 16, 5
+    elif name == "cc_storage_type":
+        assert target["scratch_bytes"] == 64 and target["spare_bytes"] == 70
+        edits = [
+            (0, "width quotient", "420a80", "420a82"),
+            (0, "width position", "41016b2207200b", "41016a2207200b"),
+            (1, "type ID remainder", "420a82", "420a80"),
+            (1, "type ID minus sign", "412d3a", "412b3a"),
+        ]
+        prefix, count = 0, 2
     else:
         assert target["scratch_bytes"] == 64 and target["spare_bytes"] == 542
         edits = [
@@ -74,7 +109,7 @@ def repeated_edits(module, target, name):
             (1, "reuse the first frame", "200241206a", "200241006a"),
         ]
         prefix, count = 32, 2
-    assert len(target["static_views"]) == 6
+    assert len(target["static_views"]) == (4 if name == "cc_storage_type" else 6)
     body = module[target["instruction_offset"]:target["end_offset"]]
     append, = [c["function_index"] for c in target["callees"] if c.get("name") == "$append"]
     sites = proof_format.sites(body, append)

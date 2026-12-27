@@ -695,6 +695,16 @@ and 542 free output bytes, respectively, and 160 and 64 stack bytes.
 Each number uses its own 32-byte slot. The literal bytes must keep
 their original values throughout the call.
 
+[`cc_storage_type`](../examples/emission/storage-type) first checks the
+type ID against the signed length of the type table. Negative and past
+IDs, other type kinds and negative storage lengths all produce `g_t`
+followed by the signed ID. A relative cell with storage length zero
+produces `GVarRelative`. A positive length selects `uint`, the length
+in bits and `_t`. Only this last case requires the multiplication by
+eight to fit in signed 64 bits. Both copies of the inlined lookup use
+the same input table. The two number sites use different halves of
+the 64-byte frame. The writer needs 70 free output bytes.
+
 [The proof search](../proof_format.py) finds the loop at instruction
 boundaries. It quotes the code that computes the magnitude, writes the
 digits backwards, stores an optional minus sign and calls the append
@@ -709,13 +719,15 @@ The proof of the whole writer checks that the reassembled code is the
 body of the selected function.
 
 The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
-including the scratch bytes, on 702 tagged writes and 234 calls to
-each of the other writers. The compiler tests also re-encode changes
+including the scratch bytes, on 702 tagged writes, 234 calls to each of
+the thread and stage writers and 478 type names. The type cases also
+check how the machine wraps products outside the source condition.
+The compiler tests re-encode changes
 to the quotient, remainder, digit position, sign, input and frame slot.
 Each must fail at the link between the quoted code and the writer.
 
 Run `python3 tests/inline_digits.py` to check the individual fragments
-in that writer, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
+in `cache_append_int_field`, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
 `cc_thread_emit_image`. The 13 sites use the same proof with different
 local numbers and source lines. This test keeps the byte encodings in
 sync with deliberate changes to the quotient, remainder and position.

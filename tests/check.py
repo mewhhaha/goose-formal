@@ -1624,7 +1624,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_mark_publications":
         import procedures
         procedures.beside(folder)
-    elif name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught"):
+    elif name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type"):
         import inline_digits
         inline_digits.check_writer(folder)
     elif name in decimal_compiled.CASES:

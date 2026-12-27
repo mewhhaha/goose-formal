@@ -20,8 +20,9 @@ assert.equal(aliases.value, 0);
 
 const name = process.argv[3];
 const thread = name === "cc_thread_emit_image", stage = name === "cc_stage_caught";
-assert(thread || stage || name === "cache_append_int_field");
-const scratch = thread ? 160 : stage ? 64 : 48;
+const storage = name === "cc_storage_type";
+assert(thread || stage || storage || name === "cache_append_int_field");
+const scratch = thread ? 160 : stage || storage ? 64 : 48;
 limit.value = frame + scratch;
 
 function render(id, value, packet, tag) {
@@ -39,11 +40,41 @@ function render(id, value, packet, tag) {
   return Buffer.concat([tag, Buffer.of(61), Buffer.from(id.toString(10)), Buffer.of(10)]);
 }
 
-function check(values, tag, prefix) {
+// Independently model both inlined type tests. A valid relative width
+// is multiplied in i64. Observe wrapping separately from the source
+// theorem, which requires the product to fit when this arm is taken.
+const storagePaths = new Set();
+function storageType(id, width, count) {
+  const types = page + 1901, items = page + 2005;
+  const rows = [[7n, 0n], [7n, width], [6n, 5n], [7n, -1n]];
+  mem.writeUInt32LE(types, view + 20);
+  mem.fill(0, types, types + 24);
+  mem.writeUInt32LE(items, types);
+  mem.writeUInt32LE(count, types + 4);
+  for (let i = 0; i < count; ++i) {
+    mem.writeBigInt64LE(rows[i][0], items + i * 180);
+    mem.writeBigInt64LE(rows[i][1], items + i * 180 + 88);
+  }
+  const [kind, size] = id < 0n || id >= BigInt(count) ? [] : rows[Number(id)];
+  if (kind !== 7n || size < 0n) {
+    storagePaths.add(id < 0n ? "negative" : id >= BigInt(count) ? "past" : kind !== 7n ? "kind" : "length");
+    return [Buffer.from(`g_t${id}`), [null, id]];
+  }
+  if (size === 0n) {
+    storagePaths.add("variable");
+    return [Buffer.from("GVarRelative"), []];
+  }
+  const bits = BigInt.asIntN(64, size * 8n);
+  storagePaths.add(bits === size * 8n ? "integer" : "wrapped");
+  return [Buffer.from(`uint${bits}_t`), [bits]];
+}
+
+function check(values, tag, prefix, count = 4) {
   const [id, value, packet] = values;
-  const text = render(id, value, packet, tag);
-  const dst = data + prefix, end = dst + text.length, pool = dst + (thread ? 405 : stage ? 542 : tag.length + 66);
   mem.fill(0xa5, page);
+  const [text, fields] = storage ? storageType(id, value, count) :
+    [render(id, value, packet, tag), thread ? [id, packet, id, value, value] : stage ? [id, id] : [id]];
+  const dst = data + prefix, end = dst + text.length, pool = dst + (thread ? 405 : stage ? 542 : storage ? 70 : tag.length + 66);
   mem.fill(0, header, header + 24);
   mem.writeUInt32LE(data, header);
   mem.writeUInt32LE(prefix, header + 4);
@@ -55,15 +86,15 @@ function check(values, tag, prefix) {
   for (let i = 0; i < prefix; ++i) mem[data + i] = 17 + 53 * i;
   mem.copy(expected);
   expected.set(text, dst);
-  const fields = thread ? [id, packet, id, value, value] : stage ? [id, id] : [id];
   fields.forEach((v, i) => {
+    if (v === null) return;
     const digits = Buffer.from(v.toString(10));
     expected.set(digits, frame + 32 * (i + 1) - digits.length);
   });
   expected.writeUInt32LE(end, pool);
   expected.writeUInt32LE(end - data, header + 4);
   const input = BigInt(tag.length) << 32n | BigInt(view);
-  const args = thread ? [header, ...values] : stage ? [view, header] : [header, input, id];
+  const args = thread ? [header, ...values] : stage ? [view, header] : storage ? [view, header, id] : [header, input, id];
   assert.equal(write(...args), undefined);
   assert.equal(memory.buffer, mem.buffer);
   assert.equal(sp.value, frame);
@@ -88,11 +119,24 @@ let cases = 0;
 for (let i = 0; i < all.length; ++i) {
   // Rotate the signed edge cases so a swapped argument changes the output.
   const args = [all[i], all[(i + 17) % all.length], all[(i + 75) % all.length]];
-  for (const tag of thread || stage ? [tags[0]] : tags) {
+  for (const tag of thread || stage || storage ? [tags[0]] : tags) {
     for (const prefix of [0, 17]) {
       check(args, tag, prefix);
       ++cases;
     }
   }
+}
+if (storage) {
+  for (const prefix of [0, 17]) {
+    check([0n, 0n], tags[0], prefix, 0);
+    check([2n, 0n], tags[0], prefix);
+    check([3n, 0n], tags[0], prefix);
+    cases += 3;
+    for (const width of new Set([...all, max / 8n, max / 8n + 1n])) {
+      check([1n, width], tags[0], prefix);
+      ++cases;
+    }
+  }
+  assert.deepEqual(storagePaths, new Set(["negative", "past", "kind", "length", "variable", "integer", "wrapped"]));
 }
 console.log(name, "matched", cases, "appends including scratch bytes");
