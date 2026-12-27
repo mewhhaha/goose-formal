@@ -1,0 +1,162 @@
+"""Prove, run and change functions that use the name of a row while its table changes."""
+import copy
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from changes import checked_rows, reject_wasm
+from trusted import capture, kernel
+
+FOLDER = ROOT / "examples/live_rows"
+WASM = {
+    "follow": [
+        ("take the key from before the call", "200729030020027c", "200029030820027c"),
+        ("add the link", "200729030020027c", "200729030820027c"),
+        ("return the key", "200729030821030c00", "200729030021030c00"),
+        ("store the key of the other row as its link", "2005210420092004370300", "2005210420092004370308")],
+    "share": [
+        ("test the flag of the other row", "20072d0014450d00", "20082d0014450d00"),
+        ("store the number as the link", "200821092003210520092005370300", "200821092003210520092005370308"),
+        ("compare the key of the other row", "2007290300200351", "2008290300200351"),
+        ("take the link of the first row", "2008290308210520092005370308", "2007290308210520092005370308"),
+        ("return the link", "200729030021040c00", "200729030821040c00")],
+}
+# A kept address leads to a row again only in a part that borrows, and only while the table has that row.
+MACHINE = """import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+def row(+i: Nat) -> W.Slot:
+  W.Existing{i,W.RowData{16n,W.SliceAt{8n,W.Column{0n,0n,W.Word{},W.Unknown{}}}},0n}
+def table(rows: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Cell{8n,W.Header{40n,W.Rows{100n,16n,W.SliceAt{8n,W.Column{0n,0n,W.Word{},W.Unknown{}}},rows}},W.Unknown{}}
+def locals(+i: Nat) -> W.Locals:
+  W.SetAt{2n,W.Lasting{row(i)},W.BaseLocals{}}
+def take(+i: Nat, rows: List<&2,List<&2,Nat>>) -> W.Flow:
+  W.held_borrow(W.Get{2n},W.EmptyStack{},locals(i),W.Editing{W.Saved{},table(rows)},0n,0n)
+
+def there() -> {take(1n,[[5n],[6n]]) == W.Fork{True{},W.Run{locals(1n),W.Push{row(1n),W.EmptyStack{}},W.Editing{W.Saved{},table([[5n],[6n]])}},W.Trap{}} : W.Flow}:
+  {==}
+def path0() -> {take(1n,[[5n]]) == W.Fork{False{},W.Run{locals(1n),W.Push{row(1n),W.EmptyStack{}},W.Editing{W.Saved{},table([[5n]])}},W.Trap{}} : W.Flow}:
+  {==}
+def path1() -> {W.retained_locals(W.SetAt{2n,row(1n),W.BaseLocals{}},W.Unknown{},W.Unknown{}) == locals(1n) : W.Locals}:
+  {==}
+def path2() -> {W.opened_locals(W.SetAt{2n,row(1n),locals(1n)},W.Unknown{},W.Unknown{}) == W.SetAt{2n,W.Unknown{},W.SetAt{2n,W.Unknown{},W.BaseLocals{}}} : W.Locals}:
+  {==}
+def path3() -> {W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
+  {==}
+def path4() -> {W.held_borrow(W.Load64{},W.Push{W.Lasting{row(1n)},W.EmptyStack{}},W.BaseLocals{},W.Editing{W.Saved{},table([[5n],[6n]])},0n,0n) == W.Trap{} : W.Flow}:
+  {==}
+"""
+READ = """
+struct Row { key: i64, next: i64 }
+root struct Book { count: i64, last: i64, rows: Row[>..], notes: i64[>..] }
+struct Ends { first: i64, last: i64 }
+fn set(b: Book&, i: i64) { b.rows[i].key = 1; }
+fn put(r: Row&) { r.key = 1; }
+fn stored(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].key = 2; b.count = r.key; }
+fn called(b: Book&, i: i64) { let r: const Row& = b.rows[i]; set(b, i); b.count = r.key; }
+fn grown(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.push(Row { key: i, next: i }); b.count = r.key; }
+fn through(b: Book&, i: i64) { let r: Row& = b.rows[i]; r.key = 2; r.next = r.key; b.count = r.next; }
+fn cleared(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.clear(); b.count = r.key; }
+fn moved(b: Book&, i: i64) { let i2 = b.rows[i].next; let r: const Row& = b.rows[i2]; b.rows[i].next = 0; b.count = r.key; }
+fn copied(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.push(r); b.count = r.key; }
+fn lent(b: Book&, i: i64) { let r: Row& = b.rows[i]; b.count = 1; put(r); b.last = r.key; }
+fn again(b: Book&, n: i64) { let r: Row& = b.rows[n]; for i in 0..b.notes.len { r.key = b.notes[i]; } b.count = r.key; }
+"""
+# What each function's readings hold: the reads that go to the table again, or None where both readers refuse it.
+READS = {"stored": 1, "called": 1, "grown": None, "through": 2, "cleared": None, "moved": 1, "copied": None, "lent": None, "again": None}
+
+
+def refuse(label, action):
+    try:
+        action()
+    except (ValueError, KeyError):
+        return
+    raise AssertionError(f"accepted {label}")
+
+
+def forged(folder, receipt):
+    """The audit finds what is stored through a name by itself."""
+    archived, signature = json.loads((folder / "capture.json").read_bytes()), receipt["signature"]
+    text = (folder / "Proof.bendtt").read_text()
+
+    def audit(change=lambda emission: None):
+        cap, sig, target = (copy.deepcopy(x) for x in (archived, signature, receipt["wasm"]))
+        for source in (cap["functions"][0], sig):
+            change(source["emission"])
+        kernel.audit_inputs(text, sig, cap, receipt["function"], target)
+
+    audit()
+    listed = signature["emission"]["revises"]
+    for wrong in ([], [at + 1 for at in listed], [*listed, listed[-1] + 1]):
+        refuse(f"the changed tables {wrong}", lambda: audit(lambda emission: emission.update(revises=wrong)))
+    print(receipt["function"], "rejected 3 other lists of changed tables")
+
+
+def check_readers(work, compiler):
+    """Both readers send each read of a name to the table as it is then, or refuse the function."""
+    path = work / "live.goose"
+    path.write_text(READ)
+    ir = json.loads(subprocess.check_output([compiler, "--library", "--check", "--dump-ir", path]))
+    words = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    for name, reads in READS.items():
+        second = subprocess.run([ROOT / "gooxedo", "model", "--library", path, name], capture_output=True)
+        try:
+            tree = capture.capture_root(ir, roots[name]).modules()["Capture.bend"]
+        except ValueError:
+            tree = None
+        assert (tree is None) == (reads is None) == (second.returncode != 0), (name, second.stderr)
+        # The name holds the index of the row, and local 2 or a later one keeps it.
+        found = tree and sum(tree.count(f"G.Column{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{{at}n}}, ") for at in range(2, 9))
+        assert found == reads, (name, found, tree)
+    print("Read", sum(x is not None for x in READS.values()), "functions with a live row and refused", list(READS.values()).count(None))
+
+
+def machine(work):
+    """The machine takes a kept address only behind a check of its index, and forgets it in a loop."""
+    folder = work / "live"
+    folder.mkdir()
+    for path in (ROOT / "src").glob("*.bend"):
+        shutil.copy(path, folder)
+    source = folder / "Live.bend"
+    changed = [(old, new) for old, new in (("path0() -> {take(1n,[[5n]]) == W.Fork{False{}", "path0() -> {take(1n,[[5n]]) == W.Fork{True{}"),
+                                           ("W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,locals(1n)) == locals(1n)"))]
+    for old, new in [("", ""), *changed]:
+        assert old in MACHINE
+        source.write_text(MACHINE.replace(old, new, 1) if old else MACHINE)
+        run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
+        if bool(old) == (run.returncode == 0) or old and "Location: path" not in run.stdout + run.stderr:
+            raise AssertionError((run.stdout + run.stderr)[-900:])
+    print("The machine checks the index of a kept address again, and no loop keeps one")
+
+
+def verify():
+    output = subprocess.check_output(
+        [ROOT / "gooxedo", "batch", FOLDER / "rows.goose", FOLDER / "plan.json", "--wasm", "-O2"], text=True)
+    receipts = [Path(line) for line in output.splitlines() if line.endswith("receipt.json")]
+    assert len(receipts) == len(WASM)
+    for path in receipts:
+        folder = path.parent
+        subprocess.run([ROOT / "gooxedo", "replay", path, "--require-current"], check=True)
+        receipt = json.loads(path.read_bytes())
+        # The plan keeps the address of a row for a later part.
+        assert "W.Retain{W.Borrowing{}" in (folder / "Target.bend").read_text()
+        subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+        checked_rows(folder)
+        forged(folder, receipt)
+        reject_wasm(folder, receipt, WASM[receipt["function"]], "ran")
+
+
+if __name__ == "__main__":
+    verify()
+    with tempfile.TemporaryDirectory() as temporary:
+        check_readers(Path(temporary), os.environ["GOOSEW"])
+        machine(Path(temporary))
