@@ -310,6 +310,58 @@ One sizes the outer loop from the second slice in the captured tree.
 The other makes the model read the previous row twice during rotation.
 The unchanged proof must check before each altered version fails.
 
+## Source result and totality
+
+The [source check](../tests/diagnostic_total.py) generates an ordinary
+manual proof directory from the two readings of the pinned query. Use a
+dedicated output directory for its `BINDINGS.bend`, `LAWS.bend` and
+`PROOF.bend`. The command runs `gooxedo verify` and kernel replay and
+checks the generated model and captured tree against the archive.
+
+```sh
+make extractor
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --source build/distance-source
+```
+
+The `answer` law equates `M.run(xs, ys, limit)` with a successful word
+containing the [arithmetic result](../tests/diagnostic_query_proofs/DistanceSpec.bend).
+The [entry condition](../tests/diagnostic_query_proofs/condition.json)
+keeps both signed lengths nonnegative. It permits every limit when
+both lengths are in 1 through 64. Empty and oversized inputs require
+that adding one to the limit is safe.
+
+The [guard proof](../tests/diagnostic_query_proofs/DistanceExact.bend)
+handles both empty cases and the size tests before subtraction.
+The [initial distance check](../tests/diagnostic_query_proofs/DistanceMeasured.bend)
+computes the absolute difference in lengths and either returns
+`limit + 1` or seeds the rows.
+
+For row `i` and column `j`, both starting at one, the
+[cell proof](../tests/diagnostic_query_proofs/DistanceCell.bend)
+takes the minimum of the applicable costs.
+
+* Deletion costs `prev[j] + 1`.
+* Insertion costs `curr[j-1] + 1`.
+* Substitution costs `prev[j-1]` plus zero for equal lowercase bytes
+  and one for unequal bytes.
+* Transposition costs `prev2[j-2] + 1` when both indices exceed one
+  and the adjacent lowercase bytes match in reverse order.
+
+The [inner induction](../tests/diagnostic_query_proofs/DistanceTrace.bend)
+starts with `curr[0] = i` and folds the cells together with their
+minimum. The [outer induction](../tests/diagnostic_query_proofs/DistanceResult.bend)
+returns `limit + 1` when that minimum exceeds the limit. Otherwise it
+rotates the rows before the next iteration. The last read is
+`prev[len(b)]`. The bounds track every cell through the row updates,
+including the untouched suffix of each 65-cell array.
+
+Three controls replay the original dependencies before changing the
+uppercase bound from 90 to 91, taking the cutoff on equality, or
+feeding the previous row to the second sweep in place of the current
+one. BendTT must reject each change at its corresponding proof.
+
 ## Modular source evaluation
 
 The [modular check](../tests/diagnostic_modular.py) reuses the query
@@ -370,12 +422,11 @@ final test. BendTT must reject the changed decomposition.
 
 ## Remaining work
 
-The operation proofs cover the pinned optimized program. A
-whole-function proof still needs to connect those steps with loop
-invariants and establish source totality under the entry condition.
-The failure paths compute `limit + 1`,
-which can overflow a signed word. The operation checks and runtime
-cases issue no `diag_edit_distance` proof receipt.
+The source receipt establishes the result and totality under the entry
+condition. A whole-function optimized receipt still needs to connect the
+machine operations to the modular evaluation of each loop, including
+executions outside that condition. The operation checks and runtime
+cases issue no optimized `diag_edit_distance` receipt.
 
 `diag_lower_byte` has a separate whole-function proof in
 [the compiler plan](../examples/compiler.json). To check and replay
