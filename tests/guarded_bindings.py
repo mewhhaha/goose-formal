@@ -3,8 +3,8 @@
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
-Check exact source agreement for misses that skip the field scan or
-reach only non-reference fields. General miss execution remains open.
+Check exact and wrapping source agreement for misses that skip the
+field scan or reach only non-reference fields. General miss execution remains open.
 """
 from copy import deepcopy
 import gc
@@ -261,9 +261,10 @@ def execute(work, code):
     for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend",
                  "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend",
                  "FlatScanSize.bend", "FlatScanWrite.bend", "FlatScanSkip.bend",
-                 "FlatScanFold.bend", "FlatScanField.bend", "FlatScanVisit.bend",
+                 "FlatScanSyntax.bend", "FlatScanFold.bend", "FlatScanField.bend", "FlatScanVisit.bend",
                  "FlatScanWalk.bend", "FlatScanRegion.bend", "FlatScanPlain.bend",
-                 "FlatScanSkipChecks.bend", "FlatScanClassify.bend"):
+                 "FlatScanWrap.bend", "FlatScanStable.bend", "FlatScanPlainWrap.bend",
+                 "FlatScanWrapped.bend", "FlatScanSkipChecks.bend", "FlatScanClassify.bend"):
         shutil.copy(steps / name, work)
 
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")

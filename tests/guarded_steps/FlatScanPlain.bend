@@ -51,20 +51,20 @@ def call(+xs: K.Rows(),+ys: K.Rows(),+i: Nat,+b: Bool,+e: G.Env) ->
 def rest(code: G.Expr) -> G.Expr:
   G.Let{0n,G.Second{G.Name{196n}},U.suffix(code)}
 
-def publish(e: G.Env,v: S.Value,code: G.Expr) -> S.Value:
-  S.chain(v,+u => G.execute(rest(code),G.Bind{196n,u,e},S.Exact{}))
+def publish(e: G.Env,v: S.Value,code: G.Expr,p: S.Policy) -> S.Value:
+  S.chain(v,+u => G.execute(rest(code),G.Bind{196n,u,e},p))
 
 def done(b: Bool,v: S.Value) -> S.Value:
   S.chain(v,+w => S.apply(~S.pair,S.bit(b),w))
 
 # Carry the original key symbolically while the revised table and
 # the final flag are unpacked. This also checks the setter argument order.
-def reading(+xs: K.Rows(),+ys: K.Rows(),+b: Bool,+e: G.Env,+code: G.Expr,+i: S.Value) -> S.Value:
-  S.bind(i,+key => G.execute(code,args(xs,ys,key,b,context(xs,ys,b,e)),S.Exact{}))
+def reading(+xs: K.Rows(),+ys: K.Rows(),+b: Bool,+e: G.Env,+code: G.Expr,+p: S.Policy,+i: S.Value) -> S.Value:
+  S.bind(i,+key => G.execute(code,args(xs,ys,key,b,context(xs,ys,b,e)),p))
 
-def selected(+xs: K.Rows(),+ys: K.Rows(),+b: Bool,+e: G.Env,+code: G.Expr) ->
-  {publish(e,X.value(xs,X.Flagged{b,ys}),code) ==
-   done(b,reading(xs,ys,b,e,code,G.lookup(e,1n))) : S.Value}:
+def selected(+xs: K.Rows(),+ys: K.Rows(),+b: Bool,+e: G.Env,+code: G.Expr,+p: S.Policy) ->
+  {publish(e,X.value(xs,X.Flagged{b,ys}),code,p) ==
+   done(b,reading(xs,ys,b,e,code,p,G.lookup(e,1n))) : S.Value}:
   {==}
 
 def saved(+xs: K.Rows(),+ys: K.Rows(),+i: Nat,+b: Bool) ->
@@ -74,25 +74,25 @@ def saved(+xs: K.Rows(),+ys: K.Rows(),+i: Nat,+b: Bool) ->
 
 def apply(+xs: K.Rows(),+ys: K.Rows(),+i: Nat,+b: Bool,+e: G.Env,
           key: {G.lookup(e,1n) == S.word(i) : S.Value}) ->
-  {publish(e,X.value(xs,X.Flagged{b,ys}),C.body10()) ==
+  {publish(e,X.value(xs,X.Flagged{b,ys}),C.body10(),S.Exact{}) ==
    E.save(S.word(i),X.value(xs,X.Flagged{b,ys})) : S.Value}:
   +v = X.value(xs,X.Flagged{b,ys})
   +out = E.save(S.word(i),v)
-  +a = reading(xs,ys,b,e,C.body10(),G.lookup(e,1n))
+  +a = reading(xs,ys,b,e,C.body10(),S.Exact{},G.lookup(e,1n))
   +written = G.execute(C.body10(),args(xs,ys,S.word(i),b,context(xs,ys,b,e)),S.Exact{})
   +setter = M.callee6(E.record(xs,ys),S.word(i),S.word(6n),S.bit(b))
-  %Equal.sym(S.Value,publish(e,v,C.body10()),done(b,a),selected(xs,ys,b,e,C.body10())) : {_ == out : S.Value}
-  %Equal.sym(S.Value,G.lookup(e,1n),S.word(i),key) : {done(b,reading(xs,ys,b,e,C.body10(),_)) == out : S.Value}
+  %Equal.sym(S.Value,publish(e,v,C.body10(),S.Exact{}),done(b,a),selected(xs,ys,b,e,C.body10(),S.Exact{})) : {_ == out : S.Value}
+  %Equal.sym(S.Value,G.lookup(e,1n),S.word(i),key) : {done(b,reading(xs,ys,b,e,C.body10(),S.Exact{},_)) == out : S.Value}
   %Equal.sym(S.Value,written,setter,call(xs,ys,i,b,context(xs,ys,b,e))) : {done(b,_) == out : S.Value}
   saved(xs,ys,i,b)
 
 def save(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+ts: K.Rows(),+id: Nat,+b: Bool) ->
-  {publish(R.base(xs,ys,zs,id),X.value(xs,X.Flagged{b,ts}),C.body10()) ==
+  {publish(R.base(xs,ys,zs,id),X.value(xs,X.Flagged{b,ts}),C.body10(),S.Exact{}) ==
    E.save(S.word64(id),X.value(xs,X.Flagged{b,ts})) : S.Value}:
   apply(xs,ts,S.bits64(id),b,R.base(xs,ys,zs,id),{==})
 
 def store(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+a: Z.Action) ->
-  {publish(R.base(xs,ys,zs,id),F.value(False{},xs,a),C.body10()) == E.save(S.word64(id),F.value(False{},xs,a)) : S.Value}:
+  {publish(R.base(xs,ys,zs,id),F.value(False{},xs,a),C.body10(),S.Exact{}) == E.save(S.word64(id),F.value(False{},xs,a)) : S.Value}:
   match a:
     case Z.Fault{}: {==}
     case Z.More{_,_,_}: {==}
@@ -113,12 +113,12 @@ def run(+xs: K.Rows(),+zs: K.Rows(),+i: Nat) -> Z.Action:
 def outcome(+xs: K.Rows(),+zs: K.Rows(),+i: Nat) -> S.Value:
   E.save(S.word(i),F.value(False{},xs,run(xs,zs,i)))
 
-def route(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+code: G.Expr,+v: S.Value,+out: S.Value,
-          go: {G.execute(x,R.base(xs,ys,zs,id),S.Exact{}) == v : S.Value},
-          settled: {publish(R.base(xs,ys,zs,id),v,code) == out : S.Value}) ->
-  {G.execute(U.rest(x,code),G.Bind{28n,yes(xs,zs),V.base(xs,ys,id)},S.Exact{}) == out : S.Value}:
+def route(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+code: G.Expr,+p: S.Policy,+v: S.Value,+out: S.Value,
+          go: {G.execute(x,R.base(xs,ys,zs,id),p) == v : S.Value},
+          settled: {publish(R.base(xs,ys,zs,id),v,code,p) == out : S.Value}) ->
+  {G.execute(U.rest(x,code),G.Bind{28n,yes(xs,zs),V.base(xs,ys,id)},p) == out : S.Value}:
   +e = R.base(xs,ys,zs,id)
-  %Equal.sym(S.Value,G.execute(x,e,S.Exact{}),v,go) : {publish(e,_,code) == out : S.Value}
+  %Equal.sym(S.Value,G.execute(x,e,p),v,go) : {publish(e,_,code,p) == out : S.Value}
   settled
 
 def source(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,
@@ -127,15 +127,15 @@ def source(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,
    outcome(xs,zs,S.bits64(id)) : S.Value}:
   +i = S.bits64(id)
   +a = run(xs,zs,i)
-  route(xs,ys,zs,id,x,C.body10(),F.value(False{},xs,a),outcome(xs,zs,i),ok,store(xs,ys,zs,id,a))
+  route(xs,ys,zs,id,x,C.body10(),S.Exact{},F.value(False{},xs,a),outcome(xs,zs,i),ok,store(xs,ys,zs,id,a))
 
-def frame(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+size: G.Expr,+next: G.Expr,+out: S.Value,
-          ok: {G.execute(size,V.base(xs,ys,id),S.Exact{}) == yes(xs,zs) : S.Value},
-          done: {G.execute(next,G.Bind{28n,yes(xs,zs),V.base(xs,ys,id)},S.Exact{}) == out : S.Value}) ->
-  {G.execute(U.frame(size,next),U.entry(xs,ys,id),S.Exact{}) == out : S.Value}:
+def frame(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+p: S.Policy,+size: G.Expr,+next: G.Expr,+out: S.Value,
+          ok: {G.execute(size,V.base(xs,ys,id),p) == yes(xs,zs) : S.Value},
+          done: {G.execute(next,G.Bind{28n,yes(xs,zs),V.base(xs,ys,id)},p) == out : S.Value}) ->
+  {G.execute(U.frame(size,next),U.entry(xs,ys,id),p) == out : S.Value}:
   +env = V.base(xs,ys,id)
-  %Equal.sym(S.Value,G.execute(size,env,S.Exact{}),yes(xs,zs),ok) :
-    {S.chain(_,+v => G.execute(next,G.Bind{28n,v,env},S.Exact{})) == out : S.Value}
+  %Equal.sym(S.Value,G.execute(size,env,p),yes(xs,zs),ok) :
+    {S.chain(_,+v => G.execute(next,G.Bind{28n,v,env},p)) == out : S.Value}
   done
 
 def captured(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
@@ -159,7 +159,7 @@ def captured(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
     U.missing(xs,ys,v,Q.miss(xs,ys,id,S.Exact{},C.tree()),Q.captured(xs,ys,id,S.Exact{},None{},valid,inside,fits,miss))) :
     {_ == out : S.Value}
   U.before(xs,ys,id,U.frame(size,next),out,S.Exact{},C.tree(),U.prepared(xs,ys,id),
-    frame(xs,ys,zs,id,size,next,out,ok,source(xs,ys,zs,id,x,go)))
+    frame(xs,ys,zs,id,S.Exact{},size,next,out,ok,source(xs,ys,zs,id,x,go)))
 
 # Retain the scan and the write as continuations while the true
 # branch is selected. Neither child has to run to establish this law.
@@ -269,11 +269,11 @@ def admits(+b: Bool,yes: {b == True{} : Bool}) -> H.Holds(b):
   %Equal.sym(Bool,b,True{},yes) : H.Holds(_)
   Unit{}
 
-def current(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+i: Nat,
-            result: {X.classify(xs,ys,i,S.Exact{}) == D.Sized{D.Class1{},zs} : D.Reply}) ->
+def current(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+i: Nat,+p: S.Policy,+c: D.Class,
+            result: {X.classify(xs,ys,i,p) == D.Sized{c,zs} : D.Reply}) ->
   {S.rows(zs) == S.rows(ys) : Nat}:
   %result : L.Held(L.Count{},S.rows(ys),_)
-  L.frame(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),L.Count{},S.Exact{},xs,ys,D.At{i},D.Class0{},{==})
+  L.frame(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),L.Count{},p,xs,ys,D.At{i},D.Class0{},{==})
 
 # Join the three observations before instantiating the actual fold.
 def join(+model: S.Value,+rule: S.Value,+src: S.Value,+out: S.Value,
@@ -296,7 +296,7 @@ def checked(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
   +inside = I.inside(S.bits64(id),ys,valid)
   +i = S.bits64(id)
   +still : {Nat.is_lt(i,S.rows(zs)) == True{} : Bool} =
-    %Equal.sym(Nat,S.rows(zs),S.rows(ys),current(xs,ys,zs,i,result)) : {Nat.is_lt(i,_) == True{} : Bool}
+    %Equal.sym(Nat,S.rows(zs),S.rows(ys),current(xs,ys,zs,i,S.Exact{},D.Class1{},result)) : {Nat.is_lt(i,_) == True{} : Bool}
     inside
   +out = outcome(xs,zs,i)
   +simple = H.simple(1n+S.rows(xs),xs,zs,R.first(xs,zs,i))

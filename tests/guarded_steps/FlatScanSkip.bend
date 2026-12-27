@@ -64,9 +64,9 @@ def call(+xs: K.Rows(),+zs: K.Rows(),+i: Nat,+env: G.Env) ->
    M.callee6(E.record(xs,zs),S.word(i),S.word(6n),S.bit(False{})) : S.Value}:
   {==}
 
-def after(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+code: G.Expr) ->
-  {G.execute(rest(x,code),G.Bind{28n,no(xs,zs),Z.base(xs,ys,id)},S.Exact{}) ==
-    done(G.execute(code,args(xs,zs,S.bits64(id),current(xs,ys,zs,id)),S.Exact{})) : S.Value}:
+def after(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+code: G.Expr,+p: S.Policy) ->
+  {G.execute(rest(x,code),G.Bind{28n,no(xs,zs),Z.base(xs,ys,id)},p) ==
+    done(G.execute(code,args(xs,zs,S.bits64(id),current(xs,ys,zs,id)),p)) : S.Value}:
   {==}
 
 def test(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr) ->
@@ -76,25 +76,25 @@ def test(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr) ->
   +value = G.execute(C.body10(),args(xs,zs,i,env),S.Exact{})
   +entry : G.Env = G.Bind{28n,no(xs,zs),Z.base(xs,ys,id)}
   +model = M.callee6(E.record(xs,zs),S.word(i),S.word(6n),S.bit(False{}))
-  %Equal.sym(S.Value,G.execute(rest(x,C.body10()),entry,S.Exact{}),done(value),after(xs,ys,zs,id,x,C.body10())) :
+  %Equal.sym(S.Value,G.execute(rest(x,C.body10()),entry,S.Exact{}),done(value),after(xs,ys,zs,id,x,C.body10(),S.Exact{})) :
     {_ == save(xs,zs,id) : S.Value}
   %Equal.sym(S.Value,value,model,call(xs,zs,i,env)) : {done(_) == save(xs,zs,id) : S.Value}
   {==}
 
 # Keep the tail abstract while entering the shared size binding.
-def use_size(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+size: G.Expr,+next: G.Expr,+answer: S.Value,
-             ok: {G.execute(size,Z.base(xs,ys,id),S.Exact{}) == no(xs,zs) : S.Value},
-             go: {G.execute(next,G.Bind{28n,no(xs,zs),Z.base(xs,ys,id)},S.Exact{}) == answer : S.Value}) ->
-  {G.execute(frame(size,next),entry(xs,ys,id),S.Exact{}) == answer : S.Value}:
+def use_size(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+size: G.Expr,+next: G.Expr,+answer: S.Value,+p: S.Policy,
+             ok: {G.execute(size,Z.base(xs,ys,id),p) == no(xs,zs) : S.Value},
+             go: {G.execute(next,G.Bind{28n,no(xs,zs),Z.base(xs,ys,id)},p) == answer : S.Value}) ->
+  {G.execute(frame(size,next),entry(xs,ys,id),p) == answer : S.Value}:
   +env = Z.base(xs,ys,id)
-  %Equal.sym(S.Value,G.execute(size,env,S.Exact{}),no(xs,zs),ok) :
-    {S.chain(_,+v => G.execute(next,G.Bind{28n,v,env},S.Exact{})) == answer : S.Value}
+  %Equal.sym(S.Value,G.execute(size,env,p),no(xs,zs),ok) :
+    {S.chain(_,+v => G.execute(next,G.Bind{28n,v,env},p)) == answer : S.Value}
   go
 
 def source(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+size: G.Expr,+x: G.Expr,
            ok: {G.execute(size,Z.base(xs,ys,id),S.Exact{}) == no(xs,zs) : S.Value}) ->
   {G.execute(frame(size,rest(x,C.body10())),entry(xs,ys,id),S.Exact{}) == save(xs,zs,id) : S.Value}:
-  use_size(xs,ys,zs,id,size,rest(x,C.body10()),save(xs,zs,id),ok,test(xs,ys,zs,id,x))
+  use_size(xs,ys,zs,id,size,rest(x,C.body10()),save(xs,zs,id),S.Exact{},ok,test(xs,ys,zs,id,x))
 
 def generated(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
               ok: {E.size(E.record(xs,ys),S.word64(id)) == no(xs,zs) : S.Value}) ->

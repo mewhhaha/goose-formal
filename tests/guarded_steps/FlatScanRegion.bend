@@ -1,5 +1,5 @@
 import Base
-import ./FlatScanColdSource.bend as C
+import ./FlatScanSyntax.bend as C
 import ./FlatScanEntry.bend as E
 import ./FlatScanField.bend as A
 import ./FlatScanFold.bend as F
@@ -30,13 +30,10 @@ def selected(xs: K.Rows(),ys: K.Rows(),id: Nat) -> G.Expr:
   U.scan(U.body(xs,ys,id))
 
 def body(n: Nat,x: G.Expr) -> G.Expr:
-  G.Let{31n,G.Boolean{False{}},G.Let{32n,G.Boolean{True{}},
-  G.Let{193n,G.Pair{G.Name{0n},G.Pair{G.Name{30n},G.Pair{G.Name{31n},G.Name{32n}}}},
-  G.Let{194n,G.Boolean{False{}},
-  G.Let{193n,G.Share{G.Second{G.Block{F.fold(n,A.code(x))}}},C.output()}}}}}
+  C.body(n,A.code(x))
 
 def block(n: Nat,x: G.Expr) -> G.Expr:
-  G.Block{G.Let{30n,C.cursor(),body(n,x)}}
+  C.block(n,A.code(x))
 
 def shape(+xs: K.Rows(),+ys: K.Rows(),+id: Nat) ->
   {selected(xs,ys,id) == block(1n+S.rows(xs),branch(selected(xs,ys,id))) : G.Expr}:
