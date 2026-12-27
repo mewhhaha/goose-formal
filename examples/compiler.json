@@ -2427,5 +2427,7 @@
   {"function": "cg_forward_span", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_forward_span.json"},
   {"function": "cg_canonical_address", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_canonical_address.json"},
   {"function": "cg_sp_slot_addr", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_slot_addr.json"},
-  {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_load64.json"}
+  {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_load64.json"},
+  {"function": "ws_pack", "module": "codegen.goose", "auto": true, "contracts": "step_writers/ws_pack.json"},
+  {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_mark_regions.json"}
 ]

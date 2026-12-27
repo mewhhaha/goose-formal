@@ -2470,6 +2470,27 @@ separately. When `cg_sp_load64` calls the same function, it still uses
 the nested instruction sequence. Both readings produce the same Goose
 expression, including the two recorded events in their original order.
 
+### Saving a local and reading it again
+
+[`ws_pack`](../examples/step_writers/ws_pack.json) saves the count in
+a new local when it packs a wide slice. The local number is
+`f.params + len(f.locals)` before the push. First the sum must fit in
+a signed 64-bit word. Only then can the next test ask whether the
+result fits the signed 32-bit operand of the event. The save emits at
+most eleven bytes. Two more bytes precede the read, so
+`len(f.code) + 13 < 2^31` covers both event positions. The contract
+uses the same bounds for narrow slices, which need no local.
+
+[`cg_mark_regions`](../examples/step_writers/cg_mark_regions.json)
+always saves one mark. With a dynamic heap it saves another after the
+first push. The proof uses the length of the extended table to justify
+the second slot, `f.params + (len(f.locals) + 1)`. The contract bounds
+the old length below `2^31`, checks each addition and requires both slot
+numbers to fit signed 32 bits. Two two-byte global reads and the first
+save can precede the last event, so the bound is
+`len(f.code) + 15 < 2^31`. These conditions suffice even when an event
+is skipped or the second mark is unused.
+
 ### Appending a row
 
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)

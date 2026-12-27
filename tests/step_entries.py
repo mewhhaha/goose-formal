@@ -17,7 +17,37 @@ def rows(*items):
 
 
 def cases(name):
-    if name == "cg_forward_span":
+    if name == "ws_pack":
+        # A local already exists. The new slot is params + 1 and the
+        # second recording uses that same slot after emitting more bytes.
+        for wide in (False, True):
+            for record in (False, True):
+                start = (rows(), wrap(str(record)), rows(65), rows(rows(126)))
+                for params in (0, MINUS_ONE, (1 << 31) - 2, (1 << 64) - (1 << 31) - 1):
+                    yield (*start, params, wrap(str(wide))), True, True
+                # The sum still fits i64, but cannot go in the event.
+                for params in ((1 << 31) - 1, (1 << 64) - (1 << 31) - 2):
+                    yield (*start, params, wrap(str(wide))), False, not (record and wide)
+                # The addition fails before the event on the wide path.
+                yield (*start, MAX_COUNT, wrap(str(wide))), False, not wide
+    elif name == "cg_mark_regions":
+        # With one old local, the mark uses params + 1 and the dynamic
+        # heap uses params + 2. Recording narrows each slot to i32.
+        for wide in (False, True):
+            for dynamic in (False, True):
+                for record in (False, True):
+                    start = (rows(), wrap(str(record)), rows(65), rows(rows(126)))
+                    flags = wrap(str(wide)), wrap(str(dynamic))
+                    for params in (0, MINUS_ONE, (1 << 31) - 3, (1 << 64) - (1 << 31) - 1):
+                        yield (*start, params, *flags), True, True
+                    # The second slot alone fails the signed conversion.
+                    yield (*start, (1 << 31) - 2, *flags), False, not (record and dynamic)
+                    for params in ((1 << 31) - 1, (1 << 64) - (1 << 31) - 2):
+                        yield (*start, params, *flags), False, not record
+                    # The first addition succeeds but the second overflows.
+                    yield (*start, MAX_COUNT - 1, *flags), False, not (record or dynamic)
+                    yield (*start, MAX_COUNT, *flags), False, False
+    elif name == "cg_forward_span":
         # A skipped helper never records an event. With the helper present,
         # all three operands may enter the signed 32-bit event fields.
         start = (0, rows(), wrap("True"), rows(127), 0)
