@@ -198,6 +198,13 @@ def writers(caller, callee, work):
     proofs = {load(folder)[1]["root"]: load(folder) for folder in (caller, callee)}
     (outer, inner), differs = proofs, "differs from its proof in"
     assert modulecheck.match_known(proofs) == 1
+    # cc_run_skip only promises agreement when its source gives an answer.
+    # In that case cc_number gave one too, so a partial proof also suffices.
+    assert proofs[outer][0]["partial"] and "partial" not in proofs[inner][0]
+    partial = copy.deepcopy(proofs)
+    partial[inner][0]["partial"] = True
+    assert modulecheck.match_known(partial) == 1
+
     entry = lambda p: next(f for f in p[outer][1]["functions"] if "known" in f)
     needs = lambda p: next(c for c in p[outer][0]["wasm"]["callees"] if "known" in c)["known"]
     pairs = {
@@ -210,12 +217,16 @@ def writers(caller, callee, work):
         "a written module variable": (differs, lambda p: p[inner][1].update(output_globals=[])),
         "another number": (differs, lambda p: entry(p).update(params=[entry(p)["params"][0], 4])),
         "room by a length": ("assumes more than a call can state", lambda p: p[inner][0]["wasm"].update(spare_lengths=[0])),
-        "partial proof": ("incomplete proof", lambda p: p[inner][0].update(partial=True)),
     }
-    for name, (message, change) in pairs.items():
-        forged = copy.deepcopy(proofs)
-        change(forged)
-        refused(name, message, lambda: modulecheck.match_known(forged))
+    partial_pairs = {
+        "partial proof for a full caller": ("incomplete proof", lambda p: p[outer][0].pop("partial")),
+        "hidden error report": ("hides an error report", lambda p: p[inner][0].update(assumes=["diagnose"])),
+    }
+    for original, edits in ((proofs, pairs), (partial, partial_pairs)):
+        for name, (message, change) in edits.items():
+            forged = copy.deepcopy(original)
+            change(forged)
+            refused(name, message, lambda: modulecheck.match_known(forged))
 
     def target(change):
         return dict(target=lambda w: change(next(c for c in w["callees"] if "known" in c)["known"]))
@@ -243,7 +254,7 @@ def writers(caller, callee, work):
         "a number as the answer": dict(source=("S.Octets{}", "S.Numeral{}")),
         "no number": dict(source=(given, given.replace("G.Whole{9n, G.Complete{}}", "G.Complete{}"))),
     }
-    return len(pairs), forge(caller, changes, work)
+    return len(pairs) + len(partial_pairs), forge(caller, changes, work)
 
 
 REFUSED = """struct Row { key: i64 }
