@@ -96,3 +96,20 @@ A zero means no script bytes were observed. The `large` flag uses
 [Gooxedo's threshold](../gooxedo) for running Bend and BendTT separately.
 It measures generated text only. It cannot diagnose an out-of-memory
 failure or measure the size of the elaborated proof.
+
+## The walk-set probe
+
+The [entry condition](../examples/loops/life_walk_set_has.json) for
+`life_walk_set_has` returns immediately for an empty table. Otherwise
+it checks the three i32 conversions and follows the masked probe until
+the generation changes or the pair matches. A full table can cycle.
+Even a non-full table can cycle if masking skips an empty slot. The
+condition must reach its answer within the loop budget.
+
+The proof search shares repeated products of the two unsigned hash
+constants. It also checks the guard with the loop abstracted, then
+connects the loop to its actual body. This keeps the kernel from
+recomputing the hash in every branch of the entry proof. The
+[boundary tests](../tests/walk_set.py) evaluate the checked entry and
+the source on the same inputs, including cycles, wraparound and both
+sides of the signed conversion range.

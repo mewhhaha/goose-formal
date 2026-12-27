@@ -37,6 +37,7 @@ LARGE = {
         cg_sp_call_newnode cg_sp_dropnode cg_ws_clear_pending life_body_or_globals life_depth_note
         life_isl_key_hash_i32 life_isl_key_hash_i64 opt_kill_eq_mutable_only parse_accept
     """.split(), 5),
+    "life_walk_set_has": 5,
     "life_par_vis_mark": 4,
     "parse_next": 4,
 }

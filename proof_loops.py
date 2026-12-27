@@ -29,7 +29,7 @@ import proof_guards
 import proof_search
 from proof_export import exported
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
-from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, var, variables
+from proof_recursion import ALIASES, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
 from proof_stages import more
@@ -2335,7 +2335,8 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     and copies its value to every use. So the loops of the tree are variables
     while the kernel evaluates what is before them.
     """
-    show = Rounds({}, "", "").show
+    text = Rounds(params, name + "_input", "")
+    show = text.show
     tree, inputs, policy = source.args
     prepared = Term("Goose_3a_prepare", (tree, inputs))
     expanded = plan.normal(prepared)
@@ -2347,6 +2348,11 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
         return term if not term.args or term.name == "#" else Term(term.name, tuple(map(close, term.args)))
 
     end = close(right)
+    # Share products in the environments before and after the loops are abstracted.
+    for value in (right, end):
+        for part in terms(value):
+            if part.name == PRODUCT:
+                text.count(part)
     count_ = len(loops)
     start = close(expanded)
     if len(loops) != count_:
@@ -2405,7 +2411,7 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
         f"{opening}  {call(name + '_reached', *map(show, loops), names)}"]
     proof = (f"%Equal.sym({kind},{show(whole[side])},{reached},{name}_source({names})) :\n"
              f"    {goal('_')}\n  {proof}")
-    return goal(show(whole[side])), before, proof
+    return goal(show(whole[side])), [*text.definitions, *before], proof
 
 
 def found_value(value):
@@ -2939,15 +2945,24 @@ class Opened:
         return ["\n\n".join(out)]
 
 
+def literal_product(term):
+    """Multiplication by the bits of a large unsigned literal."""
+    return (term.name == ".Goose_3a_Binary" and term.args[0].name == ".Semantics_3a_Multiply"
+            and term.args[2].name == ".Goose_3a_Magnitude")
+
+
 def guards(plan, params, source, present, allowed):
     """Prove that every call meets the condition of its function."""
     exact = Term(".Semantics_3a_Exact")
     inputs = Term("Capture_3a_inputs", tuple(map(var, params)))
     tree = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
     checked, plain = Term("Goose_3a_eval", (tree, inputs, exact)), source(exact)
-    # The kernel would run a round of every loop at each comparison. Behind
-    # several loops that takes too much memory, so there a loop is a variable.
-    opened = plan.several and Opened(plan, "closed", params, (tree, Term("Capture_3a_tree")), inputs, exact)
+    # Splitting guards runs one round of every loop at each comparison.
+    # This repeats the work on a hash even for a single loop. In either
+    # case first prove agreement with the loops as variables.
+    plain_tree = Term("Capture_3a_tree")
+    abstract = plan.several or any(map(literal_product, terms(plan.normal(plain_tree))))
+    opened = abstract and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
     wanted = proof_guards.questions(plan.normal(opened.programs[0] if opened else checked))
     there = Term("reached", (wanted,))
     total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
