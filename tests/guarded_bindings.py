@@ -3,13 +3,14 @@
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
-Check exact and wrapping source agreement for misses that skip the
-field scan or reach only non-reference fields. Check signed loop exits
-and restarts given the result of each reached field. General miss
-execution remains open.
+Check the exact source translation and wrapping evaluation for every
+input, plus agreement with every successful checked reply. Check signed
+loop exits and restarts given the result of each reached field. General
+Wasm execution on misses remains open.
 """
 from copy import deepcopy
 import gc
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,7 +22,7 @@ from guarded_dependencies import FLAT, FRAME, COMPONENT, ROOT, SELF
 from guarded_flat import CHANGES, probe
 from guarded_readers import inputs
 from recursive_wasm import reject
-from trusted import bend, kernel, layout, reference
+from trusted import bend, contracts, kernel, layout, reference
 from trusted.modulecheck import same
 
 
@@ -152,7 +153,7 @@ def variants(target, module):
                  store, store.replace("Or32", "And32"))
 
 
-def source_controls(work, defs, cold):
+def source_controls(work, defs, cold, fields):
     tree = (work / "Capture.bend").read_text().split("def tree() -> G.Expr:\n  ")[1].split("\n\ndef inputs(")[0]
     source, changed = "Capture_3a_tree", "Capture_3a_changed"
 
@@ -185,6 +186,15 @@ def source_controls(work, defs, cold):
     same(tree.count(link), 1, "flat next field")
     check("changed link", tree.replace(link, link.replace("6n", "5n")), "FlatScanRegion_3a_shape")
 
+    frame = "G.Let{90n, G.Name{0n}, G.Let{91n,"
+    same(tree.count(frame), 1, "frame receiver")
+    check("stale frame receiver", tree.replace(frame, frame.replace("G.Name{0n}", "G.Second{G.Name{28n}}")),
+          "FlatScanFrame_3a_prepared", fields)
+    width = "G.Binary{S.Ne{}, G.First{G.Name{191n}},"
+    same(tree.count(width), 1, "frame comparison")
+    check("reversed frame comparison", tree.replace(width, width.replace("S.Ne", "S.Eq")),
+          "FlatScanArm_3a_shape", fields)
+
     # Both rejecting arms clear ok. Change only the second, non-scalar
     # arm. Its stale flag is invisible in the final answer because
     # relative is still false, so check the intermediate state as well.
@@ -195,7 +205,7 @@ def source_controls(work, defs, cold):
     check("stale ok flag", edited, "FlatScanColdSource_3a_scalar", cold)
 
 
-def controls(work, defs, cold):
+def controls(work, defs, cold, fields):
     # Change just the prefix of the complete body. Each changed body
     # has a separate byte proof in the second kernel run.
     for label, goal, proof in (("past", "FlatScanEntry_3a_check__bound", defs),
@@ -223,17 +233,21 @@ def controls(work, defs, cold):
     theorem = "FlatScanReach_3a_actual"
     probe(work, defs, "original", {}, theorem, check_encoding=False)
     probe(work, {**defs, changed: edited}, "skip field zero", {second: changed}, theorem, check_encoding=False)
-    source_controls(work, defs, cold)
+    source_controls(work, defs, cold, fields)
 
 
-def verify(work, quote):
+def verify(work, quote, guards=None):
     (work / "Target.bend").write_text(quote)
+    if guards is not None:
+        (work / "Requires.bend").write_text(guards.program())
     env = os.environ.copy()
     command = bend.command("bend", work, env)
     subprocess.run([*command, "Verify.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     kernel.kernel_check(work)
     book = (work / "Proof.bendtt").read_text()
-    reference.audit(work, book, target=True, contracts=False)
+    reference.audit(work, book, target=True, contracts=guards is not None)
+    if guards is not None:
+        guards.audit(book, kernel.contract_nat, kernel.constructor)
     return book
 
 
@@ -276,30 +290,48 @@ def shared(encoded, execution):
     print("Matched", len(seen), "kernel declarations across the two proofs", flush=True)
 
 
-def execute(work, code):
-    steps = ROOT / "tests" / "guarded_steps"
-    for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend",
-                 "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend",
-                 "FlatScanSize.bend", "FlatScanWrite.bend", "FlatScanSkip.bend",
-                 "FlatScanSyntax.bend", "FlatScanFold.bend", "FlatScanField.bend", "FlatScanVisit.bend",
-                 "FlatScanWalk.bend", "FlatScanRegion.bend", "FlatScanPlain.bend",
-                 "FlatScanWrap.bend", "FlatScanStable.bend", "FlatScanPlainWrap.bend",
-                 "FlatScanWrapped.bend", "FlatScanSkipChecks.bend", "FlatScanClassify.bend",
-                 "FlatScanBudget.bend", "FlatScanOuter.bend", "FlatScanRestarted.bend",
-                 "FlatScanSignedGate.bend", "FlatScanReach.bend"):
-        shutil.copy(steps / name, work)
+def frame_guards(source):
+    # The frame proof enforces its nested calls inside the frame body.
+    # FlatScanRule.frame checks the frame's own graph at the call site.
+    raw = (ROOT / "examples/memo/frame_size/conditions.json").read_bytes()
+    complete = contracts.parse_contracts(raw, source)
+    rules = json.loads(raw, object_pairs_hook=contracts.unique_keys)
+    inner = [rule for rule in rules if rule["function"] != FRAME]
+    nested = contracts.parse_contracts(json.dumps(inner).encode(), source)
+    calls = complete.scope["calls"]
+    same([q["index"] for q in calls if q["function"] == FRAME], [12], "flat frame call")
+    same(nested.scope["calls"], [q for q in calls if q["function"] != FRAME], "inner frame contracts")
+    return complete, nested
 
+
+def execute(work, code, source):
+    steps = ROOT / "tests" / "guarded_steps"
+    for name in ("Cached", "Rule", "ColdSource", "Entry", "MemoSource", "Memo", "MemoChecks",
+                 "Size", "Write", "Skip", "Syntax", "Fold", "Field", "Visit", "Walk", "Region",
+                 "Plain", "Wrap", "Stable", "PlainWrap", "Wrapped", "SkipChecks", "Classify",
+                 "Budget", "Outer", "Restarted", "SignedGate", "Reach",
+                 "Accepted", "Hits", "SourceCases", "Arguments", "Image", "Fixed", "Width", "Frame",
+                 "Arm", "ArmAdmission", "ArmBridge", "ArmChecked", "ArmChildren", "ArmComplete",
+                 "ArmContract", "ArmCount", "ArmMode", "ArmPlain", "ArmRegion", "ArmSelected",
+                 "ArmTrace", "ArmWalk", "ArmWrapped", "ArmWrite", "ArmFailed", "ArmFault",
+                 "ArmReplies", "BadDeclaration", "BadKey", "BadSize", "PlainCases", "Translate"):
+        shutil.copy(steps / f"FlatScan{name}.bend", work)
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")
 
-    def run(file):
+    def run(file, guards=None):
         shutil.copy(steps / file, work / "Verify.bend")
-        proof = reference.declarations(verify(work, code))
+        book = verify(work, code, guards)
+        if guards is not None:
+            reject("unexpected rules definition", complete.audit, book, kernel.contract_nat, kernel.constructor)
+        proof = reference.declarations(book)
         for name in ("Bindings.bendtt", "Edits.bendtt"):
             shared(reference.declarations((work / name).read_text()), proof)
         return proof
 
+    complete, nested = frame_guards(source)
     cold = run("FlatScanCold.bend")
     execution = run("FlatScanEntryChecks.bend")
+    fields = run("FlatScanSource.bend", nested)
     encoded = reference.declarations((work / "Bindings.bendtt").read_text())
     name, edit = "Target_3a_code__first", "Target_3a_calleebad__first"
     wrong = {**execution, name: execution[edit].replace(edit, name)}
@@ -311,7 +343,7 @@ def execute(work, code):
     wrong = execution.copy()
     del wrong["Model_3a_run"]
     reject("missing executable declaration Model_3a_run", shared, encoded, wrong)
-    controls(work, execution, cold)
+    controls(work, execution, cold, fields)
 
 
 def check(path):
@@ -343,7 +375,7 @@ def check(path):
             kernel.audit_encoding(book, edited, target.metadata, label)
         (work / "Proof.bendtt").rename(work / "Edits.bendtt")
         del book
-        execute(work, code)
+        execute(work, code, projected.evidence)
 
 
 if __name__ == "__main__":

@@ -2457,11 +2457,16 @@ The source proofs follow a false guard to the final write, including
 the rows returned by the recursive size query. One complete linked
 Wasm miss proof covers a break before the reference queries.
 
-The exact source proof follows any number of padding and scalar
-fields to the next link, preserving breaks and visit exhaustion.
-The wrapping source proof also checks the guard, scan and write on
-the returned rows for these paths against the plain rule. Reaching
-a reference query still requires a general child proof.
+The source proof compares the captured code with the lowered model
+under exact evaluation on all inputs. It also compares the captured
+code with the plain rule for every wrapping modulus. These comparisons
+include faults. A separate proof relates both exact readers to every
+successful reply of the checked rule, which tests the frame graph
+before the call. The binding test regenerates
+the frame example's nested contracts for the flat capture and checks
+their compiled definitions. Each selected reference query uses the
+rows returned by its predecessor. The source proofs leave general
+linked Wasm execution on a miss open.
 
 ### Callers of a recursive query
 

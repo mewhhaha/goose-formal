@@ -23,6 +23,13 @@ import ./TailRule.bend as K
 def yes(xs: K.Rows(),ys: K.Rows()) -> S.Value:
   X.value(xs,X.Flagged{True{},ys})
 
+def resize(+r: S.Value,+i: S.Value,+j: S.Value,+out: S.Value,
+           same: {i == j : S.Value},
+           read: {E.size(r,i) == out : S.Value}) ->
+  {E.size(r,j) == out : S.Value}:
+  %same : {E.size(r,_) == out : S.Value}
+  read
+
 def positive(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+i: Nat,
              inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
              eight: {Nat.is_eq(S.cell(S.row_at(ys,i),0n),8n) == True{} : Bool},
@@ -121,13 +128,12 @@ def route(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+code: G
   %Equal.sym(S.Value,G.execute(x,e,p),v,go) : {publish(e,_,code,p) == out : S.Value}
   settled
 
-def source(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,
-           ok: {G.execute(x,R.base(xs,ys,zs,id),S.Exact{}) == F.value(False{},xs,Z.walk(1n+S.rows(xs),K.Checked{},xs,zs,R.first(xs,zs,S.bits64(id)),False{})) : S.Value}) ->
+def source(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+x: G.Expr,+action: Z.Action,
+           ok: {G.execute(x,R.base(xs,ys,zs,id),S.Exact{}) == F.value(False{},xs,action) : S.Value}) ->
   {G.execute(U.rest(x,C.body10()),G.Bind{28n,yes(xs,zs),V.base(xs,ys,id)},S.Exact{}) ==
-   outcome(xs,zs,S.bits64(id)) : S.Value}:
-  +i = S.bits64(id)
-  +a = run(xs,zs,i)
-  route(xs,ys,zs,id,x,C.body10(),S.Exact{},F.value(False{},xs,a),outcome(xs,zs,i),ok,store(xs,ys,zs,id,a))
+   E.save(S.word64(id),F.value(False{},xs,action)) : S.Value}:
+  +v = F.value(False{},xs,action)
+  route(xs,ys,zs,id,x,C.body10(),S.Exact{},v,E.save(S.word64(id),v),ok,store(xs,ys,zs,id,action))
 
 def frame(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+p: S.Policy,+size: G.Expr,+next: G.Expr,+out: S.Value,
           ok: {G.execute(size,V.base(xs,ys,id),p) == yes(xs,zs) : S.Value},
@@ -138,17 +144,17 @@ def frame(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+p: S.Policy,+size:
     {S.chain(_,+v => G.execute(next,G.Bind{28n,v,env},p)) == out : S.Value}
   done
 
-def captured(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
+def captured(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+action: Z.Action,
              valid: {X.outside(S.bits64(id),ys) == False{} : Bool},
              inside: {Nat.is_lt(S.bits64(id),S.rows(ys)) == True{} : Bool},
              fits: {D.valid_key(S.Exact{},S.bits64(id)) == True{} : Bool},
              miss: {Q.cache(ys,S.bits64(id)) == None{} : Maybe<&2,D.Class>},
              one: {E.size(E.record(xs,ys),S.word64(id)) == yes(xs,zs) : S.Value},
              go: {G.execute(R.selected(xs,ys,id),R.base(xs,ys,zs,id),S.Exact{}) ==
-                  F.value(False{},xs,Z.walk(1n+S.rows(xs),K.Checked{},xs,zs,R.first(xs,zs,S.bits64(id)),False{})) : S.Value}) ->
-  {G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) == outcome(xs,zs,S.bits64(id)) : S.Value}:
+                  F.value(False{},xs,action) : S.Value}) ->
+  {G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) == E.save(S.word64(id),F.value(False{},xs,action)) : S.Value}:
   +v = G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{})
-  +out = outcome(xs,zs,S.bits64(id))
+  +out = E.save(S.word64(id),F.value(False{},xs,action))
   +size = V.site(xs,ys,id)
   +x = R.selected(xs,ys,id)
   +next = U.rest(x,C.body10())
@@ -159,7 +165,7 @@ def captured(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
     U.missing(xs,ys,v,Q.miss(xs,ys,id,S.Exact{},C.tree()),Q.captured(xs,ys,id,S.Exact{},None{},valid,inside,fits,miss))) :
     {_ == out : S.Value}
   U.before(xs,ys,id,U.frame(size,next),out,S.Exact{},C.tree(),U.prepared(xs,ys,id),
-    frame(xs,ys,zs,id,S.Exact{},size,next,out,ok,source(xs,ys,zs,id,x,go)))
+    frame(xs,ys,zs,id,S.Exact{},size,next,out,ok,source(xs,ys,zs,id,x,action,go)))
 
 # Retain the scan and the write as continuations while the true
 # branch is selected. Neither child has to run to establish this law.
@@ -192,19 +198,19 @@ def series(+first: S.Value,+miss: S.Value,+walked: S.Value,+last: S.Value,
   {first == last : S.Value}:
   Equal.trans(S.Value,first,miss,last,one,Equal.trans(S.Value,miss,walked,last,two,three))
 
-def model(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
+def model(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+action: Z.Action,
           valid: {X.outside(S.bits64(id),ys) == False{} : Bool},
           inside: {Nat.is_lt(S.bits64(id),S.rows(ys)) == True{} : Bool},
           fits: {D.valid_key(S.Exact{},S.bits64(id)) == True{} : Bool},
           miss: {Q.cache(ys,S.bits64(id)) == None{} : Maybe<&2,D.Class>},
           one: {E.size(E.record(xs,ys),S.word64(id)) == yes(xs,zs) : S.Value},
           go: {E.walk(E.record(xs,ys),E.record(xs,zs),S.word64(id)) ==
-               F.value(False{},xs,Z.walk(1n+S.rows(xs),K.Checked{},xs,zs,R.first(xs,zs,S.bits64(id)),False{})) : S.Value}) ->
-  {M.run(xs,ys,id) == outcome(xs,zs,S.bits64(id)) : S.Value}:
+               F.value(False{},xs,action) : S.Value}) ->
+  {M.run(xs,ys,id) == E.save(S.word64(id),F.value(False{},xs,action)) : S.Value}:
   +i = S.word64(id)
   +r = E.record(xs,ys)
   +v = E.walk(r,E.record(xs,zs),i)
-  +a = F.value(False{},xs,Z.walk(1n+S.rows(xs),K.Checked{},xs,zs,R.first(xs,zs,S.bits64(id)),False{}))
+  +a = F.value(False{},xs,action)
   series(M.run(xs,ys,id),E.miss(r,i),E.save(i,v),E.save(i,a),
     U.missing(xs,ys,M.run(xs,ys,id),E.miss(r,i),Q.model(xs,ys,id,None{},valid,inside,fits,miss)),
     generated(xs,ys,zs,id,one),saving(i,v,a,go))
@@ -282,6 +288,32 @@ def join(+model: S.Value,+rule: S.Value,+src: S.Value,+out: S.Value,
   +proof = Equal.sym(S.Value,src,out,source)
   (Equal.trans(S.Value,model,out,src,one,proof),Equal.trans(S.Value,rule,out,src,two,proof))
 
+# Retain the action while changing only the notation for the key.
+def stored(+xs: K.Rows(),+x: S.Value,+i: S.Value,+id: S.Value,+a: Z.Action,+b: Z.Action,
+           key: {i == id : S.Value},same: {a == b : Z.Action},
+           step: {x == E.save(i,F.value(False{},xs,a)) : S.Value}) ->
+  {x == E.save(id,F.value(False{},xs,b)) : S.Value}:
+  %key : {x == E.save(_,F.value(False{},xs,b)) : S.Value}
+  %same : {x == E.save(i,F.value(False{},xs,_)) : S.Value}
+  step
+
+def observed(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,+a: Z.Action,
+             +valid: {X.outside(S.bits64(id),ys) == False{} : Bool},
+             +inside: {Nat.is_lt(S.bits64(id),S.rows(ys)) == True{} : Bool},
+             +fits: {D.valid_key(S.Exact{},S.bits64(id)) == True{} : Bool},
+             +miss: {Q.cache(ys,S.bits64(id)) == None{} : Maybe<&2,D.Class>},
+             +one: {E.size(E.record(xs,ys),S.word64(id)) == yes(xs,zs) : S.Value},
+             go: {G.execute(R.selected(xs,ys,id),R.base(xs,ys,zs,id),S.Exact{}) == F.value(False{},xs,a) : S.Value},
+             ran: {E.walk(E.record(xs,ys),E.record(xs,zs),S.word64(id)) == F.value(False{},xs,a) : S.Value},
+             answered: {X.value(xs,Z.run(K.Checked{},xs,ys,S.bits64(id))) == E.save(S.word64(id),F.value(False{},xs,a)) : S.Value}) ->
+  {M.run(xs,ys,id) == G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) : S.Value} &
+  {X.value(xs,Z.run(K.Checked{},xs,ys,S.bits64(id))) == G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) : S.Value}:
+  +out = E.save(S.word64(id),F.value(False{},xs,a))
+  +src = G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{})
+  join(M.run(xs,ys,id),X.value(xs,Z.run(K.Checked{},xs,ys,S.bits64(id))),src,out,
+    captured(xs,ys,zs,id,a,valid,inside,fits,miss,one,go),
+    model(xs,ys,zs,id,a,valid,inside,fits,miss,one,ran),answered)
+
 def checked(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
             +valid: {X.outside(S.bits64(id),ys) == False{} : Bool},
             +fits: {D.valid_key(S.Exact{},S.bits64(id)) == True{} : Bool},
@@ -298,13 +330,13 @@ def checked(+xs: K.Rows(),+ys: K.Rows(),+zs: K.Rows(),+id: Nat,
   +still : {Nat.is_lt(i,S.rows(zs)) == True{} : Bool} =
     %Equal.sym(Nat,S.rows(zs),S.rows(ys),current(xs,ys,zs,i,S.Exact{},D.Class1{},result)) : {Nat.is_lt(i,_) == True{} : Bool}
     inside
-  +out = outcome(xs,zs,i)
   +simple = H.simple(1n+S.rows(xs),xs,zs,R.first(xs,zs,i))
-  +one = positive(xs,ys,zs,i,inside,eight,result)
+  +one = resize(E.record(xs,ys),S.word(i),S.word64(id),yes(xs,zs),{==},
+    positive(xs,ys,zs,i,inside,eight,result))
   +a = R.run(xs,ys,zs,id,S.Exact{},K.Checked{},still,actual,admits(simple,ok))
   +b = R.model(xs,ys,zs,id,K.Checked{},still,actual,admits(simple,ok))
-  +src = G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{})
-  join(M.run(xs,ys,id),X.value(xs,Z.run(K.Checked{},xs,ys,i)),src,out,
-    captured(xs,ys,zs,id,valid,inside,fits,miss,one,a),
-    model(xs,ys,zs,id,valid,inside,fits,miss,one,b),
-    rule(xs,ys,zs,i,valid,inside,fits,miss,guarded(xs,ys,zs,i,eight,allowed,result),scan(xs,zs,i,still,actual)))
+  +walk = Z.walk(1n+S.rows(xs),K.Checked{},xs,zs,R.first(xs,zs,i),False{})
+  +value = X.value(xs,Z.run(K.Checked{},xs,ys,i))
+  observed(xs,ys,zs,id,walk,valid,inside,fits,miss,one,a,b,
+    stored(xs,value,S.word(i),S.word64(id),run(xs,zs,i),walk,{==},{==},
+      rule(xs,ys,zs,i,valid,inside,fits,miss,guarded(xs,ys,zs,i,eight,allowed,result),scan(xs,zs,i,still,actual))))
