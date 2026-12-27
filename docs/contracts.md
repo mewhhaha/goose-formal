@@ -2430,6 +2430,29 @@ The query `cg_value_array_adaptation` needs no entry condition. It calls
 ownership test returns false. In particular, an empty table or an index
 outside the table is a defined input.
 
+### Emitting a span, a canonical address or a stack load
+
+[`cg_forward_span`](../examples/step_writers/cg_forward_span.json)
+can record three local reads. Each event stores a signed 32-bit operand
+and the position in the code just before that read. A local read adds
+one opcode and at most ten operand bytes, so the third position fits
+when `len(f.code) + 22 < 2^31`. The three slot numbers must also fit.
+These sufficient conditions apply even when the helper is absent or
+recording is disabled.
+
+[`cg_canonical_address`](../examples/step_writers/cg_canonical_address.json)
+needs no restriction on the arguments. When it emits a constant,
+the signed encoder supplies the ten bytes of scratch space required
+by `wb_slice_s`. The proof checks that call in both address modes.
+
+[`cg_sp_load64`](../examples/step_writers/cg_sp_load64.json)
+delegates its two local reads and offset calculation to
+[`cg_sp_slot_addr`](../examples/step_writers/cg_sp_slot_addr.json).
+Both functions require the same bounds.
+The slots must fit signed 32 bits and `len(f.code) + 11 < 2^31` leaves
+room for the second event position. Neither the offset nor the final
+load needs an event, even with 64-bit addresses.
+
 ### Appending a row
 
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)

@@ -50,8 +50,8 @@ a compiler written in Goose. In the
 [recorded replay](docs/manifest.md#reverse-lifetime-marks) at compiler
 commit `2ac9298`, **402 of 2,803 functions (14.34%)** passed both source
 and Wasm checks. Of those, 200 require callers to satisfy preconditions.
-The [current plan](examples/compiler.json) lists 701 functions (25.0%).
-For 55 more, [listed separately](examples/agreed.json), the code gives every
+The [current plan](examples/compiler.json) lists 705 functions (25.2%).
+For 52 more, [listed separately](examples/agreed.json), the code gives every
 answer that the source reaches within its loop limits, but nothing says when
 there is one. The theorems about 6 others, [in a list of their own](examples/reported.json),
 also say nothing about inputs that make the compiler report an error.
