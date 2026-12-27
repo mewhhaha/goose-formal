@@ -85,8 +85,15 @@ for (const depth of [0n, -1n, -(1n << 63n)]) {
     for (const token of [undefined, 0n, -1n, 3n]) run(depth, message, token);
   }
 }
-// Positive depth takes the block excluded from the theorem. Check one
-// note, skipped and repeated sites, and the eight-note limit.
+// A positive depth need not emit a note. Leave an observable site
+// outside the active prefix and check signed token boundaries.
+for (const token of [undefined, 0n]) {
+  run(1n, binary, token, [0, 1]);
+  run(6n, Buffer.alloc(0), token, [0, 3, -(1n << 63n), -1, (1n << 63n) - 1n, 0, 2]);
+  run(10n, Buffer.alloc(4097, 0x7f), token, [0, -2, 0, 0, -1, 3, 5, 0, 0, 0]);
+}
+// Controls outside the theorem exercise actual note construction,
+// skipped and repeated sites, and the eight-note limit.
 run(1n, binary, undefined, [1], 1);
 run(6n, binary, 0n, [2, 1, 1, -1, 4, 0], 2);
 run(10n, binary, 0n, [1, 2, 1, 2, 1, 2, 1, 2, 1, 2], 8);
