@@ -455,10 +455,10 @@ class Search:
                 if last.name == "Semantics_3a_walked":
                     fact = lemma and call(f"Rec.{lemma}", *map(self.text.show, last.args[:5]))
                 elif lemma == "lost":
-                    fact = call("Rec.tour_lost", *map(self.text.show, last.args[:7]))
+                    fact = call("Rec.tour_lost", *map(self.text.show, (*last.args[:7], last.args[8])))
                 elif lemma and last.args[1] == Term("#", (1,)):
                     # A loop can run out of visits before its list ends.
-                    fact = call("Rec.tour_over", *map(self.text.show, (last.args[0], *last.args[3:7])))
+                    fact = call("Rec.tour_over", *map(self.text.show, (last.args[0], *last.args[3:7], last.args[8])))
                 if fact:
                     return self.rewrite(left, right, last, Term(".True" if lemma == "over" else ".False"), fact)
             if any(t.name == "Wasm_3a_unroll" for t in chain):
@@ -654,7 +654,42 @@ class Search:
         name = self.helper([*self.binders(values, facts), f"+test: Maybe<&2,{self.plan.answer}>"], goal, body)
         return call(name, *values, *(n for n, _ in facts), self.text.show(reply))
 
+    def empty_loop(self, left, right, walk):
+        """A missing first link can skip the loop before its first round.
+
+        Keep this literal -1 separate from the word that carries a live
+        cursor. Widening both to the same variable would lose its type.
+        Unfold one round to check the exit, then split the visit budget.
+        """
+        if not self.plan.loops or walk.name != WALK:
+            return None
+        fuel, stage, visits, total, policy, *state = walk.args
+        if (stage.args[0] >= self.plan.loops or fuel.name != ".Succ"
+                or visits != var("all") or total != visits):
+            return None
+        size = len(self.plan.locals_)
+        zero = Term("#", (0,))
+        missing = Term(".Semantics_3a_Limit", (Term(".True"), zero))
+        if Term(".Semantics_3a_Good", (missing,)) not in state[:size]:
+            return None
+        level = self.plan.level(stage.args[0], fuel.args[0], var("f"), policy, state[:size], state[size:])
+        result = self.plan.normal(level)
+        if result.name != ".Semantics_3a_Good" or result.args[0].name != ".Semantics_3a_Bit":
+            return None
+        # No visits gives a fault. For totality the entry condition has
+        # to rule out this case even though the cursor is already at -1.
+        empty = "{==}"
+        if self.total:
+            goal = replace(left, walk, Term(".Semantics_3a_Fault"))
+            empty = self.prove(self.simplify(substitute(goal, {"all": zero})), right)
+        body = f"  match all:\n    case 0n: {empty}\n    case 1n+_: {{==}}\n"
+        params, facts = self.scope((left, right), body)
+        name = self.helper(self.binders(params, facts), self.goal(left, right), body)
+        return call(name, *params, *(n for n, _ in facts))
+
     def replied(self, left, right, walk):
+        if proof := self.empty_loop(left, right, walk):
+            return proof
         stage, args = self.plan.read(walk)
         value = self.plan.reply_value(walk, stage, args)
         if walk.name != WALK:
@@ -691,9 +726,11 @@ class Search:
         if (observe != left or right.name != WALK or start.name != ".Wasm_3a_Run"
                 or start.args[1] != Term(".Wasm_3a_EmptyStack") or not self.plan.frame and start != self.plan.started(start.args[0])):
             raise Unsupported("a loop that is not the last step of its query")
-        stage, args = self.plan.read(right)
         if right.args[2] != visits:
             raise Unsupported("a loop with another number of visits")
+        if proof := self.empty_loop(left, right, right):
+            return proof
+        stage, args = self.plan.read(right)
         # A block with nothing after it does not count, see Rec.trim.
         whole = middle
         middle = [t for t in middle if not (t.name.startswith(RUN) and t.args[0].name == ".Wasm_3a_End")]
@@ -839,8 +876,6 @@ class Plan:
             self.depth = value.args[0].args[0].name[1:]
         # One call for each row, and one for the end of the path.
         self.budget = self.rows(*deep.args[:2]) if self.last is None else Term("#", (self.last + 1,))
-        if self.last is not None and self.loops:
-            raise Unsupported("a query with a depth limit and a loop needs a handwritten proof")
         self.more = {"all": "Nat"} if self.loops else {}
         if self.loops:
             tables = {w.args[:2] for w in self.walks}
@@ -955,6 +990,9 @@ class Plan:
                 if j in self.model_locals:
                     continue
                 known = next(self.called(stage, i)[2] for i, c in enumerate(self.calls[stage]) if c[0] == j)
+                # The capture keeps the policy open. A guard selecting the
+                # initial cursor uses the model's exact arithmetic here.
+                known = [self.normal(substitute(v, {"p": self.exact})) if "p" in variables(v) else v for v in known]
                 # Names that the loop reads, in the order of the source.
                 names, found = list(self.locals_), []
                 for value in reversed(call_.args[3:3 + size]):
@@ -1202,7 +1240,12 @@ class Plan:
             return
         before = {i: self.slot_pattern(stage, i) for i in self.needed.get(stage, ())}
         if not entry:
-            found = {i: found.get(i) or self.slot_pattern(stage, i) for i in {*found, *site["seen"][0][0]}}
+            # Entry paths can leave different scratch locals unset. Carry only
+            # locals known on every path. slot_pattern still rejects a read
+            # of an unset local when the proof of a later round needs it.
+            common = set.intersection(*(set(state) for state, _ in site["seen"]))
+            for index in common - found.keys():
+                found[index] = self.slot_pattern(stage, index)
         site["seen"].append((found, cursors))
         if any(self.slot_pattern(stage, i) != t for i, t in before.items()):
             raise Restart
@@ -1906,7 +1949,7 @@ def nested(n: Nat, stage: Nat, f: Nat, {whole}, +m: Nat, +fits: {call("Fits", "s
   {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})")}) == {source_} : S.Value}}:
 """
     if plan.last is not None:
-        last = limited_execution(plan, inputs, formal, started, rounds, copied, source_, plain)
+        last = limited_execution(plan, inputs, formal, started, copied, source_, plain)
     out.append(f"""{head}  %Equal.sym(S.Value,{source_},{walk(loops, "1n+n", "0n")},
     {agreed}) :
     {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})")}) == _ : S.Value}}
@@ -1921,7 +1964,7 @@ def calls_left(plan, value):
     return f"S.after_known({value},{plan.last + 2}n)"
 
 
-def limited_execution(plan, inputs, formal, started, rounds, copied, source, plain):
+def limited_execution(plan, inputs, formal, started, copied, source, plain):
     """The number of calls in the entry stands for a constant, on both sides."""
     names = plan.entry(plain)
     table = next((n for n, t in plan.types.items() if t.startswith("List<")), None)
@@ -1929,16 +1972,18 @@ def limited_execution(plan, inputs, formal, started, rounds, copied, source, pla
         raise Unsupported("expected a table beside a depth limit")
     counts = [calls_left(plan, f"S.rows({table})"), calls_left(plan, names[plan.names.index(plan.depth) - 1])]
     known = [f"Equal.sym(Nat,{c},{plan.last + 2}n,Lim.known({c[14:].rsplit(',', 1)[0]},{plan.last + 2}n))" for c in counts]
-    run = lambda calls: f"W.observe({plan.runs(f'child({calls})', f'started({started})')})"
+    visits = [f"Rec.more({plain(plan.visits)})"] if plan.loops else []
+    rounds = "+all: Nat, " if plan.loops else ""
+    run = lambda calls: f"W.observe({plan.runs(call('child', calls, *plan.more), f'started({started})')})"
     ends = lambda calls: source.replace("1n+n", calls, 1)
-    return f"""def bounded(+n: Nat, +c: Nat, +d: Nat, {formal}, +m: Nat, same_c: {{1n+n == c : Nat}}, same_d: {{1n+n == d : Nat}}) ->
+    return f"""def bounded(+n: Nat, +c: Nat, +d: Nat, {rounds}{formal}, +m: Nat, same_c: {{1n+n == c : Nat}}, same_d: {{1n+n == d : Nat}}) ->
   {{{run("c")} == {ends("d")} : S.Value}}:
   %same_c : {{{run("_")} == {ends("d")} : S.Value}}
   %same_d : {{{run("1n+n")} == {ends("_")} : S.Value}}
-  entered(n,{inputs},m)
+  entered({listed("n", plan.more, inputs, "m")})
 
 def T.execution({inputs}, m):
-{copied}  bounded({plan.last + 1}n,{",".join([*counts, *names, *plan.pointers, "m", *known])})
+{copied}  bounded({plan.last + 1}n,{",".join([*counts, *visits, *names, *plan.pointers, "m", *known])})
 """
 
 
@@ -2149,6 +2194,8 @@ def totality(plan, entry, supplied_laws=False, own=None):
     if tour and (not plan.loops or len(conditions) > 1):
         raise Unsupported("expected one condition on two tables beside a loop")
     if tour:
+        if condition.args[8] != Term(".True" if plan.last is not None else ".False"):
+            raise Unsupported("expected visits for a query bounded by its depth and ends for one bounded by rows")
         rounds = Term(".Succ", (plan.visits,))
         if condition.args[5] != rounds:
             raise Unsupported("expected loops over the second table of the condition")
@@ -2162,7 +2209,8 @@ def totality(plan, entry, supplied_laws=False, own=None):
             raise Unsupported("a query with a depth limit and call conditions needs a manual proof")
         signed = Term("Cmp.is__ge", (Term("Signed_3a_compare", (var(plan.depth), Term("#", (0,)))),))
         if not extra or extra[-1] != signed or len(conditions) > 1:
-            raise Unsupported(f"expected one `ends` and `signed>= 0` for the depth, which comes last, not {show(parts[-1])}")
+            shape = "visits" if tour else "ends"
+            raise Unsupported(f"expected one `{shape}` and `signed>= 0` for the depth, which comes last, not {show(parts[-1])}")
         extra = extra[:-1]
     plan.conditions = conditions
     plan.extra = extra
@@ -2214,7 +2262,7 @@ def totality(plan, entry, supplied_laws=False, own=None):
 
     def along(outer, visits, at):
         """What the condition says about the cursor of a loop over the second table."""
-        return Term(condition.name, (outer, zero, visits, *condition.args[3:7], at))
+        return Term(condition.name, (outer, zero, visits, *condition.args[3:7], at, condition.args[8]))
 
     def premises(stage, outer, inner, args, visits=None):
         """What the condition has to give a call, with its budgets."""
@@ -2252,8 +2300,23 @@ def totality(plan, entry, supplied_laws=False, own=None):
     if len(tested) > len(limits):
         raise Unsupported("a number with several limits beside a loop")
     depth, last = plan.depth, plan.last
-    if last is not None and limits != {depth: [last]}:
-        raise Unsupported("expected one number with a limit, the depth")
+    # In a two-table visit, the recursive and loop bounds are
+    # independent. Keep both inequalities in the induction:
+    #   rest(cutoff,depth) <= inner  and  1+inner <= n.
+    # Recursive calls spend one level and one call. Sibling steps
+    # spend only a loop visit. With no levels left, the guard stops.
+    timed = last is not None and bool(loops)
+    if timed and not tour:
+        raise Unsupported("expected visits through two tables beside a depth-limited loop")
+    strict = timed and limits == {depth: [last + 1]}
+    if last is not None and not strict and limits != {depth: [last]}:
+        raise Unsupported(f"expected one number with a limit, the depth (found {limits})")
+    if timed:
+        # The source guard is either depth >= K or depth > K. Carry
+        # the matching continuation test into each loop of this call.
+        comparison = Term("Signed_3a_compare", (var(depth), Term("#", (last + int(strict),))))
+        tested = [Term("Cmp.is__lt" if strict else "Cmp.is__le", (comparison,))]
+        cutoff = Term("Cmp.is__ge" if strict else "Cmp.is__gt", (comparison,))
     words = [f"+word_{n}: Rec.Yes(Rec.word_at({63 if n == depth else 64}n,{n}))" for n in limits]
 
     def word(name, arg):
@@ -2289,10 +2352,16 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
     def claim(stage, visits, args, outer, inner, looping, kept=()):
         """An earlier step of the induction, with its budgets."""
         n = "n1" if stage == loops else "1n+n1"
+        if timed and stage < loops:
+            return call("total", n, f"{stage}n", visits, "all", outer, *args[:len(names)], *filled(plan, stage, union, args),
+                        "deep", "counts", f"word_{depth}")
         if last is not None:
             if args[names.index(depth)].replace(" ", "") != f"S.sum(64n,{depth},1n)":
                 raise Unsupported("expected a nested call one level deeper")
             args[names.index(depth)] = "e"
+            if timed:
+                total = call("total", n, f"{stage}n", "0n", "all", inner, *args, *["0n"] * len(union), "deep", "deep_e", "word_e")
+                return f"+e => +deep_e => +word_e => {total}"
             return f"+e => +deep_e => +word_e => {call('total', n, inner, *args, 'deep_e', 'word_e')}"
         if not loops:
             return call("total", n, inner, *args, "deep", *kept)
@@ -2325,6 +2394,7 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
             del params["inner"]
             b = b1
         mine = tuple(map(var, plan.scope(stage)))
+        spent = timed and b == zero
         given = premises(stage, b1, b, mine, succ(var("f")) if stage < loops else zero)
         goal = walked(stage, succ(var("n1")), succ(var("f")) if stage < loops else zero)
         hyps = [f"Rec.truth({show(g)},on{i})" for i, g in enumerate(given)]
@@ -2338,9 +2408,13 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                 at = position if second else place(position)
                 hops = condition.args[4]
                 fixed = [show(t) for t in (hops, *condition.args[5:7], at)]
+                if spent:
+                    facts.append((cutoff, "stopped"))
+                    return
                 if budget == zero:
                     facts.append((Term("Recursion_3a_gone", (at,)), call("Rec.tour_spent", fixed[0], *fixed, hyp)))
                     return
+                fixed.append(show(condition.args[8]))
                 m = budget.args[0]
                 here_at = (zero, succ(var("f"))) if second else (Term("#", (1,)), zero)
                 facts.append((Term("Recursion_3a_present", (at,)),
@@ -2348,7 +2422,7 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                 for j, hop in enumerate(items_of(hops)):
                     if (hop.args[0] == Term(".True")) == second:
                         g = var("f") if second else zero
-                        facts.append((Term("Recursion_3a_hopping", (m, here_at[0], g, Term("#", (j,)), hops, *condition.args[5:7], at)),
+                        facts.append((Term("Recursion_3a_hopping", (m, here_at[0], g, Term("#", (j,)), hops, *condition.args[5:7], at, condition.args[8])),
                                       call("Rec.hop_second" if second else "Rec.hop_first", f"{j}n", show(m), *([show(g)] if second else []), *fixed, hyp)))
                 return
             at, table = place(position, condition), condition.args[4]
@@ -2407,15 +2481,20 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                         proof = f"Rec.meant({show(given[i])},{show(owed(s, *whole_, known=i + 1))},{hyps[i]},{proof})"
                 earlier = claim(s, show(visits) if visits is not None else "0n", shown, first, k, stage < loops,
                                 [] if last is not None else [word(n, args[names.index(n)]) for n in limits])
-                if last is not None:
+                if last is not None and s == loops:
                     # Only a depth that passed the test leaves a call for this one.
-                    promise = implies(below(depth, last), promise)
+                    test = tested[0] if timed else below(depth, last)
+                    promise = implies(test, promise)
                     fits, room = (f"(Rec.small({n}n,Unit{{}}),Rec.small({n}n,Unit{{}}))" for n in (last, last + 1))
                     answer = [*shown]
                     answer[names.index(depth)] = "e"
-                    answer = owed_text(s, "n1", None, k, k, answer)
-                    earlier = f"Lim.call_deeper({depth},{last}n,n1,e => {answer},{fits},{room},word_{depth},deep,{earlier})"
-                    text = f"Rec.implies(Cmp.is_le(Z.compare({depth},{last}n)),{text})"
+                    answer = owed_text(s, "n1", "0n", k, k, answer)
+                    fuel, premise = ("1n+" + k, "counts") if timed else ("n1", "deep")
+                    earlier = f"Lim.call_deeper({depth},{last}n,{fuel},e => {answer},{fits},{room},word_{depth},{premise},{earlier})"
+                    if strict:
+                        earlier = (f"Lim.strict({depth},{last}n,Rec.small({last}n,Unit{{}}),Rec.small({last+1}n,Unit{{}}),"
+                                   f"word_{depth},{text},{earlier})")
+                    text = f"Rec.implies({show(test)},{text})"
                 promises.append((text, earlier))
                 facts.append((promise, proof))
         ons = [f"on{i}" for i in range(len(given))]
@@ -2426,11 +2505,17 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
         text = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"b{i}: Bool" for i in range(len(given))),
                           *(f"+on{i}: {{b{i} == {show(g)} : Bool}}" for i, g in enumerate(given)),
                           *(f"+owed{i}: Rec.Yes({p})" for i, (p, _) in enumerate(promises)), *words])
+        if spent:
+            text += f", +stopped: Rec.Yes({show(cutoff)})"
         body = ""
         for i in range(len(given)):
             pattern = ["True{}"] * i + ["False{}"] + ["_"] * (len(given) - i - 1)
             body += f"    case {' '.join(pattern)}: {{==}}\n"
-        if stage < loops and not outer:
+        if stage < loops and spent:
+            apart = "Lim.apart" if strict else "Lim.after_open"
+            body += (f"    case {' '.join(['True{}'] * len(given))}: "
+                     f"Empty.absurd(Rec.Yes({end}),{apart}({show(comparison)},stopped,{hyps[2]}))\n")
+        elif stage < loops and not outer:
             body = "".join(f"    case {' '.join(x)}: {{==}}\n" for x in (["False{}", *["_"] * (len(given) - 1)], ["True{}", "False{}", *["_"] * (len(given) - 2)]))
             rest = end
             for i in reversed(range(2, len(given))):
@@ -2443,13 +2528,23 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                      f"Empty.absurd(Rec.Yes({rest}),Rec.apart({at},{hyps[1]},{gone}))\n")
         else:
             level = claimed(lambda p: p.level(stage, var("n1"), var("f"), p.exact, *p.state(stage)))
-            out.extend(decided(plan, name, params, end, level, facts, extra, local))
+            # A recursive call in a loop needs both the open depth
+            # guard of its caller and the route from the field.
+            required = [*extra, *tested] if timed else extra
+            out.extend(decided(plan, name, params, end, level, facts, required, local))
             passed = ", ".join(params)
             body += f"    case {' '.join(['True{}'] * len(given))}: {name}_level({passed}, {', '.join(p for _, p in facts)})\n"
         out.append(f"""def {name}({text}) -> Rec.Yes({result}):
   match {' '.join(f'b{i}' for i in range(len(given)))}:
 {body}""")
-        return call(name, *params, *map(show, given), *["{==}"] * len(given), *(p for _, p in promises), *(f"word_{n}" for n in limits))
+        stop = []
+        if spent:
+            ended = f"Lim.stopped_at(63n,{last+1}n,{depth},Rec.small({last+1}n,Unit{{}}),word_{depth},counts)"
+            if not strict:
+                ended = (f"Lim.after_limit(63n,{depth},{last}n,Rec.small({last}n,Unit{{}}),"
+                         f"Rec.small({last+1}n,Unit{{}}),word_{depth},{ended})")
+            stop.append(ended)
+        return call(name, *params, *map(show, given), *["{==}"] * len(given), *(p for _, p in promises), *(f"word_{n}" for n in limits), *stop)
 
     cases = {}
     for stage in range(loops + 1):
@@ -2482,7 +2577,8 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
             body += f"    case 1n+ +n1 {loops}n _ {'1n+ +k' if inner else '0n'}:\n      {text}\n"
         goal = lambda n, stage, f: call("owed", n, stage, f, "all", "inner", "inner", whole)
         body = f"    case 0n +stage +f +inner: Empty.absurd(Rec.Yes({goal('0n', 'stage', 'f')}),Rec.never(deep))\n{body}    case 1n+_ {beyond(plan)} _ _: {{==}}\n"
-        out.append(f"""def total(n: Nat, stage: Nat, f: Nat, +all: Nat, inner: Nat, {listed(state, "+deep: Rec.Yes(Rec.within(1n+inner,n))", words)}) -> Rec.Yes({goal("n", "stage", "f")}):
+        counts = [f"+counts: Rec.Yes(Rec.within(1n+Lim.rest({last+1}n,{depth}),1n+inner))"] if timed else []
+        out.append(f"""def total(n: Nat, stage: Nat, f: Nat, +all: Nat, inner: Nat, {listed(state, "+deep: Rec.Yes(Rec.within(1n+inner,n))", counts, words)}) -> Rec.Yes({goal("n", "stage", "f")}):
   match n stage f inner:
 {body}""")
     elif loops:
@@ -2520,7 +2616,12 @@ def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {listed
     walk = typed(plan, loops, "1n+n", "0n", "S.Exact{}", show)
     same_ = "Rec.within_same(1n+n)"
     steps = var("n")
-    if last is not None:
+    if timed:
+        steps = condition.args[0]
+        promised = call("total", "1n+n", f"{loops}n", "0n", "all", show(steps), *names, *["0n"] * len(union),
+                        f"Lim.tour_room({last+1}n,{depth},1n+n,deep)", f"Lim.start_tour({last+1}n,{depth})",
+                        f"Lim.positive({depth},POSITIVE)")
+    elif last is not None:
         steps = condition.args[1]
         promised = call("total", "1n+n", show(steps), *names, "deep", f"Lim.positive({depth},POSITIVE)")
     else:
@@ -2628,6 +2729,9 @@ def conclusion(plan, show, cursors, supplied_laws, both, given, shared=False, li
     given_ = f"""{mark}ok: {{{stated(both)} == S.bit(True{{}}) : S.Value}}{"".join(", " + w for w in words)}"""
     lowered = [f"Rec.lowered({n})" for n in limits]
     if plan.last is not None:
+        if loops:
+            given, walk, kept, source_, captured = (
+                re.sub(r"\ball\b", fixed["all"], t) for t in (given, walk, kept, source_, captured))
         return limited_conclusion(plan, show, given_, given, law, alias, model, walk, agreed, kept, source_, captured, formal, listing, seen)
     if own:
         # `source` and `walk` here are those that check the calls.

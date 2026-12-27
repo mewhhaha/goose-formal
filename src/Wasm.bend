@@ -2975,6 +2975,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # A zero-extended u32 length is nonnegative in signed i64.
     case LtS64{} Push{Wide{t}, Push{Length{n}, s}}:
       Run{ls,Push{Flag{Nat.is_lt(n,S.requested(t))},s},state}
+    case LeS64{} Push{Wide{t}, Push{Length{n}, s}}:
+      Run{ls,Push{Flag{Nat.is_lt(n,S.through(t))},s},state}
     case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
     case GtS64{} Push{Long{b}, Push{Wide{a}, s}}:
@@ -7517,6 +7519,7 @@ def enlarge_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget
 type FillStep is Data:
   StopFill{}
   FillOne{cell: S.Cell}
+  FillRow{cells: List<&2,S.Cell>}
   BadFill{}
 
 # A visit assigns the two temporaries behind the counter and then the
@@ -8059,13 +8062,16 @@ def column_at(cols: Slot, n: Nat, +count: Nat, +at: Nat, width: Width) -> Bool:
     case Column{off,key,own,more} 1n+k: column_at(more,k,count,at,width)
     case _ _: False{}
 
-def staged_column(draft: Slot, new: List<&2,S.Cell>, +width: Width, +at: Nat, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+def stage_in(cols: Slot, draft: Slot, new: List<&2,S.Cell>, +width: Width, +at: Nat, +fields: Slot, ls: Locals, s: Stack) -> Flow:
   match draft new:
     case Enlarge{Draft{+size,+cells}} x <> Nil{}:
       +count = cell_count(cells)
-      next = Bool.and(column_at(array_columns(field(fields,0n)),count,count,at,width),Nat.is_le(Nat.add(width_bytes(width),at),size))
+      next = Bool.and(column_at(cols,count,count,at,width),Nat.is_le(Nat.add(width_bytes(width),at),size))
       Fork{next,Run{ls,s,Editing{Enlarge{Draft{size,append_cell(cells,x)}},fields}},Trap{}}
     case _ _: Trap{}
+
+def staged_column(draft: Slot, new: List<&2,S.Cell>, +width: Width, +at: Nat, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  stage_in(array_columns(field(fields,0n)),draft,new,width,at,fields,ls,s)
 
 # The columns follow each other without a gap and end with the row, so a
 # complete draft sets every byte of it.
@@ -8253,6 +8259,7 @@ def record_loop(code: Code) -> RecordLoop:
 
 type RecordPlan is Data:
   FrameReady{top: Nat, body: Code}
+  FieldReady{top: Nat, body: Code, owner: Nat, offset: Nat}
   NoFrame{}
 
 def entered(f: Flow, +body: Code) -> RecordPlan:
@@ -8272,11 +8279,20 @@ def record_plan(loop: RecordLoop, m: Nat) -> RecordPlan:
       entered(limited_in(head,start,m,10n,frame_size(head)),body)
     case _: NoFrame{}
 
+# A record may hold a reference to the dynamic array. Every round has
+# to read that field from the same owner to get the exclusive header.
+def record_field(plan: RecordPlan, owner: Nat, offset: Nat) -> RecordPlan:
+  match plan:
+    case FrameReady{top,body}: FieldReady{top,body,owner,offset}
+    case _: NoFrame{}
+
 # Locals 0 and 1 still hold the arguments. Local 2 must still be the
 # saved frame base on *both* edges, making the final restore exact.
 def record_locals(ls: Locals) -> Bool:
   match ls:
     case SetAt{2n,Frame{0n},SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},_,GrowthHeader{_}},BaseLocals{}}}}:
+      True{}
+    case SetAt{2n,Frame{0n},SetAt{1n,Wide{_},SetAt{0n,Record{_,0n,Cell{_,Output{_,Nil{},_,GrowthHeader{_}},Unknown{}}},BaseLocals{}}}}:
       True{}
     case SetAt{3n+i,_,rest}: record_locals(rest)
     case _: False{}
@@ -8300,14 +8316,17 @@ def record_result(f: Flow, +top: Nat) -> RecordStep:
 
 # No scratch bytes or temporary values are assumed on a fresh visit.
 # The step can succeed only by constructing and publishing one full row.
+def record_body(+top: Nat, body: Code, +width: Nat, images: Slot, arg: Slot, t: Nat, m: Nat) -> RecordStep:
+  ls : Locals = SetAt{2n,Frame{0n},SetAt{1n,Wide{t},SetAt{0n,arg,BaseLocals{}}}}
+  area : Workspace = Area{top,BaseLocals{},Packing{images,Nil{}}}
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,area}
+  record_result(limited_in(body,Run{ls,EmptyStack{},state},m,10n,top),top)
+
 def record_turn(plan: RecordPlan, +width: Nat, images: Slot, n: Nat, t: Nat, h: Nat, m: Nat) -> RecordStep:
   match plan:
-    case FrameReady{+top,body}:
-      out : Slot = Output{h,Nil{},width,GrowthHeader{n}}
-      ls : Locals = SetAt{2n,Frame{0n},SetAt{1n,Wide{t},SetAt{0n,out,BaseLocals{}}}}
-      area : Workspace = Area{top,BaseLocals{},Packing{images,Nil{}}}
-      state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,area}
-      record_result(limited_in(body,Run{ls,EmptyStack{},state},m,10n,top),top)
+    case FrameReady{top,body}: record_body(top,body,width,images,Output{h,Nil{},width,GrowthHeader{n}},t,m)
+    case FieldReady{top,body,owner,offset}:
+      record_body(top,body,width,images,Record{owner,0n,Cell{offset,Output{h,Nil{},width,GrowthHeader{n}},Unknown{}}},t,m)
     case _: BadRecord{}
 
 def record_end(step: RecordStep, xs: List<&2,List<&2,Nat>>) -> S.Value:
@@ -8335,6 +8354,14 @@ def grow_record(code: Code, ls: Locals, +m: Nat) -> S.Value:
     case SetAt{1n,Wide{+t},SetAt{0n,Rows{h,width,images,+xs},BaseLocals{}}}:
       +n = S.rows(xs)
       record_steps(S.shortfall(n,S.requested(t)),record_plan(record_loop(code),m),width,images,xs,n,t,h,m)
+    case _: S.Fault{}
+
+def grow_through(code: Code, ls: Locals, +m: Nat) -> S.Value:
+  match ls:
+    case SetAt{1n,Wide{+t},SetAt{0n,Record{owner,0n,Cell{offset,Rows{h,width,images,+xs},Unknown{}}},BaseLocals{}}}:
+      +n = S.rows(xs)
+      plan = record_field(record_plan(record_loop(code),m),owner,offset)
+      record_steps(S.shortfall(n,S.through(t)),plan,width,images,xs,n,t,h,m)
     case _: S.Fault{}
 
 # A record emitter borrows distinct dynamic arrays in program order.
@@ -9932,7 +9959,24 @@ def fit_gap(+more: Bool, size: Slot, +n: Nat, ls: Locals, s: Stack, sp: Slot, fi
 
 # The store of one new row, with the width of the instruction.
 def fill_place(+width: Nat, v: Slot, +key: Nat, +stride: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
-  Fork{Nat.is_eq(width,stride),fill_store(fresh_cell(width,v),key,stride,fields,sp,ls,s),Trap{}}
+  match sp:
+    case Saved{}: Fork{Nat.is_eq(width,stride),fill_store(fresh_cell(width,v),key,stride,fields,Saved{},ls,s),Trap{}}
+    case _: Trap{}
+
+# The constant row starts at the base of the active frame. Every store
+# must initialize the next column, at its own width and in the frame.
+def fill_column(at: Nat, +width: Width, v: Slot, sp: Slot, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  cols = array_columns(fitting_array(fields))
+  stage_in(cols,sp,fresh_cell(width_bytes(width),v),width,at,fields,ls,s)
+
+# The visit sees a complete, immutable draft. The stride of the destination,
+# the copy size and the width of the packed columns must all agree.
+def fill_copy(+size: Nat, +key: Nat, step: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp fields:
+    case Enlarge{Draft{+top,+cells}} Enlarge{Filled{+owner,+stride,Nil{}}}:
+      ok = Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(step,stride),Nat.is_eq(size,stride)))
+      Fork{ok,Run{ls,s,Editing{Enlarge{Draft{top,cells}},Enlarge{Filled{owner,stride,cells}}}},Trap{}}
+    case _ _: Trap{}
 
 # The first word of a header, or a number of the record.
 def load_start(value: Slot, whole: Stack, s: Stack, ls: Locals, sp: Slot, fields: Slot, m: Nat, budget: Nat) -> Flow:
@@ -9942,6 +9986,16 @@ def load_start(value: Slot, whole: Stack, s: Stack, ls: Locals, sp: Slot, fields
 
 def fit_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
+    # The frame was opened before this part. Never expose the draft as a
+    # value of the stack pointer or keep its contents across a frame change.
+    case ReadSP{} s: Run{ls,Push{Saved{},s},Editing{sp,fields}}
+    case WriteSP{} Push{Saved{},s}: Run{ls,s,Editing{sp,fields}}
+    case WriteFrame{} s: Trap{}
+    case Store32{off} Push{v,Push{Frame{at},s}}: fill_column(Nat.add(at,off),Dword{},v,sp,fields,ls,s)
+    case Store64{} Push{v,Push{Frame{at},s}}: fill_column(at,Word{},v,sp,fields,ls,s)
+    case StoreByte{} Push{v,Push{Frame{at},s}}: fill_column(at,Boolean{},v,sp,fields,ls,s)
+    case Copy{} Push{Small{n},Push{Frame{0n},Push{Enlarge{HereCell{key,w}},s}}}:
+      fill_copy(n,key,w,sp,fields,ls,s)
     case Load32{0n} Push{Mutable{ptr,+at,+old},+s}:
       load_start(field(fields,at),Push{Mutable{ptr,at,old},s},s,ls,sp,fields,m,budget)
     case Load32{4n} Push{Mutable{ptr,at,old},s}: run_field(array_extent(field(fields,at)),sp,fields,ls,s)
@@ -10016,9 +10070,9 @@ def sets_local(+local: Nat, code: Code) -> Bool:
     case If32{yes,no,tail}: Bool.or(sets_local(local,yes),Bool.or(sets_local(local,no),sets_local(local,tail)))
     case If64{yes,no,tail}: Bool.or(sets_local(local,yes),Bool.or(sets_local(local,no),sets_local(local,tail)))
 
-def one_visit(counter: Slot, cell: S.Cell) -> FillStep:
+def one_visit(counter: Slot, cells: List<&2,S.Cell>) -> FillStep:
   match counter:
-    case Enlarge{Next{left}}: FillOne{cell}
+    case Enlarge{Next{left}}: FillRow{cells}
     case _: BadFill{}
 
 # What one visit of the loop does. Every local that a visit assigns is
@@ -10026,20 +10080,20 @@ def one_visit(counter: Slot, cell: S.Cell) -> FillStep:
 def visit_result(f: Flow, +i: Nat) -> FillStep:
   match f:
     case Fork{b,l,r}: Bool.pick(FillStep,b,visit_result(l,i),visit_result(r,i))
-    case Jump{1n,ls,Editing{Saved{},Enlarge{Filled{key,w,Nil{}}}}}: StopFill{}
-    case Jump{0n,ls,Editing{Saved{},Enlarge{Filled{key,w,cell <> Nil{}}}}}:
-      one_visit(get(ls,i),cell)
+    case Jump{1n,ls,Editing{sp,Enlarge{Filled{key,w,Nil{}}}}}: StopFill{}
+    case Jump{0n,ls,Editing{sp,Enlarge{Filled{key,w,cell <> cells}}}}:
+      one_visit(get(ls,i),cell <> cells)
     case _: BadFill{}
 
 # The counter shows a visit only whether rows are left, so a visit with one
 # row left stands for every visit but the last.
-def visit_loop(left: Nat, +body: Code, +i: Nat, ls: Locals, key: Nat, stride: Nat, m: Nat) -> FillStep:
-  state : State = Editing{Saved{},Enlarge{Filled{key,stride,Nil{}}}}
+def visit_loop(left: Nat, +body: Code, +i: Nat, ls: Locals, key: Nat, stride: Nat, m: Nat, draft: Slot) -> FillStep:
+  state : State = Editing{draft,Enlarge{Filled{key,stride,Nil{}}}}
   visit_result(drive(~fit_advance,~nested,body,Run{SetAt{i,Enlarge{Here{left}},ls},EmptyStack{},state},m,0n,0n,0n),i)
 
 def refilled(first: FillStep, last: FillStep, +length: Nat, +size: Nat, +key: Nat, ls: Locals, sp: Slot, fields: Slot) -> Flow:
   match first last:
-    case FillOne{cell} StopFill{}: Jump{0n,ls,Editing{sp,Cell{key,Enlarge{Refilled{length,size,[cell]}},fields}}}
+    case FillRow{cells} StopFill{}: Jump{0n,ls,Editing{sp,Cell{key,Enlarge{Refilled{length,size,cells}},fields}}}
     case _ _: Trap{}
 
 # The array has one column, which fills its rows.
@@ -10049,19 +10103,27 @@ def one_column(value: Slot) -> Bool:
       Bool.and(Nat.is_eq(stride,column_size(width)),Bool.and(Nat.is_eq(at,0n),Nat.is_eq(ordinal,0n)))
     case _: False{}
 
+def fill_draft(sp: Slot, +array: Slot) -> Slot:
+  match sp:
+    case Enlarge{Draft{+top,+x <> +xs}}:
+      complete = packed_row(array_columns(array),0n,0n,cell_count(x <> xs),stride_of(array))
+      Bool.pick(Slot,complete,Enlarge{Draft{top,x <> xs}},Unknown{})
+    case _: Bool.pick(Slot,one_column(array),Saved{},Unknown{})
+
 # The loop makes one visit for every new row. The bound is the number of
 # rows whose space was checked, and the base is the cursor, seen by a visit
 # only as such.
 def refill(counter: Slot, bound: Slot, base: Slot, +visit: Code, +i: Nat, c: Nat, b: Nat, ls: Locals, state: State, +m: Nat) -> Flow:
   match counter bound base state:
-    case Flag{False{}} Enlarge{Gap{True{},+n,+t}} Enlarge{Edge{+key,+w,+at}} Editing{sp,Cell{+owner,Enlarge{Checked{+length,+size,True{}}},+fields}}:
+    case Flag{False{}} Enlarge{Gap{True{},+n,+t}} Enlarge{Edge{+key,+w,+at}} Editing{+sp,Cell{+owner,Enlarge{Checked{+length,+size,True{}}},+fields}}:
       +rest = forgotten(visit,ls)
       +seen : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,w}},rest}}
       same = Bool.and(Nat.is_eq(n,length),Bool.and(Nat.is_eq(t,size),Nat.is_eq(at,length)))
       +array = fitting_array(fields)
-      ok = Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(w,stride_of(array)),one_column(array)))
+      +draft = fill_draft(sp,array)
+      ok = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(w,stride_of(array)))
       Fork{Bool.and(ok,same),
-        refilled(visit_loop(1n,visit,i,seen,key,w,m),visit_loop(0n,visit,i,seen,key,w,m),length,size,key,rest,sp,fields),Trap{}}
+        refilled(visit_loop(1n,visit,i,seen,key,w,m,draft),visit_loop(0n,visit,i,seen,key,w,m,draft),length,size,key,rest,sp,fields),Trap{}}
     case _ _ _ _: Trap{}
 
 def fit_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
@@ -10575,7 +10637,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Clearing{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Placing{at}: placing_state(placing_field(field(fields,at)),top)
-    case Fitting{at}: Editing{Saved{},fitting_entries(fields,at)}
+    case Fitting{at}: Editing{Enlarge{Draft{top,Nil{}}},fitting_entries(fields,at)}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
     case Borrowing{}: Editing{Saved{},open_cells(fields)}
@@ -10696,7 +10758,7 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
                              Unknown{},rows,Unknown{}}:
       Contents{S.table(rows),now,room}
-    case Fitting{at} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    case Fitting{at} Editing{Enlarge{Draft{size,cells}},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Borrowing{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})

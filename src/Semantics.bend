@@ -502,6 +502,17 @@ def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
       Good{Pair{Table{xs},Table{repeated_rows(shortfall(rows(xs),requested(t)),row)}}}
     case _ _: Fault{}
 
+# For len <= last, the required length is one beyond the signed
+# index. Count the rows in Nat, even for the largest positive i64.
+def through(+last: Nat) -> Nat:
+  Bool.pick(Nat,Z.high(63n,last),0n,1n+last)
+
+def grow_through(array: Value, last: Value, row: List<&2,Nat>) -> Value:
+  match array last:
+    case Good{Table{+xs}} Good{Word{i}}:
+      Good{Pair{Table{xs},Table{repeated_rows(shortfall(rows(xs),through(i)),row)}}}
+    case _ _: Fault{}
+
 def row_at(data: List<&2, List<&2, Nat>>, index: Nat) -> List<&2, Nat>:
   match data index:
     case Nil{} _:
@@ -1670,22 +1681,25 @@ type Hop is Data:
 # stage zero. The first number counts the rows of the first table. The
 # third counts the places in the second table since the last of these
 # rows, also the end of a list, as a loop over the list does.
-def toured(n: Nat, stage: Nat, f: Nat, todo: List<&2,Hop>, +hops: List<&2,Hop>, +full: Nat, +r: Value, at: Place) -> Bool:
+# Only an open path in the first table may reach its depth cutoff at
+# a row. A list in the second table must always end within its visits.
+def toured(n: Nat, stage: Nat, f: Nat, todo: List<&2,Hop>, +hops: List<&2,Hop>, +full: Nat, +r: Value, at: Place, +open: Bool) -> Bool:
   match n stage f todo at:
     case _ 0n 0n _ _: False{}
     case _ _ _ _ Ended{}: True{}
     case _ _ _ _ Missing{}: False{}
+    case 0n 1n _ _ Found{_,_}: open
     case 0n _ _ _ Found{_,_}: False{}
     case 1n+_ 0n 1n+_ Nil{} Found{_,_}: True{}
     case 1n+ +m 0n 1n+ +g Hop{second,+into,Route{gate,steps,returns}} <> more Found{+i,+row}:
       +next = depart(Bool.and(second,follows(gate,i,row)),steps,r,returns,Found{i,row})
-      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,g,hops,hops,full,r,next),toured(m,1n,0n,hops,hops,full,r,next)),
-        toured(1n+m,0n,1n+g,more,hops,full,r,Found{i,row}))
+      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,g,hops,hops,full,r,next,open),toured(m,1n,0n,hops,hops,full,r,next,open)),
+        toured(1n+m,0n,1n+g,more,hops,full,r,Found{i,row},open))
     case 1n+_ 1n _ Nil{} Found{_,_}: True{}
     case 1n+ +m 1n +f Hop{second,+into,Route{gate,steps,returns}} <> more Found{+i,+row}:
       +next = depart(Bool.and(Bool.not(second),follows(gate,i,row)),steps,r,returns,Found{i,row})
-      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,full,hops,hops,full,r,next),toured(m,1n,0n,hops,hops,full,r,next)),
-        toured(1n+m,1n,f,more,hops,full,r,Found{i,row}))
+      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,full,hops,hops,full,r,next,open),toured(m,1n,0n,hops,hops,full,r,next,open)),
+        toured(1n+m,1n,f,more,hops,full,r,Found{i,row},open))
     case 1n+_ 2n+_ _ _ Found{_,_}: False{}
 
 # Every path from a row ends before it has visited more rows of the first
@@ -1694,8 +1708,15 @@ def tours(+r: Value, +field: Nat, +other: Nat, +hops: List<&2,Hop>, start: Value
   match start:
     case Good{Word{i}}:
       +table = member(r,field)
-      bit(toured(row_count(table),1n,0n,hops,hops,visits(member(r,other)),r,enter(table,i)))
+      bit(toured(row_count(table),1n,0n,hops,hops,visits(member(r,other)),r,enter(table,i),False{}))
     case _: Fault{}
+
+# As for reaches, the last depth is the last one that can recurse.
+def visits_two(+r: Value, +field: Nat, +other: Nat, +hops: List<&2,Hop>, +last: Nat, start: Value, depth: Value) -> Value:
+  match start depth:
+    case Good{Word{i}} Good{Word{d}}:
+      bit(toured(Nat.sub(1n+last,d),1n,0n,hops,hops,visits(member(r,other)),r,enter(member(r,field),i),True{}))
+    case _ _: Fault{}
 
 # Update an existing field. Keep the order and all other fields. A
 # missing key or a failed right-hand side makes the whole update fail.

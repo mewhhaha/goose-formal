@@ -55,15 +55,20 @@ three waves, since at most 20 jobs run at once:
 2. Twelve compiler shards cover the planned functions. Beside them run the
    regression shards that need none of those proofs. Three of them divide the
    partial proofs of examples/agreed.json and examples/reported.json.
+   Callers that need the same proof stay together, even when they reach
+   it through different full proofs. Each of these jobs checks its own
+   calls and proves each dependency once in the same batch.
 3. The final Compiler job, and twelve example shards with the runtime checks
    of the planned functions. Each example shard has the functions of one
    compiler shard and can download its verdicts. If a function needs a
    fresh check and its verdict is missing, the example job proves it again.
 
-For partial proofs, [ci_agreed.py](../tools/ci_agreed.py) keeps the shard
-assignments from 64b34849 as scheduling hints. Only the two partial plans
-select roots. The caller and each partial callee stay together, including
-calls through a full proof. A full proof can run in several shards.
+For partial proofs, [ci_agreed.py](../tools/ci_agreed.py) uses scheduling
+hints to put callers of the same full proof together. Only the two partial
+plans select roots. The caller and each partial callee stay together, including
+calls through a full proof. New callers can put a full proof on several
+shards. The dispatch test detects repeated work in the current plans.
+Adjust the relevant hints when it does.
 Joining groups keeps the most existing hints, breaking ties by shard number.
 A group without hints hashes its first leaf in lexical order, or its first
 member if there are no leaves. Edits cannot move an unrelated group.
@@ -217,6 +222,12 @@ uses the same shards and final checks through `tools/ci_gate.py`, on a
 private checkout of the current commit, then prints a summary with the
 tested tree for the PR. Merge main first, since the result counts only for
 that exact tree on that base. `--quick` stops after the checks without proofs.
+
+The private checkout shares `build/releases` with the checkout that starts
+the gate. The extractor build verifies the pinned archives on every run
+and builds a new executable in the private checkout. A previous local
+extractor build can therefore supply both downloads offline. If an archive
+fails its checksum, remove that archive and run again to download it.
 
 The quick gate checks no proofs, so it can't see that a change of the proof
 search breaks an older one. After such a change, or any other that reaches

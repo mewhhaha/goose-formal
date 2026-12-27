@@ -3,28 +3,27 @@
 import hashlib
 
 
-# Snapshot the reservation-balanced assignment at 64b34849. These are scheduling
+# Keep the current shared full proofs in one job apiece. These are scheduling
 # hints only. New names need no entry and removed names schedule no work.
 HOMES = (
     """
-        cc_image_padding cc_run_skip cg_branch cg_canonical_address cg_emit_in_span cg_forward_span
-        cg_inline_argument cg_named_result cg_region_value cg_sroa_has_padding check_binding_push
-        check_note_literal_use lex_float_integer life_fp_map_clear life_mark_cell_read
-        life_nearest_recursive_slow life_root_relation lin_real_fn operation_reject_if
-        opt_watch_dependency parse_error parse_next source_spmd_find_file validation_value_type
+        cc_image_padding cc_map_value cc_run_skip cc_run_writer cc_transfer_width
+        cg_callback_expression cg_forward_result_channel cg_image_owner cg_inline_argument
+        cg_named_result cg_region_value lex_float_integer life_mark_cell_read
+        life_nearest_recursive_slow life_root_relation lin_real_fn parse_error parse_next
+        source_spmd_find_file thread_queue_declaration validation_value_type
     """.split(),
     """
-        cc_has_capture cc_indirect cc_map_value cc_run_writer cg_callback_expression cg_mark_regions
-        cg_resolve_location cg_resolve_pointer cg_value_array_adaptation cg_wire_add_i64
-        check_mark_literal_binding life_class_slot life_depth_note life_same_path life_summary_insert
-        life_target_activation location_token operation_return opt_kill_mutable_arrays parse_accept
-        parse_angle_end validation_thread_call_target ws_apply_post_cg_flags
+        cc_has_capture cc_helper_indirect cc_indirect check_mark_literal_binding life_class_slot
+        life_depth_note life_same_path life_summary_insert life_target_activation location_token
+        operation_reject_if operation_return operation_variant_arm opt_kill_mutable_arrays
+        parse_accept parse_angle_end validation_thread_call_target ws_apply_post_cg_flags
     """.split(),
     """
-        cc_helper_indirect cc_transfer_width cg_abort_helper cg_image_owner cg_sp_call_fix cg_sp_load64
-        cg_temporary check_interval_push check_push_type_chain life_bump_gval_cell life_mod_map_get
-        life_par_vis_mark lin_in_trusted operation_variant_arm parse_expect parse_refresh
-        thread_queue_declaration ws_pack ws_restore_pre_cg_flags
+        cg_branch cg_emit_in_span cg_resolve_location cg_resolve_pointer cg_sp_call_fix
+        cg_sroa_has_padding cg_temporary cg_wire_add_i64 coro_path_pop life_bump_gval_cell
+        life_mod_map_get life_par_vis_mark lin_in_trusted parse_expect parse_refresh
+        ws_restore_pre_cg_flags
     """.split(),
 )
 
@@ -51,7 +50,10 @@ def components(requests, compiler):
     leaves = set()
     for request in requests:
         name = request["function"]
-        partial = callees([request], compiler) & names
+        called = callees([request], compiler)
+        if missing := called - compiler.keys() - names:
+            raise KeyError(f"{name} requires unknown proofs {sorted(missing)}")
+        partial = called & names
         if not partial:
             leaves.add(name)
         for other in partial:

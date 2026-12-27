@@ -989,6 +989,14 @@ class Body:
     def waiting(self, value):
         """The next call whose arguments are known."""
         inner = {b for t in subterms(value) if t.name == FUNCTION for b in [t.args[0].name]}
+        # A checked cast can guard the next call. Removing it also makes
+        # the caller's exact input available to that call's proof.
+        if self.conditions:
+            for t in subterms(value):
+                if t.name == "Semantics_3a_within":
+                    test = t.args[0]
+                    if not variables(test) & inner and self.conditions.holds(test):
+                        return test
         for t in subterms(value):
             if t.name == EXECUTE and re.fullmatch(r"\$b\d+", t.args[0].name) and not variables(t.args[1]) & inner:
                 return t
@@ -1078,9 +1086,32 @@ class Body:
         if result is None:
             # The body runs through by itself, up to tests that the caller's run splits on.
             result, flags = self.book.quote(self.book.unquote(replaced(call, hole, ready))), ()
+            if self.conditions and not self.callees.ended(result):
+                guarded = self.guarded(here, result)
+                if guarded:
+                    return guarded
             if not self.callees.ended(result):
                 raise Unsupported(f"no result is known for the call of {name}: {result.pretty()[:1500]}")
         return result, self.general(here, result, flags)
+
+    def guarded(self, call, value):
+        """Run past checked arithmetic using the caller's entry tests."""
+        steps = []
+        seen = set()
+        while not self.callees.ended(value):
+            test = next((t for t in subterms(value) if t.name == "Semantics_3a_safe"
+                         and t not in seen and self.conditions.holds(t)), None)
+            if test is None:
+                return None
+            seen.add(test)
+            shape = replaced(value, test, Term("$_"))
+            steps.append((test, shape, self.conditions.holds(test)))
+            value = self.book.quote(self.book.unquote(replaced(value, test, Term(".True"))))
+        proof = "".join(
+            f"%Equal.sym(Bool,{test.pretty()},True{{}},{ok}) : {{{shape.pretty()} == {value.pretty()} : S.Value}}\n  "
+            for test, shape, ok in steps)
+        statement = f"{{{call.pretty()} == {value.pretty()} : S.Value}}"
+        return value, self.callees.lemma({**self.types, **self.conditions.given}, statement, [], proof + "{==}")
 
     def lemmas(self, run, value, prefix, begin):
         """The run of the shape with the real callees ends in the given value.
@@ -1185,8 +1216,10 @@ def branched(book, value, types, prefix, helpers):
     """The value with its open tests in front, and a proof that it is the same value."""
     if open_tests(value):
         return value, None
+    # Only the test moves outside the enclosing expression. Its arms can
+    # contain local bindings and erased type arguments such as List<&2,Nat>.
     inner = next((t for t in subterms(value) if t.name == CHOOSE and test_of(t) is not None
-                  and not any(v.startswith("$") and v[1:] not in types for v in variables(t))), None)
+                  and all(v[1:] in types for v in variables(test_of(t)))), None)
     if inner is None:
         return value, None
     test, hole = test_of(inner), Term("$test")
@@ -1293,12 +1326,21 @@ class Conditions:
         environment = book.invoke("Capture_3a_inputs", tuple(Term("$" + n) for n in names))
         value = book.quote(book.invoke("Goose_3a_eval", (
             book.invoke("Requires_3a_entry", ()), environment, wrap("Semantics_3a_Exact"))))
-        self.tests, self.value = self.split(value), value
+        self.value, self.stages = value, None
+        try:
+            self.tests = self.split(value)
+        except Unsupported:
+            # A later test can use an arithmetic result that only exists
+            # once an earlier test has established that it fits.
+            self.tests, self.stages = self.dependent(value)
         inputs = f"C.inputs({', '.join(names)})"
         self.given = {"allowed": f"{{G.eval(Requires.entry(),{inputs},S.Exact{{}}) == S.bit(True{{}}) : S.Value}}"}
         self.binds = ", ".join(f"+{n}: {t}" for n, t in {**types, **self.given}.items())
         self.args = ", ".join([*types, *self.given])
-        self.project()
+        if self.stages is not None:
+            self.project_stages()
+        else:
+            self.project()
         self.buffer = writer
         self.sizes, self.proved, self.rooms = 0, {}, {}
 
@@ -1310,6 +1352,42 @@ class Conditions:
         if value.name == ".Semantics_3a_Good" and value.args[0].name == ".Semantics_3a_Bit":
             return [value.args[0].args[0]]
         raise Unsupported("the entry condition is not a list of tests")
+
+    def dependent(self, value):
+        """Read a conjunction in order, reducing each tail under its head."""
+        no = good(Term(".Semantics_3a_Bit", (Term(".False"),)))
+        yes = good(Term(".Semantics_3a_Bit", (Term(".True"),)))
+        tests, stages = [], []
+        while value != yes:
+            head = value.args[0] if value.name == CHOOSE and value.args[2] == no else value
+            if head.name != ".Semantics_3a_Good" or head.args[0].name != ".Semantics_3a_Bit":
+                raise Unsupported("the next entry test needs a value that is still unknown")
+            test = head.args[0].args[0]
+            if test.name in (".False", ".True") or test in tests:
+                raise Unsupported("the entry condition does not advance to another test")
+            tests.append(test)
+            stages.append(value)
+            value = self.book.quote(self.book.unquote(replaced(value, test, Term(".True"))))
+        return tests, stages
+
+    def project_stages(self):
+        """Prove each head, then use its equality to justify the reduced tail."""
+        inputs = ", ".join(self.types)
+        params = ", ".join(f"+{name}: {kind}" for name, kind in self.types.items())
+        proof = f"Token.yes({self.value.pretty()},allowed)"
+        for i, (test, value) in enumerate(zip(self.tests, self.stages)):
+            shape = replaced(value, test, Term("$t"))
+            self.helpers += [
+                f"def held{i}({params}, +t: Bool, ok: Token.Active({shape.pretty()})) ->\n"
+                "  {t == True{} : Bool}:\n  match t:\n    case True{}: {==}\n    case False{}: match ok:",
+                f"def test{i}({self.binds}) ->\n  {{{test.pretty()} == True{{}} : Bool}}:\n"
+                f"  held{i}({inputs},{test.pretty()},{proof})"]
+            if i + 1 < len(self.stages):
+                context = replaced(value, test, Term("$_"))
+                self.helpers.append(
+                    f"def rest{i}({self.binds}) -> Token.Active({self.stages[i+1].pretty()}):\n"
+                    f"  %test{i}({self.args}) : Token.Active({context.pretty()})\n  {proof}")
+                proof = f"rest{i}({self.args})"
 
     def project(self):
         """A lemma for each test."""
@@ -1369,6 +1447,12 @@ class Conditions:
     def follows(self, test):
         if test in self.tests:
             return f"test{self.tests.index(test)}({self.args})"
+        if test.name == "Bool.or" and (proof := self.holds(test.args[1])):
+            # The signed conversion accepts nonnegative small numbers
+            # directly. A signed round trip suffices for either sign.
+            if FITS_EITHER not in self.helpers:
+                self.helpers.append(FITS_EITHER)
+            return f"fits_either({test.args[0].pretty()},{test.args[1].pretty()},{proof})"
         try:
             if (found := self.bound(test)) and found[1].name == "Semantics_3a_count":
                 spare, proof = self.room(found[1].args[0])
@@ -1382,6 +1466,32 @@ class Conditions:
                 return self.fits(test.args[0].args[1])
         except Unsupported:
             pass
+        return self.after_append(test)
+
+    def after_append(self, test):
+        """Relate a length read by a later call to the original length plus one."""
+        for current in subterms(test):
+            if current.name != "Semantics_3a_rows" or current.args[0].name != EXTEND:
+                continue
+            rows, cells = current.args[0].args
+            length = Term(current.name, (rows,))
+            guard = Term("Bool.not", (Term("Signed_3a_high", (number(31), length)),))
+            if guard not in self.tests:
+                continue
+            next_length = Term("Semantics_3a_sum", (number(64), length, number(1)))
+            reduced = self.book.quote(self.book.unquote(replaced(test, current, next_length)))
+            if not (proof := self.holds(reduced)):
+                continue
+            if ONE_MORE not in self.helpers:
+                self.helpers.append(ONE_MORE)
+            link = f"one_more({rows.pretty()},{cells.pretty()},{self.holds(guard)})"
+            context = replaced(test, current, Term("$_"))
+            name = f"held_after{len(self.helpers)}"
+            self.helpers.append(
+                f"def {name}({self.binds}) ->\n  {{{test.pretty()} == True{{}} : Bool}}:\n"
+                f"  %Equal.sym(Nat,{current.pretty()},{next_length.pretty()},{link}) : "
+                f"{{{context.pretty()} == True{{}} : Bool}}\n  {proof}")
+            return f"{name}({self.args})"
         return None
 
     @staticmethod
@@ -1464,6 +1574,22 @@ import ./Query.bend as Q
 import ./Requires.bend as Requires
 import ./Token.bend as Token
 """
+ONE_MORE = """def low(t: Bool, ok: {Bool.not(t) == True{} : Bool}) -> {t == False{} : Bool}:
+  match t:
+    case True{}: Empty.absurd({True{} == False{} : Bool},Enlarge.conflict(ok))
+    case False{}: {==}
+
+def one_more(+xs: List<&2, List<&2, Nat>>, +cells: List<&2, S.Cell>,
+             +ok: {Bool.not(Z.high(31n,S.rows(xs))) == True{} : Bool}) ->
+  {S.rows(S.extend_cells(xs,cells)) == S.sum(64n,S.rows(xs),1n) : Nat}:
+  +n = S.rows(xs)
+  Equal.trans(Nat,S.rows(S.extend_cells(xs,cells)),1n+n,S.sum(64n,n,1n),J.length(xs,cells),
+    Equal.sym(Nat,S.sum(64n,n,1n),1n+n,Enlarge.successor(63n,n,Enlarge.above(32n,31n,n,low(Z.high(31n,n),ok)))))"""
+FITS_EITHER = """def fits_either(a: Bool, +b: Bool, ok: {b == True{} : Bool}) ->
+  {Bool.or(a,b) == True{} : Bool}:
+  match a:
+    case True{}: {==}
+    case False{}: ok"""
 FITTING = """def fitting(+n: Nat, +slot: Nat, small: {Event.fits(n) == True{} : Bool}, fits: {Event.fits(slot) == True{} : Bool}) ->
   {Event.both(Event.fits(n),Event.fits(slot)) == S.bit(True{}) : S.Value}:
   %Equal.sym(Bool,Event.fits(slot),True{},fits) : {Event.both(Event.fits(n),_) == S.bit(True{}) : S.Value}
@@ -1524,5 +1650,7 @@ def total(book, capture, callees, names, types, checks):
         plain += checked
         calls = (f"Equal.trans(S.Value,{tree},{value.pretty()},{before},\n    {second},\n"
                  f"    Equal.sym(S.Value,{before},{value.pretty()},{result}))")
+    if ONE_MORE in conditions.helpers:
+        parts.insert(0, "import ./NodeLinks.bend as J\nimport ./Enlarge.bend as Enlarge")
     return ([*parts, *conditions.helpers, *callees.helpers, *plain, *after],
             f"(answer({', '.join(names)}),answered({args}))", calls)

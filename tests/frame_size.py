@@ -8,9 +8,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from changes import checked_rows, reject_wasm
+from changes import callee_prefix, checked_rows, reject_wasm, share_callees
 from recursive_wasm import reject
 from trusted import capture, contracts, kernel, layout, syntax
 
@@ -256,7 +257,13 @@ def statements(folder, record, source, book):
         return kernel.exact_checks(proof, record["signature"], target, rules, None, bound)
 
     checks = audit(book)
+    assert "PROOF_3a_stale__frame : " in book
     body = f"Target_3a_callee{target['helper']} +Target_3a_queries"
+    # Bind each of the warm and cold calls to the actual compiled pair.
+    for law, calls in (("fresh__valid", 2), ("fresh__published", 3)):
+        claim, = (line for line in book.splitlines() if line.startswith(f"BACKEND_3a_{law} : "))
+        assert claim.count("Wasm_3a_pair__query Target_3a_code (Target_3a_inputs ") == calls, law
+        assert claim.count(f"+Target_3a_recursion +Target_3a_helper {body} ") == calls, law
     other = f"Target_3a_callee{target['nested'][0]} +Target_3a_queries"
     edits = [("Wasm_3a_pair__query", "Wasm_3a_other__query"), ("+Target_3a_helper ", "+Target_3a_recursion "), (body, other),
              ("Target_3a_queries x1 ", "Target_3a_queries x0 ")]
@@ -314,7 +321,25 @@ def conditions(folder, source, book):
     print("Rejected", count, "changed frame conditions")
 
 
+def quote_controls(folder):
+    """Share only a byte-identical callee list, including its encoding proofs."""
+    source = (folder / "Target.bend").read_text().partition("law linkage:")[0]
+    prefix = callee_prefix(source)
+    assert prefix and "def queries(" in prefix
+    with tempfile.TemporaryDirectory() as tmp:
+        case = Path(tmp)
+        changed = source.replace("def queries(", "def other_queries(", 1)
+        for group in ([source], [source, changed], ["def code()", "def code()"]):
+            assert share_callees(case, group) == group
+            assert not (case / "SharedQuote.bend").exists()
+        first, second = share_callees(case, [source, source])
+        assert (case / "SharedQuote.bend").read_text() == prefix
+        assert first == second and "SharedQuote.callee" in first
+        assert "def code" in first and "def encoding" in first
+
+
 def runtime(folder, record, book):
+    quote_controls(folder)
     raw, target = (folder / "Module.wasm").read_bytes(), record["wasm"]
     start, end = target["instruction_offset"], target["end_offset"]
     body, edits, lemmas = raw[start:end], [], {}
@@ -353,7 +378,8 @@ def check(path):
     source = json.loads((folder / "capture.json").read_bytes())
     capture.replay_rows(folder)
     book = selections(folder)
-    assert {"retry", "cold_array", "fresh_array"} <= record["claims"].keys()
+    assert {"retry", "cold_start", "preserves", "fresh_published", "valid_update",
+            "valid_exact", "fresh_valid", "cold_array", "fresh_array"} <= record["claims"].keys()
     bindings(record, source, (folder / "Module.wasm").read_bytes(), book)
     statements(folder, record, source, book)
     conditions(folder, source, book)

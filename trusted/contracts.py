@@ -265,26 +265,29 @@ def route_list(routes, table, nodes, args, op):
     return found
 
 
-def tours(table, start, routes, second, args):
+def tours(table, start, routes, second, args, last=None, depth=None):
     """Bind the rows of two tables that a recursive query can visit, such as types and their fields."""
-    require(isinstance(second, list) and len(second) == 2, "ends expects a second table and its routes")
+    op = "ends" if last is None else "visits"
+    require(isinstance(second, list) and len(second) == 2, f"{op} expects a second table and its routes")
     other, more = second
     (domain, nodes), (kind, rows) = condition(table, args), condition(other, args)
     require(domain == kind == "table" and nodes[0] == rows[0] == "G.Member" and nodes[1] == rows[1] and nodes[2] != rows[2],
-            "ends expects two observed tables of the same record")
-    require(type(start) is str and start in args and args[start][0] == "i64", "ends expects i64 parameters")
+            f"{op} expects two observed tables of the same record")
+    require(type(start) is str and start in args and args[start][0] == "i64", f"{op} expects i64 parameters")
     hops = []
     for origin, given in ((table, routes), (other, more)):
-        require(isinstance(given, list), "ends expects a list of routes")
+        require(isinstance(given, list), f"{op} expects a list of routes")
         # A route that stops only asks for its rows, and the path goes no further.
         stops = [isinstance(route, list) and route[-1:] == ["stop"] for route in given]
-        found = route_list([route[:-1] if stop else route for route, stop in zip(given, stops)], origin, nodes, args, "ends")
+        found = route_list([route[:-1] if stop else route for route, stop in zip(given, stops)], origin, nodes, args, op)
         hops += [(origin, route, None if stop else at) for (route, at), stop in zip(found, stops)]
     require(any(origin == table and at == other for origin, _, at in hops), "expected a route into the second table")
     bit = lambda b: ("True" if b else "False",)
     found = ("Nil",)
     for origin, route, at in reversed(hops):
         found = ("Con", ("S.Hop", bit(origin == other), bit(at == other), (*route, bit(at in (table, other)))), found)
+    if last is not None:
+        return "bit", ("G.VisitsTwo", *nodes[1:], rows[2], found, last, args[start][1], depth)
     return "bit", ("G.Tours", *nodes[1:], rows[2], found, args[start][1])
 
 
@@ -292,8 +295,8 @@ def visits(expr, args):
     """Bind the rows that a recursive query can visit, and the links it follows."""
     op, bounded = expr[0], expr[0] == "visits"
     if bounded:
-        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
-        _, table, start, depth, last, routes = expr
+        require(len(expr) in (6, 7), "visits expects a table, a start index, a depth, a last depth and routes")
+        _, table, start, depth, last, routes, *second = expr
         require(start != depth, "visits expects a depth other than the start index")
         require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
     else:
@@ -307,6 +310,8 @@ def visits(expr, args):
     entry = bounded and type(depth) is int and depth == 0
     for name in (start, depth) if bounded and not entry else (start,):
         require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+    if bounded and second:
+        return tours(table, start, routes, second[0], args, last, ("None",) if entry else ("Some", args[depth][1]))
     found = ("Nil",)
     for route, at in reversed(route_list(routes, table, nodes, args, op)):
         found = ("Con", (*route, ("True" if at == table else "False",)), found)
@@ -322,6 +327,31 @@ def leb(value):
     for shift in reversed(range(0, value.bit_length(), 7)):
         groups = ("Con", value >> shift & 127, groups)
     return groups
+
+
+def fnv1a32(expr, args):
+    """Fold a byte parameter with 32-bit XOR and wrapping multiplication."""
+    require(len(expr) == 2 and type(expr[1]) is str and args.get(expr[1], (None,))[0] == "bytes",
+            "fnv1a32 expects a byte slice parameter")
+    # Keep both constants in seven-bit groups, just like captured u32
+    # literals. Each round keeps the input view, hash and next index.
+    data = 1 + max(args[key][1] for key in args if isinstance(key, str))
+    acc, at, item = data + 1, data + 2, data + 3
+    source, previous, pos = ("G.Name", data), ("G.Name", acc), ("G.Name", at)
+    test = ("G.Binary", ("S.Lt",), pos, ("G.Length", source))
+    byte = ("G.WidenUnsigned", 8, 32, ("G.Name", item))
+    mixed = ("G.Binary", ("S.BitXor", 32), previous, byte)
+    product = ("G.Binary", ("S.Multiply", 32), mixed, ("G.Literal32", leb(16777619)))
+    step = ("G.Compute", ("S.Plus",), ("False",), pos, ("G.Integer", 1))
+    finished = ("G.Return", ("G.WidenUnsigned", 32, 64, previous))
+
+    def frame(index, body):
+        return "G.Let", data, source, ("G.Let", acc, previous, ("G.Let", at, index, body))
+
+    more = ("G.Let", item, ("G.Index", source, pos), ("G.Let", acc, product, frame(step, ("G.Recur",))))
+    walk = ("G.Across", data, ("G.If", test, more, finished))
+    begin = ("G.Let", acc, ("G.Literal32", leb(2166136261)), frame(("G.Integer", 0), walk))
+    return "i64", ("G.Let", data, ("G.Name", args[expr[1]][1]), ("G.Block", begin))
 
 
 def fits_word(expr):
@@ -488,6 +518,8 @@ def condition(expr, args):
                 and (not isinstance(expr[1], list) or expr[1][:1] != literal)
                 and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
+    if op == "fnv1a32":
+        return fnv1a32(expr, args)
     if op == "answer":
         return known_answer(expr, args)
     if op == "after":
@@ -968,11 +1000,12 @@ def describe(expr):
                 step if step == "stop" else " ".join([step[0], *step[2:], "in", describe(step[1])]) for step in steps)
                 for test, *steps in routes)
 
-        if op == "ends" and len(expr) == 5:
-            table, start, routes, (other, more) = expr[1:]
-            return f"{op}({describe(table)}[{start}], {paths(routes)}; from {describe(other)}: {paths(more)})"
-        table, start, *limit, routes = expr[1:]
+        second = len(expr) == (5 if op == "ends" else 7)
+        table, start, *limit, routes = expr[1:-1] if second else expr[1:]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
+        if second:
+            other, more = expr[-1]
+            return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)}; from {describe(other)}: {paths(more)})"
         return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)})"
     if op in ("answer", "after"):
         name, *given = expr[1]
@@ -988,7 +1021,7 @@ def describe(expr):
         end = f"; then {describe(last[0])}" if last else ""
         return f"while({moves}; {test}; at most {tab}: {check}{end})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
-    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
+    if op in ("fnv1a32", "u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
               "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed", "unsigned", "u64.cast", "i64.cast",
               "counted-prefix", "guarded-rows", "search-via", "via"):

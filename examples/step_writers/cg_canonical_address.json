@@ -1,0 +1,1 @@
+[{"function": "cg_canonical_address", "requires": true}, {"function": "wb_slice_s", "requires": ["<", ["+", 9, "at"], ["len", "out"]]}]

@@ -526,6 +526,82 @@ ACCEPTED = [
 ]
 
 
+FILL = """struct Entry { node: i32 = -1, index: i32 = -1, pos: i32 = 0, on: bool = false }
+root struct Trail { rows: Entry[>..] = [] }
+fn defaults(t: Trail&, n: i64) { t.rows.resize(n, Entry {}); }
+fn overwritten(t: Trail&, n: i64) { t.rows.resize(n, Entry { index: 0, on: true }); }
+fn variable(t: Trail&, n: i64, v: i32) { t.rows.resize(n, Entry { index: v }); }
+fn boolean(t: Trail&, n: i64, v: bool) { t.rows.resize(n, Entry { on: v }); }
+fn converted(t: Trail&, n: i64) { t.rows.resize(n, Entry { index: n as i32 }); }
+"""
+
+
+def fills(goosew):
+    """The constant constructor may override a default. Run both readers on the same sources."""
+    from changes import reject_ir
+    from trusted import kernel
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "trail.goose"
+        path.write_text(FILL)
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path]))
+        words = {t["id"]: t["text"] for t in ir["tokens"]}
+        nodes = {n["id"]: n for n in ir["nodes"]}
+        roots = {words[n["token"]]: n["id"] for n in nodes.values() if n["kind"] == 3}
+        for name in ("defaults", "overwritten", "variable", "boolean", "converted"):
+            root = roots[name]
+            result = subprocess.run([ROOT / "gooxedo", "model", "--library", path, name], capture_output=True, text=True)
+            try:
+                cap = capture.capture_root(ir, root)
+            except ValueError as error:
+                assert name in ("variable", "boolean", "converted") and result.returncode, name
+                assert "expected a constant record field for resize" in str(error), error
+                continue
+            assert name in ("defaults", "overwritten") and result.returncode == 0, (name, result.stderr)
+            entry = cap.evidence["functions"][0]
+            assert entry["emission"]["fits"] == [0]
+            observed = kernel.projected_fields(cap.evidence, entry["projected"])
+            columns = observed[0]["table"]["columns"]
+            assert [(c["name"], c["offset"]) for c in columns] == [("node", 0), ("index", 4), ("pos", 8), ("on", 12)]
+            count = 2 if name == "defaults" else 1
+            assert cap.definitions[0].count("G.MaskWord{32n}") == result.stdout.count("R.minus_one32()") == count
+            flag = int(name == "overwritten")
+            assert f"G.Integer{{{flag}n}}, G.EmptyRow" in cap.definitions[0]
+            assert f"S.word({flag}n), R.empty()" in result.stdout
+        root = roots["overwritten"]
+        evidence = capture.capture_root(ir, root).evidence
+        item, = (nodes[n["id"]] for n in evidence["nodes"] if n["kind"] == 26)
+        first = nodes[item["first"]]
+        second = nodes[first["next"]]
+        minus = nodes[first["right"]]
+        reject_ir(ir, root, [(first, "symbol", second["symbol"]), (second, "next", -1),
+                              (first, "right", second["right"]), (minus, "integer", 23),
+                              (nodes[minus["left"]], "integer", 2), (item, "type_id", 5)])
+        # Independently derive the columns from the archived field declarations.
+        saved = {n["id"]: n for n in evidence["nodes"]}
+        record = evidence["functions"][0]["projected"]
+        for node, key, wrong in ((first, "symbol", second["symbol"]), (second, "next", -1),
+                                 (item, "type_id", 5), (minus, "kind", 17)):
+            claim = saved[node["id"]]
+            prior = claim[key]
+            assert prior != wrong
+            claim[key] = wrong
+            try:
+                kernel.projected_fields(evidence, record)
+            except ValueError as exc:
+                assert "invalid row fill" in str(exc), exc
+            else:
+                raise AssertionError(f"accepted altered row fill at {node['id']}.{key}")
+            finally:
+                claim[key] = prior
+        record["observed"][0]["table"]["columns"].pop()
+        try:
+            kernel.projected_fields(evidence, record)
+        except ValueError as exc:
+            assert "inconsistent projected record fields" in str(exc), exc
+        else:
+            raise AssertionError("accepted a missing fill column")
+
+
 def shapes(goosew):
     """Whether each function above is read, with one checked module for all."""
     cases = [*REFUSED, *ACCEPTED]
@@ -546,6 +622,7 @@ def shapes(goosew):
 
 def check(goosew):
     shapes(goosew)
+    fills(goosew)
     seeds = [run(seed, 20, goosew) for seed in range(1, 4)]
     for _, _, _, wrong, text in seeds:
         assert not wrong, f"{wrong[:2]} in\n{text}"

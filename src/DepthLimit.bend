@@ -168,3 +168,77 @@ def call_deeper(+d: Nat,+limit: Nat,+n: Nat,-answer: Nat -> Bool,
                 call: @+e:Nat -> Rec.Yes(Rec.within(1n+rest(1n+limit,e),n)) -> Rec.Yes(Rec.word_at(63n,e)) -> Rec.Yes(answer(e))) ->
   Rec.Yes(Rec.implies(Cmp.is_le(Z.compare(d,limit)),answer(S.sum(64n,d,1n)))):
   call_at_next(63n,d,limit,n,answer,fit,room,word,ok,call)
+
+# A path through two tables spends a level only at a recursive edge.
+# The list cursor has a separate bound and does not change the depth.
+def sub_rest(l: Nat,d: Nat) -> {rest(l,d) == Nat.sub(l,d) : Nat}:
+  match l d:
+    case 0n _: {==}
+    case 1n+_ 0n: {==}
+    case 1n+l 1n+d: sub_rest(l,d)
+
+def start_tour(+l: Nat,+d: Nat) -> Rec.Yes(Rec.within(1n+rest(l,d),1n+Nat.sub(l,d))):
+  %sub_rest(l,d) : Rec.Yes(Rec.within(1n+rest(l,d),1n+_))
+  Rec.within_same(rest(l,d))
+
+def tour_room(+l: Nat,+d: Nat,+n: Nat,ok: Rec.Yes(Rec.within(1n+rest(l,d),n))) ->
+  Rec.Yes(Rec.within(1n+Nat.sub(l,d),n)):
+  %sub_rest(l,d) : Rec.Yes(Rec.within(1n+_,n))
+  ok
+
+def no_levels(l: Nat,d: Nat,spent: Rec.Yes(Rec.within(1n+rest(l,d),1n))) -> Rec.Yes(Nat.is_ge(d,l)):
+  match l d:
+    case 0n 0n: {==}
+    case 0n 1n+_: {==}
+    case 1n+_ 0n: spent
+    case 1n+l 1n+d: no_levels(l,d,spent)
+
+def stopped_at(+k: Nat,+l: Nat,+d: Nat,small: Z.Below(l,Z.weight(k)),word: Rec.Yes(Rec.word_at(k,d)),
+               spent: Rec.Yes(Rec.within(1n+rest(l,d),1n))) -> Rec.Yes(Cmp.is_ge(O.order(k,d,l))):
+  %Equal.sym(Bool,Z.high(k,d),False{},low_at(k,d,Rec.word_below(k,d,word))) : Rec.Yes(Cmp.is_ge(Z.order(_,Z.high(k,l),d,l)))
+  %Equal.sym(Bool,Z.high(k,l),False{},low_at(k,l,small)) : Rec.Yes(Cmp.is_ge(Z.order(False{},_,d,l)))
+  no_levels(l,d,spent)
+
+def apart(c: Cmp,yes: Rec.Yes(Cmp.is_ge(c)),no: Rec.Yes(Cmp.is_lt(c))) -> Empty:
+  match c:
+    case LT{}: Rec.never(yes)
+    case EQ{}: Rec.never(no)
+    case GT{}: Rec.never(no)
+
+# At nonnegative depths the test d < l+1 is the test d <= l. This
+# lets a separate cutoff guard use the same induction as the first one.
+def strict_at(+k: Nat,+d: Nat,+l: Nat,fit: Z.Below(l,Z.weight(k)),room: Z.Below(1n+l,Z.weight(k)),
+              word: Rec.Yes(Rec.word_at(k,d))) ->
+  {Cmp.is_lt(O.order(k,d,1n+l)) == Cmp.is_le(O.order(k,d,l)) : Bool}:
+  %Equal.sym(Bool,Z.high(k,d),False{},low_at(k,d,Rec.word_below(k,d,word))) :
+    {Cmp.is_lt(Z.order(_,Z.high(k,1n+l),d,1n+l)) == Cmp.is_le(Z.order(_,Z.high(k,l),d,l)) : Bool}
+  %Equal.sym(Bool,Z.high(k,1n+l),False{},low_at(k,1n+l,room)) : {Cmp.is_lt(Z.order(False{},_,d,1n+l)) == Cmp.is_le(Z.order(False{},Z.high(k,l),d,l)) : Bool}
+  %Equal.sym(Bool,Z.high(k,l),False{},low_at(k,l,fit)) : {Nat.is_lt(d,1n+l) == Cmp.is_le(Z.order(False{},_,d,l)) : Bool}
+  Z.closed(d,l)
+
+def strict(+d: Nat,+l: Nat,fit: Z.Below(l,Z.weight(63n)),room: Z.Below(1n+l,Z.weight(63n)),
+           word: Rec.Yes(Rec.word_at(63n,d)),+goal: Bool,
+           ok: Rec.Yes(Rec.implies(Cmp.is_le(Z.compare(d,l)),goal))) ->
+  Rec.Yes(Rec.implies(Cmp.is_lt(Z.compare(d,1n+l)),goal)):
+  %Equal.sym(Bool,Cmp.is_lt(Z.compare(d,1n+l)),Cmp.is_le(Z.compare(d,l)),strict_at(63n,d,l,fit,room,word)) : Rec.Yes(Rec.implies(_,goal))
+  ok
+
+# A guard d > l allows one more call at d == l. Use the same budget
+# as the equivalent guard d >= 1+l, including the final test itself.
+def after_open(c: Cmp,yes: Rec.Yes(Cmp.is_gt(c)),no: Rec.Yes(Cmp.is_le(c))) -> Empty:
+  match c:
+    case LT{}: Rec.never(yes)
+    case EQ{}: Rec.never(yes)
+    case GT{}: Rec.never(no)
+
+def past_limit(+a: Cmp,+b: Cmp,closed: {Cmp.is_lt(a) == Cmp.is_le(b) : Bool},
+               stopped: Rec.Yes(Cmp.is_ge(a))) -> Rec.Yes(Cmp.is_gt(b)):
+  match b:
+    case LT{}: Empty.absurd(Rec.Yes(False{}),apart(a,stopped,closed))
+    case EQ{}: Empty.absurd(Rec.Yes(False{}),apart(a,stopped,closed))
+    case GT{}: {==}
+
+def after_limit(+k: Nat,+d: Nat,+l: Nat,fit: Z.Below(l,Z.weight(k)),room: Z.Below(1n+l,Z.weight(k)),
+                word: Rec.Yes(Rec.word_at(k,d)),stopped: Rec.Yes(Cmp.is_ge(O.order(k,d,1n+l)))) ->
+  Rec.Yes(Cmp.is_gt(O.order(k,d,l))):
+  past_limit(O.order(k,d,1n+l),O.order(k,d,l),strict_at(k,d,l,fit,room,word),stopped)

@@ -8,7 +8,7 @@ from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
-from trusted import kernel
+from trusted import contracts, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -205,11 +205,12 @@ CASES |= {
 }
 
 
-def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None, flags=0):
+def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None,
+              flags=0, index=0):
     """A type with the columns that the queries over its fields read."""
-    element, declaration, first, size, length, tail = (
-        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail))
-    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
+    element, declaration, first, size, length, tail, index = (
+        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail, index))
+    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,{index},0n,{tail}]")
 
 
 PAD, KEPT = "Z.weight(19n)", "Z.weight(43n)"
@@ -239,13 +240,75 @@ def typed(answers, depths=None):
 
 
 # These follow the fields of a type to other types.
+# The two possible field lists of a struct need not agree. One leads
+# to a reference, the other to a plain integer.
+BYTE_FIELDS = rows(node(10, type=0), node(10, type=1), node(5, first=0), node(5, first=1), node(10, type=99, flags=PAD))
+BYTE_TYPES = rows(described(7), described(3), described(8, first=0, declaration=3), described(8, first=1, declaration=2),
+                  described(8, first=0), described(13, first=0, declaration=3), described(8, first=4))
+ZERO_TYPES = rows(described(7), described(7, flags=2), described(3, index=None), described(3, index=0),
+                  described(8, first=0, declaration=3), described(9, first=1, declaration=2), described(13, first=0, declaration=3),
+                  described(8, first=99), described(13, first=4), described(5, element=99, array=3), described(5, element=0))
 CASES |= {
+    "model_zero_is_value": [
+        (f"{BYTE_FIELDS},{ZERO_TYPES},{i}n,0n", True, answer)
+        for i, answer in enumerate((False, True, True, False, True, False, False, True, True, True, False))
+    ] + [
+        (f"{BYTE_FIELDS},{ZERO_TYPES},10n,63n", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},10n,64n", True, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,64n", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,65n", True, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,Z.mask(64n)", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},99n,65n", False, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},99n,64n", False, FAULT),
+        (f"{rows(node(10, type=1, next=0))},{rows(described(13, first=0), described(2))},0n,0n", False, FAULT),
+        (f"{BROKEN[0][0]},0n", False, FAULT), (f"{BROKEN[2][0]},0n", False, FAULT),
+    ],
+    "cg_from_bytes_needs_check": typed({
+        0: True, 1: False, 2: True, 3: True, 4: False, 5: True, 6: False, 9: (False, False), 11: True,
+        12: False, 14: False, 15: (False, False), 16: False, 18: (False, FAULT), 99: (False, False)})
+    + [(f"{BYTE_FIELDS},{BYTE_TYPES},{i}n", True, answer) for i, answer in enumerate((True, False, False, True, True, True, False))]
+    + [BROKEN[0], (BROKEN[1][0], False, True), BROKEN[2]],
     "cg_snapshot_field": typed({
         0: False, 1: True, 2: True, 3: True, 4: True, 5: True, 7: False, 8: False, 9: (False, FAULT), 11: False, 13: False,
         14: True, 15: (False, FAULT), 16: False, 17: False, 18: False, 99: (False, FAULT)}) + BROKEN,
     "cg_heap_type_has_ref_or_slice": typed({
         0: True, 1: False, 3: False, 4: False, 6: False, 9: (False, False), 11: False, 12: False, 14: True,
         15: (False, False), 16: False, 99: (False, False)}, 0) + typed({1: True, 14: True}, 12) + typed({3: True, 1: False}, 11),
+    "life_has_generics": typed({
+        0: True, 1: False, 3: False, 4: False, 5: False, 7: False, 9: (False, FAULT), 10: True, 11: False,
+        12: False, 14: True, 15: (False, FAULT), 16: True, 18: False, 99: (False, FAULT)}, 0)
+    + typed({0: True, 10: False, 14: True, 18: False}, 16) + typed({0: False, 9: False, 14: False}, 17)
+    + [(f"[],{rows(described(kind))},0n,16n", True, True) for kind in (0, 11, 12)]
+    + [
+        # The negative index guard takes precedence over the cutoff.
+        ("[],[],Z.mask(64n),17n", True, True),
+        (f"[],{rows(described(3))},0n,Z.mask(64n)", False, False),
+        (f"[],{rows(described(7, element=0))},0n,0n", True, False),
+        # A declaration wins for a struct or enum. Only a tuple reads first directly.
+        (f"{BYTE_FIELDS},{BYTE_TYPES},2n,0n", True, False),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},3n,0n", True, True),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},4n,0n", True, False),
+        (f"{BYTE_FIELDS},{BYTE_TYPES},5n,0n", True, True),
+        (f"{rows(node(10, type=1, flags=PAD))},{rows(described(13, first=0), described(11))},0n,0n", True, False),
+        # A sibling cycle is not a recursive call and has no depth cutoff.
+        (f"{rows(node(10, type=1, next=0))},{rows(described(13, first=0), described(3))},0n,0n", False, FAULT),
+    ],
+    "cg_heap_type_can_grow": typed({
+        0: False, 1: False, 3: False, 4: False, 5: False, 7: True, 9: (False, False),
+        11: False, 12: False, 14: False, 15: (False, False), 16: False, 18: True, 99: (False, False)}, 0)
+    + typed({1: True, 9: True, 14: True}, 12) + typed({1: False, 3: True, 14: False}, 11)
+    + [
+        # A reference or slice can visit the same row until depth 12.
+        (f"[],{rows(described(kind, element=0))},0n,0n", True, True) for kind in (6, 7)
+    ] + [
+        # The depth limit cannot pay for another turn of a sibling loop.
+        (f"{rows(node(10, type=1, next=0))},{rows(described(8, first=0), described(3))},0n,0n", False, FAULT),
+        (f"{rows(node(10, type=1, next=0))},{rows(described(8, first=0), described(3))},0n,12n", True, True),
+        (f"{rows(node(10, type=1, flags=PAD))},{rows(described(8, first=0), described(10))},0n,0n", True, False),
+        (f"[],{rows(described(8, first=99))},0n,11n", False, FAULT),
+        (f"[],{rows(described(8, first=99))},0n,12n", True, True),
+        (f"[],{rows(described(3))},0n,Z.mask(64n)", False, False),
+    ],
     "cg_may_contain_owner": typed({0: False, 11: False, 12: False, 13: False, 14: True, 15: (False, True), 16: True}, 0)
     + typed({13: False}, 8) + typed({13: True}, 9),
     "cg_field_defaults": typed({
@@ -335,6 +398,19 @@ CASES |= {
         ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
 }
 CHANGES = {
+    "model_zero_is_value": [
+        ("depth cutoff", "42c00057", "42c10057"),
+        ("optional reference", "420283420052", "420483420052"),
+        ("index type", "41f0006a4108", "41e8006a4108"),
+        ("tuple cursor", "420d520d00", "4208520d00"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
+    "cg_from_bytes_needs_check": [
+        ("declaration guard", "4208520d00", "420d520d00"),
+        ("first field of declaration", "41c00010fd1741186a", "41c00010fd1741206a"),
+        ("default field", "1741206a4108", "1741186a4108"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
     "source_embed_literal": [
         ("partial symbol copy", "41f000fc0a", "41e800fc0a"),
         ("declaration beyond frame", "41b0016a210a", "41b8016a210a"),
@@ -411,6 +487,19 @@ CHANGES = {
         ("next variant", "1741206a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541",
          "1741246a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541"),
     ],
+    "life_has_generics": [
+        ("depth cutoff", "2002421057", "2002420f57"),
+        ("generic type", "420b510d00", "420a510d00"),
+        ("tuple cursor", "420d520d00", "420c520d00"),
+        ("next field", "1741206a4104", "1741246a4104"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
+    "cg_heap_type_can_grow": [
+        ("depth cutoff", "2002420c53", "2002420d53"),
+        ("reference edge", "4207510d00", "4208510d00"),
+        ("grow-shrink array", "4204520d010b4101", "4205520d010b4101"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
     "cg_may_contain_owner": [
         ("limit of the depth", "420855047f", "420955047f"), ("padding", "42808020", "42808040"),
         ("answer after the fields", "410021030c010b410121", "410121030c010b410121"),
@@ -450,6 +539,78 @@ CHANGES = {
 }
 
 
+def depth_contract(folder, last=11):
+    """The proof must use the selected depth and both tables exactly as stated."""
+    _, _, captured = checked_rows(folder)
+    rules = json.loads((folder / "contracts.json").read_bytes())
+    proof = (folder / "Proof.bendtt").read_text()
+    path = rules[0]["requires"][1]
+    assert path[0] == "visits" and path[3:5] == ["depth", last]
+    for index, wrong in [(3, 0), (4, last - 1), (4, last + 1)]:
+        old, path[index] = path[index], wrong
+        request = contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        path[index] = old
+        try:
+            request.audit(proof, kernel.contract_nat, kernel.constructor)
+        except ValueError as exc:
+            assert "in BendTT" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted a changed depth {wrong}")
+    for index, wrong in [(3, path[2]), (3, 1), (4, True), (4, -1), (6, [path[1], path[5]]), (6, [])]:
+        old, path[index] = path[index], wrong
+        try:
+            contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted an invalid two-table path {wrong}")
+        path[index] = old
+    print("Rejected three changed depths and six invalid two-table paths")
+
+
+def cyclic_fields(goosew, *, zero=False):
+    """Project the links of a real checked struct containing a reference to itself."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "cell.goose"
+        path.write_text("struct Cell { next: Cell&, key: i64, }\nexport fn head(c: Cell&) -> i64 { return c.next.key; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path]))
+    cell, = (t for t in ir["types"] if t["kind"] == 8)
+    ref = ir["types"][ir["nodes"][cell["first"]]["type_id"]]
+    assert ref["kind"] == 7 and ref["element"] == cell["id"]
+    link = lambda i: i if i >= 0 else None
+    nodes = rows(*(node(n["kind"], flags=PAD if n["flags"] & (1 << 19) else 0,
+                        first=link(n["first"]), next=link(n["next"]), type=link(n["type_id"])) for n in ir["nodes"]))
+    types = rows(*(described(t["kind"], element=link(t["element"]), first=link(t["first"]), array=t["array_kind"],
+                             declaration=link(t["declaration"]), flags=t["flags"] & 2)
+                   for t in ir["types"]))
+    # The first field is a non-optional reference, so zero is not a value
+    # and the query never reads the index type of the second field.
+    assert cell["declaration"] >= 0 and not ref["flags"] & 2
+    return f"{nodes},{types},{cell['id']}n,0n", True, not zero
+
+
+def word(value, bits=32):
+    if value > 8191:
+        high = value.bit_length() - 1
+        return f"Nat.add({word(value - (1 << high), bits)},Z.weight({high}n))"
+    return f"Z.mask({bits}n)" if value == -1 else f"{value}n"
+
+
+def checked_fields(goosew):
+    """A checked struct whose first field needs a check after a byte copy."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "fields.goose"
+        path.write_text("struct Payload { bits: bool, number: i64, }\nexport fn has_bits(x: Payload&) -> bool { return x.bits; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path]))
+    payload, = (t for t in ir["types"] if t["kind"] == 8)
+    assert payload["declaration"] >= 0 and payload["first"] == ir["nodes"][payload["declaration"]]["first"] >= 0
+    nodes = rows(*(rows("0n", word(n["flags"], 64), "0n", "0n", word(n["first"]), "0n", word(n["next"]),
+                        "0n", "0n", "0n", word(n["type_id"])) for n in ir["nodes"]))
+    types = rows(*(rows(word(t["kind"], 64), word(t["element"], 64), "0n", word(t["declaration"], 64),
+                        word(t["first"], 64)) for t in ir["types"]))
+    return f"{nodes},{types},{payload['id']}n", True, True
+
+
 def embedded_path(goosew):
     """Project the actual checked argument of the example in docs/contracts.md."""
     with tempfile.TemporaryDirectory() as work:
@@ -460,9 +621,6 @@ def embedded_path(goosew):
     argument, = (n["id"] for n in ir["nodes"] if n["kind"] == NAME and n["symbol"] >= 0
                  and ir["tokens"][n["token"]]["text"] == "path")
     literal, = (t["id"] for t in ir["tokens"] if t["text"] == '"payload.txt"')
-
-    def word(value, bits=32):
-        return f"Z.mask({bits}n)" if value == -1 else f"{value}n"
 
     nodes = rows(*(rows(word(n["integer"], 64), "0n", word(n["kind"]), word(n["token"]), "0n", "0n", "0n",
                         word(n["left"]), word(n["right"]), "0n", "0n", word(n["symbol"])) for n in ir["nodes"]))
@@ -506,10 +664,21 @@ def capture_checks(folder):
     changes = [*([(guard, "integer", 40)] if guard else []), (receiver, "symbol", number), (link, "type_id", 1)]
     for loop in [n for n in nodes.values() if n["kind"] == 28]:
         step = early = nodes[nodes[loop["right"]]["first"]]
+        while early["kind"] == 10:
+            early = nodes[early["next"]]
         while step["next"] >= 0:
             step = nodes[step["next"]]
         changes += [(loop, "third", loop["left"]), (early, "third", early["right"]), (step, "integer", 37),
                     (nodes[step["left"]], "symbol", number)]
+        for choice in (n for n in nodes.values() if n["kind"] == 27 and n["next"] == loop["id"]):
+            # Every alternative must assign just the cursor, including
+            # the tuple case when the declaration guard fails.
+            while choice:
+                change = nodes[nodes[choice["right"]]["first"]]
+                changes += [(choice, "third", choice["right"]), (choice, "token", loop["token"]),
+                            (change, "integer", 37), (change, "next", change["left"]),
+                            (nodes[change["left"]], "symbol", number), (nodes[choice["left"]], "type_id", 5)]
+                choice = nodes.get(choice["third"])
     reject_ir(ir, root, changes)
 
 
@@ -542,7 +711,8 @@ def missing_route(record, name, second=False, at=-1, start=False):
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
     requires = conditions[0]["requires"]
     ends = requires[1] if requires[0] == "&&" else requires
-    routes = ends[4][1] if second else ends[3]
+    at_routes = 5 if ends[0] == "visits" else 3
+    routes = ends[at_routes + 1][1] if second else ends[at_routes]
     if start:
         conditions[0]["requires"] = ends
     elif len(routes) > 1:
@@ -572,7 +742,11 @@ def check(folder, goosew):
     if name == "source_embed_literal":
         frame_copies(folder)
     conditions = {"cg_replayable": ["codegen/recursive/replayable"], "cc_has_yield": ["codegen/recursive/has-yield"],
+                  "cg_heap_type_can_grow": ["codegen/recursive/heap-type-growth", False, 1],
+                  "life_has_generics": ["checker/recursive/has-generics", False, 1],
                   "source_embed_literal": ["paths/embed-literal"],
+                  "cg_from_bytes_needs_check": ["codegen/recursive/from-bytes", False, 1],
+                  "model_zero_is_value": ["codegen/recursive/zero-value", False, 1],
                   "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
@@ -592,6 +766,16 @@ def check(folder, goosew):
         missing_route(record, *conditions[name], start=True)
     if name == "source_embed_literal":
         check_examples(folder, [*CASES[name], embedded_path(goosew)], model=True)
+    elif name == "life_has_generics":
+        depth_contract(folder, 16)
+        check_examples(folder, CASES[name], model=True, predicate=True)
+    elif name == "cg_heap_type_can_grow":
+        depth_contract(folder)
+        check_examples(folder, [*CASES[name], cyclic_fields(goosew)], model=True, predicate=True)
+    elif name == "cg_from_bytes_needs_check":
+        check_examples(folder, [*CASES[name], checked_fields(goosew)], model=True, predicate=True)
+    elif name == "model_zero_is_value":
+        check_examples(folder, [*CASES[name], cyclic_fields(goosew, zero=True)], model=True, predicate=True)
     else:
         check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

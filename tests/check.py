@@ -74,8 +74,8 @@ def checked_folder(receipt, source, name):
     return receipt.parent
 
 
-def batch(source, plan, only=None, options=(), jobs=None):
-    cmd = [CLI, "batch", source, plan, "--wasm", "-O2", *options]
+def batch(source, plan, only=None, options=(), jobs=None, *, optimization=2):
+    cmd = [CLI, "batch", source, plan, "--wasm", f"-O{optimization}", *options]
     requests = json.loads(plan.read_text())
     if only is not None:
         # Keep paths relative to the original plan. Select each root in plan order.
@@ -721,6 +721,43 @@ def changed_token_start(work, folder):
     print("A re-encoded load of the token end in place of its start was rejected")
 
 
+def changed_slot_hash(work, folder):
+    from changes import reject_wasm
+    from trusted import contracts, kernel
+
+    args = {"bytes": ("bytes", 1), "number": ("i64", 0)}
+    for wrong in ([], ["missing"], ["number"], [1], ["bytes", "bytes"], [["len", "bytes"]]):
+        try:
+            contracts.condition(["fnv1a32", *wrong], args)
+        except ValueError as exc:
+            assert "byte slice parameter" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted malformed FNV-1a input {wrong!r}")
+
+    capture = json.loads((folder / "capture.json").read_bytes())
+    rules = contracts.read_contracts(folder / "contracts.json", capture)
+    proof = (folder / "Proof.bendtt").read_text()
+    encode = kernel.contract_nat, kernel.constructor
+    rules.audit(proof, *encode)
+    entry = contracts.render(rules.entry, encode)
+    # Pin the two constants independently of the contract translator.
+    for groups in ([69, 59, 114, 8, 8], [19, 3, 0, 8]):
+        value = kernel.vector(kernel.nat(x) for x in groups)
+        assert entry.count(value) == 1
+        altered = entry.replace(value, kernel.vector(kernel.nat(x) for x in [groups[0] ^ 1, *groups[1:]]))
+        try:
+            rules.audit(proof.replace(entry, altered), *encode)
+        except ValueError as exc:
+            assert "unexpected entry definition" in str(exc), exc
+        else:
+            raise AssertionError("accepted a changed FNV-1a contract")
+
+    record = json.loads((folder / "receipt.json").read_bytes())
+    # This is the execution proof's first equality against the emitted code.
+    reject_wasm(folder, record, [("change offset basis", "41c5bbf28878", "41c4bbf28878"),
+                                 ("change prime", "4193838008", "4192838008")], "BACKEND.initial_code_same")
+
+
 def changed_compiler_code(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_code"
@@ -1253,6 +1290,12 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
+    elif name == "life_mark_root_read":
+        import root_read
+        root_read.check(folder)
+    elif name == "life_set_contents":
+        import set_contents
+        set_contents.check(folder)
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
@@ -1331,7 +1374,9 @@ def compiler_runtime(name, folder):
                   "source_embed_literal", "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
                   "model_top_const_eq", "model_may_same_type", "cg_private_place",
                   "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
-                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults",
+                  "cg_heap_type_has_ref_or_slice", "cg_heap_type_can_grow", "life_has_generics",
+                  "cg_from_bytes_needs_check", "cg_may_contain_owner",
+                  "cg_field_defaults", "type_has_field_defaults", "model_zero_is_value",
                   "check_pattern_literal", "check_tail_contains", "check_obvious_void_body", "check_valueless_tail",
                   "operation_unsigned_leaf"):
         import recursive_queries
@@ -1651,6 +1696,12 @@ def compiler_runtime(name, folder):
     elif name in keywords.NAMES:
         keywords.check(folder)
     else:
+        if name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
+                    "check_binding_push", "check_interval_push", "check_push_type_chain",
+                    "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "ws_pack", "cg_mark_regions"):
+            import step_entries
+            step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
 
 
@@ -1695,6 +1746,8 @@ COMPILER_CASES = (
     ("lin_scope_is_inside", unchecked_links),
     ("node_extra_slot", unchecked_probe),
     ("bytes_hash", changed_accumulator_type),
+    ("cg_signature_slot", changed_slot_hash),
+    ("cg_data_slot", changed_slot_hash),
     ("node_extra_bucket", oversized_decimal),
     ("wb_signature", changed_signature),
     ("wb_name", changed_scratch),

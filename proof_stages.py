@@ -368,3 +368,84 @@ class Named(Stages):
         start = self.place(at, more(fuel, stride), walk, frame, code)
         after = {run: self.place(place, fuel, run.args[2], (run.args[0], *run.args[3:]), code) for run, place in following}
         return f"{{{start.pretty()} ==\n   {replaced(value, after).pretty()} : S.Value}}"
+
+
+class Sections(Named):
+    """Split a resize at the stretches of instructions between its branches.
+
+    On each arm a Keep can feed a store into the next Keep. Running them
+    together repeats the earlier computation at each use, while one lemma
+    per turn can take hundreds of lemmas just to discharge the forks.
+    """
+
+    def __init__(self, book, types, sharing=None):
+        super().__init__(book, types)
+        self.sharing = sharing
+
+    def place(self, at, fuel, walk, frame, code):
+        if self.sharing and at not in self.places:
+            # A push leaves nested local updates, repeated by every
+            # following resize. Name their shared parts in the statement
+            # of the lemma, keeping the evaluator's inputs transparent.
+            short = self.sharing.abbreviate
+            walk = Term(walk.name, (short(walk.args[0]), *walk.args[1:]))
+            frame = (*frame[:2], short(frame[2]), *frame[3:])
+        return super().place(at, fuel, walk, frame, code)
+
+    def leap(self, fuel, walk, frame):
+        def starts(run):
+            if run.args[2].name != ".Wasm_3a_Walk":
+                raise Unsupported("a procedure section waits for a walk")
+            state, _, plan, _ = run.args[2].args
+            if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
+                    or plan.name != ".Wasm_3a_Keep"):
+                return False
+            if self.sharing:
+                # With a push and a resize, each earlier branch reaches
+                # its own final stores. Group them into the preceding
+                # lemma unless the next instruction starts a new resize.
+                return (plan.args[1] != Term(".Wasm_3a_Arrived")
+                        or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
+            # A single instruction often just closes a block.
+            return plan.args[0] != Term("#", (1,))
+
+        value = self.turn(walk, frame)
+        for stride in range(1, fuel + 1):
+            runs = self.ahead(value)
+            if not runs or any(map(starts, runs)) or stride == fuel:
+                # All arms stop with the same remaining fuel. The turn
+                # lemma leaves it variable and keeps the code concrete.
+                return stride, value, runs, ({}, [], None)
+            value = replaced(value, {r: self.turn(r.args[2], (r.args[0], *r.args[3:])) for r in runs})
+
+    def stated(self, goal, here, value, following, kept):
+        return super().stated(goal, here, value, following, self.codes)
+
+    def prove(self, fuel, walk, frame):
+        if self.count == 0:
+            self.initial = fuel
+        if self.sharing:
+            self.sharing.count(walk.args[0])
+            self.sharing.count(frame[2])
+        proof, value = super().prove(fuel, walk, frame)
+        # A later section has already proved its result. Only the name
+        # needs to appear in each arm that leads to it.
+        return proof, self.reached(value)
+
+    def reached(self, value):
+        return value if value in self.results.values() else super().reached(value)
+
+    def expand(self, result):
+        """Recover the symbolic result without running the procedure a second time."""
+        values = {}
+        for value, name in self.results.items():
+            values[name] = replaced(value, values)
+        return values[result]
+
+    def fuel(self, count):
+        # The initial fuel also occurs in the final, unabbreviated join.
+        # Keep its spelling identical there and in the first lemma.
+        return super().fuel(count) if count == self.initial else Term("#", (count,))
+
+    def sooner(self, fuel, left, turns):
+        return self.fuel(fuel)

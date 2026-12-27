@@ -247,6 +247,30 @@ segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
 
+### Growing through a record field
+
+[opt_fact](../examples/grow_through/laws/opt_fact.bend) appends default
+`OptFact` rows while `o.facts.len <= symbol`. The two readers check the
+same owner and field at the length read and the push. The logical input
+is the table behind that reference. The [execution proof](../examples/grow_through/BACKEND.bend)
+starts each round with the owner address. The quoted code must load the
+array reference at offset 10 to obtain the header. Each appended row has
+eight zero bytes for flags and calls and eight 0xff bytes for literal.
+
+The [record growth assumptions](#growing-a-record-array) apply with an
+inclusive limit. Reserve `16 * max(0, signed(symbol) + 1 - length)` bytes,
+counting in mathematical integers. A negative index needs no growth.
+The live 120-byte owner must be disjoint from the header, payload, pool
+metadata and scratch. The [short-capacity proof](../tests/grow_through.bend)
+excludes success if even one required row is missing. This case covers a
+single constant push each round.
+
+For growth through a field, even `--kernel-only` replay reconstructs the
+receipt's assumptions and exclusions from the checked rows and audited ABI.
+It rejects a changed owner offset, a strict limit in the reservation, or
+a missing scratch requirement. This profile requires format 8. Establishing
+these conditions at each call site remains the caller's responsibility.
+
 ### Enlarging arrays inside a record
 
 [check_root_index](../examples/checker/root-index/LAWS.bend) enlarges one
@@ -1624,9 +1648,12 @@ stores the length zero and then moves the cursor of the arena back to the start 
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
 side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
 
-`resize()` gives such an array any length. New elements hold a fill value, a plain number. An array of records can
-only become shorter: on the source side it faults when it would grow. A length below zero or above 32 bits faults.
-The plan part `Fitting` covers the code, from the load of the old length to the store of the new one. It changes one
+`resize()` gives such an array any length. New elements hold a plain number or a constant record.
+A missing fill value allows only shrinking or keeping the length. A length below zero or above 32 bits faults.
+For a record, both readers check each field in declaration order. They accept zero, signed minus one and
+literal flags, including defaults expanded from the declaration. They refuse a field read from a variable.
+The plan part `Fitting` begins with the draft stores or the load of the old length, and ends with the store
+of the new one. It changes one
 array, and every other field that the machine sees then is a number of the record. The code compares the two lengths
 and takes one of two ways.
 
@@ -1643,11 +1670,52 @@ has to store the fill value in the element at the counter, over the whole width 
 and go back. The last visit has to leave the loop without a store. The loop may not assign its bound or its base. Then
 the new elements all hold that value, for any number of rounds.
 
+For a record fill the machine checks every store against the layout of the array and the live stack frame.
+The draft starts at the frame base and fills consecutive columns in order, without padding. Each loop visit
+copies exactly one whole draft to its own destination. It cannot change the draft, move the frame or replace
+the copy with a single store across several columns. The `coro_path_pop` proof checks the optimized code for
+a four-field draft with three default sentinels. Its guard only permits shortening. `tests/FitCases.bend`
+also checks a growing array, including the contents of two new rows and the old prefix.
+
 The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
 other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own
 proof, since its receipt would say nothing about these pools. The receipt names each array that gets another length. It assumes that such an array owns its pool, that the cursor of
 the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
 else. `tests/FitCases.bend` lists wrong bodies that have to fault.
+
+[`life_mark_root_read`](../examples/lifetimes/mark-root-read) requires a root index in bounds
+and both the roots and the read marks to have fewer than 2³² rows. Under these conditions
+the proof gives the entire projected record on return. A positive activity, a clear dirty
+flag and a positive root enable the update if either the frame or the class frame matches
+the island. When the mark is missing, the table grows to the number of roots with zeroes
+in the new rows. The update then stores the activity at the selected index. Every other
+mark is preserved. The witness for the entry conditions starts with two roots and no marks
+and takes the growth path.
+
+[`life_set_contents`](../examples/lifetimes/set-contents) takes a nonnegative root
+index in bounds. Both the index and the new contents must fit signed 32 bits.
+The read and stamp lengths must fit signed 64 bits, the incremented index must
+fit unsigned 32 bits and both counters must admit a signed increment. The proof
+gives all nine observed fields on return. A change advances the held epoch and
+can dirty the current observer during discovery. The inlined `life_mark_dirty_groot`
+then tests the revised row. Its entry condition still holds after that edit. If
+the row qualifies, the function sets its dirty flag and appends the index. It
+always advances the contents stamp and writes it at the root index, extending
+the stamp table with zeroes through that index if needed.
+
+For these stepwise procedures with a resize, a manual source proof can leave
+`BACKEND.bend` to the path search. In the root mark proof the search groups the turns
+of the procedure up to the next stretch of instructions in the plan. Each lemma leaves
+the remaining fuel as a variable, so the kernel stops there. The proof joins the lemmas
+with the actual fuel, checks the staged code against the quoted body and shares the
+intermediate results across branches. The target equality still covers inputs outside
+the source entry conditions. Full replay regenerates the proof and checks its digest
+when there is no supplied backend.
+
+With both a push and a resize, the search also names shared local updates
+and groups final stores with the preceding section. It recovers the complete
+symbolic result from those sections for the source comparison. Each section
+and the final comparison still have to pass the kernel.
 
 A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
 that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
@@ -2041,8 +2109,14 @@ depth, or if its first local after any guards reads the row at one of
 its numbers. The source model and the Wasm model each replace a nested
 call with a copy of the body that has one call less, and with a fault
 once none is left. Both take the number of calls from the same guard
-constant, or from the row count of that table plus one. A query with a
-loop among its statements takes the rows. A wrong number can fail a
+constant, or from the row count of that table plus one. A guard
+`depth >= K` in the second statement after a first `if` supplies
+`K + 1` calls, including the last one that tests the cutoff. The
+[growth query](../examples/codegen/recursive/heap-type-growth.json)
+can revisit a type. Each loop inside a branch has its own bound from
+the number of field rows. An open path in `S.toured` may reach the
+cutoff at a type row. The same check still rejects an exhausted loop
+and a missing row. A wrong number can fail a
 proof but cannot make a false one pass, because running out faults and
 the safety theorem excludes faults. The kernel audit checks that every
 recursive call in the Wasm body names the proved function and passes all
@@ -2050,6 +2124,17 @@ its arguments: three if the entry guard gives the bound, or the record
 and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
+
+In a walk over children, an `if` and any following `else if` arms can
+choose the first row after the cursor declaration and before the
+`while`. Each arm must assign that same cursor exactly once. The capture
+binds the initializer once, uses the first matching assignment and keeps
+the old value if no test succeeds. No initializer, guard or assignment
+may call the query itself. [The field query](../examples/codegen/recursive/from-bytes.json)
+uses a single guard. [The lifetime checker](../examples/checker/recursive/has-generics.json)
+reads the declaration of a struct or enum and selects a tuple's first
+field in a second arm. Its earlier guard `depth > 16` allows recursion
+at depth 16. The call at depth 17 still tests the type index first.
 
 A query that copies its row keeps the copy in a stack frame while it
 calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)

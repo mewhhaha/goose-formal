@@ -1,0 +1,4 @@
+[
+  {"function": "check_push_type_chain", "requires":
+    ["<=", ["+", 1, ["len", ["field", "c", "integer_work"]]], 9223372036854775807]}
+]

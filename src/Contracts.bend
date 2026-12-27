@@ -103,6 +103,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Ends{record,field,routes,start}
     case G.Tours{record, field, other, hops, start}:
       G.Tours{record,field,other,hops,start}
+    case G.VisitsTwo{record, field, other, hops, last, start, depth}:
+      G.VisitsTwo{record,field,other,hops,last,start,depth}
     case G.ValidRuns{record, field, first, count, target}:
       G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
@@ -134,6 +136,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
       G.GrowRecord{array,target,bytes}
+    case G.GrowThrough{array,last,bytes}:
+      G.GrowThrough{array,last,bytes}
     case G.ScratchByte{byte,padding}:
       G.ScratchByte{byte,padding}
     case G.CursorPrefix{result}:

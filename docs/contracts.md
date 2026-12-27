@@ -833,6 +833,29 @@ the two tables. With `"stop"` at the end, as for the declaration of a
 type, the row only has to exist. A path must end before it has visited
 more types than there are, and each list of fields on it must end as well.
 
+The cursor can also take a new value under a guard just before the loop.
+[`cg_from_bytes_needs_check`](../examples/codegen/recursive/from-bytes.json)
+starts at `t.first`. For a struct with a declaration, it replaces that
+cursor with `p.nodes[t.declaration].first`. The two readers evaluate
+the initializer first, then the test and only the selected value. The
+condition checks both field lists of a struct even when the declaration
+supplies the cursor. For an ordinary checked struct they list the same
+fields. Tuples use only their own list, and padding fields need no type.
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --only cg_from_bytes_needs_check --wasm -O2
+```
+
+[`model_zero_is_value`](../examples/codegen/recursive/zero-value.json)
+starts with an empty list. A struct or enum uses the list on its
+declaration, if present. A tuple uses its own list. Only fixed arrays
+follow their element, and padding fields skip their type. The proof
+counts the rows along these paths, so the condition also checks them
+when the depth guard or an early answer would stop the query sooner.
+For example, in `struct Cell { next: Cell&, key: i64, }`, the reference
+is a leaf. It requires a value other than zero. The query never follows
+the link from the reference back to `Cell`.
+
 Some queries read the first row without a test for a negative index, such
 as [`cg_field_defaults`](../examples/codegen/recursive/field-defaults.json).
 Their links end in `"required"`, and a second part, joined to the `ends`
@@ -874,6 +897,32 @@ Its condition is an `ends` for the start row and, joined by `&&`,
 `["signed>=", "depth", 0]`. The proof counts the calls from the depth and
 the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
 has these lemmas.
+
+For a query with two tables, `visits` takes the same second table and
+routes as `ends`. Both [the heap growth query](../examples/codegen/recursive/heap-type-growth.json)
+and [the reference query](../examples/codegen/recursive/heap-type-refs.json)
+test the row index first, then return at `depth >= 12`. The last depth
+that can recurse is 11. Both conditions also require a nonnegative depth.
+Only a route back to the type table spends one level. A list of fields or
+variants must end within its own visit bound every time it is entered.
+For example, the growth query can follow a `Cell&` field of `Cell` back
+to the same type until depth 12. A sibling list that never ends fails
+the condition even if its first field could decide the answer. The routes
+can also inspect the type of a padding field that the query skips.
+
+[`life_has_generics`](../examples/checker/recursive/has-generics.json)
+takes a nonnegative depth and stops after depth 16. A negative type
+index returns true even past that cutoff. A reference, slice or array
+follows its element. For a struct or enum, the path to the fields goes
+through a nonnegative declaration index. A missing declaration leaves
+the cursor at its negative initializer. A tuple uses its own first
+field. Each list must end, but references can lead back to a type the
+query has already seen.
+
+```sh
+./gooxedo batch "$src/main.goose" examples/compiler.json --wasm -O2 \
+  --only cg_heap_type_can_grow --only cg_heap_type_has_ref_or_slice
+```
 
 [`source_embed_literal`](../examples/paths/embed-literal.json) takes
 the left child of a cast or a unary `*`. At a name it can instead
@@ -1400,14 +1449,30 @@ any number.
 | Source and calls | [FrameSource](../src/FrameSource.bend) follows the source with `cc_root_component_size` inside it, [FrameNested](../src/FrameNested.bend) its other queries, and [FrameRoot](../src/FrameRoot.bend) joins them to the captured tree |
 | Totality | [FrameTotal](../src/FrameTotal.bend) and [FrameCases](../src/FrameCases.bend) show that an admitted query answers within its weight |
 | Repeat lookup | [FrameReadback](../src/FrameReadback.bend) proves that a write sets the matching tag and bit 21 and stores the entire answer. [FrameRetry](../src/FrameRetry.bend) shows that a repeat leaves the returned program unchanged, even for stale hits. |
+| Fresh lookup | [FrameCold](../src/FrameCold.bend) proves that the ordinary fields survive every nested write. [FramePosted](../src/FramePosted.bend) connects a cold miss to its published frame. |
 | Linked body | [FrameLinked](../src/FrameLinked.bend) and [FrameHelper](../src/FrameHelper.bend) rebuild both functions around their calls |
 | Wasm | [FrameArms](../src/FrameArms.bend) joins the four loops, [FrameSearch](../src/FrameSearch.bend) follows one level, [FrameInduction](../src/FrameInduction.bend) the descent and [FrameExecution](../src/FrameExecution.bend) equates it with the source |
+
+For [any admitted cold computation](../examples/memo/frame_size/README.md#fresh-computation-after-publication)
+at a valid in-range key, the published frame agrees with running again
+after clearing all four C memo fields in every returned row. The fresh
+call also recreates the entire returned table.
+
+In a [partially populated frame cache](../examples/memo/frame_size/README.md#partially-populated-caches),
+a live entry must pass the [uncached layout check](../src/FrameInvariant.bend).
+The empty cache meets this condition. Installing a checked frame
+preserves it. Every hit at a valid in-range key then agrees in value
+with recomputation on the cold table, even when the latter writes
+other rows. The [backend proof](../examples/memo/frame_size/BACKEND.bend)
+applies this comparison to the linked Wasm bodies. These laws cover
+hits and independently certified insertions. A miss in a partially
+populated table can also read other kinds of memo entries. Their
+validity requires separate checks.
 
 For [open arrays](../examples/memo/frame_size/README.md#fresh-computation-for-open-arrays),
 clearing the requested row’s memo word and rerunning the query gives 24.
 A matching live frame therefore agrees with this computation if it holds
-24. No other row is consulted for its layout. The repeat law alone does
-not establish agreement for other kinds of type.
+24. No other row is consulted for its layout.
 
 The [receipt test](../tests/frame_size.py) compares all memory after each
 call of both functions with the same separate model as for the tails.
@@ -2365,10 +2430,113 @@ The compiler functions [`cg_length_load`](../examples/step_writers/cg_length_loa
 and [`cg_length_store`](../examples/step_writers/cg_length_store.json) both
 read `p.types[id]` through [`cg_static_prefix`](../examples/tables/prefix/conditions.json).
 Each requires `id < len(p.types)` at entry and proves the same condition
-for the call. The comparison uses the unsigned magnitude of `id`, so
+for the call. The comparison uses the unsigned bit pattern of `id`, so
 a negative index cannot select a row in a Wasm32 table. The proofs split
 on the signed tests `count < 65536` and `count <= 4294967295`. The
 condition admits all counts in both address modes.
+
+The query `cg_value_array_adaptation` needs no entry condition. It calls
+`cg_owner` on both type indices before it reads either row. A failed
+ownership test returns false. In particular, an empty table or an index
+outside the table is a defined input.
+
+### Emitting a span, a canonical address or a stack load
+
+[`cg_forward_span`](../examples/step_writers/cg_forward_span.json)
+can record three local reads. Each event stores a signed 32-bit operand
+and the position in the code just before that read. A local read adds
+one opcode and at most ten operand bytes, so the third position fits
+when `len(f.code) + 22 < 2^31`. The three slot numbers must also fit.
+These sufficient conditions apply even when the helper is absent or
+recording is disabled.
+
+[`cg_canonical_address`](../examples/step_writers/cg_canonical_address.json)
+needs no restriction on the arguments. When it emits a constant,
+the signed encoder supplies the ten bytes of scratch space required
+by `wb_slice_s`. The proof checks that call in both address modes.
+
+[`cg_sp_load64`](../examples/step_writers/cg_sp_load64.json)
+delegates its two local reads and offset calculation to
+[`cg_sp_slot_addr`](../examples/step_writers/cg_sp_slot_addr.json).
+Both functions require the same bounds.
+The slots must fit signed 32 bits and `len(f.code) + 11 < 2^31` leaves
+room for the second event position. Neither the offset nor the final
+load needs an event, even with 64-bit addresses.
+
+The seven calls in `cg_sp_slot_addr` include two constant encoders.
+Expanding the whole sequence in one proof exhausts memory. For a root
+with more than six such calls, the procedure rule proves each call
+separately. When `cg_sp_load64` calls the same function, it still uses
+the nested instruction sequence. Both readings produce the same Goose
+expression, including the two recorded events in their original order.
+
+### Saving a local and reading it again
+
+[`ws_pack`](../examples/step_writers/ws_pack.json) saves the count in
+a new local when it packs a wide slice. The local number is
+`f.params + len(f.locals)` before the push. First the sum must fit in
+a signed 64-bit word. Only then can the next test ask whether the
+result fits the signed 32-bit operand of the event. The save emits at
+most eleven bytes. Two more bytes precede the read, so
+`len(f.code) + 13 < 2^31` covers both event positions. The contract
+uses the same bounds for narrow slices, which need no local.
+
+[`cg_mark_regions`](../examples/step_writers/cg_mark_regions.json)
+always saves one mark. With a dynamic heap it saves another after the
+first push. The proof uses the length of the extended table to justify
+the second slot, `f.params + (len(f.locals) + 1)`. The contract bounds
+the old length below `2^31`, checks each addition and requires both slot
+numbers to fit signed 32 bits. Two two-byte global reads and the first
+save can precede the last event, so the bound is
+`len(f.code) + 15 < 2^31`. These conditions suffice even when an event
+is skipped or the second mark is unused.
+
+### Appending a row
+
+[`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)
+scans the table for an exact pair of symbol and type. Each checked i64
+increment happens strictly below the length, so the length must be
+nonnegative as a signed i64. A match can stop the scan at any row.
+Only a miss needs space for one more row. No bound on either stored
+word is needed.
+
+[`life_fp_map_clear`](../examples/step_writers/life_fp_map_clear.json)
+uses only the first `touched_len` entries of `touched`. Each must exist
+and name a slot in `keys`. The comparison widens the signed i32 index
+before comparing it as an unsigned word to the length, so a negative
+index fails for every Wasm32 array. Two entries may name the same slot.
+A nonpositive count clears the counters without indexing either table.
+There is no condition on the unused suffix or the old count of live keys.
+
+[`cg_abort_helper`](../examples/step_writers/cg_abort_helper.json) looks
+up an address and length. A match returns `abort_base + i`. Otherwise it
+appends the pair and returns `abort_base` plus the old length. The
+base must be nonnegative, as checked by `cg_abort`. The table
+length must fit a signed i64 and the mathematical sum of the base and
+length must be at most 2⁶³ − 1. This covers any earlier match too, since
+[`Countdown.offset`](../src/Countdown.bend) uses the loop's strict index
+bound. The sum in this condition never wraps.
+
+[`check_binding_push`](../examples/step_writers/check_binding_push.json)
+and [`check_interval_push`](../examples/step_writers/check_interval_push.json)
+increment `list.count` and append to the corresponding work table. The
+count must have room for one more in a signed i64. A negative `list.last`
+starts a list. Otherwise it must name a row **before** the push. The
+[`retained` lemma](../src/RowEdit.bend) proves that the old index still
+works when the checker links its row to the new one. An index equal to
+the old length could write a self-link, so the condition excludes it.
+
+[`check_push_type_chain`](../examples/step_writers/check_push_type_chain.json)
+uses the new length minus one as the index. Its condition bounds the
+mathematical sum `1 + len(c.integer_work)` by the largest signed i64.
+[`Appended.last`](../src/Appended.bend) proves that the subtraction
+cannot overflow. The previous chain head is copied without following it.
+
+[`opt_watch_dependency`](../examples/step_writers/opt_watch_dependency.json)
+first indexes `cache.watch_heads` by `node`. The head at that position
+must be negative or name a row of `cache.watches`. No other head needs
+to be valid. This covers both an early return for a matching summary
+and installing a new watch.
 
 ## Writing a condition
 
@@ -2420,6 +2588,7 @@ a parameter or a JSON array with the operation first.
 | `["probe", slots, rows, column, key, start, free, found]` | [A search of hash slots](#a-search-of-hash-slots) from i64 slot `start` that ends at a free slot or at the row with this key |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
+| `["visits", table, start, depth, last, routes, [other, more]]` | Each return to the first table costs one level. Each list in the second table must end within its row count |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["ends", table, start, routes, [other, routes]]` | The same for [paths through two tables](#recursion-bounded-by-the-rows), such as types and their fields |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |

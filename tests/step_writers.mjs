@@ -118,19 +118,26 @@ function slotSize(p, id, wide) {
 const ADDRESS = wide => wide ? 0x7en : 0x7fn;
 // Notes where an instruction begins, so that a later pass can change it.
 function note(f, opcode, operand) {
-  if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: narrow(operand), opcode});
+  // -O2 keeps the low 32 bits of the recorded operand. The instruction
+  // itself uses the whole slot, even outside the source entry condition.
+  if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: word(operand), opcode});
 }
 function get(f, slot) {
   if (slot >= f.params) note(f, 0x20n, slot);
   op(f, 0x20n, slot);
+}
+function slotAddress(f, wide, address, index, offset) {
+  get(f, address);
+  get(f, index);
+  f.code.push(0x42n, 3n, 0x86n, ...wide ? [0x7cn] : [0xa7n, 0x6an]);
+  if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
 }
 function set(f, slot) {
   if (slot >= f.params) note(f, 0x21n, slot);
   op(f, 0x21n, slot);
 }
 function save(f, type) {
-  const slot = f.params + BigInt(f.locals.length);
-  if (slot !== word64(slot)) throw new Fault();
+  const slot = word64(f.params + BigInt(f.locals.length));
   f.locals.push(type);
   note(f, 0x21n, slot);
   op(f, 0x21n, slot);
@@ -563,11 +570,11 @@ const UPDATES = {
     access(f, {1: 0x2dn, 2: 0x2fn, 4: 0x28n}[bytes] ?? 0x29n, 0n);
     if (![1, 2, 4].includes(bytes)) f.code.push(0xa7n);
   },
+  cg_sp_slot_addr([f, {cg_wide: wide}], address, index, offset) {
+    slotAddress(f, wide, address, index, offset);
+  },
   cg_sp_load64([f, {cg_wide: wide}], address, index, offset) {
-    get(f, address);
-    get(f, index);
-    f.code.push(0x42n, 3n, 0x86n, ...wide ? [0x7cn] : [0xa7n, 0x6an]);
-    if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
+    slotAddress(f, wide, address, index, offset);
     access(f, 0x29n, 3n);
   },
   cg_canonical_address([m, f, {cg_wide: wide}], bytes) {
@@ -655,6 +662,9 @@ const UPDATES = {
     if (i < 0) i = m.abort_helpers.push({address, length}) - 1;
     return word64(m.abort_base + BigInt(i));
   },
+  coro_path_pop([c], saved) {
+    if (saved >= 0n && saved < BigInt(c.coro_path.length)) c.coro_path.length = Number(saved);
+  },
   life_bump_gval_cell([l], cell) {
     if (l.discovery || cell < 0n) return;
     l.gcell_any_val_epoch = next(l.gcell_any_val_epoch);
@@ -665,6 +675,29 @@ const UPDATES = {
     if (l.cls_act <= 0n || l.cls_self_dirty || cell < 0n || at(l.cells, cell).frame !== l.island) return;
     if (BigInt(l.cell_read_act.length) <= cell) resize(l.cell_read_act, BigInt(l.cells.length), 0n);
     l.cell_read_act[Number(cell)] = l.cls_act;
+  },
+  life_mark_root_read([l], root) {
+    if (l.cls_act <= 0n || l.cls_self_dirty || root <= 0n) return;
+    const row = at(l.roots, root);
+    if (row.frame !== l.island && row.class_frame !== l.island) return;
+    if (BigInt(l.root_read_act.length) <= root) resize(l.root_read_act, BigInt(l.roots.length), 0n);
+    l.root_read_act[Number(root)] = l.cls_act;
+  },
+  life_set_contents([l], root, contents) {
+    const row = at(l.roots, root);
+    if (row.contents !== contents) {
+      l.held_epoch = next(l.held_epoch);
+      if (l.discovery && l.cls_act > 0n && root < BigInt(l.root_read_act.length) && at(l.root_read_act, root) === l.cls_act)
+        l.cls_self_dirty = true;
+    }
+    row.contents = word(contents);
+    if (!l.discovery && row.frame === 0n && row.class_frame < 0n && !(row.flags & 2n) && row.live_contents !== row.contents) {
+      row.flags |= 2n;
+      l.dirty_groots.push(word(root));
+    }
+    if (BigInt(l.root_stamps.length) <= root) resize(l.root_stamps, root + 1n, 0n);
+    l.contents_stamp = next(l.contents_stamp);
+    l.root_stamps[Number(root)] = l.contents_stamp;
   },
   // The marks lie in blocks of 1024, which are added when they are needed.
   life_par_vis_mark([st], node) {
@@ -802,6 +835,18 @@ const UPDATES = {
     s.width = k;
     print(t.text, k < 0n ? "-" : " no ");
     t.lines = seen;
+  },
+  called([b, e], i) {
+    at(b.rows, i).next = e.last;
+    if (b.open) {
+      if (i > e.last) e.last = i;
+      e.count = i;
+    }
+    const old = b.count, answer = e.count;
+    if (old > e.last) e.last = old;
+    e.count = old;
+    b.count = e.last;
+    return answer;
   },
   append_first([b, e], key) { e.first = addRow(b, key); e.last = e.first; },
   attach([b, e], key) {
@@ -1029,6 +1074,15 @@ const COMMON = {
   cg_branch: {arguments: [0n, 1n, 2n], labels: [0n, 1n, 2n], parallel: [0n, 1n, 1n]},
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
+  life_mark_root_read: {
+    arguments: [-1n, 0n, 1n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], cls_self_dirty: [0n, 0n, 0n, 1n],
+    frame: [0n, 1n, -1n], class_frame: [0n, 1n, -1n], island: [0n, 1n, -1n],
+  },
+  life_set_contents: {
+    arguments: [-1n, 0n, 0n, 1n, 2n, 3n], contents: [-1n, 0n, 1n], live_contents: [0n, 1n, 2n],
+    cls_act: [1n, 1n, 0n], root_read_act: [1n, 1n, 2n], cls_self_dirty: [0n, 0n, 1n],
+    frame: [0n, 0n, 1n], class_frame: [-1n, -1n, 1n], flags: [0n, 1n, 2n, 4n],
+  },
   life_par_vis_mark: {
     arguments: [0n, 0n, 1n, 2n, 3n, 1023n, 1024n, 3072n, 5121n], vis_keys: [-1n, -1n, 0n, 1n, 2n], vis_gen: [0n, 1n, 2n], vis_cur: [0n, 1n, 2n],
   },
@@ -1084,8 +1138,9 @@ const COMMON = {
       (0x7ff0n << 48n) - 1n, (0x7ff0n << 48n) + 1n, -(0x10n << 48n), -(0x10n << 48n) - 1n, (1n << 63n) - 1n],
   },
 };
-// How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, cc_map_value: 17000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+// Minimum successful runs among the 20,000 inputs, including writers
+// promoted from partial proofs that still have entry conditions.
+const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -1143,7 +1198,19 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
   const resized = signature.emission?.fits ?? [];
+  const branches = new Set();
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
+  const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
+  const links = {first: 0, previous: 0};
+  const slots = {cg_forward_span: 3, cg_sp_slot_addr: 2, cg_sp_load64: 2}[name];
+  const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
+  const search = {first: 0, later: 0, appended: 0};
+  const abort = name === "cg_abort_helper";
+  if (slots || saves || abort) counts.outside = 0;
+  let secondOnly = 0;
+  const pathCases = new Set();
+  const rootMarks = new Set();
+  const contentsPaths = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -1223,6 +1290,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     let args = (integers || params.includes(12)) ? draw() : undefined;
     ALIKE[name]?.(model, ...args, pick);
+    // Force the last encodable slot, with a second recorded save just beyond it.
+    if (saves === 2 && run === 0) {
+      const [f, flags] = model;
+      f.params = (1n << 31n) - 1n - BigInt(f.locals.length);
+      f.record_events = flags.cg_dynamic_heap = 1n;
+    }
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
     if (stack) {
@@ -1237,6 +1310,44 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    if (name === "called" && model[0].rows.length && run % 4) {
+      // Exercise both arms after a valid access. Keep the other draws
+      // for out-of-bounds indices, including negative numbers.
+      args[0] = BigInt(pick(model[0].rows.length));
+      branches.add(model[0].open);
+    }
+    // The test buffers are short enough for all the recorded positions.
+    // Keep checking the complete memory even if a slot is out of range.
+    const firstSlot = saves && model[0].params + BigInt(model[0].locals.length);
+    const outsideSlot = slots ? args.slice(0, slots).some(x => word(x) !== x) :
+      saves && (word(firstSlot) !== firstSlot || (saves === 2 && word(firstSlot + 1n) !== firstSlot + 1n));
+    if (linked) {
+      // The machine can also write a self-link at the newly appended index
+      // or wrap an overflowing count. Neither counts as a valid input here.
+      const [c, {last, count}] = model;
+      if (count < (1n << 63n) - 1n && last < BigInt(c[linked].length)) {
+        links[last < 0n ? "first" : "previous"]++;
+      }
+    }
+    // Keep checking wrapped answers and all memory even when the base
+    // is a sentinel or the index of the next insertion could overflow.
+    const outside = outsideSlot || abort && (model[0].abort_base < 0n ||
+      model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (!outside && (abort || name === "check_note_literal_use")) {
+      const match = abort
+        ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
+        : model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
+      search[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
+    }
+    if (name === "coro_path_pop") {
+      const [saved] = args, n = BigInt(model[0].coro_path.length);
+      pathCases.add(saved < 0n ? "negative" : saved > n ? "longer" : saved === n ? "same" : saved ? "prefix" : "empty");
+    }
+    const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
+    const before = name === "life_set_contents" && {
+      epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
+      published: model[0].dirty_groots.length, stamps: model[0].root_stamps.length,
+    };
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -1262,13 +1373,51 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
+    if (oldMarks !== undefined && model[0].root_read_act.length > oldMarks) {
+      const {roots, island} = model[0];
+      const {frame, class_frame} = roots[Number(args[0])];
+      if (frame !== class_frame) rootMarks.add(frame === island ? "frame" : "class_frame");
+    }
+    if (before) {
+      const {held_epoch, cls_self_dirty, dirty_groots, root_stamps} = model[0];
+      if (!before.dirty && cls_self_dirty) contentsPaths.add("observer");
+      if (held_epoch === before.epoch) contentsPaths.add("unchanged");
+      if (dirty_groots.length > before.published)
+        contentsPaths.add(root_stamps.length > before.stamps ? "push and resize" : "push");
+    }
     if (stack) assert.equal(instance.exports.s.value, frame);
-    counts.returns++;
+    if (saves === 2 && outside && word(firstSlot) === firstSlot && model[0].record_events && model[1].cg_dynamic_heap) secondOnly++;
+    if (outside) counts.outside++;
+    else counts.returns++;
   }
-  // Keep the length writers' previous coverage and exercise their index check too.
-  const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
-  if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
-  const least = partial || lengthWriter ? LEAST[name] ?? 19000 : 500;
+  if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency", "life_fp_map_clear"].includes(name);
+  if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
+  if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
+  if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");
+  if (slots || saves) {
+    assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);
+    assert.equal(counts.faults, 0);
+  }
+  if (abort || name === "check_note_literal_use") {
+    assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
+  }
+  if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
+  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
+  if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
+  const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
+  if (name === "coro_path_pop") {
+    assert.equal(pathCases.size, 5);
+    assert.equal(counts.returns, 20000);
+  }
+  if (name === "life_mark_root_read") {
+    assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");
+    assert(counts.returns > 15000 && counts.faults > 2000, "exercise both valid and out-of-range root indices");
+  }
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
+  if (name === "life_set_contents") {
+    assert.deepEqual(contentsPaths, new Set(["observer", "unchanged", "push and resize", "push"]));
+    assert(counts.returns > 6000 && counts.faults > 6000, "exercise both valid and out-of-range root indices");
+  }
   console.log(name, "matched", counts);
 }

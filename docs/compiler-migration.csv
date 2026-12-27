@@ -1,0 +1,761 @@
+module,function,plan,source,wasm_signature,wasm_body
+cache.goose,cache_expect,full,same,same,changed
+cache.goose,cache_get_i32,full,changed,not emitted,not emitted
+cache.goose,cache_get_u32,full,changed,not emitted,not emitted
+cache.goose,cache_get_u64,full,changed,not emitted,not emitted
+cache.goose,cache_get_u8,full,same,not emitted,not emitted
+cache.goose,cache_is_hex64,full,same,same,changed
+cache.goose,cache_parse_uint,full,same,same,changed
+cache.goose,cache_put_i32,full,same,not emitted,not emitted
+cache.goose,cache_put_u32,full,same,not emitted,not emitted
+cache.goose,cache_put_u64,full,same,not emitted,not emitted
+cache.goose,cache_put_u8,full,same,not emitted,not emitted
+cache.goose,cache_rotl64,full,same,not emitted,not emitted
+cache.goose,cache_rotr32,full,same,not emitted,not emitted
+cache.goose,cache_sip_round,full,same,not emitted,not emitted
+cache.goose,cache_sp_bytes,full,changed,same,changed
+cache.goose,cache_sp_i64,full,same,not emitted,not emitted
+cache.goose,cache_sp_u8,full,same,not emitted,not emitted
+cache.goose,cache_watch_active,full,same,same,changed
+checker.goose,check_add_root,full,changed,same,changed
+checker.goose,check_addressable,full,changed,not emitted,not emitted
+checker.goose,check_align,full,same,same,changed
+checker.goose,check_array_member_builtin,full,same,same,changed
+checker.goose,check_binding_push,partial,same,same,changed
+checker.goose,check_bottom,full,same,same,changed
+checker.goose,check_branch_array_literal,full,same,same,changed
+checker.goose,check_const_kind_name,full,same,same,changed
+checker.goose,check_const_what,full,same,not emitted,not emitted
+checker.goose,check_constant_fits,full,same,same,changed
+checker.goose,check_constant_wrap,full,same,same,changed
+checker.goose,check_context_float,full,same,same,changed
+checker.goose,check_copy_roots,full,changed,not emitted,not emitted
+checker.goose,check_defer_pointee,full,same,same,changed
+checker.goose,check_effect_key,full,same,not emitted,not emitted
+checker.goose,check_effect_slot,full,same,not emitted,not emitted
+checker.goose,check_empty_tree,full,same,same,changed
+checker.goose,check_environment_head,full,changed,not emitted,not emitted
+checker.goose,check_expansion_fixed,full,same,same,changed
+checker.goose,check_find_binding,full,same,same,changed
+checker.goose,check_float,full,same,not emitted,not emitted
+checker.goose,check_float_constant_tree,full,same,same,changed
+checker.goose,check_float_literal_tree,full,same,same,changed
+checker.goose,check_function_cutoff,full,same,same,changed
+checker.goose,check_global_value,full,same,not emitted,not emitted
+checker.goose,check_in_defer_body,full,same,same,changed
+checker.goose,check_index_value,full,same,same,changed
+checker.goose,check_init_binding,full,same,same,changed
+checker.goose,check_integer,full,same,not emitted,not emitted
+checker.goose,check_integer_bits,full,same,not emitted,not emitted
+checker.goose,check_interval_push,partial,same,same,changed
+checker.goose,check_is_value_cfg,full,same,not emitted,not emitted
+checker.goose,check_list_count,full,same,same,changed
+checker.goose,check_list_push,full,same,same,changed
+checker.goose,check_literal_parameter,full,changed,not emitted,not emitted
+checker.goose,check_literal_scalar,full,same,not emitted,not emitted
+checker.goose,check_literal_tree,full,same,same,changed
+checker.goose,check_mark_literal_binding,partial,same,not emitted,not emitted
+checker.goose,check_max,full,same,not emitted,not emitted
+checker.goose,check_min,full,same,not emitted,not emitted
+checker.goose,check_name_bucket,full,same,not emitted,not emitted
+checker.goose,check_namespace_in,full,same,same,changed
+checker.goose,check_narrowed_add,full,same,same,changed
+checker.goose,check_need_active,full,same,same,changed
+checker.goose,check_nonnegative_get,full,changed,changed,changed
+checker.goose,check_note_literal_use,partial,same,same,changed
+checker.goose,check_numeric,full,same,not emitted,not emitted
+checker.goose,check_numeric_value_type,full,changed,not emitted,not emitted
+checker.goose,check_obvious_void_body,full,same,same,changed
+checker.goose,check_own_local,full,same,same,changed
+checker.goose,check_pattern_first,full,same,same,changed
+checker.goose,check_pattern_last,full,same,same,changed
+checker.goose,check_pattern_literal,full,same,same,changed
+checker.goose,check_place_root,full,same,ambiguous,ambiguous
+checker.goose,check_primitive_token,full,same,same,changed
+checker.goose,check_proven_nonnull,full,same,same,changed
+checker.goose,check_push_type_chain,partial,same,same,changed
+checker.goose,check_reference_kind,full,same,same,changed
+checker.goose,check_resolve_component,full,same,same,changed
+checker.goose,check_root_head,full,changed,not emitted,not emitted
+checker.goose,check_root_index,full,changed,same,changed
+checker.goose,check_spec_hash_head,full,changed,not emitted,not emitted
+checker.goose,check_specialization_head,full,changed,not emitted,not emitted
+checker.goose,check_storage_type,full,same,same,changed
+checker.goose,check_tail_contains,full,same,same,changed
+checker.goose,check_unsigned,full,same,not emitted,not emitted
+checker.goose,check_valueless_tail,full,same,same,changed
+checker.goose,check_variable_index,full,same,not emitted,not emitted
+checker.goose,coro_frame_field,full,same,not emitted,not emitted
+checker.goose,coro_ident,full,same,same,changed
+checker.goose,coro_scope_is_inside,full,same,not emitted,not emitted
+checker.goose,diag_append_did_you_mean,full,same,same,changed
+checker.goose,diag_lower_byte,full,same,not emitted,not emitted
+checker.goose,gp_grow_check_scope_column,full,same,same,changed
+checker.goose,lin_holds_nothing,full,same,same,changed
+checker.goose,lin_in_trusted,partial,same,same,changed
+checker.goose,lin_is_storage_place,full,same,same,changed
+checker.goose,lin_real_fn,partial,same,same,changed
+checker.goose,lin_scope_is_inside,full,same,same,changed
+checker.goose,lin_unwrap_synth,full,same,same,changed
+checker.goose,lin_var_named,full,same,same,changed
+checker.goose,watch_chk_clear_syn_cache,full,same,not emitted,not emitted
+checker.goose,watch_chk_note_call,full,same,same,changed
+checker.goose,wchk_decode_node,full,changed,not emitted,not emitted
+checker.goose,wchk_decode_scope,full,same,not emitted,not emitted
+checker.goose,wchk_decode_tok,full,changed,not emitted,not emitted
+checker.goose,wchk_mapped_type,full,changed,not emitted,not emitted
+checker.goose,wchk_op_bucket_key,full,same,not emitted,not emitted
+checker.goose,wchk_prim_code,full,same,same,changed
+checker.goose,wchk_ty_rec_eq,full,changed,not emitted,not emitted
+checker.goose,wchk_type_is_unlaid,full,same,same,changed
+checker_lifetimes.goose,life_alt_depth,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_alt_flags,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_alt_same,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_alt_type,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_assume_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_assume_link_nc,full,changed,same,changed
+checker_lifetimes.goose,life_assume_meta,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_body_or_globals,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_build_find_small,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_build_slot,full,same,same,changed
+checker_lifetimes.goose,life_bump_gval_cell,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_canon,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_cautious,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_class_slot,partial,same,same,changed
+checker_lifetimes.goose,life_clear_kills,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_cls_global_ok,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_covers,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_cycle_head,full,same,same,changed
+checker_lifetimes.goose,life_cyclic,full,same,same,changed
+checker_lifetimes.goose,life_defer_target_hold_mark,full,missing,,
+checker_lifetimes.goose,life_defer_target_mark,full,missing,,
+checker_lifetimes.goose,life_depth,full,same,same,changed
+checker_lifetimes.goose,life_depth_code,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_depth_note,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_dest_reached,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_effect_recursive,full,same,same,changed
+checker_lifetimes.goose,life_elsewhere,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_equal,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_failure_message,full,same,same,changed
+checker_lifetimes.goose,life_field_killed,full,same,same,changed
+checker_lifetimes.goose,life_find,full,same,same,changed
+checker_lifetimes.goose,life_find_exit,full,same,same,changed
+checker_lifetimes.goose,life_fn_owned_by,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_for_path,full,same,same,changed
+checker_lifetimes.goose,life_fp_map_clear,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_fp_map_get,full,changed,same,changed
+checker_lifetimes.goose,life_fpw_field_ord,full,same,same,changed
+checker_lifetimes.goose,life_fpw_hash_type,full,changed,same,changed
+checker_lifetimes.goose,life_frame_for,full,same,same,changed
+checker_lifetimes.goose,life_frame_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_future_hash_match,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_has_bytes,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_has_class_root,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_hash_finish,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_hash_step,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_holds_scan,full,same,same,changed
+checker_lifetimes.goose,life_holds_walk,full,same,same,changed
+checker_lifetimes.goose,life_i32map_get,full,changed,same,changed
+checker_lifetimes.goose,life_in_scope,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_index_bucket,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_is_global_bound,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_is_holder_cell,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_is_ref,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_isl_can_decode_root,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_isl_clear_dec_tables,full,same,same,changed
+checker_lifetimes.goose,life_isl_enc_cls_ord,full,same,same,changed
+checker_lifetimes.goose,life_isl_find_cal_slot,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_isl_find_lsym_ord,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_isl_get_len,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_isl_key_hash_i32,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_isl_key_hash_i64,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_isl_make_alt,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_isl_shift_val,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_kill_matches_root,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_leaf_hash,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_leaf_offered,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_leaf_offered_in,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_leaf_stamp,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_mark_cell_read,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_mark_dirty_gcell,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_mark_dirty_groot,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_mark_set,full,same,same,changed
+checker_lifetimes.goose,life_mask_has,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_merged,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_mix,full,missing,,
+checker_lifetimes.goose,life_mod_map_get,partial,changed,not emitted,not emitted
+checker_lifetimes.goose,life_named_result_push,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_nearest_recursive_slow,partial,same,same,changed
+checker_lifetimes.goose,life_new_set,full,same,same,changed
+checker_lifetimes.goose,life_next_holder,full,same,same,changed
+checker_lifetimes.goose,life_next_live,full,same,same,changed
+checker_lifetimes.goose,life_next_local_holder,full,changed,same,changed
+checker_lifetimes.goose,life_note_class_storage_read,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_only_static,full,same,same,changed
+checker_lifetimes.goose,life_paged_get,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_pair_bucket,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_dec_root,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_par_set_wl_r2s,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_sr_get,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_sr_set,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_ss_get,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_ss_set,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_par_vis_mark,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_place_holds,full,changed,same,changed
+checker_lifetimes.goose,life_plain_ref,full,same,same,changed
+checker_lifetimes.goose,life_pop_holds,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_push_dep_root,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_push_future,full,same,same,changed
+checker_lifetimes.goose,life_reached,full,same,same,changed
+checker_lifetimes.goose,life_read_bucket,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_reset_validation,full,same,same,changed
+checker_lifetimes.goose,life_root_class,full,same,same,changed
+checker_lifetimes.goose,life_root_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_root_is_slot_container,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_root_relation,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_same,full,same,same,changed
+checker_lifetimes.goose,life_same_list,full,missing,,
+checker_lifetimes.goose,life_same_path,partial,same,same,changed
+checker_lifetimes.goose,life_set_has_nonstatic,full,missing,,
+checker_lifetimes.goose,life_set_is_shallow_for,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_set_kept,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_set_live,full,changed,same,changed
+checker_lifetimes.goose,life_slice_slot_params,full,same,same,changed
+checker_lifetimes.goose,life_span_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_storage_path,full,same,same,changed
+checker_lifetimes.goose,life_summary_insert,partial,same,not emitted,not emitted
+checker_lifetimes.goose,life_summary_key,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_target_activation,partial,same,same,changed
+checker_lifetimes.goose,life_tf_is_ref,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_type_is_scalar,full,missing,,
+checker_lifetimes.goose,life_type_plain_ref_or_slice,full,missing,,
+checker_lifetimes.goose,life_type_void_or_scalar,full,missing,,
+checker_lifetimes.goose,life_typed_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_value_roots,full,same,same,changed
+checker_lifetimes.goose,life_visible,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_walk_hash,full,same,not emitted,not emitted
+checker_lifetimes.goose,life_watch_decode_lsym,full,changed,not emitted,not emitted
+checker_lifetimes.goose,life_watch_fp_clear,full,same,same,changed
+checker_operations.goose,operation_array_operand,full,same,same,changed
+checker_operations.goose,operation_binary,full,same,same,changed
+checker_operations.goose,operation_bool,full,same,same,changed
+checker_operations.goose,operation_field_operand,full,same,not emitted,not emitted
+checker_operations.goose,operation_ident,full,same,same,changed
+checker_operations.goose,operation_index,full,same,same,changed
+checker_operations.goose,operation_integer,full,same,same,changed
+checker_operations.goose,operation_leaf_binary,full,same,same,changed
+checker_operations.goose,operation_member,full,same,same,changed
+checker_operations.goose,operation_reject_if,partial,same,same,changed
+checker_operations.goose,operation_return,partial,same,same,changed
+checker_operations.goose,operation_type,full,same,same,changed
+checker_operations.goose,operation_unsigned_leaf,full,same,same,changed
+checker_operations.goose,operation_value_type,full,same,same,changed
+checker_operations.goose,operation_variant_arm,partial,same,same,changed
+checker_validation.goose,validation_array_type,full,same,same,changed
+checker_validation.goose,validation_builtin,full,same,same,changed
+checker_validation.goose,validation_c_identifier,full,same,not emitted,not emitted
+checker_validation.goose,validation_contains_binding,full,same,same,changed
+checker_validation.goose,validation_fresh_local,full,same,same,changed
+checker_validation.goose,validation_optional,full,changed,not emitted,not emitted
+checker_validation.goose,validation_temporary_write,full,same,same,changed
+checker_validation.goose,validation_thread_call_target,reported,same,same,changed
+checker_validation.goose,validation_value_type,reported,same,not emitted,not emitted
+checker_validation.goose,validation_varint,full,same,same,changed
+checker_validation.goose,validation_zero_layout,full,same,same,changed
+codegen.goose,cg_abort_helper,partial,missing,,
+codegen.goose,cg_aggregate,full,same,not emitted,not emitted
+codegen.goose,cg_align,full,same,same,changed
+codegen.goose,cg_allocator_body,full,same,same,changed
+codegen.goose,cg_assignment_operator,full,same,same,changed
+codegen.goose,cg_begin,full,changed,same,changed
+codegen.goose,cg_binding_head,full,same,not emitted,not emitted
+codegen.goose,cg_binding_result_type,full,same,not emitted,not emitted
+codegen.goose,cg_borrowed_sequence,full,same,same,changed
+codegen.goose,cg_branch,reported,changed,same,changed
+codegen.goose,cg_byte_record,full,same,same,changed
+codegen.goose,cg_call_sroa_return,full,same,same,changed
+codegen.goose,cg_callback_expression,partial,same,same,changed
+codegen.goose,cg_canonical_address,partial,same,same,changed
+codegen.goose,cg_capture_count,full,same,not emitted,not emitted
+codegen.goose,cg_capture_head,full,same,not emitted,not emitted
+codegen.goose,cg_capture_row,full,same,not emitted,not emitted
+codegen.goose,cg_close_constructor,full,same,same,changed
+codegen.goose,cg_const_divisor,full,same,same,changed
+codegen.goose,cg_const_integer,full,same,same,changed
+codegen.goose,cg_control,full,changed,not emitted,not emitted
+codegen.goose,cg_coro_tag_info,full,same,same,changed
+codegen.goose,cg_decl_diverges,full,same,same,changed
+codegen.goose,cg_destination,full,same,same,changed
+codegen.goose,cg_diverges,full,same,not emitted,not emitted
+codegen.goose,cg_elements_function,full,changed,not emitted,not emitted
+codegen.goose,cg_emit_in_span,partial,same,same,changed
+codegen.goose,cg_emit_type,full,same,not emitted,not emitted
+codegen.goose,cg_encoded_scalar,full,same,same,changed
+codegen.goose,cg_end,full,changed,same,changed
+codegen.goose,cg_enum_image,full,same,same,changed
+codegen.goose,cg_field_defaults,full,same,same,changed
+codegen.goose,cg_fill_each,full,same,same,changed
+codegen.goose,cg_fixed_result_channel,full,same,not emitted,not emitted
+codegen.goose,cg_fixed_vectors,full,changed,same,changed
+codegen.goose,cg_float_wrap_body,full,same,same,changed
+codegen.goose,cg_forward_result_channel,partial,same,same,changed
+codegen.goose,cg_forward_span,partial,same,same,changed
+codegen.goose,cg_frame,full,same,same,changed
+codegen.goose,cg_frame_address,full,changed,same,changed
+codegen.goose,cg_frame_owner,full,changed,same,changed
+codegen.goose,cg_frame_prefix,full,same,same,changed
+codegen.goose,cg_frame_tail_type,full,same,same,changed
+codegen.goose,cg_fresh_aggregate_expr,full,same,same,changed
+codegen.goose,cg_function,full,changed,not emitted,not emitted
+codegen.goose,cg_get,full,changed,same,changed
+codegen.goose,cg_global_pool_stride,full,same,same,changed
+codegen.goose,cg_has_yield,full,same,same,changed
+codegen.goose,cg_header_publish_body,full,same,same,changed
+codegen.goose,cg_heap_expr_has_call_or_mut,full,missing,,
+codegen.goose,cg_heap_expr_mentions_global,full,missing,,
+codegen.goose,cg_heap_expr_mentions_sym,full,missing,,
+codegen.goose,cg_heap_type_has_ref_or_slice,full,missing,,
+codegen.goose,cg_hoist_array_types_disjoint,full,same,same,changed
+codegen.goose,cg_hoist_unwrap,full,same,same,changed
+codegen.goose,cg_host_name,full,changed,not emitted,not emitted
+codegen.goose,cg_image_owner,partial,same,same,changed
+codegen.goose,cg_index_effects,full,same,same,changed
+codegen.goose,cg_inline_argument,partial,changed,same,changed
+codegen.goose,cg_inline_array_receiver,full,same,same,changed
+codegen.goose,cg_invert_comparison,full,same,same,changed
+codegen.goose,cg_length_load,full,changed,same,changed
+codegen.goose,cg_length_store,full,changed,same,changed
+codegen.goose,cg_local,full,same,same,changed
+codegen.goose,cg_local_slot_type,full,same,same,changed
+codegen.goose,cg_mark_publications,full,changed,same,changed
+codegen.goose,cg_mark_regions,partial,changed,same,changed
+codegen.goose,cg_may_contain_owner,full,changed,same,changed
+codegen.goose,cg_memo_bits,full,same,not emitted,not emitted
+codegen.goose,cg_memo_get,full,same,not emitted,not emitted
+codegen.goose,cg_memo_set,full,same,same,changed
+codegen.goose,cg_memo_write,full,same,not emitted,not emitted
+codegen.goose,cg_named_prefix,full,same,same,changed
+codegen.goose,cg_named_result,partial,same,not emitted,not emitted
+codegen.goose,cg_nonlocal_target,full,same,same,changed
+codegen.goose,cg_normalize,full,changed,same,changed
+codegen.goose,cg_numeric_opcode,full,same,same,changed
+codegen.goose,cg_owner,full,same,not emitted,not emitted
+codegen.goose,cg_prefix_mapping_body,full,same,same,changed
+codegen.goose,cg_private_place,full,same,same,changed
+codegen.goose,cg_raw_append_type,full,same,same,changed
+codegen.goose,cg_raw_slot,full,same,not emitted,not emitted
+codegen.goose,cg_raw_value,full,same,same,changed
+codegen.goose,cg_receiving,full,same,same,changed
+codegen.goose,cg_record,full,missing,,
+codegen.goose,cg_record_has_self,full,same,same,changed
+codegen.goose,cg_record_image,full,changed,same,changed
+codegen.goose,cg_record_initializer,full,same,same,changed
+codegen.goose,cg_region_value,partial,changed,same,changed
+codegen.goose,cg_relative_type,full,changed,same,changed
+codegen.goose,cg_replayable,full,missing,,
+codegen.goose,cg_resolve_location,partial,same,same,changed
+codegen.goose,cg_resolve_pointer,partial,same,same,changed
+codegen.goose,cg_resolver_body,full,same,same,changed
+codegen.goose,cg_restore_publications,full,same,same,changed
+codegen.goose,cg_result_at,full,same,same,changed
+codegen.goose,cg_result_channels,full,same,same,changed
+codegen.goose,cg_result_count,full,same,same,changed
+codegen.goose,cg_result_type,full,same,same,changed
+codegen.goose,cg_result_types,full,same,same,changed
+codegen.goose,cg_same_destination,full,same,same,changed
+codegen.goose,cg_save,full,changed,same,changed
+codegen.goose,cg_scalar_only_import,full,changed,not emitted,not emitted
+codegen.goose,cg_scalar_slot_type,full,same,same,changed
+codegen.goose,cg_scalar_type,full,same,same,changed
+codegen.goose,cg_scale_index,full,same,same,changed
+codegen.goose,cg_scan_capture_edge,full,same,not emitted,not emitted
+codegen.goose,cg_scan_edge,full,same,not emitted,not emitted
+codegen.goose,cg_scan_node_flag,full,same,not emitted,not emitted
+codegen.goose,cg_scan_patch,full,changed,same,changed
+codegen.goose,cg_scan_print_root,full,changed,not emitted,not emitted
+codegen.goose,cg_scan_region,full,changed,not emitted,not emitted
+codegen.goose,cg_scan_symbol_flag,full,same,not emitted,not emitted
+codegen.goose,cg_set,full,changed,same,changed
+codegen.goose,cg_size,full,changed,same,changed
+codegen.goose,cg_slot_at,full,same,not emitted,not emitted
+codegen.goose,cg_slot_probe,full,same,same,changed
+codegen.goose,cg_slot_size,full,same,same,changed
+codegen.goose,cg_snapshot_field,full,same,same,changed
+codegen.goose,cg_sp_call_fix,partial,same,same,changed
+codegen.goose,cg_sp_call_newnode,full,same,same,changed
+codegen.goose,cg_sp_dropnode,full,changed,same,changed
+codegen.goose,cg_sp_load64,partial,changed,same,changed
+codegen.goose,cg_sp_node_ptr,full,same,same,changed
+codegen.goose,cg_sroa_field_index,full,same,same,changed
+codegen.goose,cg_sroa_field_type,full,same,same,changed
+codegen.goose,cg_sroa_has_padding,partial,missing,,
+codegen.goose,cg_static_prefix,full,same,same,changed
+codegen.goose,cg_storage_binding,full,same,same,changed
+codegen.goose,cg_tee,full,changed,same,changed
+codegen.goose,cg_temp_node_pins,full,missing,,
+codegen.goose,cg_temporary,partial,same,same,changed
+codegen.goose,cg_terminal,full,changed,same,changed
+codegen.goose,cg_thread_worker_id,full,same,not emitted,not emitted
+codegen.goose,cg_type_kind,full,same,not emitted,not emitted
+codegen.goose,cg_unforwarded_type,full,same,same,changed
+codegen.goose,cg_unsigned,full,same,same,changed
+codegen.goose,cg_value_array_adaptation,partial,changed,same,changed
+codegen.goose,cg_value_array_receiver,full,changed,same,changed
+codegen.goose,cg_variant_result,full,same,same,changed
+codegen.goose,cg_vector_offset,full,same,same,changed
+codegen.goose,cg_wasm_type,full,changed,same,changed
+codegen.goose,cg_watch_wasm_clear,full,same,same,changed
+codegen.goose,cg_wire_add_i64,partial,same,same,changed
+codegen.goose,cg_wire_advance,full,same,same,changed
+codegen.goose,cg_ws_clear_pending,full,same,same,changed
+codegen.goose,cg_ws_pack_hflags,full,same,same,changed
+codegen.goose,cg_ws_push_unique_res,full,same,not emitted,not emitted
+codegen.goose,cg_ws_res_first_fn,full,changed,not emitted,not emitted
+codegen.goose,cg_yield_span,full,changed,same,changed
+codegen.goose,cg_zero_default_scalar,full,same,same,changed
+codegen.goose,gp_grow_cg_body_results,full,same,same,changed
+codegen.goose,gp_grow_cg_calls,full,same,same,changed
+codegen.goose,gp_grow_cg_fixups,full,same,same,changed
+codegen.goose,gp_grow_cg_reqs,full,same,same,changed
+codegen.goose,gp_grow_cg_scan_patches,full,same,same,changed
+codegen.goose,gp_grow_cg_scan_results,full,same,same,changed
+codegen.goose,gp_grow_cg_symbol_ids,full,same,same,changed
+codegen.goose,wB_control_offset,full,same,not emitted,not emitted
+codegen.goose,wG_limit,full,same,not emitted,not emitted
+codegen.goose,wa,full,same,not emitted,not emitted
+codegen.goose,wa_add,full,changed,not emitted,not emitted
+codegen.goose,wa_bytes,full,same,not emitted,not emitted
+codegen.goose,wa_const,full,changed,ambiguous,ambiguous
+codegen.goose,wa_extend,full,ambiguous,,
+codegen.goose,wa_extend_s,full,missing,,
+codegen.goose,wa_from_i32,full,ambiguous,,
+codegen.goose,wa_load,full,changed,ambiguous,ambiguous
+codegen.goose,wa_op,full,changed,ambiguous,ambiguous
+codegen.goose,wa_store,full,changed,ambiguous,ambiguous
+codegen.goose,wa_to_i32,full,ambiguous,,
+codegen.goose,wa_truth,full,ambiguous,,
+codegen.goose,wa_wrap,full,ambiguous,,
+codegen.goose,wc_bytes,full,same,not emitted,not emitted
+codegen.goose,wc_load,full,ambiguous,,
+codegen.goose,wc_store,full,ambiguous,,
+codegen.goose,wn_limit,full,same,not emitted,not emitted
+codegen.goose,ws,full,same,not emitted,not emitted
+codegen.goose,ws_count,full,ambiguous,,
+codegen.goose,ws_len,full,ambiguous,,
+codegen.goose,ws_load,full,ambiguous,,
+codegen.goose,ws_pack,partial,same,same,changed
+codegen.goose,ws_ptr,full,ambiguous,,
+codegen.goose,ws_store,full,ambiguous,,
+codegen.goose,ww,full,same,not emitted,not emitted
+codegen_c.goose,cc_aggregate,full,same,not emitted,not emitted
+codegen_c.goose,cc_alias_symbol,full,same,same,changed
+codegen_c.goose,cc_array_value_ref,full,same,same,changed
+codegen_c.goose,cc_channels_address,full,same,not emitted,not emitted
+codegen_c.goose,cc_channels_place,full,same,not emitted,not emitted
+codegen_c.goose,cc_const_scalar_elem,full,same,same,changed
+codegen_c.goose,cc_cursor_symbol,full,same,same,changed
+codegen_c.goose,cc_dispatch_parameter,full,same,not emitted,not emitted
+codegen_c.goose,cc_diverges,full,same,same,changed
+codegen_c.goose,cc_emit_indirect_wrap,full,same,same,changed
+codegen_c.goose,cc_emit_local_field_store,full,same,same,changed
+codegen_c.goose,cc_fixed,full,same,same,changed
+codegen_c.goose,cc_function_result,full,same,same,changed
+codegen_c.goose,cc_has_capture,partial,same,same,changed
+codegen_c.goose,cc_has_yield,full,same,same,changed
+codegen_c.goose,cc_id,full,same,not emitted,not emitted
+codegen_c.goose,cc_image_padding,partial,changed,same,changed
+codegen_c.goose,cc_loop_path,full,same,same,changed
+codegen_c.goose,cc_map_value,partial,same,same,changed
+codegen_c.goose,cc_match_bytes,full,same,not emitted,not emitted
+codegen_c.goose,cc_needs_clone,full,same,same,changed
+codegen_c.goose,cc_number,full,same,same,changed
+codegen_c.goose,cc_ordinal_type,full,same,not emitted,not emitted
+codegen_c.goose,cc_owner,full,same,not emitted,not emitted
+codegen_c.goose,cc_parallel_range_name,full,same,same,changed
+codegen_c.goose,cc_param_symbol,full,same,same,changed
+codegen_c.goose,cc_physical_load_name,full,same,same,changed
+codegen_c.goose,cc_ref_start,full,same,same,changed
+codegen_c.goose,cc_ref_temp,full,same,same,changed
+codegen_c.goose,cc_region_argument,full,same,same,changed
+codegen_c.goose,cc_region_call,full,same,same,changed
+codegen_c.goose,cc_region_slot,full,changed,same,changed
+codegen_c.goose,cc_relative_origin,full,same,same,changed
+codegen_c.goose,cc_restore,full,same,same,changed
+codegen_c.goose,cc_run_capability,full,same,same,changed
+codegen_c.goose,cc_run_skip,partial,same,same,changed
+codegen_c.goose,cc_run_writer,partial,same,same,changed
+codegen_c.goose,cc_scratch_reset,full,changed,same,changed
+codegen_c.goose,cc_set,full,same,not emitted,not emitted
+codegen_c.goose,cc_slice_type,full,same,not emitted,not emitted
+codegen_c.goose,cc_stage_kind,full,same,same,changed
+codegen_c.goose,cc_storage_binding,full,same,same,changed
+codegen_c.goose,cc_temporary_ref,full,same,same,changed
+codegen_c.goose,cc_text,full,same,not emitted,not emitted
+codegen_c.goose,cc_type,full,same,not emitted,not emitted
+codegen_c.goose,cc_u64,full,same,same,changed
+codegen_c.goose,cc_undef,full,same,same,changed
+codegen_c.goose,cc_value_form,full,same,same,changed
+codegen_c.goose,cc_word_byte,full,same,not emitted,not emitted
+codegen_c.goose,cc_zero_initializer,full,same,same,changed
+codegen_c.goose,gp_grow_cc_edges,full,same,same,changed
+codegen_c.goose,gp_grow_cc_names,full,same,same,changed
+codegen_c.goose,gp_grow_cc_results,full,same,same,changed
+codegen_c_images.goose,ci_index_global,full,same,same,changed
+codegen_c_images.goose,ci_prefix,full,same,same,changed
+codegen_c_split.goose,cc_split_intern_local,full,same,not emitted,not emitted
+codegen_c_split.goose,cc_split_intern_type,full,same,not emitted,not emitted
+codegen_c_split.goose,cc_split_mark_fn,full,same,not emitted,not emitted
+codegen_c_split.goose,cc_split_mark_glob,full,changed,not emitted,not emitted
+codegen_c_split.goose,cc_split_match,full,same,not emitted,not emitted
+codegen_c_split.goose,cc_split_word,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_array_kind,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_fixed_storage,full,same,same,changed
+codegen_c_storage.goose,cc_frame_size,full,changed,same,changed
+codegen_c_storage.goose,cc_helper_indirect,partial,same,same,changed
+codegen_c_storage.goose,cc_image_fields,full,same,same,changed
+codegen_c_storage.goose,cc_image_type,full,same,same,changed
+codegen_c_storage.goose,cc_indirect,partial,same,not emitted,not emitted
+codegen_c_storage.goose,cc_kind,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_memo_get2,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_memo_prepare,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_memo_set2,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_memo_set_bool,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_packed_pool_ref,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_physical_cell_width,full,same,same,changed
+codegen_c_storage.goose,cc_place_type,full,same,same,changed
+codegen_c_storage.goose,cc_pool_mode,full,same,same,changed
+codegen_c_storage.goose,cc_prefix,full,same,same,changed
+codegen_c_storage.goose,cc_region_width,full,changed,same,changed
+codegen_c_storage.goose,cc_relative_cell,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_relative_fields,full,same,same,changed
+codegen_c_storage.goose,cc_relative_tail_struct,full,same,same,changed
+codegen_c_storage.goose,cc_root_component_size,full,same,same,changed
+codegen_c_storage.goose,cc_run_reference,full,same,same,changed
+codegen_c_storage.goose,cc_self_relative_image,full,same,same,changed
+codegen_c_storage.goose,cc_self_run,full,same,same,changed
+codegen_c_storage.goose,cc_size_class,full,same,same,changed
+codegen_c_storage.goose,cc_variable_enum_image,full,same,not emitted,not emitted
+codegen_c_storage.goose,cc_variable_prefix_frame,full,same,same,changed
+codegen_c_threads.goose,cc_thread_function,full,same,not emitted,not emitted
+codegen_c_threads.goose,cc_transfer_width,partial,same,not emitted,not emitted
+driver.goose,driver_ansi,full,same,same,changed
+driver.goose,driver_error,full,same,same,changed
+driver.goose,driver_help,full,changed,same,changed
+driver.goose,driver_link_flags,full,same,same,changed
+driver.goose,driver_number,full,same,same,changed
+driver.goose,driver_opt_flag,full,same,same,changed
+driver.goose,driver_set_color,full,same,same,changed
+driver.goose,driver_set_error_format,full,same,same,changed
+driver.goose,driver_set_runner,full,same,same,changed
+driver.goose,driver_set_target,full,same,same,changed
+driver.goose,driver_size,full,same,same,changed
+driver.goose,driver_stats_clear,full,same,not emitted,not emitted
+driver.goose,gp_editor_tool,full,same,same,changed
+driver.goose,gp_wtime_aot_emit,full,missing,,
+expansion_bind.goose,expansion_hide,full,same,same,changed
+expansion_bind.goose,expansion_query,full,same,same,changed
+guide.goose,guide_header,full,same,same,changed
+guide.goose,guide_list_topics,full,same,same,changed
+guide.goose,guide_section_cli,full,changed,same,changed
+guide.goose,guide_section_control,full,same,same,changed
+guide.goose,guide_section_idioms,full,same,same,changed
+guide.goose,guide_section_refs,full,same,same,changed
+guide.goose,guide_section_rules,full,same,same,changed
+guide.goose,guide_section_stdlib,full,same,same,changed
+guide.goose,guide_section_structs,full,same,same,changed
+guide.goose,guide_section_types,full,same,same,changed
+guide.goose,guide_usage,full,same,same,changed
+lexer.goose,lex_digit,full,same,not emitted,not emitted
+lexer.goose,lex_float_integer,partial,same,not emitted,not emitted
+lexer.goose,lex_hex,full,same,same,changed
+lexer.goose,lex_peek,full,same,not emitted,not emitted
+model.goose,add_type,full,changed,same,changed
+model.goose,append_child,full,same,same,changed
+model.goose,bytes_hash,full,changed,ambiguous,ambiguous
+model.goose,coro_fn_inst_get,full,same,same,changed
+model.goose,coro_for_find,full,same,same,changed
+model.goose,coro_oneof_find,full,same,not emitted,not emitted
+model.goose,coro_reset,full,same,same,changed
+model.goose,float_bits,full,same,same,changed
+model.goose,format_token_location,full,same,same,changed
+model.goose,library_node,full,changed,not emitted,not emitted
+model.goose,library_token,full,changed,not emitted,not emitted
+model.goose,location_token,partial,same,same,changed
+model.goose,model_may_same_type,full,same,same,changed
+model.goose,model_resizable_array_in,full,same,same,changed
+model.goose,model_top_const_eq,full,same,same,changed
+model.goose,new_node,full,same,same,changed
+model.goose,node_captures,full,same,not emitted,not emitted
+model.goose,node_coerced_type,full,same,not emitted,not emitted
+model.goose,node_expansion_binding,full,changed,not emitted,not emitted
+model.goose,node_extra_bucket,full,same,not emitted,not emitted
+model.goose,node_extra_index,full,same,same,changed
+model.goose,node_extra_slot,full,same,same,changed
+model.goose,node_named_results,full,same,not emitted,not emitted
+model.goose,node_origin,full,same,not emitted,not emitted
+model.goose,pop_instantiation,full,same,same,changed
+model.goose,push_instantiation,full,same,same,changed
+model.goose,record_diagnostic,full,changed,same,changed
+model.goose,root_struct_type,full,same,same,changed
+model.goose,same_bytes,full,same,not emitted,not emitted
+model.goose,same_name,full,same,same,changed
+model.goose,set_node_float,full,same,not emitted,not emitted
+model.goose,set_token_float,full,same,not emitted,not emitted
+model.goose,token_ident_key,full,same,not emitted,not emitted
+model.goose,token_is,full,same,not emitted,not emitted
+model.goose,token_text,full,same,not emitted,not emitted
+model.goose,token_text_ro,full,same,not emitted,not emitted
+model.goose,type_find,full,same,same,changed
+model.goose,type_has_field_defaults,full,same,same,changed
+model.goose,type_hash,full,same,same,changed
+model.goose,type_hash_of,full,same,same,changed
+model.goose,type_holds_linear,full,changed,not emitted,not emitted
+model.goose,type_index_sync,full,same,same,changed
+model.goose,type_is_linear,full,changed,not emitted,not emitted
+model.goose,type_linear_emptyable,full,same,same,changed
+model.goose,type_linear_pointee,full,same,same,changed
+model.goose,type_linear_tracked,full,same,same,changed
+model.goose,type_link,full,same,same,changed
+model.goose,warn_at,full,same,same,changed
+optimizer.goose,gp_grow_opt_body_results,full,changed,same,changed
+optimizer.goose,gp_grow_opt_fact_deltas,full,changed,same,changed
+optimizer.goose,gp_grow_opt_i32,full,changed,same,changed
+optimizer.goose,gp_grow_opt_proofs,full,changed,same,changed
+optimizer.goose,gp_grow_opt_u8,full,changed,same,changed
+optimizer.goose,opt_add_guard_raw,full,changed,same,changed
+optimizer.goose,opt_add_len_eq_raw,full,changed,same,changed
+optimizer.goose,opt_add_nonneg,full,same,same,changed
+optimizer.goose,opt_add_safe,full,same,not emitted,not emitted
+optimizer.goose,opt_array_element,full,same,same,changed
+optimizer.goose,opt_array_path_into,full,same,same,changed
+optimizer.goose,opt_bound_proven,full,same,same,changed
+optimizer.goose,opt_bound_stopped,full,same,not emitted,not emitted
+optimizer.goose,opt_branch_cold,full,same,not emitted,not emitted
+optimizer.goose,opt_call_default,full,same,not emitted,not emitted
+optimizer.goose,opt_collect_fact,full,changed,not emitted,not emitted
+optimizer.goose,opt_diverges,full,same,same,changed
+optimizer.goose,opt_flip_cmp,full,same,same,changed
+optimizer.goose,opt_float_value,full,changed,same,changed
+optimizer.goose,opt_has_defer,full,same,same,changed
+optimizer.goose,opt_has_len_min_raw,full,same,same,changed
+optimizer.goose,opt_has_nonneg,full,changed,not emitted,not emitted
+optimizer.goose,opt_index_key_into,full,changed,same,changed
+optimizer.goose,opt_index_pool_path,full,same,same,changed
+optimizer.goose,opt_index_safe,full,changed,not emitted,not emitted
+optimizer.goose,opt_is_index_var,full,changed,not emitted,not emitted
+optimizer.goose,opt_is_rec_pure_type,full,same,same,changed
+optimizer.goose,opt_key_unsigned_raw,full,changed,not emitted,not emitted
+optimizer.goose,opt_kill_eq_mutable_only,full,changed,same,changed
+optimizer.goose,opt_kill_field_only,full,changed,same,changed
+optimizer.goose,opt_kill_mutable_arrays,partial,changed,same,changed
+optimizer.goose,opt_kill_mutable_arrays_only,full,changed,same,changed
+optimizer.goose,opt_kill_ref_indices,full,changed,same,changed
+optimizer.goose,opt_kill_ref_indices_only,full,changed,same,changed
+optimizer.goose,opt_kill_sym_only,full,changed,same,changed
+optimizer.goose,opt_len_target_into,full,same,same,changed
+optimizer.goose,opt_length_le,full,same,same,changed
+optimizer.goose,opt_literal,full,same,ambiguous,ambiguous
+optimizer.goose,opt_local_array_sym,full,same,same,changed
+optimizer.goose,opt_mapped_symbol,full,missing,,
+optimizer.goose,opt_mark_guard_pos,full,changed,same,changed
+optimizer.goose,opt_may_contain_array,full,same,same,changed
+optimizer.goose,opt_mul_safe,full,same,same,changed
+optimizer.goose,opt_mut_finish,full,same,not emitted,not emitted
+optimizer.goose,opt_mut_mark,full,same,not emitted,not emitted
+optimizer.goose,opt_pool_path,full,same,same,changed
+optimizer.goose,opt_print_arg_pure,full,same,same,changed
+optimizer.goose,opt_push_map,full,changed,not emitted,not emitted
+optimizer.goose,opt_push_node_map,full,same,not emitted,not emitted
+optimizer.goose,opt_receiver_stable,full,same,same,changed
+optimizer.goose,opt_snap_discard,full,changed,same,changed
+optimizer.goose,opt_sub_safe,full,same,not emitted,not emitted
+optimizer.goose,opt_sym_const_ub,full,same,same,changed
+optimizer.goose,opt_sym_has_guard,full,same,same,changed
+optimizer.goose,opt_sym_immutable,full,changed,not emitted,not emitted
+optimizer.goose,opt_type_unsigned,full,changed,not emitted,not emitted
+optimizer.goose,opt_unwrap_deref,full,changed,not emitted,not emitted
+optimizer.goose,opt_unwrap_wide_cast,full,changed,not emitted,not emitted
+optimizer.goose,opt_watch_dependency,partial,same,same,changed
+optimizer.goose,opt_ws_clear,full,same,same,changed
+parallel.goose,gp_barrier,full,same,same,changed
+parallel.goose,gp_default_jobs,full,same,same,changed
+parallel.goose,gp_effective_jobs,full,same,not emitted,not emitted
+parallel.goose,gp_grow_nodes,full,same,same,changed
+parallel.goose,gp_grow_tokens,full,same,same,changed
+parallel.goose,gp_grow_u8,full,same,same,changed
+parallel.goose,gp_native_available,full,same,same,changed
+parser.goose,parse_accept,partial,same,not emitted,not emitted
+parser.goose,parse_ahead,full,same,not emitted,not emitted
+parser.goose,parse_angle_end,reported,changed,same,changed
+parser.goose,parse_append_node,full,same,not emitted,not emitted
+parser.goose,parse_assignment,full,same,not emitted,not emitted
+parser.goose,parse_at_const_assert,full,changed,not emitted,not emitted
+parser.goose,parse_at_fatal_eof,full,same,not emitted,not emitted
+parser.goose,parse_checkfree,full,changed,not emitted,not emitted
+parser.goose,parse_coro,full,changed,not emitted,not emitted
+parser.goose,parse_coro_state_field,full,same,same,changed
+parser.goose,parse_error,reported,same,same,changed
+parser.goose,parse_expect,reported,changed,not emitted,not emitted
+parser.goose,parse_find_ns_alias,full,same,same,changed
+parser.goose,parse_from,full,changed,not emitted,not emitted
+parser.goose,parse_inline,full,changed,not emitted,not emitted
+parser.goose,parse_kind,full,changed,not emitted,not emitted
+parser.goose,parse_linear_qual,full,changed,not emitted,not emitted
+parser.goose,parse_link,full,changed,not emitted,not emitted
+parser.goose,parse_next,partial,changed,not emitted,not emitted
+parser.goose,parse_node,full,same,not emitted,not emitted
+parser.goose,parse_rebase_index,full,same,not emitted,not emitted
+parser.goose,parse_refresh,partial,same,not emitted,not emitted
+parser.goose,parse_trusted,full,changed,changed,changed
+parser.goose,parse_word,full,same,same,changed
+sources.goose,gp_grow_parse_idents,full,same,same,changed
+sources.goose,gp_grow_parse_imports,full,same,same,changed
+sources.goose,source_absolute,full,same,same,changed
+sources.goose,source_blessed,full,same,same,changed
+sources.goose,source_embed_literal,full,same,same,changed
+sources.goose,source_path_spelling,full,same,same,changed
+sources.goose,source_shader_stage,full,same,same,changed
+sources.goose,source_spmd_find_file,partial,missing,,
+sources.goose,source_spmd_find_seen,full,missing,,
+thread_plan.goose,thread_queue_declaration,partial,same,same,changed
+wasm.goose,wb_byte,full,ambiguous,,
+wasm.goose,wb_copy,full,ambiguous,,
+wasm.goose,wb_counted_section_header,full,same,same,changed
+wasm.goose,wb_export,full,same,ambiguous,ambiguous
+wasm.goose,wb_f32,full,changed,ambiguous,ambiguous
+wasm.goose,wb_f64,full,changed,ambiguous,ambiguous
+wasm.goose,wb_fill,full,changed,ambiguous,ambiguous
+wasm.goose,wb_i32,full,changed,not emitted,not emitted
+wasm.goose,wb_i64,full,changed,not emitted,not emitted
+wasm.goose,wb_import,full,same,not emitted,not emitted
+wasm.goose,wb_local_len,full,missing,,
+wasm.goose,wb_mem,full,changed,not emitted,not emitted
+wasm.goose,wb_name,full,same,not emitted,not emitted
+wasm.goose,wb_op,full,changed,not emitted,not emitted
+wasm.goose,wb_pair,full,ambiguous,,
+wasm.goose,wb_raw,full,ambiguous,,
+wasm.goose,wb_s,full,same,same,changed
+wasm.goose,wb_s_width,full,same,not emitted,not emitted
+wasm.goose,wb_section,full,same,same,changed
+wasm.goose,wb_signature,full,same,ambiguous,ambiguous
+wasm.goose,wb_signed_op,full,ambiguous,,
+wasm.goose,wb_slice_s,full,same,not emitted,not emitted
+wasm.goose,wb_slice_u,full,same,not emitted,not emitted
+wasm.goose,wb_triplet,full,ambiguous,,
+wasm.goose,wb_u,full,ambiguous,,
+wasm.goose,wb_u_width,full,same,not emitted,not emitted
+watch.goose,gp_daemon_client,full,same,same,changed
+watch.goose,gp_daemon_serve_finish,full,same,same,changed
+watch.goose,gp_watch_daemon_check,full,same,same,changed
+watch.goose,gp_watch_output_matches,full,same,same,changed
+watch.goose,gp_watch_probe_events,full,same,same,changed
+watch.goose,watch_set_last_probe_sid,full,same,not emitted,not emitted
+watch.goose,watch_syntax_slot,full,same,same,changed
+watch_session.goose,ws_apply_post_cg_flags,partial,same,not emitted,not emitted
+watch_session.goose,ws_bytes_contain,full,same,not emitted,not emitted
+watch_session.goose,ws_callees_subset,full,same,not emitted,not emitted
+watch_session.goose,ws_push_unique_i32,full,same,not emitted,not emitted
+watch_session.goose,ws_restore_pre_cg_flags,partial,same,same,changed
+watch_session.goose,ws_restore_prog_scalars,full,changed,same,changed
+watch_session.goose,ws_save_prog_scalars,full,changed,same,changed
+watch_session.goose,ws_specs_same_order,full,same,not emitted,not emitted

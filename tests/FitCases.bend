@@ -235,3 +235,66 @@ def push_refused() -> {unmarked(W.Reserved{W.Column{0n,0n,W.Word{},W.Unknown{}}}
 
 def clear_refused() -> {unmarked(W.Column{0n,0n,W.Word{},W.Unknown{}},0n,3n) == S.Fault{} : S.Value}:
   {==}
+
+# Two i32 fields in one row. The loop copies that same frame image for
+# each new row. The frame pointer is restored after the length is stored.
+def columns(second: Nat) -> W.Slot:
+  W.Column{0n,0n,W.Dword{},W.Column{second,1n,W.Dword{},W.Unknown{}}}
+
+def draft(other: Nat) -> List<&2,W.Instr>:
+  [W.Get{11n},W.Small32{3n},W.Store32{0n},W.Get{11n},W.Small32{5n},W.Store32{other}]
+
+def destination(source: List<&2,W.Instr>) -> List<&2,W.Instr>:
+  W.Get{10n} <> W.Get{5n} <> W.Ge32{} <> W.BrIf{1n} <>
+  W.Get{7n} <> W.Get{10n} <> W.Small32{3n} <> W.Shl32{} <> W.Add32{} <> source
+
+def copying(width: Nat) -> List<&2,W.Instr>:
+  destination([W.Get{11n},W.Small32{width},W.Copy{},W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}])
+
+def unfilled() -> List<&2,W.Instr>:
+  [W.Get{11n},W.Small32{3n},W.Store32{0n},W.Get{11n},W.Tee{11n},W.Drop{}]
+
+def offset_copy() -> List<&2,W.Instr>:
+  destination([W.Get{11n},W.Small32{4n},W.Add32{},W.Small32{8n},W.Copy{},
+               W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}])
+
+def changed_draft() -> List<&2,W.Instr>:
+  destination([W.Get{11n},W.Small32{6n},W.Store32{4n},W.Get{11n},W.Small32{8n},W.Copy{},
+               W.Get{10n},W.True32{},W.Add32{},W.Set{10n},W.Br{0n}])
+
+def copy_rows(+width: Nat, +layout: W.Slot, +init: List<&2,W.Instr>, +loop: List<&2,W.Instr>) -> S.Value:
+  row : W.Slot = W.Record{1000n,0n,W.Cell{0n,W.Inline{W.Rows{3000n,8n,W.Elastic{layout},[[1n,2n]]}},W.Unknown{}}}
+  start : W.Locals = W.SetAt{0n,row,W.SetAt{1n,W.Long{3n},W.SetAt{2n,W.Long{4n},W.BaseLocals{}}}}
+  yes = grow(growth(),room(),pages(),W.False32{},loop,cursor())
+  born = steps(init,body(yes,shorter(),[W.Get{0n},W.Get{4n},W.Store32{4n},W.Get{11n},W.WriteFrame{}]))
+  code = steps([W.ReadFrame{},W.Tee{11n},W.Small32{width},W.Add32{},W.WriteFrame{}],born)
+  plan : W.Plan = W.Switch{W.Buffer{},W.Keep{5n,W.Switch{W.Fitting{0n},W.Keep{18n,W.Switch{W.Buffer{},W.Keep{2n,W.Arrived{}}}}}}}
+  W.run_procedure(0n,code,start,0n,plan,[0n],0n,48n)
+
+def row_fill() ->
+  {copy_rows(8n,columns(4n),draft(4n),copying(8n)) == S.Good{S.Field{0n,S.Table{[[1n,2n],[3n,5n],[3n,5n]]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+def short_frame_refused() -> {copy_rows(4n,columns(4n),draft(4n),copying(8n)) == S.Fault{} : S.Value}:
+  {==}
+
+def double_store_refused() -> {copy_rows(8n,columns(4n),draft(0n),copying(8n)) == S.Fault{} : S.Value}:
+  {==}
+
+def overlapping_columns_refused() -> {copy_rows(8n,columns(2n),draft(2n),copying(8n)) == S.Fault{} : S.Value}:
+  {==}
+
+def short_copy_refused() -> {copy_rows(8n,columns(4n),draft(4n),copying(4n)) == S.Fault{} : S.Value}:
+  {==}
+
+def one_store_refused() -> {copy_rows(8n,columns(4n),draft(4n),visit()) == S.Fault{} : S.Value}:
+  {==}
+
+def incomplete_row_refused() -> {copy_rows(8n,columns(4n),unfilled(),copying(8n)) == S.Fault{} : S.Value}:
+  {==}
+
+def offset_copy_refused() -> {copy_rows(8n,columns(4n),draft(4n),offset_copy()) == S.Fault{} : S.Value}:
+  {==}
+
+def changing_draft_refused() -> {copy_rows(8n,columns(4n),draft(4n),changed_draft()) == S.Fault{} : S.Value}:
+  {==}

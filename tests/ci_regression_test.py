@@ -91,6 +91,7 @@ class PartialProofs(unittest.TestCase):
     def test_all_shards_dispatch_their_checks(self):
         own = {r["function"]: r for r in self.agreed + self.reported}
         executed = []
+        dependencies = []
 
         def batch(source, plan, options):
             self.assertEqual(options, ["--check-known"])
@@ -105,6 +106,7 @@ class PartialProofs(unittest.TestCase):
                     executed.append(name)
                 else:
                     self.assertIn(name, self.compiler)
+                    dependencies.append(name)
                 folder = work / name
                 folder.mkdir(exist_ok=True)
                 receipt = dict(partial=row.get("partial"), wasm={}, assumes=row.get("assumes", "").split(","))
@@ -119,6 +121,9 @@ class PartialProofs(unittest.TestCase):
             for i in range(check.AGREED_PARTS):
                 ci.GROUPS[f"regression-agreed-{i + 1}"][0](work)
             self.assertCountEqual(executed, list(own))
+            # The current hints keep each shared full proof in a single batch.
+            from tools import ci_agreed
+            self.assertCountEqual(dependencies, ci_agreed.callees(own.values(), self.compiler) - own.keys())
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
             forged.assert_called_once_with(work / "cc_run_skip", work / "cc_number", work)
@@ -160,9 +165,13 @@ class PartialProofs(unittest.TestCase):
         requests = [{"function": name} for name in "abcdef"]
         requests[1]["known"] = ["+e"]
         requests[5]["known"] = ["b", "elsewhere"]
-        parts = check.agreed_parts(requests)
+        parts = check.agreed_parts(requests, {"elsewhere": {"function": "elsewhere"}})
         self.assertIn({"b", "e", "f"}, [part & {"b", "e", "f"} for part in parts])
         self.assertCountEqual([name for part in parts for name in part], "abcdef")
+
+    def test_missing_dependency_is_not_dropped(self):
+        with self.assertRaisesRegex(KeyError, "missing"):
+            check.agreed_parts([{"function": "one", "known": ["+missing"]}], {})
 
 
 class ExampleRuntime(unittest.TestCase):

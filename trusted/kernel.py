@@ -1544,19 +1544,25 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
-def fitted_array(field, mode, ty, nodes, tokens, views):
-    """Check every resize of a field in a record procedure, which gives the array any new length.
-
-    A plain array can have a fill value. An array of records can only become shorter.
-    """
-    calls = array_calls("resize", nodes, tokens, field, views)
-    for call in calls:
-        target = nodes[nodes[call["first"]]["next"]]
-        fill = nodes.get(target["next"])
-        if (mode != "inline" or call["type_id"] != 0 or target["type_id"] != 5
-                or fill is not None and (fill["next"] != -1 or ty not in (1, 4, 5, 6, 8, 9) or fill["type_id"] not in (ty, 5))):
+def array_fills(field, mode, ty, nodes, tokens, views, fields=()):
+    """Check each resize of a field and return one fill per call, or None for a truncation."""
+    fills = []
+    for call in array_calls("resize", nodes, tokens, field, views):
+        args = siblings(call["first"], nodes)
+        if mode != "inline" or call["type_id"] != 0 or len(args) not in (2, 3) or args[1]["type_id"] != 5:
             raise ValueError("unsupported array length")
-    return bool(calls)
+        fill = args[2] if len(args) == 3 else None
+        if fill and fields:
+            parts = siblings(fill["first"], nodes)
+            if (fill["kind"] != 26 or fill["type_id"] != ty or len(parts) != len(fields)
+                    or any(p["kind"] != 48 or p["symbol"] != col or p["type_id"] != nodes[col]["type_id"]
+                           or nodes[p["right"]]["kind"] not in (12, 15, 18)
+                           for p, col in zip(parts, fields))):
+                raise ValueError("invalid row fill")
+        elif fill and (ty not in (1, 4, 5, 6, 8, 9) or fill["type_id"] not in (ty, 5)):
+            raise ValueError("unsupported array fill")
+        fills.append(fill)
+    return fills
 
 
 def grows_inside(loop, field, nodes, tokens, views):
@@ -1898,7 +1904,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if changed:
                 layout.update(grow=True, columns=[{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}])
             return layout
-        if stepped and fitted_array(field, mode, ty, nodes, tokens, views):
+        if stepped and array_fills(field, mode, ty, nodes, tokens, views):
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         elif enlarged_array(field, mode, ty, nodes, tokens, views):
             if append or outer["flags"]:
@@ -1955,6 +1961,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     placed = []
     if revision and (stepped or keyed and copied):
         placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners, copies=not stepped, known=known)
+    # A constructor fills the whole packed row. A truncation alone needs no columns.
+    if stepped:
+        declared = [c["id"] for c in siblings(record["first"], nodes)]
+        if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
+            used.update(declared)
     offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
@@ -2943,7 +2954,8 @@ def audit_procedure(capture, root, emission, groups, target):
         # A loop can add any number of rows, which is -1 in `rows`. The proof still names the free rows that it assumes.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
-        fitted = [k for k, t in tables.items() if fitted_array(members[k], t["mode"], t["row"], nodes, tokens, {})]
+        fitted = [k for k, t in tables.items()
+                  if array_fills(members[k], t["mode"], t["row"], nodes, tokens, {}, t["fields"])]
         emptied = {*cleared, *fitted}
         moved = {tables[k]["row"] for k in {*changed, *emptied, *([] if code is None else [code])} & set(tables)}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
@@ -3202,6 +3214,39 @@ def audit_stops(capture, source, partial):
             # The report can also stand in a function whose own proof is used.
             or "G.Abort{}" not in source and "known" not in capture):
         raise ValueError("invalid list of error reports that end the claim")
+
+
+def audit_growth_field(capture, writer):
+    """Reconstruct the owner layout and the reference read by both loop operations."""
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    types = {t["id"]: t for t in capture["components"]}
+    member = writer["growth_field"]
+    owner = types[member["owner"]]
+    decl = nodes[owner["declaration"]]
+    fields = siblings(owner["first"], nodes)
+    size = 0
+    for field in fields:
+        width = types[field["type_id"]]["size"]
+        if field["kind"] != 6 or field["integer"] != size or width <= 0:
+            raise ValueError("invalid growth owner layout")
+        size += width
+    field, array = nodes[member["id"]], types[writer["element"]]
+    for ty, element in ((types[writer["id"]], owner), (types[member["pointer"]], array)):
+        if tuple(ty[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, element["id"], 4, 0, 0):
+            raise ValueError("invalid growth reference")
+    uses = [n for n in nodes.values() if n["kind"] == 21]
+    if (owner["kind"] != 8 or owner["flags"] or decl["kind"] != 5 or decl["flags"] & (1 << 43)
+            or decl["first"] != owner["first"] or decl["type_id"] != owner["id"]
+            or writer["name"] != tokens[decl["token"]] + "&" or size != owner["size"]
+            or size != member["bytes"] or size > 8191 or field not in fields
+            or member["offset"] != field["integer"] or member["name"] != tokens[field["token"]]
+            or member["pointer"] != field["type_id"] or len(uses) != 2 or any(
+                n["symbol"] != field["id"] or n["type_id"] != field["type_id"] for n in uses)
+            or tuple(array[k] for k in ("kind", "array_kind", "element", "size", "flags", "storage", "count"))
+            != (5, 3, writer["record"], 24, 0, 0, -1) or types[writer["record"]]["size"] != writer["growth"]):
+        raise ValueError("invalid growth field")
+    return member["offset"]
 
 
 def audit_inputs(kernel, signature, capture, function, target):
@@ -4164,6 +4209,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                 value = f"(Semantics_3a_table {name})"
                 literals = packed_images(target.get("growth_images", []) if target else [])
                 slot = constructor("Wasm_3a_Rows", pointer, nat(stride), literals, name)
+                if "growth_field" in writer:
+                    offset = audit_growth_field(capture, writer)
+                    cell = constructor("Wasm_3a_Cell", nat(offset, 8191), slot, constructor("Wasm_3a_Unknown"))
+                    slot = constructor("Wasm_3a_Record", f"x{record}", nat(0), cell)
             elif writer and i == buffer:
                 value = f"(Semantics_3a_buffer {name})"
                 if writer.get("growth"):
@@ -4243,7 +4292,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", nat(index), slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        pointers_end = next_table if projected else record + int(bool(ref or offset_ref or word_cell))
+        single = ref or offset_ref or word_cell or writer and writer.get("growth_field")
+        pointers_end = next_table if projected else record + int(bool(single))
         machine.extend((f"x{i}", "Nat") for i in range(len(params), pointers_end + len(images)))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
@@ -4396,7 +4446,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and packed_bytes(tables[i]))
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(i >= len(fields) and (t == 12 or t in slices) for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
-                    + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
+                    + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell")
+                               or signature.get("writer", {}).get("growth_field"))) + len(records)
                     + len(stored_references(records))
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
@@ -4686,7 +4737,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("writer", {}).get("scratch_blocks"):
             runner = f"(Wasm_3a_signed__op +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("record"):
-            runner = f"(Wasm_3a_grow__record Target_3a_code {slots} +x{m})"
+            mode = "through" if "growth_field" in signature["writer"] else "record"
+            runner = f"(Wasm_3a_grow__{mode} Target_3a_code {slots} +x{m})"
         elif signature.get("writer", {}).get("growth"):
             bits = 8 * signature["writer"]["growth"]
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"

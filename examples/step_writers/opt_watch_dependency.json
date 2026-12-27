@@ -1,0 +1,7 @@
+[
+  {"function": "opt_watch_dependency", "requires":
+    ["&&", ["<", "node", ["len", ["field", "cache", "watch_heads"]]],
+      ["||", ["negative", ["cell", ["field", "cache", "watch_heads"], "node", "value"]],
+        ["<", ["cell", ["field", "cache", "watch_heads"], "node", "value"],
+          ["len", ["field", "cache", "watches"]]]]]}
+]

@@ -218,6 +218,44 @@ function hash32(data) {
   return hash;
 }
 
+// The two interning tables hold one-based row numbers. Exercise the
+// inlined hash and equality loops, including wraparound and collisions.
+function byteSlots(signature) {
+  const keys = [Buffer.alloc(0), Buffer.from([0]), Buffer.from([128, 255]), Buffer.from("signature"),
+    Buffer.from(Array.from({length: 33}, (_, i) => 255 - i))];
+  let cases = 0, wrapped = false;
+  for (const key of keys) {
+    for (const [size, collisions, hit] of [[1, 0, false], [4, 0, true], [8, 2, false], [8, 3, true], [32, 2, true]]) {
+      const {p, bytes, rows, readOnly} = programTables([], [], []);
+      const first = Number(hash32(key) & BigInt(size - 1));
+      const slots = Array.from({length: size}, () => ({value: 0}));
+      const entries = [], payload = [0x55];
+      for (let j = 0; j < collisions + Number(hit); j++) {
+        const part = [...key];
+        if (j < collisions) {
+          if (j === 0 || !part.length) part.push(1);
+          else part[j === 1 ? part.length - 1 : 0] ^= 1;
+        }
+        entries.push({start: payload.length, count: part.length});
+        payload.push(...part, 0x66);
+        slots[(first + j) % size].value = entries.length;
+      }
+      const offset = signature ? 0 : 8;
+      rows(signature ? 154 : 166, 1201, 16 + offset, entries, [["start", offset], ["count", 8 + offset]]);
+      rows(signature ? 158 : 174, 1241, 1, payload.map(value => ({value})), [["value", 0, 8]]);
+      rows(signature ? 162 : 170, 1281, 8, slots, [["value", 0]]);
+      bytes.set(key, 8001);
+      const packed = BigInt(key.length) << 32n | 8001n;
+      const expected = (first + collisions) % size;
+      readOnly(() => assert.equal(call(p, packed), BigInt(expected)));
+      wrapped ||= expected < first;
+      cases++;
+    }
+  }
+  assert(wrapped);
+  console.log(name, cases, "byte table probes");
+}
+
 function identifierKeys() {
   const {p, bytes, readOnly} = programTables([], [], []);
   const base = bytes.length - 16385;
@@ -679,6 +717,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     gp_grow_nodes: [64, [20, 64, 255]],
     gp_grow_parse_idents: [20],
     gp_grow_parse_imports: [21],
+    opt_fact: [16, [8, 16, 255]],
     gp_grow_opt_fact_deltas: [16, [0, 8, 255]],
     gp_grow_opt_body_results: [17, [16, 17, 1]],
     gp_grow_cg_scan_results: [76, [19, 27, 255], [67, 68, 1]],
@@ -691,6 +730,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     gp_grow_cc_edges: [40, [24, 40, 255]],
   };
   const record = layouts[name];
+  const field = name === "opt_fact";
+  assert.equal(Boolean(signature.writer.growth_field), field);
   assert.equal(Boolean(signature.writer.record), Boolean(record));
   const row = Buffer.alloc(width);
   if (record) {
@@ -708,17 +749,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
   const bytes = Buffer.from(memory.buffer);
   const header = start + 3;
+  const owner = start + 64;
   const base = start + 257;
   let cases = 0;
   for (const [used, target] of [[0, 0n], [3, -(1n << 63n)], [4, -1n], [2, 1n],
                                 [5, 5n], [0, 1n], [7, 10n], [3, 260n], [1, 8193n]]) {
     for (const spare of [0, 3, 32]) {
-      const length = Math.max(used, Number(target));
+      const length = Math.max(used, Number(target) + Number(field));
       const cursor = base + width * used;
       const end = base + width * length;
       const pool = end + spare;
       bytes.fill(0xa5, start);
       bytes.fill(0, header, header + 24);
+      if (field) bytes.writeUInt32LE(header, owner + 10);
       tableHeader(bytes, header, base, used);
       bytes.writeUInt32LE(pool, header + 8);
       bytes.writeUInt32LE(cursor, pool);
@@ -729,7 +772,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
       if (record && end > cursor) expected.set(row, frame - start);
       expected.writeUInt32LE(length, header + 4 - start);
       expected.writeUInt32LE(end, pool - start);
-      assert.equal(call(header, target), undefined);
+      assert.equal(call(field ? owner : header, target), undefined);
       if (record) assert.equal(s.value, frame);
       assert.equal(memory.buffer, bytes.buffer);
       assert.ok(bytes.subarray(start).equals(expected), name + " target " + target);
@@ -1136,6 +1179,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name === "cg_signature_slot" || name === "cg_data_slot") {
+  byteSlots(name === "cg_signature_slot");
 } else if (name in loopFunctions) {
   loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {
