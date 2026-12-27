@@ -16,7 +16,7 @@ from .general_loops import GeneralLoops
 from .known import ANSWERS, KnownCalls, before
 from .loops import loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
-from .names import stored_records, with_fields
+from .names import dropped_records, stored_records, with_fields
 from .variables import with_record
 
 
@@ -2714,7 +2714,12 @@ class Projection(KnownCalls, GeneralLoops):
             return False
         if fn["id"] not in self.stored_rows:
             self.stored_rows[fn["id"]] = stored_records(self.nodes, self.symbols, self.types, fn["id"])
-        return typ["flags"] == 0 or typ["element"] in self.stored_rows[fn["id"]]
+        if typ["flags"] != 0 and typ["element"] not in self.stored_rows[fn["id"]]:
+            return False
+        # Without its row, a name has no value in the model, and a proof would say nothing about what follows.
+        require(typ["element"] not in dropped_records(self.nodes, self.symbols, self.types, self.tokens, fn["id"]),
+                "a row is borrowed from a table that can lose it")
+        return True
 
     def local_column(self, access, base, scope):
         indirect = base["kind"] == 18

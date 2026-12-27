@@ -1114,12 +1114,16 @@ A name for a row stands for the values that the row had at its declaration, as
 long as nothing in the function, or in one that it calls, assigns to a row of
 that type. Otherwise the source model keeps the index of the row, after a check
 that the table has it, and each read through the name goes to the row as it is
-then. This is how [`follow` and `share`](../examples/live_rows/rows.goose) read a
-row after a call or after a store through another name. A store through a name
-changes the row at its index. Both readers refuse a push into the table while
-such a name is in use, a loop that writes through a name from outside it, and a
-call that takes the name. They also refuse a call with an effect inside a pushed
-row or in an assignment to a row, because Goose takes the address of the row first.
+then. This is how [`follow` and `share`](../examples/live_rows/rows.goose) read
+a row after a call or after a store through another name. A store through a
+name changes the row at its index. The table may get more rows while the name
+is in use. Both readers refuse a function that names a row this way and gives
+an array of such rows to a built-in call other than `push` and `len`, also in a
+function that it calls: without the row, the model has no value, and a proof
+would say nothing about the code that follows. They refuse a loop that writes
+through a name from outside it, and a call that takes the name. They also
+refuse a call with an effect inside a pushed row or in an assignment to a row,
+because Goose takes the address of the row first.
 The captured evidence marks such a function with `steps`. The kernel derives
 the pushed, popped and revised tables and the written fields from the
 captured statements again, and compares them.

@@ -60,18 +60,23 @@ root struct Book { count: i64, last: i64, rows: Row[>..], notes: i64[>..] }
 struct Ends { first: i64, last: i64 }
 fn set(b: Book&, i: i64) { b.rows[i].key = 1; }
 fn put(r: Row&) { r.key = 1; }
+fn wipe(b: Book&) { b.rows.clear(); b.count = 1; }
+fn add(b: Book&, i: i64) { b.rows.push(Row { key: i, next: i }); b.count = i; }
 fn stored(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].key = 2; b.count = r.key; }
 fn called(b: Book&, i: i64) { let r: const Row& = b.rows[i]; set(b, i); b.count = r.key; }
 fn grown(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.push(Row { key: i, next: i }); b.count = r.key; }
 fn through(b: Book&, i: i64) { let r: Row& = b.rows[i]; r.key = 2; r.next = r.key; b.count = r.next; }
 fn cleared(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.clear(); b.count = r.key; }
+fn wiped(b: Book&, i: i64) { let r: Row& = b.rows[i]; wipe(b); b.last = r.key; }
+fn taken(b: Book&, i: i64) { let r: Row& = b.rows[i]; b.rows.clear(); b.last = r.key; }
+fn longer(b: Book&, i: i64) { let r: Row& = b.rows[i]; add(b, i); r.key = b.rows.len; b.last = r.key; }
 fn moved(b: Book&, i: i64) { let i2 = b.rows[i].next; let r: const Row& = b.rows[i2]; b.rows[i].next = 0; b.count = r.key; }
 fn copied(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.push(r); b.count = r.key; }
 fn lent(b: Book&, i: i64) { let r: Row& = b.rows[i]; b.count = 1; put(r); b.last = r.key; }
 fn again(b: Book&, n: i64) { let r: Row& = b.rows[n]; for i in 0..b.notes.len { r.key = b.notes[i]; } b.count = r.key; }
 """
 # What each function's readings hold: the reads that go to the table again, or None where both readers refuse it.
-READS = {"stored": 1, "called": 1, "grown": None, "through": 2, "cleared": None, "moved": 1, "copied": None, "lent": None, "again": None}
+READS = {"stored": 1, "called": 1, "grown": None, "through": 2, "cleared": None, "wiped": None, "taken": None, "longer": 1, "moved": 1, "copied": None, "lent": None, "again": None}
 
 
 def refuse(label, action):

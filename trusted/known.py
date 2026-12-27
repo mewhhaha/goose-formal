@@ -23,7 +23,7 @@ READING = {"root", "function", "source", "index", "params", "slots", "results", 
 WRITING = {"emission", "revision", "append_field", "append_count", "keyed", "receiver", "rewrites", "guarded_push", "link"}
 NUMBERS = (1, 4, 5, 6, 7, 8, 9)
 # What says how a writer of one byte buffer fills it.
-BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "scratch_call", "loop_bound", "deferred"}
+BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "loop_bound", "deferred"}
 UPDATE = re.compile(r"G\.Update\{\d+n, (\d+)n")
 
 
@@ -157,7 +157,7 @@ class KnownCalls:
         writer = root.get("writer")
         # A writer of one buffer, whose answer is the whole buffer.
         require(writer is None or root["params"][:1] == [writer["id"]] and not records_of(root) and not root["results"]
-                and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS,
+                and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS and not own.evidence.get("globals"),
                 "a called function has a form without an answer")
         # Where its proof ends at an error report, this one does too.
         self.stopped |= set(own.evidence.get("stops", ()))

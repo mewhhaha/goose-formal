@@ -239,7 +239,7 @@ def answer_shape(fn, capture):
     if "writer" in fn:
         # The answer of a writer is its whole buffer.
         if (results or fn["params"][:1] != [fn["writer"]["id"]] or set(fn["writer"]) != {"name", "id", "element"}
-                or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in fn["params"][1:]) or known["keys"] or "written" in known):
+                or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in fn["params"][1:]) or known["keys"] or known["flags"] or "written" in known):
             raise ValueError("a called writer changes more than its buffer")
         return "S.Octets{}"
     if len(results) > 1 or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in results):

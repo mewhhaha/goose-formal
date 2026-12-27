@@ -12,8 +12,9 @@ from .variables import CHILDREN, Overlay
 VARIABLE = 1  # the flag of a name that can change
 MULTI = 1 << 23
 DEREFERENCE = 23
-ASSIGNMENT, MULTIPLE = 36, 51  # kinds of nodes
-REFERENCE, RECORD = 7, 8  # kinds of types
+CALL, ASSIGNMENT, MULTIPLE = 20, 36, 51  # kinds of nodes
+ARRAY, REFERENCE, RECORD = 5, 7, 8  # kinds of types
+BUILTIN = 65  # the flags of a built-in function
 
 
 def bodies(nodes, symbols, root):
@@ -49,6 +50,23 @@ def stored_records(nodes, symbols, types, root):
                     found.add(stored["id"])
                 # A field, an element or what a reference leads to is part of what stands left of it.
                 at = nodes[at]["left"] if nodes[at]["kind"] in (18, 21, 22) else -1
+    return found
+
+
+def dropped_records(nodes, symbols, types, tokens, root):
+    """The record types of the arrays that root, or a function that it reaches, gives to a built-in
+    call other than push and len. Such a call can take rows away."""
+    found = set()
+    for body in bodies(nodes, symbols, root).values():
+        for n in (nodes[i] for i in body):
+            if n["kind"] != CALL or n["symbol"] < 0 or n["first"] < 0:
+                continue
+            called, array = symbols[n["symbol"]], types[nodes[n["first"]]["type_id"]]
+            if array["kind"] == REFERENCE:
+                array = types[array["element"]]
+            if (called["flags"] == BUILTIN and called["node"] == -1 and array["kind"] == ARRAY
+                    and tokens[called["name_token"]]["text"] not in ("push", "len")):
+                found.add(array["element"])
     return found
 
 

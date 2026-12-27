@@ -1060,6 +1060,35 @@ fn stores_record(ir: IR, f: Node, record: i64) -> bool {
     return false;
 }
 
+// Whether a function, or one that it calls, gives an array of these records
+// to a built-in call other than push and len. Such a call can take rows away.
+fn drops_record(ir: IR, f: Node, record: i64) -> bool {
+    var seen: i64[>..] = [f.symbol];
+    var todo: i64[>..] = [f.right];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        if n.kind != N_BLOCK { todo.push(n.left); }
+        todo.push(n.right); todo.push(n.third); todo.push(n.first); todo.push(n.next);
+        if n.kind != N_CALL || n.symbol < 0 { continue; }
+        let s = ir.symbols[n.symbol];
+        if s.declaration >= 0 {
+            let called = ir.nodes[s.declaration];
+            if called.kind != N_FUNCTION || called.right < 0 { continue; }
+            var known = false;
+            for old in seen { if old == n.symbol { known = true; break; } }
+            if !known { seen.push(n.symbol); todo.push(called.right); }
+        } else if s.flags == (S_FUNCTION | S_BUILTIN) && s.name >= 0 && !ir.tokens[s.name].push_name && !ir.tokens[s.name].len_name &&
+                  n.first >= 0 && ir.nodes[n.first].ty >= 0 {
+            var array = ir.types[ir.nodes[n.first].ty];
+            if array.kind == 7 && array.element >= 0 { array = ir.types[array.element]; }
+            if array.kind == 5 && array.element == record { return true; }
+        }
+    }
+    return false;
+}
+
 // Whether a borrowed row can change while the statement rule uses its name.
 // The name then holds the checked index, and every use reads the row anew.
 fn live_borrow(ir: IR, f: Node, ty: i64) -> bool {
@@ -2140,7 +2169,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         // A live borrow holds the original index. Its bounds check must
         // happen here even if no later statement uses the reference.
-        let live = n.kind != N_INDEX && (work.revising || live_borrow(ir, c.function, n.ty));
+        let named = n.kind != N_INDEX && live_borrow(ir, c.function, n.ty);
+        // Without its row, a name has no value in the model, and a proof would say nothing about what follows.
+        if named && drops_record(ir, c.function, ir.types[n.ty].element) { reject(ir, n, "a row is borrowed from a table that can lose it"); }
+        let live = n.kind != N_INDEX && work.revising || named;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
         widened(c, row.right, work, out);
@@ -15266,7 +15298,7 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
     }
     given.append("S.blank()");
     for i in pairs { given.push(')'); }
-    if buffer && (f.left >= 0 || written >= 0) { reject(ir, f, "a called function has a form without an answer"); }
+    if buffer && (f.left >= 0 || written >= 0 || pairs > count) { reject(ir, f, "a called function has a form without an answer"); }
     let number = if buffer { "S.Octets{}" } else if f.left < 0 { "" } else if ir.nodes[f.left].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
     if written < 0 {
         if f.left < 0 && !buffer { reject(ir, f, "a called function changes no single record"); }
