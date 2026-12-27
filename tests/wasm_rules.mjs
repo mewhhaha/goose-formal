@@ -153,9 +153,12 @@ function run(instr, slots, below = EMPTY) {
   return flow.stack.top
 }
 
-function samples(type) {
+const EXPONENTS = [0n, 1n, 5n, 6n, 7n, 8n, 15n, 16n, 24n, 31n, 32n, 63n]
+// The orders with rules for every power of two.
+const EVERY = ['LtS64', 'GeS64']
+function samples(type, every) {
   const n = size[type], found = new Set()
-  for (const k of [0n, 1n, 5n, 7n, 8n, 15n, 16n, 24n, 31n, 32n, 63n]) {
+  for (const k of every ? Array.from({ length: 64 }, (_, i) => BigInt(i)) : EXPONENTS) {
     for (const d of [-1n, 0n, 1n]) for (const s of [1n, -1n]) found.add(BigInt.asUintN(Number(n), s * (1n << k) + d))
   }
   // Shift counts with rules of their own, and values with several bits.
@@ -184,11 +187,12 @@ for (const [params, result, names] of SIGNATURES) {
     if (turn++ % shares !== share) continue
     const instr = { $: name }
     const engine = compile(items(encode(instr)).map(Number), types, result)
-    const inputs = types.map(t => (FLOATS[t] ?? samples(t)).map(x => [x, forms(x, t)]))
+    const usual = types.map(t => (FLOATS[t] ?? samples(t)).map(x => [x, forms(x, t)]))
+    const every = EVERY.includes(name) && samples('i64', true).map(x => [x, forms(x, 'i64')])
     let compared = 0
-    const visit = (args, choices) => {
+    const visit = (inputs, args, choices) => {
       if (args.length < types.length) {
-        for (const [x, form] of inputs[args.length]) visit([...args, x], [...choices, form])
+        for (const [x, form] of inputs[args.length]) visit(inputs, [...args, x], [...choices, form])
         return
       }
       const expected = engine(args)
@@ -208,7 +212,7 @@ for (const [params, result, names] of SIGNATURES) {
         }
       }
     }
-    visit([], [])
+    for (const inputs of every ? [[every, usual[1]], [usual[0], every]] : [usual]) visit(inputs, [], [])
     if (!compared) wrong.set(name, 'never compared')
     counts.compared += compared
     counts.instructions++

@@ -1150,8 +1150,8 @@ def scalar(v: Slot) -> S.Value:
     # A borrowed table in the record has no store. Neither has its address.
     case Header{h,Rows{ptr,stride,cols,xs}}:
       S.table(xs)
-    case Limit{True{}, k}:
-      S.boundary(True{}, k)
+    case Limit{negative, k}:
+      S.boundary(negative, k)
     case Long{n}:
       S.word(n)
     case Small{n}:
@@ -2442,6 +2442,24 @@ def float_relation(op: Instr, wide: Bool, ordered: Bool, c: Cmp) -> Slot:
     case FGe64{} True{}: Flag{Bool.and(ordered,Cmp.is_ge(c))}
     case _ _: Unknown{}
 
+def same_literal(xs: List<&2,Bool>, ys: List<&2,Bool>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}: True{}
+    case x <> xs y <> ys: Bool.and(Bool.not(Bool.xor(x,y)),same_literal(xs,ys))
+    case _ _: False{}
+
+# The signed order of a 32-bit word and the bits of a literal. A writer of
+# immediates asks for -2^6, and then the test has the form of its source,
+# as in `constant_check`.
+def below_literal(+x: Nat, +ys: List<&2,Bool>) -> Bool:
+  Bool.pick(Bool,same_literal(ys,B.truncate(32n,B.endpoint(True{},6n))),
+    Bool.not(S.lower_bound(6n,B.extend(31n,32n,x))),
+    B.signed_below(B.digits(32n,x),ys,False{}))
+
+# A test of 2^k-1, which is a positive i64 only up to 63 bits.
+def largest_order(k: Nat, answer: Slot) -> Slot:
+  Bool.pick(Slot,Nat.is_lt(k,64n),answer,Unknown{})
+
 # Every comparison that needs no other rule. Matching the two operands
 # here keeps their cases out of the branch of each instruction below.
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
@@ -2461,6 +2479,21 @@ def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
       compare32(op, a, b)
     case Full32{b} Small{a}:
       compare32(op, a, b)
+    # An offset keeps the 64-bit number that it was made from.
+    case Small{b} Offset{a}:
+      compare32(op, B.low(32n,a), b)
+    case Flag{b} Offset{a}:
+      compare32(op, B.low(32n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Full32{b} Offset{a}:
+      compare32(op, B.low(32n,a), b)
+    case Offset{b} Small{a}:
+      compare32(op, a, B.low(32n,b))
+    case Offset{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), B.low(32n,b))
+    case Offset{b} Full32{a}:
+      compare32(op, a, B.low(32n,b))
+    case Offset{b} Offset{a}:
+      compare32(op, B.low(32n,a), B.low(32n,b))
     case Large{b} Full32{a}:
       compare32(op, a, b)
     case Full32{b} Large{a}:
@@ -2922,8 +2955,16 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case LtS64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
+    case LtS64{} Push{Limit{True{}, bits}, Push{Long{a}, s}}:
+      Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
     case LtS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
       push(limit_order(b,k,True{}),ls,s,state)
+    case LtS64{} Push{Limit{True{},j}, Push{Limit{False{},k}, s}}:
+      push(largest_order(k,Flag{False{}}),ls,s,state)
+    case LtS64{} Push{Long{+b}, Push{Limit{False{},+k}, s}}:
+      push(largest_order(k,Flag{Bool.and(Bool.not(Z.high(63n,b)),Z.high(k,b))}),ls,s,state)
+    case GeS64{} Push{Long{+b}, Push{Limit{False{},+k}, s}}:
+      push(largest_order(k,Flag{Bool.or(Z.high(63n,b),Bool.not(Z.high(k,b)))}),ls,s,state)
     case GeS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
       push(limit_order(b,k,False{}),ls,s,state)
     # A zero-extended u32 length is nonnegative in signed i64.
@@ -3081,6 +3122,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Offset{8n}, s}, state}
     case And32{} Push{Small{15n}, Push{Offset{8n}, s}}:
       Run{ls, Push{Offset{8n}, s}, state}
+    case And32{} Push{Small{mask}, Push{Offset{x}, s}}:
+      Run{ls, Push{Full32{B.masked(32n,B.low(32n,x),mask)}, s}, state}
     case Shl32{} Push{Offset{8n}, Push{Small{x}, s}}:
       Run{ls, Push{Raised{8n, x}, s}, state}
     case Shl32{} Push{Offset{16n}, Push{Half{x}, s}}:
@@ -3127,6 +3170,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.extend(31n, 32n, B.extend(15n, 16n, x))}, s}, state}
     case ExtendS32{} Push{Full32{x}, s}:
       Run{ls, Push{Long{B.extend(31n, 32n, x)}, s}, state}
+    case ExtendS32{} Push{Offset{x}, s}:
+      Run{ls, Push{Long{B.extend(31n, 32n, B.low(32n,x))}, s}, state}
     case Eqz32{} Push{Full32{x}, s}:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Pattern{bits}, s}:
@@ -3455,7 +3500,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case LtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{})}, s}, state}
     case LtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
-      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{})}, s}, state}
+      Run{ls, Push{Flag{below_literal(x,B.truncate(32n,ys))}, s}, state}
+    case LtS32{} Push{Pattern{ys}, Push{Offset{x}, s}}:
+      Run{ls, Push{Flag{below_literal(B.low(32n,x),B.truncate(32n,ys))}, s}, state}
     case LeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{})}, s}, state}
     case LeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
@@ -3518,6 +3565,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(compare_slots(op, Flag{b}, a, m), ls, s, state)
     case op Push{Full32{b}, Push{a, s}}:
       push(compare_slots(op, Full32{b}, a, m), ls, s, state)
+    case op Push{Offset{b}, Push{a, s}}:
+      push(compare_slots(op, Offset{b}, a, m), ls, s, state)
     case op Push{Large{b}, Push{a, s}}:
       push(compare_slots(op, Large{b}, a, m), ls, s, state)
     case op Push{Signed16{b}, Push{a, s}}:
@@ -10903,6 +10952,7 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Mutable{_,0n,_}: record
     case Mutable{_,1n+at,_}: lent_at(1n+at,record)
     case Packed{ptr,n,data}: Packed{ptr,n,data}
+    case Limit{negative,k}: Limit{negative,k}
     # Only the address counts. The callee has to bind it to a field.
     case Header{h,_}: Header{h,Unknown{}}
     case Long{x}: Long{x}
