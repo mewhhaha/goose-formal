@@ -300,6 +300,8 @@ class GeneralLoops:
                 else:
                     require(value["type_id"] == n["type_id"], "converted local")
                 slot = self.bind(fn, n, 10, scope, mutable=mutable)
+                if self.copied_item is not None and mutable:
+                    init = f"G.Share{{{init}}}"
             else:
                 require(not mutable, "expected an immutable row")
                 if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
@@ -323,6 +325,8 @@ class GeneralLoops:
         if n["kind"] in (20, 36):
             local = n["kind"] == 36 and self.node(n["left"])["kind"] == 17
             slot, value = self.local_assign(n, scope) if local else self.loop_edit(fn, n, scope, place.written)
+            if self.copied_item is not None and local:
+                value = f"G.Share{{{value}}}"
             return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         self.record(n)
         if n["kind"] == 27:
@@ -433,14 +437,77 @@ class GeneralLoops:
         self.bindings[key] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
         return slot
 
+    def copied_table(self, local):
+        """A fresh local followed immediately by an append of one entire table."""
+        if local["kind"] != 10 or local["right"] < 0 or local["next"] < 0:
+            return None
+        empty, append = self.node(local["right"]), self.node(local["next"])
+        if empty["kind"] != 24 or append["kind"] != 20 or not self.builtin(append, "append"):
+            return None
+        args = self.siblings(append["first"])
+        if len(args) == 2 and args[0]["kind"] == 17 and args[0]["symbol"] == local["symbol"] and args[1]["kind"] == 21:
+            return args[1]
+
+    def snapshot(self, fn, entry, local, table, scope):
+        """An empty local followed by an append copies the table at this point.
+
+        The only remaining use is a loop over its elements, by value.
+        """
+        empty, label, append = (self.node(local[k]) for k in ("right", "left", "next"))
+        element, dest, callee = self.node(label["left"]), self.node(append["first"]), self.node(append["left"])
+        ty = self.types[local["type_id"]]
+        for n in (empty, label, element, append, dest, callee):
+            self.record(n)
+        require(not self.local_lists and not entry["index"] and fn["id"] in self.first_versions
+                and local in self.siblings(self.node(fn["right"])["first"])
+                and ty["kind"] == 5 and ty["array_kind"] == 3 and ty["flags"] == 0
+                and label["kind"] == 39 and label["integer"] == 3 and element["kind"] == 38
+                and element["type_id"] == ty["element"] and self.types[ty["element"]]["kind"] == 8
+                and all(n["type_id"] == local["type_id"] for n in (label, empty, dest, table))
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (local, label, element, empty, dest, append, callee))
+                and all(empty[k] == dest[k] == -1 for k in ("left", "right", "third", "first"))
+                and label["right"] == label["first"] == label["third"] == -1
+                and self.record(local)["text"] == self.record(dest)["text"] and local["flags"] & 1
+                and append["type_id"] == 0 and append["right"] == append["third"] == -1
+                and append["token"] == callee["token"] and self.record(append)["text"] == "append",
+                "expected a fresh local and a whole table")
+        tail = self.siblings(append["next"])
+        uses = [m for n in tail for m in self.below(n) if m["symbol"] == local["symbol"]]
+        require(tail and len(uses) == 1, "expected one scan of the copy")
+        loop = self.node(tail[-1]["first"]) if tail[-1]["kind"] == 33 else tail[-1]
+        require(loop["kind"] == 29 and loop["next"] == -1 and loop["left"] == uses[0]["id"]
+                and uses[0]["kind"] == 17 and self.record(uses[0])["text"] == self.record(local)["text"],
+                "expected a final scan of the copy")
+        item = self.node(loop["first"])
+        require(item["kind"] == 48 and item["next"] == -1 and not item["flags"] and item["type_id"] == ty["element"]
+                and item["symbol"] >= 0 and item["coerced_type"] == item["captures"] == -1,
+                "expected a copied row by value")
+        self.copied_item = item["symbol"]
+        data, layout = self.table(table, scope)
+        require(layout["mode"] == "inline" and layout["fields"], "expected a table of records")
+        slot = self.bind(fn, local, 10, scope, {"name": "list"}, mutable=True)
+        self.local_lists[local["symbol"]] = layout
+        return slot, data
+
     def doubling_table(self, loop, body):
-        """The table in a procedure's `while 2 * size <= table.len { size <<= 1; }`."""
+        """The input table that a procedure sizes its new array from or copies next."""
         if not self.steps or loop["kind"] != 28:
             return None
         test, actions = self.node(loop["left"]), self.siblings(body["first"])
         if test["kind"] != 19 or test["integer"] != 41 or len(actions) != 1:
             return None
         product, length, step = self.node(test["left"]), self.node(test["right"]), actions[0]
+        if (product["kind"] == 17 and product["type_id"] == 5 and length["kind"] == 19
+                and length["integer"] == 23 and loop["next"] >= 0
+                and step["kind"] == 36 and step["integer"] == 45):
+            # size <= 2 * (record.count + 1), then a copy of the old rows.
+            factor, plus = self.node(length["left"]), self.node(length["right"])
+            dest, shift = self.node(step["left"]), self.node(step["right"])
+            if (factor["kind"] == shift["kind"] == 12 and factor["integer"] == 2 and shift["integer"] == 1
+                    and dest["kind"] == 17 and product["symbol"] == dest["symbol"] >= 0
+                    and plus["kind"] == 19 and plus["integer"] == 21 and self.node(plus["left"])["kind"] == 21
+                    and self.node(plus["right"])["kind"] == 12 and self.node(plus["right"])["integer"] == 1):
+                return self.copied_table(self.node(loop["next"]))
         if (product["kind"] != 19 or product["integer"] != 23 or length["kind"] != 20
                 or not self.builtin(length, "len") or step["kind"] != 36 or step["integer"] != 45):
             return None
@@ -571,7 +638,7 @@ class GeneralLoops:
         if returns:
             answer = name(slot) if place.valued else f"G.Return{{{value}}}"
             after = f"G.If{{G.First{{{name(slot)}}}, {answer}, {after}}}"
-        if place.loop is None:
+        if place.loop is None or self.copied_item is not None and place.loop["id"] != n["id"]:
             # A shared value has one name, so that a proof does not repeat the loop.
             tree = f"G.Share{{{tree}}}"
         return f"G.Let{{{slot}n, {tree}, {after}}}"

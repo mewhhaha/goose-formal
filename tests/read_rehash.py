@@ -43,11 +43,16 @@ def readers():
         "step": (BODY.replace("<<= 1", "<<= 2"), bound),
         "size": (BODY.replace("<= s.reads.len", "<= 30"), bound),
     }
+    check_cases(HEADER, cases)
+    print("Both readers rejected", len(cases) - 1, "changes to the sizing loop or row borrow")
+
+
+def check_cases(header, cases):
     cli = runpy.run_path(str(ROOT / "gooxedo"))
     compiler, _ = cli["compiler"]()
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "rehash.goose"
-        path.write_text(HEADER + "".join(body.replace("rebuild", name) for name, (body, _) in cases.items()))
+        path.write_text(header + "".join(body.replace("rebuild", name) for name, (body, _) in cases.items()))
         _, _, data = cli["checked_ir"](compiler, path, None, True)
     ir = json.loads(data)
     command, lookup = cli["extractor"].command(len(data)), capture.Selector(ir)
@@ -61,7 +66,6 @@ def readers():
             assert why and why in str(exc), (name, exc)
         else:
             assert why is None, name
-    print("Both readers rejected", len(cases) - 1, "changes to the sizing loop or row borrow")
 
 
 def controls(folder, target):

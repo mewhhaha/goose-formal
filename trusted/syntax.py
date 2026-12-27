@@ -461,7 +461,12 @@ class Checked:
                 # The capture of a growing array records its type, other captures may leave it out.
                 label = self.nodes.get(left)
                 if label and label["kind"] == 39 and label["integer"] == 3:
-                    spelling = "i64[>..]"
+                    array = self.types[n["type_id"]]
+                    element = array["element"]
+                    require(array["kind"] == 5 and array["array_kind"] == 3 and label["type_id"] == n["type_id"]
+                            and (element == 5 or self.types[element]["kind"] == 8),
+                            "expected a growing array of integers or records")
+                    spelling = self.field_type(element) + "[>..]"
                 else:
                     element = self.nodes[self.nodes[right]["first"]]["type_id"]
                     spelling = f"{TYPES[element][0] if element in (10, 11) else 'u8'}[{len(value[2])}]"

@@ -201,6 +201,7 @@ class Rounds(Text):
 
     aliases = {**ALIASES, "Countdown": "Count"}
     spelled = False
+    inline = ()
     # Whether the runs belong to a record procedure, which steps with W.held_ordinary. Set for each function.
     stepped = False
     # The names of the pieces that no step changes, one for each in the whole proof, or None without such names.
@@ -229,7 +230,7 @@ class Rounds(Text):
 
     def show(self, term):
         kind = PIECES.get(term.name) or self.more.get(term.name)
-        if self.pieces is not None and kind and term not in self.names:
+        if self.pieces is not None and kind and term not in self.names and term.name not in self.inline:
             free = unbound(term) if self.more else variables(term)
             inputs = {**self.inputs, **self.params, **self.holes} if self.more else self.inputs
             if term not in self.pieces and free <= set(inputs):
@@ -1204,6 +1205,23 @@ class Loop(Search):
                 return self.signed(left, right, order)
         if self.plan.alone and not self.around and kind == "Bool" and self.kind == "S.Value":
             return self.stepwise(left, right, test)
+        if (self.plan.nested_fill and kind == "Bool" and "turns" not in self.params
+                and left.name == "Semantics_3a_choose" and right.name == "Semantics_3a_chain"
+                and right.args[0].name == "Semantics_3a_update"
+                and right.args[0].args[0].name == "Semantics_3a_choose" and right.args[1].name == FUNCTION):
+            # A resize starts a scan in either arm. A concrete budget
+            # would run a whole probe before the scan's lemma applies.
+            programs = {t for x in (left, right.args[1].args[1]) for t in terms(x)
+                        if t.name in ("Goose_3a_descend", "Wasm_3a_rounds__left") and t.args[0].name == ".Succ"}
+            limits = {t.args[0] for t in programs}
+            if len(limits) == 1 and len({t.name for t in programs}) == 2:
+                self.params["turns"] = "Nat"
+                try:
+                    sides = [replace(start_loops(x, programs), FUEL, var("turns")) for x in (left, right)]
+                    proof = self.split(*sides, test, kind, cases)
+                finally:
+                    self.params.pop("turns")
+                return re.sub(r"\bturns\b", self.text.show(limits.pop()), proof)
         if self.text.more:
             self.around_hole(kind, *(replace(x, test, var("test")) for x in (left, right)), "test")
         return super().split(left, right, test, kind, cases)
@@ -2183,7 +2201,7 @@ class Plan:
         self.alone = self.long = False
         # Whether the loops of a writer have values of their own.
         self.several = False
-        self.filling = False
+        self.filling = self.nested_fill = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
         # The programs of writers that a proof has variables for.
@@ -3383,7 +3401,10 @@ def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
 
 def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False, target_text=""):
     plan = Plan(book, types)
-    plan.filling = any("fill" in item for item in capture.evidence["functions"][0].get("loops", ()))
+    loops = capture.evidence["functions"][0].get("loops", ())
+    plan.filling = any("fill" in item for item in loops)
+    plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
+    Rounds.inline = ()
     Rounds.stepped, Rounds.pieces, Rounds.more = bool(capture.emission), None, {}
     if callee:
         plan.callee = callee
@@ -3418,6 +3439,11 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         # Keep the whole scan out of each statement about a value
         # on the way from the sizing loop to that scan.
         Rounds.inputs, Rounds.pieces, Rounds.more = params, {}, FILLING
+        if plan.nested_fill:
+            # The loop goal, Unfold.let_scope and Unfold.let_good must
+            # agree on the bindings before the kernel runs the nested
+            # loops. A different name on either side obscures the match.
+            Rounds.inline = (proof_unfolding.BIND, proof_unfolding.LET)
     # A writer gives the values of all loops but its last one a name of their own.
     plan.several = any(t.name == proof_unfolding.LET and t.args[1].name == ".Goose_3a_Share" and any(x.name in (".Goose_3a_LimitedRows", ".Goose_3a_Across") for x in terms(t.args[1]))
                        for t in terms(plan.normal(Term("Capture_3a_tree"))))

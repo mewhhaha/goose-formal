@@ -1125,6 +1125,11 @@ def state_scope(receipt, captured):
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if target and target.get("table_snapshot"):
+        receipt["assumptions"].append(
+            "A free channel of the data stack holds a complete copy of the input table. Its control block and "
+            "the space for all copied rows are live, writable and disjoint from each other, the inputs, the "
+            "array pool and the frame. The channel bounds and the end of the copy fit u32 within current memory.")
     if any("work_list" in fn for fn in captured.evidence["functions"]):
         receipt["assumptions"].append(
             "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
@@ -1612,10 +1617,11 @@ def state_scope(receipt, captured):
 
 
 def audit_growth_scope(receipt, captured):
-    # Reconstruct the conditions on an inclusive owner push or a writer
-    # with a proved output length. Older receipts retain their replay rules.
+    # These three proofs add caller obligations. Older receipts retain
+    # their original replay rules.
     owner = captured.writer and captured.writer.get("growth_field")
-    if owner or "capacity" in receipt["checks"]:
+    snapshot = (receipt.get("wasm") or {}).get("table_snapshot")
+    if owner or snapshot or "capacity" in receipt["checks"]:
         rebuilt = receipt.copy()
         state_scope(rebuilt, captured)
         for key in ("assumptions", "excluded"):
@@ -1734,6 +1740,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("unsupported receipt format")
     if version >= 4 and (not isinstance(receipt["signature"], dict) or not receipt["signature"]):
         raise ValueError("missing function signature")
+    if version < 8 and "table_snapshot" in (receipt.get("wasm") or {}):
+        raise ValueError("a table copy requires a format 8 receipt")
     if 4 <= version < 8 and "growth_field" in (receipt["signature"].get("writer") or {}):
         raise ValueError("field growth requires a format 8 receipt")
     if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):

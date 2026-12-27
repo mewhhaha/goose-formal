@@ -1376,7 +1376,33 @@ integer or Boolean binding with no effects. Both readers refuse any later
 use, which could read a stale copy. The theorem covers the projected
 fields of the rows. The runtime test compares the whole
 memory, including the answer byte of each row. This rebuild reads the
-original rows directly. Rebuilding through a local array is still open.
+original rows directly.
+
+The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
+exceeds twice the next list count. It copies the old slots to an empty
+local array, clears the table, fills it and scans the copy. A collision
+starts a second loop that probes the new table. Each of the three source
+loops has a limit of one more than the number of input slots, independently
+of the count or the size of the new table. This is a partial agreement
+theorem. It gives no termination guarantee for arbitrary counts or full
+tables.
+
+Both readers require a single whole-table append into a fresh local and
+a single final scan of that local by value. The checked syntax includes
+the declared element type. The [machine](../src/Wasm.bend) keeps the
+snapshot only after a copy from this table, into a newly opened channel,
+using the byte count for 16-byte rows. It checks publication of the
+cursor and length in that order. The channel must be free, disjoint from
+other storage and large enough for the copy. The kernel checks the
+`table_snapshot` reservation against the opening instruction. Even a
+kernel-only replay rebuilds the caller obligations and checks the
+reservation. The first 24 bytes of the frame hold the local header.
+The next 16 hold one scanned row and the last 16 hold the draft for the
+fill. Each replacement must copy a complete row. A continue may restore
+the current channel depth. At the end the code must restore the incoming
+depth and the frame.
+The [machine checks](../tests/FitCases.bend) distinguish these depths and
+refuse stale cursors, early publication and reads after release.
 
 A round may also add rows, or call a function that writes to the record, as
 [`cg_branch`](../examples/reported.json) does when it finds its label. The value

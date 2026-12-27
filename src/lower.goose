@@ -56,6 +56,7 @@ root struct Work {
     changes: i64[>..],
     // The local that holds the written record as it was at first, if there are several loops.
     first_version: i64 = -1,
+    copied: i64 = -1, copied_item: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
     root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
@@ -3860,7 +3861,9 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1)
     var count = 0;
     if given {
         if item.coerced >= 0 || !value_record(ir, item.ty) { reject(ir, item, "expected a record passed by value"); }
-        let from = record_local(c, item);
+        let copied = work.copied_item >= 0 && item.symbol == work.copied_item;
+        let from = if copied { latest(c.bindings, item.symbol) } else { record_local(c, item) };
+        if copied && (from < 0 || c.bindings[from].ty != row.ty) { reject(ir, item, "expected a row of this type"); }
         var at = ir.types[row.ty].first;
         while at >= 0 { out.append("S.apply(~S.revise, "); count++; at = ir.nodes[at].next; }
         out.append(str("S.member(v", slot, ", ", key, "n)"));
@@ -10698,7 +10701,8 @@ fn table_place(c: Context, base: Node, work: Work&) -> i64, i64 {
 
 fn loop_table(c: Context, base: Node, work: Work&, out: u8[>..]&) {
     if base.kind == N_NAME && base.ty >= 0 && base.coerced < 0 &&
-       (integer_slice(c.ir.types[base.ty]) || byte_slice(c.ir.types[base.ty])) {
+       (integer_slice(c.ir.types[base.ty]) || byte_slice(c.ir.types[base.ty]) ||
+        (work.copied >= 0 && base.symbol == work.copied)) {
         let slot = latest(c.bindings, base.symbol);
         if slot < 0 { reject(c.ir, base, "slice out of scope"); }
         work.memory = true;
@@ -10818,6 +10822,70 @@ fn read_cell(f: Node, work: const Work&) -> i64 {
     return if f.left >= 0 { -1 } else { work.written };
 }
 
+// A fresh local followed by an append of one entire table.
+fn copied_table(ir: IR, local: Node) -> i64 {
+    if local.kind != N_VARIABLE || local.right < 0 || local.next < 0 || ir.nodes[local.right].kind != N_ARRAY { return -1; }
+    let call = ir.nodes[local.next];
+    if !append_builtin(ir, call) { return -1; }
+    let dest = ir.nodes[call.first];
+    if dest.kind != N_NAME || dest.symbol != local.symbol || dest.next < 0 ||
+       ir.nodes[dest.next].kind != N_MEMBER || ir.nodes[dest.next].next >= 0 { return -1; }
+    return dest.next;
+}
+
+// An empty array followed by one append has the value of the table at
+// that point. Restrict its use to one scan of the copy, by value.
+fn snapshot(c: Context, local: Node, table: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if work.copied >= 0 || work.first_version < 0 || local.left < 0 || local.symbol < 0 ||
+       (local.flags & F_VAR) == 0 || local.ty < 0 || ir.types[local.ty].kind != 5 ||
+       ir.types[local.ty].array_kind != 3 || !value_record(ir, row_type(ir, local.ty)) {
+        reject(ir, local, "expected one local array of records");
+    }
+    let label = ir.nodes[local.left];
+    let init = ir.nodes[local.right];
+    let call = ir.nodes[local.next];
+    let dest = ir.nodes[call.first];
+    if label.kind != N_TYPE_ARRAY || label.integer != 3 || label.left < 0 || label.right >= 0 ||
+       label.first >= 0 || label.third >= 0 || ir.nodes[label.left].kind != N_TYPE_NAME ||
+       ir.nodes[label.left].ty != row_type(ir, local.ty) || init.first >= 0 || init.left >= 0 ||
+       init.right >= 0 || init.third >= 0 || local.coerced >= 0 || label.coerced >= 0 || init.coerced >= 0 ||
+       call.coerced >= 0 || dest.coerced >= 0 || table.coerced >= 0 || label.ty != local.ty ||
+       init.ty != local.ty || dest.ty != local.ty || table.ty != local.ty || call.ty != 0 ||
+       call.right >= 0 || call.third >= 0 || call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
+       ir.nodes[call.left].symbol != call.symbol {
+        reject(ir, local, "expected a fresh local and a whole table");
+    }
+    var cursor = call.next;
+    while cursor >= 0 {
+        let n = ir.nodes[cursor];
+        if n.kind == N_RETURN && n.next < 0 { cursor = n.first; continue; }
+        if n.kind == N_FOR && n.first >= 0 && n.left >= 0 && ir.nodes[n.left].kind == N_NAME &&
+           ir.nodes[n.left].symbol == local.symbol && n.next < 0 && !mentions(ir, n.right, local.symbol) {
+            let item = ir.nodes[n.first];
+            if item.kind != N_BINDING || item.next >= 0 || item.flags != 0 || item.coerced >= 0 ||
+               item.ty != row_type(ir, local.ty) || ir.nodes[n.left].ty != local.ty {
+                reject(ir, item, "expected one row by value");
+            }
+            work.copied_item = item.symbol;
+            break;
+        }
+        if mentions(ir, n.left, local.symbol) || mentions(ir, n.right, local.symbol) ||
+           mentions(ir, n.third, local.symbol) || mentions(ir, n.first, local.symbol) {
+            reject(ir, n, "expected only a scan of the copy");
+        }
+        cursor = n.next;
+    }
+    if work.copied_item < 0 { reject(ir, local, "missing scan of the copy"); }
+    work.copied = local.symbol;
+    let slot, key = table_place(c, table, work);
+    if slot != work.edited { reject(ir, table, "expected a table of the written record"); }
+    let start = out.len;
+    out.append(str("S.visits(S.member(v", work.first_version, ", ", key, "n))"));
+    work.list_limit = save_text(start, work, out);
+    out.append(str("S.bind(S.member(v", slot, ", ", key, "n), +v", c.bindings.len, " => "));
+}
+
 // A procedure may choose a table size before it visits the rows.
 // There is no moving subscript here. Bound the doubling by the number
 // of rows in the test, with the usual fault on exhausting the budget.
@@ -10829,6 +10897,17 @@ fn doubling_table(ir: IR, n: Node) -> i64 {
        step.integer != 45 || step.right < 0 { return -1; }
     let mul = ir.nodes[test.left];
     let len = ir.nodes[test.right];
+    // size <= 2 * (record.count + 1), then a copy of the old rows.
+    if counter(mul, ir.nodes[step.left].symbol) && len.kind == N_BINARY && len.integer == 23 &&
+       len.left >= 0 && len.right >= 0 && n.next >= 0 {
+        let factor = ir.nodes[len.left];
+        let plus = ir.nodes[len.right];
+        let shift = ir.nodes[step.right];
+        if factor.kind == N_INTEGER && factor.integer == 2 && shift.kind == N_INTEGER && shift.integer == 1 &&
+           plus.kind == N_BINARY && plus.integer == 21 && plus.left >= 0 && plus.right >= 0 &&
+           ir.nodes[plus.left].kind == N_MEMBER && ir.nodes[plus.right].kind == N_INTEGER &&
+           ir.nodes[plus.right].integer == 1 { return copied_table(ir, ir.nodes[n.next]); }
+    }
     if mul.kind != N_BINARY || mul.integer != 23 || mul.left < 0 || mul.right < 0 ||
        !length_builtin(ir, len) || ir.nodes[len.first].kind != N_MEMBER { return -1; }
     let factor = ir.nodes[mul.left];
@@ -10890,7 +10969,7 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
                 limit = save_text(start, work, out);
             }
             // The rows that bound the loop that fills a local array also bound the array.
-            if growing_local(ir, source) {
+            if growing_local(ir, source) || (work.copied >= 0 && source.symbol == work.copied) {
                 if work.list_limit.end == 0 { reject(ir, n, "a local array without a limit"); }
                 limit = work.list_limit;
             }
@@ -11042,7 +11121,7 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
         return;
     }
     // A chain names the value once, so that a proof does not repeat the loop.
-    out.append(if place.loop_id < 0 { "S.chain(" } else { "S.bind(" });
+    out.append(if place.loop_id < 0 || (work.copied >= 0 && place.loop_id != id) { "S.chain(" } else { "S.bind(" });
     // In a scan after resizing, the table is a result of a previous
     // step. Evaluate the range bounds before entering the first round.
     let strict_range = ir.steps && work.first_version >= 0 && head.names == 2;
@@ -11121,7 +11200,7 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
             }
         }
         if n.ty != ir.nodes[n.right].ty && !widen { reject(ir, n, "converted local"); }
-        out.append("S.bind(");
+        out.append(if work.copied >= 0 && (n.flags & F_VAR) != 0 { "S.chain(" } else { "S.bind(" });
         if widen { out.append("S.widen32("); }
         expr(Context { ir, bs, f, read_cell(f, work) }, n.right, work, out);
         if widen { out.push(')'); }
@@ -11150,7 +11229,7 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
         emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
         out.push(')');
     } else if n.kind == N_ASSIGN {
-        out.append("S.bind(");
+        out.append(if work.copied >= 0 { "S.chain(" } else { "S.bind(" });
         let update = local_assignment(Context { ir, bs, f, read_cell(f, work) }, n, -1, work, out);
         out.append(str(", +v", latest(bs, update.symbol), " => "));
         emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
@@ -12790,6 +12869,14 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         }
         let n = ir.nodes[at];
         work.lifted.clear();
+        let copy = if ir.steps && !looped && !returned { copied_table(ir, n) } else { -1 };
+        if copy >= 0 {
+            snapshot(Context { ir, bindings, f, work.edited }, n, ir.nodes[copy], work, out);
+            bindings.push(Binding { n.symbol, n.ty });
+            close++;
+            id = ir.nodes[n.next].next;
+            continue;
+        }
         if ir.steps && (!returned || f.left < 0) && only_computes(ir, at) {
             // The last statement of a function without results can stand in its return.
             close += compute_locals(ir, f, bindings, at, final, place, work, out);

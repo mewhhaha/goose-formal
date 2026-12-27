@@ -1784,6 +1784,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.local_rows = {}
         self.row_results = {}
         self.local_lists = {}
+        self.copied_item = None
         self.stopping, self.stopped = {}, set()
         self.live_rows = {}
         self.borrowed_rows = {}
@@ -4798,6 +4799,12 @@ class Projection(KnownCalls, GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(leave(self.term(value["id"], scope)))
+            if self.steps and not place and (table := self.copied_table(n)):
+                slot, data = self.snapshot(fn, entry, n, table, scope)
+                steps.append(f"G.Let{{{slot}n, {data}, ")
+                tail, extra = self.procedure_body(fn, rest[1:], scope, entry, final)
+                spend(extra)
+                return done(tail)
             if self.steps and (value is None or not entry["results"]) and self.only_computes(n):
                 # The last statement of a function without results can stand in its return.
                 self.compute_locals(fn, n, scope, entry, steps, answer, final, place)
@@ -7282,6 +7289,17 @@ class Projection(KnownCalls, GeneralLoops):
         table["revise"] = True
         at = self.row_key(index, scope)
         if item["kind"] == 17:
+            if item["symbol"] == self.copied_item and item["symbol"] in self.local_rows:
+                layout, borrowed = self.local_rows[item["symbol"]]
+                binding = self.bindings[item["symbol"]]
+                require(not borrowed and layout is table and item["symbol"] in scope
+                        and row(self.nodes, binding["node"])["kind"] == 48 and item["type_id"] == table["row"]
+                        and self.record(item)["text"] == binding["name"], "expected a copied element")
+                for i, field in enumerate(table["fields"]):
+                    require(self.observe_field(row(self.nodes, field), table) == i, "wrong column order")
+                    cell = f"G.Member{{{binding['slot']}n, {i}n}}"
+                    base = f"G.Revise{{{base}, G.Pair{{{at}, G.Pair{{G.Integer{{{i}n}}, {cell}}}}}}}"
+                return f"G.Update{{{slot}n, {key}n, {base}}}"
             for ordinal, cell in enumerate(self.given_cells(item, table, scope)):
                 base = f"G.Revise{{{base}, G.Pair{{{at}, G.Pair{{G.Integer{{{ordinal}n}}, {cell}}}}}}}"
             return f"G.Update{{{slot}n, {key}n, {base}}}"

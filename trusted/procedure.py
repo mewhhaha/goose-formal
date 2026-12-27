@@ -713,6 +713,28 @@ def term(steps):
     return out
 
 
+def rebuild(blocks, offset):
+    """Split a copy, clear, fill and scan at the two length stores and the cursor store."""
+    for before, node in enumerate(blocks):
+        if node[0] != "Block":
+            continue
+        body = nodes(node[1])
+        if not any(x[0] == "Step" and x[1][0] == "OpenList" for x in body):
+            continue
+        try:
+            copy = body.index(["Step", ["Copy"]])
+            length = body.index(["Step", ["Store32", 4]], copy)
+            clear = next(i + 1 for i in range(length, len(body)) if body[i][0] == "Block")
+            fill = body.index(["Step", ["Store32", 0]], clear) + 1
+            publish = body.index(["Step", ["Store32", 4]], fill)
+            scan = next(i + 1 for i in range(publish, len(body)) if body[i][0] == "Block")
+        except (ValueError, StopIteration):
+            continue
+        return [["Switch", ("Rebuilding", offset)], ["Keep", before],
+                ["Within", [["Keep", clear], ["Keep", fill - clear], ["Keep", scan - fill], ["Keep", len(body) - scan]]],
+                ["Keep", len(blocks) - before - 1]]
+
+
 def plan(captured, bodies, located, indices, main, space, frames, moved=None):
     """The plan of a procedure with its nesting depth, reserved bytes, rows and stack.
 
@@ -763,6 +785,11 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 name = names[index]
                 callees[index] = inlined(index) or (
                     "query" if "known" in located[index][1] else "resolve" if name.startswith("$resolve") else "none")
+        fits = emission.get("fits", [])
+        if len(fits) == 1 and fits == emission.get("clears") == emission.get("revises"):
+            steps = rebuild(nodes(parse(bodies[compiled].code)), offsets[fits[0]])
+            if steps:
+                return term(steps), reserved(emission), {}, depth, max(peaks[compiled], own[compiled] + stack)
         positions = record_positions(fn)
         for keep in (False, True):
             planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),

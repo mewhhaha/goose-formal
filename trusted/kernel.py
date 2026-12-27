@@ -360,6 +360,8 @@ def audit_code(kernel, label):
                 if not check(*values):
                     raise ValueError(f"{tag} operand outside its encoded range")
                 at = operand.end()
+                if tag == "OpenList":
+                    plain.add(tag)
                 if tag == "Call":
                     callee = CALLEE.match(term, at)
                     if not callee or int(callee[2]) != values[0] + 128 * values[1]:
@@ -407,6 +409,9 @@ def audit_profile(module, target, functions, signature):
         # Wasm.layered links the queries inside a query as well.
         if "layered" not in target and reached.intersection(nested) != {i}:
             raise ValueError("nested query calls another recursive query")
+    snapshot = signature.get("emission") and any("OpenList" in tags for tags, _ in functions.values())
+    if target.get("table_snapshot") is not (True if snapshot else None):
+        raise ValueError("wrong channel reservation for a table copy")
     if any(plain & {"ReadAliases", "RestoreAliases"} for plain, _ in functions.values()):
         # The interpreter reads zero from global 11.
         layout(module).check_globals(12, (11,))
@@ -1262,6 +1267,53 @@ def copied_index(n, nodes):
     return value if value is not None and value["kind"] == 22 else None
 
 
+def copied_items(field, outer, record, nodes, tokens, owner, owners):
+    """Assignments from the by-value scan of one copy of the receiver's table."""
+    if outer["kind"] != 5 or outer["array_kind"] != 3 or outer["flags"]:
+        return
+    for local in nodes.values():
+        if local["kind"] != 10 or local["type_id"] != outer["id"] or local["right"] not in nodes:
+            continue
+        empty = nodes[local["right"]]
+        if (empty["kind"] != 24 or empty["type_id"] != outer["id"]
+                or any(empty[k] != -1 for k in ("left", "right", "third", "first"))):
+            continue
+        calls = [c for c in array_calls("append", nodes, tokens) if c["id"] == local["next"]]
+        if not calls:
+            continue
+        call, = calls
+        args = siblings(call["first"], nodes)
+        if len(args) != 2 or call["type_id"] != 0:
+            continue
+        dest, data = args
+        if (dest["kind"] != 17 or dest["symbol"] != local["symbol"] or data["symbol"] != field
+                or data["type_id"] != outer["id"] or not receiver_member(data, nodes, owner, owners)):
+            continue
+        later = siblings(call["next"], nodes)
+        if not later:
+            continue
+        loop = later[-1]
+        if loop["kind"] == 33 and loop["first"] in nodes:
+            loop = nodes[loop["first"]]
+        if (loop["kind"] != 29 or loop["next"] != -1 or loop["first"] not in nodes
+                or loop["left"] not in nodes or loop["right"] not in nodes):
+            continue
+        base, item, body = nodes[loop["left"]], nodes[loop["first"]], nodes[loop["right"]]
+        uses = {n["id"] for n in nodes.values() if n["symbol"] == local["symbol"]}
+        if (local["flags"] & 1 and local["symbol"] >= 0
+                and uses == {local["id"], dest["id"], base["id"]} and base["kind"] == 17
+                and dest["type_id"] == base["type_id"] == outer["id"] and base["symbol"] == local["symbol"]
+                and item["kind"] == 48 and item["type_id"] == record["id"] and not item["flags"]
+                and item["symbol"] >= 0 and item["next"] == -1 and body["kind"] == 11
+                and tokens[dest["token"]] == tokens[local["token"]] == tokens[base["token"]]
+                and all(x["coerced_type"] == x["captures"] == -1 for x in (local, empty, dest, data, base, item, call))):
+            for action in siblings(body["first"], nodes):
+                if action["kind"] == 36 and action["right"] in nodes:
+                    value = nodes[action["right"]]
+                    if value["symbol"] == item["symbol"] and tokens[value["token"]] == tokens[item["token"]]:
+                        yield action["id"]
+
+
 def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False, known=()):
     """List the assignments that replace a whole row of one exclusive table.
 
@@ -1271,6 +1323,7 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
     found = []
     values = {n["symbol"] for n in nodes.values()
               if (n["kind"] == 4 or kept_record(n, nodes)) and n["type_id"] == record["id"]}
+    copied = set() if copies else set(copied_items(field, outer, record, nodes, tokens, owner, owners))
     for action in nodes.values():
         if action["kind"] != 36:
             continue
@@ -1290,7 +1343,7 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
                 or not (row_of_field(index, field, outer, record, nodes, owner, owners)
                         and row_of_field(item, field, outer, record, nodes, owner, owners) if copies or item["kind"] == 22 else
                         item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
-                        or item["kind"] == 17 and item["symbol"] in values)):
+                        or item["kind"] == 17 and (item["symbol"] in values or action["id"] in copied))):
             raise ValueError("invalid assignment of a whole row")
         found.append(action["id"])
     return found
@@ -5028,6 +5081,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
         if pin:
             audit_profile(module, target, functions, signature)
+        elif root.get("emission") and any("OpenList" in tags for tags, _ in functions.values()):
+            raise ValueError("a table copy requires a pinned channel reservation")
         if "\nEncode_3a_scratch :" in kernel:
             size = target.get("scratch_bytes", 0)
             audit_scratch(kernel, size)

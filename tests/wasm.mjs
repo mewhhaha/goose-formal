@@ -17,6 +17,7 @@ import { loopFunctions, loopFunction } from "./loop_functions.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { stepWriters, stepWriter } from "./step_writers.mjs";
 import { readRehash } from "./read_rehash.mjs";
+import { listRehash } from "./list_rehash.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -190,7 +191,7 @@ const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
-const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
+const listed = loopFunctions[name]?.list || name === "life_list_rehash" ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
 // The module of a small example has a fixed end of the stack in place of this variable.
 const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes && !["restart", "hand_over"].includes(name)
   ? expose(listed, 10, 3, "l") : listed);
@@ -1761,6 +1762,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (name === "life_list_rehash") {
+  listRehash(call, instance.exports, wasm);
 } else if (name === "life_reads_rehash") {
   readRehash(call, instance.exports.memory);
 } else if (stepWriters.includes(name)) {

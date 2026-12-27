@@ -298,3 +298,97 @@ def offset_copy_refused() -> {copy_rows(8n,columns(4n),draft(4n),offset_copy()) 
 
 def changing_draft_refused() -> {copy_rows(8n,columns(4n),draft(4n),changed_draft()) == S.Fault{} : S.Value}:
   {==}
+
+# A local rebuild makes one bulk copy before the clear. Only a byte
+# count derived from the exact row stride can advance the free cursor.
+def token(part: W.RebuildPart) -> W.Slot:
+  W.Listed{W.Rebuild{part}}
+
+def taking(part: W.RebuildPart) -> W.State:
+  W.Stores{W.Editing{token(part),W.Unknown{}},W.Copying{W.Saved{},56n,W.Unknown{}}}
+
+def transfer(amount: W.Slot, offset: Nat) -> W.Flow:
+  dst : W.Stack = W.Push{W.Listed{W.ListCursor{offset}},W.EmptyStack{}}
+  args : W.Stack = W.Push{amount,W.Push{token(W.OriginalBase{}),dst}}
+  W.held_ordinary(W.Copy{},args,W.BaseLocals{},taking(W.Opening{W.ListOpen{0n}}),0n,56n)
+
+def bulk_copy() ->
+  {transfer(token(W.CopyBytes32{}),0n) == W.Run{W.BaseLocals{},W.EmptyStack{},taking(W.Transferred{})} : W.Flow}:
+  {==}
+
+def element_count_refused() -> {transfer(token(W.OriginalSize32{}),0n) == W.Trap{} : W.Flow}:
+  {==}
+
+def stale_destination_refused() -> {transfer(token(W.CopyBytes32{}),1n) == W.Trap{} : W.Flow}:
+  {==}
+
+def check_room(amount: W.Slot) -> W.Flow:
+  args : W.Stack = W.Push{W.Listed{W.ListSpace{0n}},W.Push{amount,W.EmptyStack{}}}
+  W.held_ordinary(W.Gt64{},args,W.BaseLocals{},taking(W.Opening{W.ListOpen{0n}}),0n,56n)
+
+def room_for_copy() ->
+  {check_room(token(W.CopyBytes{})) == W.Run{W.BaseLocals{},W.Push{W.Flag{False{}},W.EmptyStack{}},
+    taking(W.Opening{W.ListOpen{0n}})} : W.Flow}:
+  {==}
+
+def spare_word_refused() -> {check_room(W.Long{8n}) == W.Trap{} : W.Flow}:
+  {==}
+
+def publish_copy(part: W.RebuildPart) -> W.Flow:
+  args : W.Stack = W.Push{token(W.CopySize32{}),W.Push{W.Frame{0n},W.EmptyStack{}}}
+  W.held_ordinary(W.Store32{4n},args,W.BaseLocals{},taking(part),0n,56n)
+
+def after_cursor() ->
+  {publish_copy(W.Advanced{}) == W.Run{W.BaseLocals{},W.EmptyStack{},taking(W.PublishedCopy{})} : W.Flow}:
+  {==}
+
+def before_cursor_refused() -> {publish_copy(W.Transferred{}) == W.Trap{} : W.Flow}:
+  {==}
+
+def scan_state(part: W.RebuildPart) -> W.State:
+  W.Stores{W.Editing{token(part),W.Unknown{}},W.Editing{W.Saved{},W.Unknown{}}}
+
+def closing(channel: W.Slot) -> W.Flow:
+  W.held_ordinary(W.WriteChannels{},W.Push{channel,W.EmptyStack{}},W.BaseLocals{},
+    scan_state(W.Scanning{W.Unknown{}}),0n,56n)
+
+def returned_channel() ->
+  {closing(W.Listed{W.ListChannels{}}) == W.Run{W.BaseLocals{},W.EmptyStack{},scan_state(W.Released{})} : W.Flow}:
+  {==}
+
+def wrong_channel_refused() -> {closing(W.Frame{0n}) == W.Trap{} : W.Flow}:
+  {==}
+
+# An inner continue restores the current depth. It cannot close the array.
+def still_open() ->
+  {closing(token(W.LiveChannels{})) == W.Run{W.BaseLocals{},W.EmptyStack{},scan_state(W.Scanning{W.Unknown{}})} : W.Flow}:
+  {==}
+
+def after_close_refused() ->
+  {W.held_ordinary(W.Load64{},W.Push{W.Frame{0n},W.EmptyStack{}},W.BaseLocals{},scan_state(W.Released{}),0n,56n) == W.Trap{} : W.Flow}:
+  {==}
+
+def missing_restore_refused() ->
+  {W.settle_part(W.Rebuilding{0n},scan_state(W.Released{}),0n,0n) == W.Unsettled{} : W.Settled}:
+  {==}
+
+def old_frame_refused(+at: Nat) ->
+  {W.rebuild_local(W.Frame{at},W.Unknown{},False{}) == W.Unknown{} : W.Slot}:
+  {==}
+
+def copied_set(value: W.Slot) -> W.Flow:
+  W.held_ordinary(W.Load32{0n},W.Push{W.Frame{32n},W.EmptyStack{}},W.BaseLocals{},
+    scan_state(W.Scanning{W.Cell{8n,value,W.Unknown{}}}),0n,56n)
+
+def loaded_set(+v: Nat) ->
+  {copied_set(W.Full32{v}) == W.Run{W.BaseLocals{},W.Push{W.Full32{v},W.EmptyStack{}},
+    scan_state(W.Scanning{W.Cell{8n,W.Full32{v},W.Unknown{}}})} : W.Flow}:
+  {==}
+
+def wrong_column_width_refused() -> {copied_set(W.Long{0n}) == W.Trap{} : W.Flow}:
+  {==}
+
+def before_row_copy_refused() ->
+  {W.held_ordinary(W.Load32{0n},W.Push{W.Frame{32n},W.EmptyStack{}},W.BaseLocals{},
+    scan_state(W.Scanning{W.Unknown{}}),0n,56n) == W.Trap{} : W.Flow}:
+  {==}
