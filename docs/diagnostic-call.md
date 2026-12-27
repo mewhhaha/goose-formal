@@ -80,11 +80,35 @@ be empty and tables contiguous, with fields fitting their declared widths.
 The result describes the message and table changes. The test checks the
 epilogue instructions and their saved values separately.
 
-The source check reads only the statements and conditions needed on
-these paths. The entire body, including note construction, is re-encoded
-against the module. Emitting a note, the caller's transition from
-`diagnose`, and the physical placement of the fresh channel remain
-outside the theorem. No compiler proof count changes.
+## The location call inside a note
+
+[DiagnosticLocation](../tests/DiagnosticLocation.bend) covers a separate
+part of the emitting path. It starts at the three loads that pass
+the program, the call token and the local header to `format_token_location`.
+It assumes the live locals have those values and the open text already
+contains the preceding bytes of the note. The frame pointer and the
+token come from the operands on the actual stack. The callee reads only
+the text, source table and token table of this program.
+
+`called` applies [the location proof](../src/LocationCases.bend) to the
+linked body, including its decimal append helper. For every token and
+incoming buffer this gives `LocationCases.answer`, including possible
+faults. The proof checks the bytes for `<source>` and `<unknown>` from the
+active data segments. On a successful buffer result, `continued` combines
+the original bytes with the suffix, advances the local text revision and
+follows the loop backedge with the shown count incremented by one.
+
+This step needs space for the callee's 64-byte frame and a disjoint
+output reservation of at least 130 bytes plus the program text length.
+The updated local length must fit in a u32. The source check reads the
+call and increment but skips the preceding formatting statements.
+The whole caller is re-encoded against the module. Constructing the
+declaration part of a note, connecting the emitting iterations to the
+final recording, the caller's transition from `diagnose`, and the physical
+placement of the fresh channel remain outside the theorems. No compiler
+proof count changes.
+
+## Rechecking the recording paths and location call
 
 Run the separate check with `FOLDER` set to the directory containing
 `Module.wasm`, `Checked.json` and `Stats.json` from the pinned `-O2` build.
@@ -100,8 +124,8 @@ lemmas with different instructions. [The runtime control](../tests/diagnose_at.m
 calls the original optimized bodies, both directly and through `diagnose`.
 It covers a repeated diagnostic with no remaining row capacity, empty
 and binary messages, negative depth, skipped sites and an inactive frame
-beyond the depth. Cases that emit notes exercise repeated sites and the
-eight-note limit as runtime controls.
+beyond the depth. Cases that emit notes exercise a real path with line and column, a
+fallback source, repeated sites and the eight-note limit as runtime controls.
 
 ## The unsigned load
 

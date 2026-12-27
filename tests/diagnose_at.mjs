@@ -32,16 +32,23 @@ function setup(at, field, contents, count, spare = 0) {
   return { header, data, end };
 }
 let runs = 0;
-function run(depth, message, token, frames = [], notes = 0) {
+function run(depth, message, token, frames = [], notes = 0, located = false) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
   const buffer = setup(1, 4, initial, initial.length, 6144);
-  setup(2, 8, Buffer.alloc(65), 1);
+  const file = Buffer.alloc(65);
+  if (located) file.writeBigInt64LE(3n, 8);  // path is text[0..3]
+  setup(2, 8, file, 1);
   const tokens = Buffer.alloc(3 * 32);
   for (const [i, source, start, end] of [[0, 0, 5, 7], [1, 255, 13, 14], [2, 254, 15, 16]]) {
     tokens.writeUInt16LE(source, 32 * i + 28);
     tokens.writeInt32LE(start, 32 * i + 8);
     tokens.writeInt32LE(end, 32 * i + 12);
+  }
+  if (located) {
+    tokens.writeUInt16LE(0, 32 + 28);
+    tokens.writeInt32LE(7, 32 + 8);
+    tokens.writeInt32LE(8, 32 + 12);
   }
   setup(3, 12, tokens, 3);
   const dest = setup(4, 52, Buffer.alloc(0), 0, 64);
@@ -53,7 +60,7 @@ function run(depth, message, token, frames = [], notes = 0) {
   setup(5, 217, stack, frames.length);
   bytes.writeBigInt64LE(depth, p + 221);
   message.copy(bytes, argument);
-  const note = "\n  note: while instantiating declaration called from <source>";
+  const note = "\n  note: while instantiating declaration called from " + (located ? "abc:2:4" : "<source>");
   const full = Buffer.concat([message, Buffer.from(note.repeat(notes))]);
   const position = token === undefined || token === 0n ? [0n, 5n, 7n, 2n, 2n] : [0n, 0n, 0n, 1n, 1n];
   const row = [...position, BigInt(initial.length), BigInt(full.length), 1n];
@@ -95,6 +102,8 @@ for (const token of [undefined, 0n]) {
 // Controls outside the theorem exercise actual note construction,
 // skipped and repeated sites, and the eight-note limit.
 run(1n, binary, undefined, [1], 1);
+run(1n, binary, undefined, [1], 1, true);
+run(2n, binary, 0n, [1, 1], 1, true);
 run(6n, binary, 0n, [2, 1, 1, -1, 4, 0], 2);
 run(10n, binary, 0n, [1, 2, 1, 2, 1, 2, 1, 2, 1, 2], 8);
 console.log("diagnose_at matched", runs, "calls, including positive-depth controls");
