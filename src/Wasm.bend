@@ -10473,9 +10473,9 @@ def held_place_step(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: N
 def held_hold(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   held_step(~hold_advance,i,s,ls,st,m,budget)
 
-# Rows never move, and a table keeps its place, so an address of a row stays
-# the address of the row with that index. The table can have lost rows since
-# then. The index is checked against its present length whenever a kept
+# The receipt assumes that the base of a table stays where it is, so an address
+# of a row stays the address of the row with that index. The table can have lost
+# rows since then. The index is checked against its present length whenever a kept
 # address is taken from a local.
 def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow:
   match v:

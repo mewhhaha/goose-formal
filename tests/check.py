@@ -4272,6 +4272,7 @@ def core_checks(work):
     import record_values
     import step_rows
     import two_writers
+    import live_rows
     import reach
     import built_records
     import packed_words
@@ -4343,6 +4344,9 @@ def core_checks(work):
         (reach.check,),
         (two_writers.verify,),
         (two_writers.refused, work, GOOSEW),
+        (live_rows.verify,),
+        (live_rows.check_readers, work, GOOSEW),
+        (live_rows.machine, work),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
         (built_records.copies,),
