@@ -79,7 +79,7 @@ const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
 const S_FUNCTION = 1n, F_THREAD = 65536n;
-const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
+const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
 // `(1 << n) - 1` with the shift count and the overflow of the machine.
@@ -106,6 +106,14 @@ function signed(n) {
 const op = (f, opcode, number) => { f.code.push(opcode, ...unsigned(number)); };
 const access = (f, opcode, alignment) => { f.code.push(opcode, alignment, 0n); };
 const constant = (f, number, wide) => { f.code.push(wide ? 0x42n : 0x41n, ...signed(wide ? number : word(number))); };
+function slotSize(p, id, wide) {
+  if (id < 0n || id >= BigInt(p.types.length)) return 0n;
+  const {kind, array_kind, count, size, storage, length_storage} = at(p.types, id);
+  if (kind === TY_REF && length_storage === 0n) return 10n;
+  if (id >= 13n && kind === TY_ARRAY && ([A_VAR, A_GROW, A_GROWSHRINK].includes(array_kind) || array_kind === A_LIMITED && count < 0n)) return wide ? 48n : 24n;
+  if (kind === TY_INT && storage === 1n || kind === TY_FN) return 8n;
+  return id >= 13n && [TY_ARRAY, TY_STRUCT, TY_ENUM].includes(kind) && size === 0n ? 1n : size;
+}
 const ADDRESS = wide => wide ? 0x7en : 0x7fn;
 // Notes where an instruction begins, so that a later pass can change it.
 function note(f, opcode, operand) {
@@ -532,6 +540,18 @@ const UPDATES = {
     op(f, 0x10n, guarded ? m.spc_fix : m.spans_fix);
   },
   cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
+  cg_temporary([p, f, {cg_wide: wide}], id) {
+    const bytes = slotSize(p, id, wide), {align} = at(p.types, id);
+    f.frame_used = 1n;
+    const offset = align <= 1n ? f.frame_bytes : word64(f.frame_bytes + align - 1n & -align);
+    f.frame_bytes = word64(offset + (bytes < 1n ? 1n : bytes));
+    get(f, f.frame);
+    if (offset) {
+      constant(f, offset, wide);
+      f.code.push(wide ? 0x7cn : 0x6an);
+    }
+    return save(f, ADDRESS(wide));
+  },
   cg_resolve_location([m, f, {cg_wide: wide}], location) {
     if (m.resolver < 0n) return location;
     get(f, location);
@@ -930,6 +950,10 @@ const COMMON = {
   cc_helper_indirect: FRAMES,
   validation_thread_call_target: {flags: [0n, 1n, F_THREAD, F_THREAD + 1n], node: [-1n, 0n, 1n, 2n, 3n], arguments: [-1n, 0n, 1n, 2n]},
   validation_value_type: {kind: [TY_INT, TY_INT, TY_BOOL], storage: [0n, 1n, 2n], arguments: [-1n, 0n, 1n, 2n]},
+  cg_temporary: {
+    ...TYPES, arguments: [0n, 1n, ...TYPES.arguments], kind: [TY_ARRAY, TY_STRUCT, TY_REF, TY_INT, TY_FN, TY_ENUM], length_storage: [-1n, 0n, 4n],
+    storage: [0n, 1n], size: [-1n, 0n, 1n, 12n, 300n], align: [0n, 1n, 4n, 8n, 16n],
+  },
   cc_transfer_width: {
     kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
     count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],

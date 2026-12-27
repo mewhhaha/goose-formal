@@ -24,6 +24,17 @@ def equal(+a: Nat, +b: Nat, h: {EQ{} == Nat.cmp(a,b) : Cmp}) -> {b == a : Nat}:
       %equal(p,q,h) : {1n+q == 1n+_ : Nat}
       {==}
 
+# Two numbers that are equal in signed order are equal.
+def unsigned(p: Bool, q: Bool, +a: Nat, +b: Nat, h: {EQ{} == Z.order(p,q,a,b) : Cmp}) -> {EQ{} == Nat.cmp(a,b) : Cmp}:
+  match p q:
+    case True{} True{}: h
+    case False{} False{}: h
+    case True{} False{}: Empty.absurd({EQ{} == Nat.cmp(a,b) : Cmp},apart(LT{},h,{==}))
+    case False{} True{}: Empty.absurd({EQ{} == Nat.cmp(a,b) : Cmp},apart(GT{},h,{==}))
+
+def signed(+x: Nat, +k: Nat, h: {EQ{} == Z.compare(x,k) : Cmp}) -> {EQ{} == Nat.cmp(x,k) : Cmp}:
+  unsigned(Z.high(63n,x),Z.high(63n,k),x,k,h)
+
 def flag(~f: Nat -> Bool, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> {f(k) == f(x) : Bool}:
   %equal(x,k,h) : {f(k) == f(_) : Bool}
   {==}

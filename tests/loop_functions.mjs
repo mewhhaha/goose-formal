@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
+const BLOCK = 11, FUNCTION_VALUE = 43, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
@@ -479,6 +479,19 @@ export const loopFunctions = {
       let node = declaration;
       for (let next; node >= 0 && (next = extra(tables, node, "origin")) >= 0 && kind(next) === kind(node); node = next) step();
       return node;
+    },
+  },
+  cg_named_result: {
+    columns: {...extraColumns, kind: [FUNCTION_VALUE, 3, 3, 3], integer: [0, 1, 2], next: [-1, 0, 1, 2, 3], symbol: [-1, 0, 1, 2],
+      named_results: [-1, 0, 1, 2, 3, 4, 5]},
+    answer(tables, id, ordinal) {
+      const {nodes} = tables, step = limited();
+      if (id < 0 || at(nodes, id).kind === FUNCTION_VALUE) return -1;
+      for (let binding = extra(tables, id, "named_results"); binding >= 0; binding = at(nodes, binding).next) {
+        step();
+        if (at(nodes, binding).integer === ordinal) return at(nodes, binding).symbol;
+      }
+      return -1;
     },
   },
   life_same_path: {
