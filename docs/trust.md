@@ -1795,8 +1795,11 @@ For a record fill the machine checks every store against the layout of the array
 The draft starts at the frame base and fills consecutive columns in order, without padding. Each loop visit
 copies exactly one whole draft to its own destination. It cannot change the draft, move the frame or replace
 the copy with a single store across several columns. The `coro_path_pop` proof checks the optimized code for
-a four-field draft with three default sentinels. Its guard only permits shortening. `tests/FitCases.bend`
-also checks a growing array, including the contents of two new rows and the old prefix.
+a four-field draft with three default sentinels. Its [entry condition](../examples/step_writers/coro_path_pop.json)
+requires a 32-bit length only when the cursor shortens the path. Negative cursors and cursors at or beyond
+the current end leave the record alone, even for a cursor larger than a Wasm length. The
+[tests](../tests/coro_pop.py) compare the entire retained prefix. `tests/FitCases.bend` also checks a
+growing array, including the contents of two new rows and the old prefix.
 
 The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
 other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own

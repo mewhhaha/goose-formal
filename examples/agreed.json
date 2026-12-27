@@ -36,7 +36,6 @@
   {"function": "life_bump_gval_cell", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
   {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
   {"function": "life_par_vis_mark", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
-  {"function": "coro_path_pop", "module": "checker.goose", "auto": true, "partial": true},
   {"function": "life_root_relation", "module": "checker_lifetimes.goose", "auto": true, "general": true, "partial": true, "known": ["life_find"]},
   {"function": "thread_queue_declaration", "module": "thread_plan.goose", "auto": true, "general": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cg_wire_add_i64", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_get", "cg_set", "wb_signed_op"]},
