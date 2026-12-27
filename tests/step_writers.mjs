@@ -1019,7 +1019,8 @@ const COMMON = {
       (0x7ff0n << 48n) - 1n, (0x7ff0n << 48n) + 1n, -(0x10n << 48n), -(0x10n << 48n) - 1n, (1n << 63n) - 1n],
   },
 };
-// How many of the 20,000 inputs of a partial proof have an answer, if few do.
+// Minimum successful runs among the 20,000 inputs, including writers
+// promoted from partial proofs that still have entry conditions.
 const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
@@ -1080,6 +1081,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const resized = signature.emission?.fits ?? [];
   const branches = new Set();
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
+  const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
+  const links = {first: 0, previous: 0};
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -1179,6 +1182,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       args[0] = BigInt(pick(model[0].rows.length));
       branches.add(model[0].open);
     }
+    if (linked) {
+      // The machine can also write a self-link at the newly appended index
+      // or wrap an overflowing count. Neither counts as a valid input here.
+      const [c, {last, count}] = model;
+      if (count < (1n << 63n) - 1n && last < BigInt(c[linked].length)) {
+        links[last < 0n ? "first" : "previous"]++;
+      }
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -1208,10 +1219,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     counts.returns++;
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
-  // Keep the length writers' previous coverage and exercise their index check too.
-  const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
-  if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
-  const least = partial || lengthWriter ? LEAST[name] ?? 19000 : 500;
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
+  if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
+  if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
+  const total = ["check_push_type_chain", "cg_value_array_adaptation"].includes(name);
+  if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
+  const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);
 }

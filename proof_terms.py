@@ -294,13 +294,17 @@ class Book:
         self.opaque = set()
         self.depth = 0
         self.sequential = False
-        self.fuel = budget * 120_000
-        self.nodes = budget * 700_000
+        self.fuel = self.nodes = 0
+        self.allow(budget)
         for fn, body in self.raw.items():
             if fn.startswith("Semantics_3a_apply.qv"):
                 op = re.search(r"\(Semantics_3a_(\w+) ", body)
                 if op:
                     self.apply[fn] = "Semantics_3a_apply:" + op[1]
+
+    def allow(self, budget=1):
+        self.fuel += budget * 120_000
+        self.nodes += budget * 700_000
 
     def force(self, item):
         if type(item) is Suspension:

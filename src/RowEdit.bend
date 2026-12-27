@@ -307,3 +307,13 @@ def narrow_or(n: Nat, +k: Nat, +a: Nat, +b: Nat) ->
       %first_bit(c,B.digits(m,whole)) : {B.push(c,B.value(few)) == _ : Nat}
       %narrow_or(m,k,B.half(a),B.half(b)) : {B.push(c,B.value(few)) == B.push(c,_) : Nat}
       {==}
+
+# Appending a row preserves every index that was inside the old table.
+def retained(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>, i: Nat,
+             inside: {LT{} == Nat.cmp(i,S.rows(xs)) : Cmp}) ->
+  {LT{} == Nat.cmp(i,S.rows(S.extend_cells(xs,cells))) : Cmp}:
+  match xs i:
+    case Nil{} 0n: {==}
+    case Nil{} 1n+n: impossible({LT{} == Nat.cmp(n,0n) : Cmp},%inside : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case h <> t 0n: {==}
+    case h <> t 1n+n: retained(t,cells,n,inside)
