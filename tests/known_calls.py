@@ -22,7 +22,9 @@ SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.
 PARTIAL = ROOT / "examples/known/partial.goose"
 # The compiler functions that are proved this way. tests/wasm_functions.py
 # runs them in the engine, together with the callees' real code.
-COMPILER = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
+ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
+# The pointer writer is checked against the byte model in step_writers.mjs.
+COMPILER = ENGINE | {"cg_resolve_pointer"}
 
 
 def command(*args):

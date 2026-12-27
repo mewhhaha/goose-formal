@@ -1646,7 +1646,7 @@ def compiler_runtime(name, folder):
         linear_lookup.check(folder)
     elif name in ("life_paged_get", "life_par_sr_get", "life_par_ss_get"):
         paged.check(folder)
-    elif name in known_calls.COMPILER:
+    elif name in known_calls.ENGINE:
         # tests/wasm_functions.py compares these with the engine, with the callees' real code.
         pass
     elif name in word_ops.CASES:
@@ -1699,7 +1699,8 @@ def compiler_runtime(name, folder):
         if name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
-                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "ws_pack", "cg_mark_regions"):
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
+                    "ws_pack", "cg_mark_regions"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
