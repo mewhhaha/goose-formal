@@ -243,6 +243,19 @@ def parts(term):
     }
 
 
+def sections(declaration, index=None):
+    """Name the same steps in a standalone or linked record_diagnostic."""
+    name = "code" if index is None else f"callee{index}"
+    definitions = {m[1]: proof_machine.parse(m[2]) for m in re.finditer(
+        rf"^def ({name}\w*)\((?:last: W\.Code)?\) -> W\.Code:\n((?:  .*\n)+)", declaration, re.M)}
+    pieces = parts(proof_machine.expand(definitions[name], definitions))
+    text = "".join(f"\ndef {name}() -> W.Code:\n  {proof_machine.body(items, 'W.End{}').replace('Target.', '')}\n"
+                   for name, items in pieces.items())
+    slots = dict(zip(SLOTS, FUNCTIONS[NAME]), kept=FUNCTIONS[NAME][-1])
+    text += "".join(f"\ndef {name}() -> Nat:\n  {value}n\n" for name, value in slots.items())
+    return text + f"\ndef record_body() -> W.Code:\n  {name}()\n"
+
+
 def quote(data, callees, calls):
     """Quote the body, its parts and the two functions that it calls."""
     def link(index):
@@ -253,13 +266,7 @@ def quote(data, callees, calls):
         return 2
 
     declaration = wasm.Body.read(Reader(data), link, calls).declaration(None)
-    definitions = {m[1]: proof_machine.parse(m[2]) for m in re.finditer(
-        r"^def (code\w*)\((?:last: W\.Code)?\) -> W\.Code:\n((?:  .*\n)+)", declaration, re.M)}
-    pieces = parts(proof_machine.expand(definitions["code"], definitions))
-    text = "".join(f"\ndef {name}() -> W.Code:\n  {proof_machine.body(items, 'W.End{}').replace('Target.', '')}\n"
-                   for name, items in pieces.items())
-    slots = dict(zip(SLOTS, FUNCTIONS[NAME]), kept=FUNCTIONS[NAME][-1])
-    text += "".join(f"\ndef {name}() -> Nat:\n  {value}n\n" for name, value in slots.items())
+    text = sections(declaration)
     links = ", ".join(f"E.Link{{{wasm.groups(i)},{arity}n,callee{i}()}}" for i, arity in calls)
     quoted = "\n\n".join(body.declaration(i) for i, body in callees.items())
     return f"""import Base
