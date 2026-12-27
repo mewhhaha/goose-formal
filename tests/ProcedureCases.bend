@@ -1174,3 +1174,53 @@ def told_other_argument() -> S.Value:
 def told_other_argument_refused() ->
   {told_other_argument() == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
   {==}
+
+# The address of the record waits on the stack while a call writes 9 through it.
+def waiting(first: List<&2,W.Instr>, n: Nat, after: W.Code, plan: W.Plan) -> S.Value:
+  W.run_procedure(1n,steps(first,W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,store_nine(),after}}),with_table(W.Unknown{}),0n,
+    W.Switch{W.Cells{},W.Keep{n,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),plan}}},[0n,1n],8n,48n)
+
+def waited(x: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{x},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}
+
+def add_one(+i: Nat) -> List<&2,W.Instr>:
+  [W.Get{i},W.Get{i},W.Load64{},W.Const64{1n},W.Add64{},W.Store64{}]
+
+# A second call gets the address, and sees what the first one wrote.
+def waiting_call_honest() ->
+  {waiting([W.Get{0n}],2n,W.Call{W.Groups{0n,0n},1n,alone(add_one(0n)),W.End{}},
+    W.LendWhole{[0n],[0n],[0n],0n,kept(6n),W.Arrived{}}) == waited(10n) : S.Value}:
+  {==}
+
+# In a local, the address leads to the fields that the next part opens.
+def waiting_local_honest() ->
+  {waiting([W.Get{0n}],2n,alone(W.Set{2n} <> add_one(2n)),
+    W.Switch{W.Scalars{},W.Keep{1n,W.Switch{W.Scalars{},W.Keep{6n,W.Arrived{}}}}}) == waited(10n) : S.Value}:
+  {==}
+
+# On the stack it leads to nothing: what the caller read is out of date.
+def waiting_load_refused() ->
+  {waiting([W.Get{0n}],2n,alone([W.Load64{}]),W.Switch{W.Scalars{},W.Keep{1n,W.Arrived{}}}) == S.Fault{} : S.Value}:
+  {==}
+
+def waiting_store_refused() ->
+  {waiting([W.Get{0n}],2n,alone([W.Const64{3n},W.Store64{}]),W.Switch{W.Scalars{},W.Keep{2n,W.Arrived{}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# A row can move while the call runs, so its address does not wait.
+def waiting_row_address_refused() ->
+  {waiting(row_at(8n,0n),12n,W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}},
+    W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The same below a block that changes the record.
+def waiting_block(xs: List<&2,W.Instr>, n: Nat) -> S.Value:
+  W.run_procedure(1n,W.Step{W.Get{0n},W.Block{nine_then([]),alone(xs)}},with_table(W.Unknown{}),0n,
+    W.Switch{W.Scalars{},W.Keep{1n,W.Within{W.Keep{1n,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}},
+      W.Switch{W.Scalars{},W.Keep{n,W.Arrived{}}}}}},[0n,1n],8n,48n)
+
+def waiting_block_honest() -> {waiting_block([W.Drop{}],1n) == waited(9n) : S.Value}:
+  {==}
+
+def waiting_block_load_refused() -> {waiting_block([W.Load64{}],1n) == S.Fault{} : S.Value}:
+  {==}

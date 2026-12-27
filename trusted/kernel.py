@@ -2902,8 +2902,9 @@ def audit_procedure(capture, root, emission, groups, target):
     if "joined" in emission and (
             not isinstance(joined, list) or len(joined) < 2 or any(type(i) is not int for i in joined)
             or joined != sorted(set(joined)) or joined[0] != written or not set(joined) <= set(range(len(records)))
-            or any(read_only(records[i]) for i in joined) or "steps" not in emission or "code" in emission
-            or not isinstance(emission["calls"], list) or any(c.get("kind") != "whole" for c in emission["calls"])
+            or any(read_only(records[i]) for i in joined) or "steps" not in emission
+            or not isinstance(emission["calls"], list)
+            or any(c.get("kind") not in (("whole", "bytes", "constant") if "code" in emission else ("whole",)) for c in emission["calls"])
             or any("same" in fn for fn in fns)):
         raise ValueError("invalid joined records of a procedure")
     if (type(written) is not int or not 0 <= written < len(groups) or read_only(records[written])
@@ -3986,7 +3987,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         for i, field in reversed(list(enumerate(observed, first))):
             offset = nat(moved[field["offset"]] if moved and position == 0 else joined.get(position, 0) + field["offset"], 8191)
             table = field.get("table")
-            tag = ("buffer" if written and emission.get("code") == field["ordinal"] else
+            tag = ("buffer" if (written or position in joined) and emission.get("code") == shifts.get(position, 0) + field["ordinal"] else
                    "view" if table and packed_bytes(table) else
                    "table" if table else "bit" if field["type"] == 1 else "word")
             # An i64 field of a sequence of appends is its 64-bit pattern.
@@ -4045,7 +4046,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
                 if packed_bytes(table):
-                    fixed = emission and "steps" in emission and not beside and field["ordinal"] != emission.get("code")
+                    fixed = emission and "steps" in emission and not beside and shifts.get(position, 0) + field["ordinal"] != emission.get("code")
                     slot = constructor("Wasm_3a_DirectSlice" if fixed else "Wasm_3a_Packed",
                                        f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
                 else:

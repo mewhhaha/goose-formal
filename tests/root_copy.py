@@ -1,6 +1,7 @@
 """Exercise the loop of check_copy_roots, whose visits change the receiver."""
 import json
 from pathlib import Path
+import re
 import sys
 
 from branch_walks import check_examples
@@ -225,6 +226,10 @@ def check_cursor(ir, root, loop, cursor):
     assert bound and result in tree
     _, call, arguments = rest.partition("G.Call{")
     assert call and f"G.Name{{{slot}n}}" in arguments
+    tree = other.modules()["Capture.bend"]
+    handed = r"G\.Let\{(\d+n), G\.Second\{G\.Name\{\d+n\}\}, G\.Let\{0n, G\.Share\{G\.Call\{[^()]*G\.Name\{\1\}, body\d+\(\)"
+    if len(re.findall(handed, tree)) != 1:
+        raise AssertionError("the call after the loop doesn't read the loop's last cursor")
     print("Only the statement rule passed the updated cursor to the next call")
 
 

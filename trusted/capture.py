@@ -938,9 +938,13 @@ class Capture:
         require(nested_field(layout) is None or self.trace is None and self.edit_append is None,
                 "unexpected trace or push beside an embedded record")
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
+        # The byte buffer can lie in any of the written records.
+        root = self.evidence["functions"][0]
+        index = next((i for i, other in enumerate(self.records) if other is layout), None)
+        buffer = (self.emission["code"] - ordinal_shift(root, index) if self.emission and "code" in self.emission
+                  and index in (joined_records(root) or [self.written]) else None)
         for i, field in reversed(list(enumerate(leaves(layout), first))):
-            tag = ("buffer" if self.emission and self.emission.get("code") == field["ordinal"]
-                   and layout is self.records[self.written] else
+            tag = ("buffer" if field["ordinal"] == buffer else
                    "view" if packed_bytes(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else
                    "word64" if self.masked_field(field) else "word")

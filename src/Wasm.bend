@@ -701,6 +701,8 @@ def moved_place(at: Nat, ls: Locals, moved: Flow) -> Flow:
   match at ls:
     case 0n _: moved
     case 1n+n SetAt{i, v, prev}: moved_place(1n+n, prev, moved)
+    case 1n+n ImageAt{a, b, c, ptr, xs, prev}: moved_place(1n+n, prev, moved)
+    case 1n+n AnswersAt{i, answers, prev}: moved_place(1n+n, prev, moved)
     case 1n+n BaseLocals{}: moved
     case _ _: Trap{}
 
@@ -10600,9 +10602,20 @@ def free_held(v: Slot) -> Slot:
     case Record{p,at,Held{fields}}: Unknown{}
     case other: other
 
+# The address of the written record stays an address, for a call that takes
+# it later. Without fields nothing can be loaded through it.
+def stacked_slot(v: Slot) -> Slot:
+  match v:
+    case Mutable{r,at,_}: Record{r,at,Unknown{}}
+    case Record{r,at,RowData{_,_}}: Unknown{}
+    case Record{r,at,ReadOnly{fields}}: opened_slot(Record{r,at,ReadOnly{fields}},Unknown{},Unknown{})
+    case Record{r,at,Held{_}}: Unknown{}
+    case Record{r,at,_}: Record{r,at,Unknown{}}
+    case other: opened_slot(other,Unknown{},Unknown{})
+
 def opened_stack(s: Stack) -> Stack:
   match s:
-    case Push{v,rest}: Push{opened_slot(free_held(v),Unknown{},Unknown{}),opened_stack(rest)}
+    case Push{v,rest}: Push{stacked_slot(v),opened_stack(rest)}
     case EmptyStack{}: EmptyStack{}
 
 # What the open part holds once every write is complete.
@@ -11084,7 +11097,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
     case _ _: broken()
 
 # Inside a block other parts may open, so the operands below it keep
-# only their numbers. A block leaves nothing of its own on the stack.
+# only their numbers and the written record's address. A block leaves nothing of its own on the stack.
 def numbers(s: Stack) -> Stack:
   opened_stack(s)
 

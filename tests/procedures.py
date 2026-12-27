@@ -160,12 +160,14 @@ def read(goosew, changes, joined=None):
             effect, field = joined
             assert field in emission[effect], emission
             groups = [(0, record["observed"]) for record in capture.projected_records(entry)]
-            try:
-                kernel.audit_procedure(evidence, entry, emission, groups, None)
-            except ValueError as error:
-                assert "invalid joined records of a procedure" in str(error), error
-            else:
-                raise AssertionError("accepted joined records with a code stream")
+            kernel.audit_procedure(evidence, entry, emission, groups, None)
+            # The code goes to the field that the source writes it to, in this list of the fields of both records.
+            for code in (1, 3):
+                try:
+                    kernel.audit_procedure(evidence, entry, {**emission, "code": code}, groups, None)
+                except ValueError:
+                    continue
+                raise AssertionError(f"accepted the code in field {code} of joined records")
         return None, model.returncode == 0
 
 

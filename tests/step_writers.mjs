@@ -74,11 +74,12 @@ function put(rows, used, row) {
 // Declared in selfhost/model.goose.
 const TY_ARRAY = 5n, TY_REF = 7n, TY_STRUCT = 8n, TY_ENUM = 9n, TY_TUPLE = 13n;
 const N_STRUCT = 5n, F_PAD = 1n << 19n, F_VARIABLE_MODE = 1n << 31n, F_ROOT = 1n << 43n;
-const N_BLOCK = 11n, N_IF = 27n, N_RETURN = 33n;
+const N_BLOCK = 11n, N_NAME = 17n, N_IF = 27n, N_ARM = 32n, N_RETURN = 33n, N_BINDING = 48n, N_PATTERN = 52n, F_REFERENCE = 32n;
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
-const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
+const S_FUNCTION = 1n, F_THREAD = 65536n;
+const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
 // `(1 << n) - 1` with the shift count and the overflow of the machine.
@@ -105,6 +106,14 @@ function signed(n) {
 const op = (f, opcode, number) => { f.code.push(opcode, ...unsigned(number)); };
 const access = (f, opcode, alignment) => { f.code.push(opcode, alignment, 0n); };
 const constant = (f, number, wide) => { f.code.push(wide ? 0x42n : 0x41n, ...signed(wide ? number : word(number))); };
+function slotSize(p, id, wide) {
+  if (id < 0n || id >= BigInt(p.types.length)) return 0n;
+  const {kind, array_kind, count, size, storage, length_storage} = at(p.types, id);
+  if (kind === TY_REF && length_storage === 0n) return 10n;
+  if (id >= 13n && kind === TY_ARRAY && ([A_VAR, A_GROW, A_GROWSHRINK].includes(array_kind) || array_kind === A_LIMITED && count < 0n)) return wide ? 48n : 24n;
+  if (kind === TY_INT && storage === 1n || kind === TY_FN) return 8n;
+  return id >= 13n && [TY_ARRAY, TY_STRUCT, TY_ENUM].includes(kind) && size === 0n ? 1n : size;
+}
 const ADDRESS = wide => wide ? 0x7en : 0x7fn;
 // Notes where an instruction begins, so that a later pass can change it.
 function note(f, opcode, operand) {
@@ -360,6 +369,13 @@ function claimRow(book, i, key) {
 }
 
 const UPDATES = {
+  cc_map_value([p, f], type, value, target) {
+    const count = width(p, type);
+    if (count === 0n) return;
+    f.publications_used = 1n;
+    const links = serial(f);
+    print(f.out, `GPublication g_links${links}[${count}];\ng_map_${type}(g_ref(&g_v${value}),g_v${target},g_links${links});\n`);
+  },
   cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
   cc_run_writer([f], header) {
     const raw = serial(f), array = `g_writer_array${raw}`;
@@ -459,6 +475,28 @@ const UPDATES = {
     UPDATES.operation_return([p], rejected, node(p, N_BOOL, word(token)), token);
     append(p, body, branch);
   },
+  operation_variant_arm([p], token, name, shared, right) {
+    const arm = node(p, N_ARM, word(token)), pattern = node(p, N_PATTERN, word(token));
+    at(p.nodes, arm).left = word(pattern);
+    append(p, pattern, node(p, N_NAME, word(token)));
+    if (name >= 0n) {
+      const binding = node(p, N_BINDING, word(name));
+      if (shared) at(p.nodes, binding).flags |= F_REFERENCE;
+      at(p.nodes, pattern).left = word(binding);
+    }
+    at(p.nodes, arm).right = word(right);
+    return arm;
+  },
+  validation_thread_call_target([p], call, symbol) {
+    if (symbol < 0n || !(at(p.symbols, symbol).flags & S_FUNCTION)) return;
+    const {node: target} = at(p.symbols, symbol);
+    if (target >= 0n && at(p.nodes, target).flags & F_THREAD) report(at(p.nodes, call));
+  },
+  validation_value_type([p], id) {
+    if (id < 0n) return;
+    const {kind, storage} = at(p.types, id);
+    if (kind === TY_INT && storage === 1n) report();
+  },
   cc_transfer_width([p], id) { return width(p, id) + 1n; },
   check_binding_push([c, list, value]) { link(c.binding_work, list, value); },
   check_interval_push([c, list, value]) { link(c.interval_work, list, value); },
@@ -509,6 +547,24 @@ const UPDATES = {
     op(f, 0x10n, guarded ? m.spc_fix : m.spans_fix);
   },
   cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
+  cg_temporary([p, f, {cg_wide: wide}], id) {
+    const bytes = slotSize(p, id, wide), {align} = at(p.types, id);
+    f.frame_used = 1n;
+    const offset = align <= 1n ? f.frame_bytes : word64(f.frame_bytes + align - 1n & -align);
+    f.frame_bytes = word64(offset + (bytes < 1n ? 1n : bytes));
+    get(f, f.frame);
+    if (offset) {
+      constant(f, offset, wide);
+      f.code.push(wide ? 0x7cn : 0x6an);
+    }
+    return save(f, ADDRESS(wide));
+  },
+  cg_resolve_location([m, f, {cg_wide: wide}], location) {
+    if (m.resolver < 0n) return location;
+    get(f, location);
+    op(f, 0x10n, m.resolver);
+    return save(f, ADDRESS(wide));
+  },
   cg_forward_span([, m, f], original, bytes, replacement) {
     if (m.forward_helper < 0n) return;
     for (const slot of [original, bytes, replacement]) get(f, slot);
@@ -661,6 +717,26 @@ const UPDATES = {
     e.last = i;
   },
   // Calls of functions that write some of these records.
+  add_line([b, t], k) {
+    const line = t.lines;
+    t.lines = word64(line + 1n);
+    print(t.text, k < 0n ? "row -" : "row  no ");
+    if (k === b.count) { b.open = 1n; print(t.text, " last"); }
+    b.count = line;
+    print(t.text, ";");
+  },
+  add_first([s, t], k) {
+    const seen = k >= 0n && k < t.text.length ? at(t.text, k) : 0n;
+    s.width = k;
+    print(s.text, k < 0n ? "-" : " no ");
+    t.lines = seen;
+  },
+  add_second([s, t], k) {
+    const seen = k >= 0n && k < s.text.length ? at(s.text, k) : 0n;
+    s.width = k;
+    print(t.text, k < 0n ? "-" : " no ");
+    t.lines = seen;
+  },
   append_first([b, e], key) { e.first = addRow(b, key); e.last = e.first; },
   attach([b, e], key) {
     const id = addRow(b, key);
@@ -867,6 +943,10 @@ const FRAMES = {
 const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
 const STAMPS = {arguments: [0n, 0n, 1n, 2n, 5n, 6n, 7n], key: [0n, 5n, 6n]};
 const CLAIMS = {arguments: [0n, 0n, 0n, 1n, 1n, 6n], key: [0n, 0n, 1n, 1n, 6n]};
+const WIDTHS = {
+  kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
+  count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],
+};
 const COMMON = {
   stamp: STAMPS,
   stamp_both: STAMPS,
@@ -899,10 +979,14 @@ const COMMON = {
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
   cc_helper_indirect: FRAMES,
-  cc_transfer_width: {
-    kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
-    count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],
+  validation_thread_call_target: {flags: [0n, 1n, F_THREAD, F_THREAD + 1n], node: [-1n, 0n, 1n, 2n, 3n], arguments: [-1n, 0n, 1n, 2n]},
+  validation_value_type: {kind: [TY_INT, TY_INT, TY_BOOL], storage: [0n, 1n, 2n], arguments: [-1n, 0n, 1n, 2n]},
+  cg_temporary: {
+    ...TYPES, arguments: [0n, 1n, ...TYPES.arguments], kind: [TY_ARRAY, TY_STRUCT, TY_REF, TY_INT, TY_FN, TY_ENUM], length_storage: [-1n, 0n, 4n],
+    storage: [0n, 1n], size: [-1n, 0n, 1n, 12n, 300n], align: [0n, 1n, 4n, 8n, 16n],
   },
+  cc_transfer_width: WIDTHS,
+  cc_map_value: {...WIDTHS, serial: [0n, 7n, -1n]},
   cg_length_store: TYPES,
   cg_length_load: TYPES,
   cg_value_array_adaptation: {
@@ -924,7 +1008,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, cc_map_value: 17000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -964,6 +1048,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   // Several written records stand one after the other in the list of free rows.
   const shifts = new Map(), joined = signature.emission?.joined ?? [];
   joined.reduce((sum, i) => { shifts.set(i, sum); return sum + records[i].bytes; }, 0);
+  // Their fields are numbered one after the other in the same way.
+  const numbered = new Map();
+  joined.reduce((sum, i) => { numbered.set(i, sum); return sum + records[i].fields.length; }, 0);
   const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0), signature.parameters.length - switches.length)
     // Stands for the answers of a function with its own proof, which the code calls.
     .filter(type => type !== -1);
@@ -1005,7 +1092,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         const {mode, stride, columns, fields, row: element} = field.table;
         const length = common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
-        const spare = field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
+        const spare = (numbered.get(i) ?? 0) + field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
           stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
         if (mode === "slice") {
           // An address and a length in one word. Nothing of it changes.
