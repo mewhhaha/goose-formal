@@ -111,7 +111,6 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Mutable{_,_,_}: {==}
     case W.Entry{_,_,_,_}: {==}
     case W.Dest{_,_}: {==}
-    case W.ScratchWords{_}: {==}
     case W.Frame{_}: {==}
     case W.Ceiling{}: {==}
     case W.PageEnd{}: {==}

@@ -193,7 +193,6 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Mutable{_,_,_}: reject(t,m,limit)
     case W.Entry{_,_,_,_}: reject(t,m,limit)
     case W.Dest{_,_}: reject(t,m,limit)
-    case W.ScratchWords{_}: reject(t,m,limit)
     case W.Frame{_}: reject(t,m,limit)
     case W.Ceiling{}: reject(t,m,limit)
     case W.PageEnd{}: reject(t,m,limit)

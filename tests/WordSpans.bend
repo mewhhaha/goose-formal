@@ -3,7 +3,7 @@ import ./Wasm.bend as W
 import ./SelectedFlow.bend as F
 
 def live(rows: W.WordSpans) -> W.State:
-  W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}
+  W.WordFrame{W.Saved{},3120n,rows}
 
 def start() -> W.State:
   W.Copying{W.Saved{},3120n,W.Unknown{}}

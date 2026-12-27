@@ -25,13 +25,13 @@ def lower(+x: Nat,+m: Nat) ->
 
 def output(+slot: Nat,f: W.Flow) -> S.Value:
   match f:
-    case W.Run{ls,W.EmptyStack{},W.Copying{W.Saved{},top,W.ScratchWords{rows}}}:
+    case W.Run{ls,W.EmptyStack{},W.WordFrame{W.Saved{},top,rows}}:
       Bool.pick(S.Value,Nat.is_eq(top,3120n),W.result(W.Push{W.get(ls,slot),W.EmptyStack{}}),S.Fault{})
     case W.Fork{guard,left,right}: S.choose(S.bit(guard),output(slot,left),output(slot,right))
     case _: S.Fault{}
 
 def inline_code(code: W.Code,src: Nat,dst: Nat,x: Nat,m: Nat,ls: W.Locals,rows: W.WordSpans) -> S.Value:
-  +st : W.State = W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}
+  +st : W.State = W.WordFrame{W.Saved{},3120n,rows}
   +initial : W.Flow = W.Run{W.SetAt{src,W.Small{x},ls},W.EmptyStack{},st}
   output(dst,W.limited_in(code,initial,m,10n,3120n))
 
@@ -59,7 +59,7 @@ def older(+x: Nat,+m: Nat,+ls: W.Locals,+rows: W.WordSpans) ->
 # current byte of the first string. It is restored for the comparison.
 def keeps(+x: Nat,+current: Nat,+m: Nat,+ls: W.Locals,+rows: W.WordSpans) ->
   {W.limited_in(Q.older_byte(),W.Run{W.SetAt{31n,W.Small{x},ls},W.Push{W.Small{current},W.EmptyStack{}},
-     W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}},m,10n,3120n) ==
+     W.WordFrame{W.Saved{},3120n,rows}},m,10n,3120n) ==
    W.restore(W.Push{W.Small{current},W.EmptyStack{}},
     W.limited_in(Q.older_byte(),W.Run{W.SetAt{31n,W.Small{x},ls},W.EmptyStack{},
-     W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}},m,10n,3120n)) : W.Flow}: {==}
+     W.WordFrame{W.Saved{},3120n,rows}},m,10n,3120n)) : W.Flow}: {==}

@@ -25,6 +25,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Plain{_}: match ok:
     case Call{} W.FinalAppend{_,_,_}: match ok:
     case Call{} W.Copying{_,_,_}: match ok:
+    case Call{} W.WordFrame{_,_,_}: match ok:
     case Call{} W.Editing{W.Flag{_},fields}: match ok:
     case Call{} W.Editing{W.Small{_},fields}: match ok:
     case Call{} W.Editing{W.Large{_},fields}: match ok:
@@ -115,7 +116,6 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Entry{_,_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Written{_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Dest{_,_},fields}: match ok:
-    case Call{} W.Editing{W.ScratchWords{_},fields}: match ok:
     case Call{} W.Editing{W.Frame{_},fields}: match ok:
     case Call{} W.Editing{W.Ceiling{},fields}: match ok:
     case Call{} W.Editing{W.PageEnd{},fields}: match ok:
@@ -136,6 +136,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Plain{_}: match ok:
     case Member{} W.FinalAppend{_,_,_}: match ok:
     case Member{} W.Copying{_,_,_}: match ok:
+    case Member{} W.WordFrame{_,_,_}: match ok:
     case Member{} W.Editing{W.Flag{_},fields}: match ok:
     case Member{} W.Editing{W.Small{_},fields}: match ok:
     case Member{} W.Editing{W.Large{_},fields}: match ok:
@@ -226,7 +227,6 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Entry{_,_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Written{_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Dest{_,_},fields}: match ok:
-    case Member{} W.Editing{W.ScratchWords{_},fields}: match ok:
     case Member{} W.Editing{W.Frame{_},fields}: match ok:
     case Member{} W.Editing{W.Ceiling{},fields}: match ok:
     case Member{} W.Editing{W.PageEnd{},fields}: match ok:
@@ -336,7 +336,6 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Entry{_,_,_,_}: match ok:
     case W.Written{_,_,_}: match ok:
     case W.Dest{_,_}: match ok:
-    case W.ScratchWords{_}: match ok:
     case W.Frame{_}: match ok:
     case W.Ceiling{}: match ok:
     case W.PageEnd{}: match ok:

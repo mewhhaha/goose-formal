@@ -233,12 +233,89 @@ requires both readings to fault on an out-of-range write and an
 out-of-range read. The check also replays the projected rows, checks
 the optimized layout and rejects malformed declarations and indices.
 
+## Full quote and empty inputs
+
+The [query check](../tests/diagnostic_query.py) uses the same archived
+module and extractor as the two checks above.
+
+```sh
+make extractor
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --query
+```
+
+It projects the entire source query and its helper from the checked rows,
+regenerates the independent model and audits the actual optimized quote,
+including the calling convention, encoded body, links and scratch size.
+For an empty first input, or a nonempty first input and empty second
+input, BendTT compares the model with exact source evaluation. It also
+compares the scheduled Wasm execution with modular source evaluation for
+arbitrary addresses, limits and moduli. These two equalities need
+no precondition and include the case where exact arithmetic faults.
+
+The [entry condition](../tests/diagnostic_query_proofs/condition.json)
+keeps both lengths in signed range. It requires a safe increment of the
+limit when either length is zero or exceeds 64. The
+[entry proofs](../tests/diagnostic_query_proofs/Entry.bend) show the
+empty-input answer under that condition, accept two lengths of 64 at
+every limit and reject an overflowing increment on empty or oversized
+examples. The [boundary proof](../tests/diagnostic_query_proofs/DistanceLimit.bend)
+instantiates this rejection at the signed 64-bit maximum for two empty
+inputs and for lengths 65 and 1. The check rejects a changed final
+subscript, a changed lower bound for uppercase letters and a changed
+increment in the contract.
+
+## Seed and rotation in the source model
+
+The same `--query` check replays the
+[seed and rotation proofs](../tests/diagnostic_query_proofs/DistanceSweep.bend)
+against the independent model regenerated from the archive. They cover
+each exclusive endpoint from 0 through 65. Both loops have fuel 66,
+including the final test.
+
+* `seed_result` invokes the actual outer loop with two copies of the
+  seeded row and a zero current row. `seed_at` proves that every written
+  column contains its index and the other columns remain zero.
+* `rotate_result` proves which two rows the copy loop returns.
+  `rotate_at` proves that columns below the endpoint contain the old
+  previous and old current values, respectively. All other columns keep
+  their earlier values. The proof covers arbitrary row contents.
+
+[Two kernel controls](../tests/diagnostic_sweep.py) change the generated
+model while holding the checked proofs fixed. One writes at the exclusive
+endpoint during seeding. The other copies the previous row into itself.
+Each control first checks the original declarations and then requires
+the altered book to fail in the corresponding loop step.
+
+## Source translation
+
+The final stage of `--query` checks the identity
+
+```text
+M.run(xs, ys, limit) == G.eval(C.tree(), C.inputs(xs, ys, limit), S.Exact{})
+```
+
+for arbitrary inputs, including executions that fault. The
+[proof generator](../tests/diagnostic_translation.py) derives one
+induction for each of the four integer loops in the extracted model.
+The [scope lemmas](../tests/diagnostic_query_proofs/DistanceReaders.bend)
+check that each local binding preserves the three input lookups used
+to size the loops. The inner loop returns the current row and minimum.
+The copy loop returns both changed rows. The seed loop transfers
+control to the outer loop.
+
+The check audits the source tree, input bindings, final equation and
+interpreter profile. It then repeats the kernel checks with two changes.
+One sizes the outer loop from the second slice in the captured tree.
+The other makes the model read the previous row twice during rotation.
+The unchanged proof must check before each altered version fails.
+
 ## Remaining work
 
 The operation proofs cover the pinned optimized program. A
 whole-function proof still needs to connect those steps with loop
-invariants, prove agreement of the readers for every input and
-establish a source contract. The failure paths compute `limit + 1`,
+invariants and establish source totality under the entry condition.
+The failure paths compute `limit + 1`,
 which can overflow a signed word. The operation checks and runtime
 cases issue no `diag_edit_distance` proof receipt.
 

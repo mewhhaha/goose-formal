@@ -394,7 +394,6 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
     case W.Push{W.Entry{a,b,c,d},t}: Empty.absurd(k(W.Push{W.Entry{a,b,c,d},t}),bare(s,h1))
     case W.Push{W.Written{a,b,c},t}: Empty.absurd(k(W.Push{W.Written{a,b,c},t}),bare(s,h1))
     case W.Push{W.Dest{a,b},t}: Empty.absurd(k(W.Push{W.Dest{a,b},t}),bare(s,h1))
-    case W.Push{W.ScratchWords{a},t}: Empty.absurd(k(W.Push{W.ScratchWords{a},t}),bare(s,h1))
     case W.Push{W.Frame{a},t}: Empty.absurd(k(W.Push{W.Frame{a},t}),bare(s,h1))
     case W.Push{W.Ceiling{},t}: Empty.absurd(k(W.Push{W.Ceiling{},t}),bare(s,h1))
     case W.Push{W.PageEnd{},t}: Empty.absurd(k(W.Push{W.PageEnd{},t}),bare(s,h1))

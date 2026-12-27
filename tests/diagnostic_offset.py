@@ -9,12 +9,13 @@ import tempfile
 
 from prefix_frames import HERE, ROOT, manifest, sources
 import diagnostic_rows
+import diagnostic_query
 from decimal_initializer import reject
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
 from trusted.specializations import checked_json
 
 
-def inputs(module, checkout, expected, rows):
+def inputs(module, checkout, expected, rows, query=False):
     archive, original = manifest(module, expected)
     # Release the inventory's cyclic references before decoding the full IR again.
     gc.collect()
@@ -57,8 +58,11 @@ def inputs(module, checkout, expected, rows):
     syntax.check_syntax(lower.evidence, lower.checked_rows,
                         {i: files[i] for i in syntax.indices(lower.checked_rows)}, helper.metadata)
     kernel.audit_layout(data, helper.metadata, lower.evidence["functions"])
+    if query:
+        companion = diagnostic_query.projected(selector, ir, idx, indices, binary, files, data, folder, archive)
+    else:
+        companion = diagnostic_rows.inline(lower, helper, ir, files) if rows else None
     assert module.read_bytes() == original
-    companion = diagnostic_rows.inline(lower, helper, ir, files) if rows else None
     return data, companion
 
 
@@ -169,9 +173,15 @@ if __name__ == "__main__":
     parser.add_argument("module", type=Path)
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--expect-manifest", required=True)
-    parser.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--query", action="store_true",
+                      help="check both source readers, row updates and the optimized empty-input paths")
+    mode.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
     args = parser.parse_args()
-    data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest, args.rows)
+    data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest, args.rows, args.query)
     gc.collect()
     with tempfile.TemporaryDirectory() as work:
-        prove(data, Path(work), companion)
+        if args.query:
+            diagnostic_query.prove(data, Path(work), companion)
+        else:
+            prove(data, Path(work), companion)
