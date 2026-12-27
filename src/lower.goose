@@ -1023,11 +1023,90 @@ fn row_value(ir: IR, value: Node) -> i64 {
     if value.ty < 0 || value.coerced >= 0 { return -1; }
     let ty = ir.types[value.ty];
     if value.kind == N_UNARY && value.integer == 49 && value.left >= 0 &&
-       ty.kind == 7 && ty.flags == 4 && ty.element == ir.nodes[value.left].ty &&
+       ty.kind == 7 && (ty.flags == 4 || ir.steps && ty.flags == 0) && ty.element == ir.nodes[value.left].ty &&
        ir.nodes[value.left].kind == N_INDEX {
         return value.left;
     }
     return -1;
+}
+
+// Whether a function, or one that it calls, assigns to a record of this
+// type or to a part of one.
+fn stores_record(ir: IR, f: Node, record: i64) -> bool {
+    var seen: i64[>..] = [f.symbol];
+    var todo: i64[>..] = [f.right];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        // A block that the compiler has not parsed keeps a token on its left.
+        if n.kind != N_BLOCK { todo.push(n.left); }
+        todo.push(n.right); todo.push(n.third); todo.push(n.first); todo.push(n.next);
+        if n.kind == N_ASSIGN {
+            var at = n.left;
+            while at >= 0 {
+                let part = ir.nodes[at];
+                if part.ty == record || part.ty >= 0 && ir.types[part.ty].kind == 7 && ir.types[part.ty].element == record { return true; }
+                at = if part.kind == N_MEMBER || part.kind == N_INDEX || part.kind == N_UNARY { part.left } else { -1 };
+            }
+        } else if n.kind == N_CALL && n.symbol >= 0 && ir.symbols[n.symbol].declaration >= 0 {
+            let called = ir.nodes[ir.symbols[n.symbol].declaration];
+            if called.kind != N_FUNCTION || called.right < 0 { continue; }
+            var known = false;
+            for old in seen { if old == n.symbol { known = true; break; } }
+            if !known { seen.push(n.symbol); todo.push(called.right); }
+        }
+    }
+    return false;
+}
+
+// Whether a function, or one that it calls, gives an array of these records
+// to a built-in call other than push and len. Such a call can take rows away.
+fn drops_record(ir: IR, f: Node, record: i64) -> bool {
+    var seen: i64[>..] = [f.symbol];
+    var todo: i64[>..] = [f.right];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        if n.kind != N_BLOCK { todo.push(n.left); }
+        todo.push(n.right); todo.push(n.third); todo.push(n.first); todo.push(n.next);
+        if n.kind != N_CALL || n.symbol < 0 { continue; }
+        let s = ir.symbols[n.symbol];
+        if s.declaration >= 0 {
+            let called = ir.nodes[s.declaration];
+            if called.kind != N_FUNCTION || called.right < 0 { continue; }
+            var known = false;
+            for old in seen { if old == n.symbol { known = true; break; } }
+            if !known { seen.push(n.symbol); todo.push(called.right); }
+        } else if s.flags == (S_FUNCTION | S_BUILTIN) && s.name >= 0 && !ir.tokens[s.name].push_name && !ir.tokens[s.name].len_name &&
+                  n.first >= 0 && ir.nodes[n.first].ty >= 0 {
+            var array = ir.types[ir.nodes[n.first].ty];
+            if array.kind == 7 && array.element >= 0 { array = ir.types[array.element]; }
+            if array.kind == 5 && array.element == record { return true; }
+        }
+    }
+    return false;
+}
+
+// Whether a borrowed row can change while the statement rule uses its name.
+// The name then holds the checked index, and every use reads the row anew.
+fn live_borrow(ir: IR, f: Node, ty: i64) -> bool {
+    return ir.steps && ty >= 0 && ir.types[ty].kind == 7 &&
+           (ir.types[ty].flags == 0 || stores_record(ir, f, ir.types[ty].element));
+}
+
+// The row behind a name that a statement assigns to, or -1.
+fn named_row(ir: IR, n: Node) -> i64 {
+    if !ir.steps || n.kind != N_ASSIGN || n.left < 0 || ir.nodes[n.left].kind != N_MEMBER || ir.nodes[n.left].left < 0 { return -1; }
+    let base = ir.nodes[ir.nodes[n.left].left];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 || base.coerced >= 0 { return -1; }
+    let name = ir.nodes[base.left];
+    if name.kind != N_NAME || name.symbol < 0 || name.coerced >= 0 || ir.symbols[name.symbol].declaration < 0 { return -1; }
+    let decl = ir.nodes[ir.symbols[name.symbol].declaration];
+    if decl.kind != N_VARIABLE || decl.right < 0 || (decl.flags & F_VAR) != 0 || decl.ty != name.ty ||
+       name.ty < 0 || ir.types[name.ty].flags != 0 { return -1; }
+    return row_value(ir, ir.nodes[decl.right]);
 }
 
 // A read-only reference to a row, as a query can return it.
@@ -2090,7 +2169,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         // A live borrow holds the original index. Its bounds check must
         // happen here even if no later statement uses the reference.
-        let live = work.revising && n.kind != N_INDEX;
+        let named = n.kind != N_INDEX && live_borrow(ir, c.function, n.ty);
+        // Without its row, a name has no value in the model, and a proof would say nothing about what follows.
+        if named && drops_record(ir, c.function, ir.types[n.ty].element) { reject(ir, n, "a row is borrowed from a table that can lose it"); }
+        let live = n.kind != N_INDEX && work.revising || named;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
         widened(c, row.right, work, out);
@@ -2116,8 +2198,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let key = column_key(ir, ir.nodes[n.left], n);
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if n.ty == I16 { out.append("S.wrap_i16("); }
-        if work.revising && ir.nodes[n.left].kind == N_UNARY {
-            let decl = ir.nodes[ir.symbols[c.bindings[slot].symbol].declaration];
+        let decl = ir.nodes[ir.symbols[c.bindings[slot].symbol].declaration];
+        if ir.nodes[n.left].kind == N_UNARY && (work.revising || live_borrow(ir, c.function, decl.ty)) {
             let row = ir.nodes[row_value(ir, ir.nodes[decl.right])];
             let receiver, field = table_member(c, ir.nodes[row.left], work);
             out.append(str("S.apply(~S.column, S.member(v", receiver, ", ", field,
@@ -3846,7 +3928,11 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let ir = c.ir;
     let field = ir.nodes[n.left];
     let element = element_assignment(ir, n);
-    let row = if element { field } else { ir.nodes[field.left] };
+    // A name for a row stands for the index that its declaration checked.
+    let origin = named_row(ir, n);
+    let named = if origin >= 0 { latest(c.bindings, ir.nodes[ir.nodes[field.left].left].symbol) } else { -1 };
+    if origin >= 0 && named < 0 { reject(ir, n, "expected a row in scope"); }
+    let row = if element { field } else if origin >= 0 { ir.nodes[origin] } else { ir.nodes[field.left] };
     if !element { check_row(ir, row); }
     else if row.left < 0 || row.right < 0 || row.integer != 0 || row.symbol >= 0 || row.first >= 0 || row.aux >= 0 ||
             row_type(ir, ir.nodes[row.left].ty) != row.ty ||
@@ -3882,9 +3968,13 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         work.stored_bytes = header.symbol;
     }
     out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
-    if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
-    expr(c, row.right, work, out);
-    if ir.nodes[row.right].ty == I32 { out.push(')'); }
+    if named >= 0 {
+        out.append(str("v", named));
+    } else {
+        if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
+        expr(c, row.right, work, out);
+        if ir.nodes[row.right].ty == I32 { out.push(')'); }
+    }
     out.append(str(", S.apply(~S.pair, S.word(", col, "n), "));
     if mask || total {
         out.append(if total { "S.calculate_at(31n, S.Plus{}, False{}, S.Exact{}, " } else { "S.binary(S.BitOr{32n}, S.Exact{}, " });
@@ -12300,6 +12390,9 @@ fn named_parameter(ir: IR, f: Node, symbol: i64) -> i64 {
 // The scalars that a function read one statement at a time may take or return.
 fn step_value(ty: i64) -> bool { return ty == BOOL || ty == I32 || ty == I64; }
 
+// The scalars that a local or a called body can take there.
+fn step_input(ty: i64) -> bool { return step_value(ty) || ty == U8 || ty == U32 || ty == U64; }
+
 // A body of instructions with branches, saved numbers and edits of the
 // same record. Every step gets the record left by the step before it.
 fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
@@ -12311,7 +12404,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     var param = c.function.first;
     while param >= 0 {
         let ty = ir.nodes[param].ty;
-        if ty != I64 && ty != BOOL && !(ir.steps && step_value(ty)) && !(ty >= 0 && byte_slice(ir.types[ty])) &&
+        if ty != I64 && ty != BOOL && !(ir.steps && step_input(ty)) && !(ty >= 0 && byte_slice(ir.types[ty])) &&
            !(ir.steps && value_record(ir, ty)) && !projected(ir, ty) { return false; }
         param = ir.nodes[param].next;
     }
@@ -12620,10 +12713,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append(str(", +v", latest(bindings, name.symbol), " => "));
             close++;
         } else if n.kind == N_ASSIGN {
-            if ir.steps && (column_assignment(ir, n) || row_store(ir, n)) {
+            let named = named_row(ir, n);
+            if ir.steps && (column_assignment(ir, n) || row_store(ir, n) || named >= 0) {
                 // The address of the row is taken before the right side runs.
                 if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a row"); }
-                choose_record(ir, bindings, n.left, work);
+                choose_record(ir, bindings, if named >= 0 { named } else { n.left }, work);
                 out.append("S.chain(");
                 if embedded_element(ir, n) { edit_cell(ctx, n, work, out, work.edited); }
                 else if row_store(ir, n) { edit_row(ctx, n, work, out, work.edited); }
@@ -12713,7 +12807,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 continue;
             }
             if n.kind == N_VARIABLE {
-                if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_value(n.ty) || n.ty == U8 || n.ty == U32 || n.ty == U64))) ||
+                if n.right < 0 || (n.ty != I64 && !(ir.steps && step_input(n.ty))) ||
                    (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || (ir.nodes[n.right].ty != n.ty && !widens_name(ir, n)) {
                     reject(ir, n, "expected an immutable i64 name");
                 }
@@ -13394,7 +13488,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             let ty = given.ty;
             // An i32 or a shorter unsigned number can stand for the i64 with the same value.
             let widens = !bytes && widens_argument(ty) && formal.ty == I64 && given.coerced < 0;
-            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
+            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_input(ty)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }

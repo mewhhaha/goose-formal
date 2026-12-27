@@ -255,6 +255,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Building{_,_,_,_,_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.RefWord{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Existing{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Lasting{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Changed{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Column{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.RowBase{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -381,6 +382,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Building{_,_,_,_,_,_,_,_}: ok
     case W.RefWord{_,_,_}: ok
     case W.Existing{_,_,_}: ok
+    case W.Lasting{_}: ok
     case W.Changed{_,_,_}: ok
     case W.Column{_,_,_,_}: ok
     case W.RowBase{_,_,_,_}: ok

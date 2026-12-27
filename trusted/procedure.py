@@ -341,6 +341,10 @@ def mentions(node):
                 yield from mentions(inner)
 
 
+# The source program checks an index when it names a row that can change.
+LIVE = re.compile(r"G\.Share\{G\.Let\{(\d+)n, [^\n]*?, G\.Second\{G\.Pair\{G\.Index\{G\.Member\{\d+n, \d+n\}, G\.Name\{\1n\}\}, G\.Name\{\1n\}\}\}")
+
+
 class Planner:
     def __init__(self, tables, callees, place, rows=False, variables=(), inline=(), looped=False):
         self.trace = Trace(tables, callees, place, rows, variables, inline)
@@ -355,6 +359,9 @@ class Planner:
         self.fitting = None
         # The part that was open when the code last set a local.
         self.homes = {}
+        # Whether a part closes while the code still needs the address of a row,
+        # and whether the locals with such addresses keep them.
+        self.lost = self.retains = False
 
     def lent(self, node):
         if node[0] != "Call":
@@ -559,7 +566,8 @@ class Planner:
 
         def switch(new, at):
             held = self.header(items[at:], list(after), new, code) if at < len(items) else None
-            steps.append(["Rebind", (new, *held)] if held else ["Switch", new])
+            self.lost |= at < len(items) and self.forgets(items[at:], list(after))
+            steps.append(["Rebind", (new, *held)] if held else ["Retain" if self.retains else "Switch", new])
             if new[0] == "Growing":
                 self.opened[new[1]] = self.opened.get(new[1], 0) + 1
 
@@ -680,6 +688,9 @@ def term(steps):
             out = f"W.Keep{{{value}n, {out}}}"
         elif kind == "Switch":
             out = f"W.Switch{{{opening(value)}, {out}}}"
+        elif kind == "Retain":
+            part = ("Borrowing",) if value == CELLS else value
+            out = f"W.Retain{{{opening(part)}, {out}}}"
         elif kind == "Rebind":
             part, i, at = value
             out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
@@ -760,7 +771,12 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 break
             # A row that the function builds once and copies twice has a part of its own.
         planner.place_frame(items, None)
+        opened = dict(planner.opened)
         steps, _ = planner.steps(items, None, code)
+        if planner.lost and any(LIVE.search(text) for text in captured.definitions):
+            # The code keeps the address of a named row for a later part.
+            planner.retains, planner.opened, planner.homes = True, opened, {}
+            steps, _ = planner.steps(items, None, code)
         steps = term(steps)
         room = reserved(emission)
         # A callee runs above the frame of its caller.

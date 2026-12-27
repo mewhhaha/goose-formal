@@ -437,20 +437,15 @@ fn retset(b: Book&) -> i64 { b.rows[0].key += 1; return b.rows[0].key; }
 fn rekey(x: Row&) { x.key = 5; }
 fn change(x: i64&) { x = 4; }
 """
-# Another name for the record, a row or a global, a push or store after a
-# row name, and an effect in an index, a right side or a pushed row.
+# Unsupported aliases, effects and changes to borrowed tables.
 REFUSED = [
+    ("b: Book&", "let r: const Row& = b.rows[0]; setrow(b, 0); b.rows.clear(); b.n = r.key;"),
     ("b: Book&", "both(b, b); addr(b);"),
     ("b: Book&", "b.rows[bump(b)].key = 1; addr(b);"),
     ("b: Book&", "b.rows[0].key = bump(b); addr(b);"),
     ("b: Book&", "b.n += bump(b); addr(b);"),
     ("b: Book&", "b.rows.push(Row { key: bump(b), small: 0, on: true, byte: 0 });"),
-    ("b: Book&", "let r: const Row& = b.rows[0]; setrow(b, 0); b.n = r.key;"),
-    ("b: Book&", "let r: const Row& = b.rows[0]; deep(b, 0); b.m = r.key;"),
     ("b: Book&", "let r: const Row& = b.rows[0]; addr(b); b.m = r.key;"),
-    ("b: Book&", "let r: const Row& = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
-    ("b: Book&", "if b.seen { let r: const Row& = b.rows[0]; setrow(b, 0); b.n = r.key; } addr(b);"),
-    ("b: Book&", "let r: Row& = b.rows[0]; r.key = 3; b.m = b.rows[0].key; addr(b);"),
     ("b: Book&", "let r: Row& = b.rows[0]; let s: const Row& = r; r.key = 3; b.m = s.key; addr(b);"),
     ("b: Book&", "let c: Book& = b; c.n = 3; addr(b); b.m = b.n;"),
     ("b: Book&", "let p: i64& = b.n; p = 3; addr(b); b.m = b.n;"),
@@ -466,7 +461,6 @@ REFUSED = [
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
-    ("b: Book&", "for i in 0..b.rows.len { let r: const Row& = b.rows[i]; b.rows[0].key = 3; b.m = r.key; } addr(b);"),
     ("b: Book&", "for i in 0..b.rows.len { b.rows[i].key = bump(b); } addr(b);"),
     ("b: Book&", "for i in 0..b.rows.len { b.rows.push(b.rows[i]); } addr(b);"),
     ("b: Book&", "for i in 0..b.rows.len { let k: i64& = b.rows[i].key; k = 3; } addr(b);"),
@@ -487,6 +481,13 @@ REFUSED = [
 ]
 # Their order of evaluation was read in the model once.
 ACCEPTED = [
+    # These stores keep the row. Its name must follow the live table.
+    ("b: Book&", "let r: const Row& = b.rows[0]; setrow(b, 0); b.n = r.key;"),
+    ("b: Book&", "let r: const Row& = b.rows[0]; deep(b, 0); b.m = r.key;"),
+    ("b: Book&", "let r: const Row& = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
+    ("b: Book&", "if b.seen { let r: const Row& = b.rows[0]; setrow(b, 0); b.n = r.key; } addr(b);"),
+    ("b: Book&", "let r: Row& = b.rows[0]; r.key = 3; b.m = b.rows[0].key; addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { let r: const Row& = b.rows[i]; b.rows[0].key = 3; b.m = r.key; } addr(b);"),
     # The call updates two distinct records before the row edit and append.
     ("o: Other&, b: Book&", "viax(o, b); b.rows[0].key = 1; addr(b);"),
     ("o: Other&, b: Book&", "b.n = 1; b.rows.push(Row { key: 0, small: 0, on: true, byte: 0 }); o.x = 2;"),
