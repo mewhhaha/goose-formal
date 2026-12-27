@@ -1810,7 +1810,7 @@ def audit_placed(capture, root, record, nodes, tokens, types):
         raise ValueError("a query beside index arrays writes")
 
 
-def row_columns(record, used, every, nodes, tokens, types):
+def row_columns(record, used, every, nodes, tokens, types, *, local=False):
     """Lay out a packed record. Keep the columns that are read, or all of them."""
     used = set(used)
     fields, columns = [], []
@@ -1821,7 +1821,21 @@ def row_columns(record, used, every, nodes, tokens, types):
         item = types[ty]
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
-        if every or i in used:
+        if local and every and i not in used and col["next"] == -1 and item["kind"] == 8:
+            # A local constructed from a final plain record stores all
+            # its members together. Recompute both levels of offsets.
+            inner = nodes[item["declaration"]]
+            if (item["flags"] or item["storage"] or item["tail"] != -1 or item["length_storage"] != -1
+                    or inner["kind"] != 5 or inner["flags"] & (1 << 43)
+                    or inner["type_id"] != ty or inner["first"] != item["first"]):
+                raise ValueError("invalid final record column")
+            _, _, suffix = row_columns(item, (), True, nodes, tokens, types)
+            for sub in suffix:
+                if sub["type"] not in (1, 4, 5, 6, 8, 9):
+                    raise ValueError("unsupported nested column type")
+                columns.append({"ordinal": len(fields) + sub["ordinal"], "offset": offset + sub["offset"],
+                                "name": tokens[col["token"]] + "." + sub["name"], "type": sub["type"]})
+        elif every or i in used:
             if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
@@ -2077,7 +2091,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
             used.update(declared)
     every = append or bool(placed) or returned_row(result, field, outer, record, nodes, record_owner)
-    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types)
+    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types, local=stepped)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and

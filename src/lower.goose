@@ -3297,22 +3297,26 @@ fn emit_setter(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 
 // The only result is a plain record of numbers and Booleans.
 fn built_record(ir: IR, f: Node, ty: i64) -> bool {
-    return f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty == ty && number_record(ir, ty);
+    return f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty == ty && number_record(ir, ty, false);
 }
 
-fn number_record(ir: IR, ty: i64) -> bool {
+// A local copy can keep a u16 column, such as Token.source.
+recursive fn number_record(ir: IR, ty: i64, local: bool) -> bool {
     if !value_record(ir, ty) || cursor_value(ir, ty) { return false; }
     var field = ir.types[ty].first;
     while field >= 0 {
         let kind = ir.nodes[field].ty;
-        if !scalar_element(kind) && kind != BOOL && kind != U8 { return false; }
+        if !scalar_element(kind) && kind != BOOL && kind != U8 && !(local && kind == U16) {
+            // A final record of plain fields can be stored in a row as a unit.
+            return local && ir.nodes[field].next < 0 && number_record(ir, kind, false);
+        }
         field = ir.nodes[field].next;
     }
     return ir.types[ty].first >= 0;
 }
 
 // A statement procedure can keep such a record in a local.
-fn kept_record(ir: IR, ty: i64) -> bool { return ir.steps && number_record(ir, ty); }
+fn kept_record(ir: IR, ty: i64) -> bool { return ir.steps && number_record(ir, ty, true); }
 
 // Whether a local holds a record of its own: a new one or a changeable copy.
 fn keeps_record(ir: IR, n: Node) -> bool {
@@ -3341,6 +3345,13 @@ fn row_fields(ir: IR, ty: i64, row: i64, out: u8[>..]&) {
 fn keep_record(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, work: Work&, out: u8[>..]&) -> i64 {
     let value = ir.nodes[n.right];
     if value.ty != n.ty || value.coerced >= 0 || !kept_record(ir, n.ty) { reject(ir, n, "conversion of a local record"); }
+    if value.kind != N_PRODUCT || (n.flags & F_VAR) != 0 {
+        var field = ir.types[n.ty].first;
+        while field >= 0 {
+            if value_record(ir, ir.nodes[field].ty) { reject(ir, n, "expected a fixed record literal"); }
+            field = ir.nodes[field].next;
+        }
+    }
     let c = Context { ir, bindings, f, -1 };
     var close = 1;
     out.append("S.chain(");
@@ -4024,19 +4035,18 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1)
         let copied = work.copied_item >= 0 && item.symbol == work.copied_item;
         let from = if copied { latest(c.bindings, item.symbol) } else { record_local(c, item) };
         if copied && (from < 0 || c.bindings[from].ty != row.ty) { reject(ir, item, "expected a row of this type"); }
-        var at = ir.types[row.ty].first;
-        while at >= 0 { out.append("S.apply(~S.revise, "); count++; at = ir.nodes[at].next; }
+        var cells: GivenCell[>..] = [];
+        given_columns(ir, item, cells);
+        for i in cells.len { out.append("S.apply(~S.revise, "); }
         out.append(str("S.member(v", slot, ", ", key, "n)"));
-        at = ir.types[row.ty].first;
-        for i in count {
+        for i in cells.len {
             out.append(", S.apply(~S.pair, ");
             if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
             expr(c, row.right, work, out);
             if ir.nodes[row.right].ty == I32 { out.push(')'); }
             out.append(str(", S.apply(~S.pair, S.word(", i, "n), "));
-            given_cell(c, from, at, i, work, out);
+            given_cell(c, from, cells[i], work, out);
             out.append(")))");
-            at = ir.nodes[at].next;
         }
         out.append(str(", v", slot, ", ", key, "n)"));
         return;
@@ -14253,15 +14263,41 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
     } else { reject(ir, value, "unsupported table initializer"); }
 }
 
-// A record passed by value becomes a row of a table as a whole.
-fn given_cell(c: Context, slot: i64, field: i64, ordinal: i64, work: Work&, out: u8[>..]&) {
-    let ty = c.ir.nodes[field].ty;
-    if ty != BOOL && ty != U8 && ty != I32 && ty != I64 && ty != U32 && ty != U64 {
-        reject(c.ir, c.ir.nodes[field], "unsupported record field");
+// Keep the members of a nested record in their own local value.
+// They occupy adjacent scalar columns at the end of the destination row.
+struct GivenCell { field: i64, ordinal: i64, inner: i64 = -1 }
+
+fn given_columns(ir: IR, item: Node, cells: GivenCell[>..]&) {
+    var at = ir.types[item.ty].first;
+    while at >= 0 {
+        let field = ir.nodes[at];
+        if value_record(ir, field.ty) {
+            if field.next >= 0 || !ir.steps || !number_record(ir, field.ty, false) || item.symbol < 0 ||
+               !keeps_record(ir, ir.nodes[ir.symbols[item.symbol].declaration]) {
+                reject(ir, item, "expected a final record field of a local");
+            }
+            let ordinal = cells.len;
+            var inner = ir.types[field.ty].first;
+            while inner >= 0 {
+                cells.push(GivenCell { field: inner, ordinal: ordinal, inner: cells.len - ordinal });
+                inner = ir.nodes[inner].next;
+            }
+        } else { cells.push(GivenCell { field: at, ordinal: cells.len }); }
+        at = field.next;
     }
-    work.fields.push(field);
-    if ty == BOOL { out.append(str("S.choose(S.member(v", slot, ", ", ordinal, "n), S.word(1n), S.word(0n))")); }
-    else { out.append(str("S.member(v", slot, ", ", ordinal, "n)")); }
+}
+
+fn given_cell(c: Context, slot: i64, cell: GivenCell, work: Work&, out: u8[>..]&) {
+    let ty = c.ir.nodes[cell.field].ty;
+    if ty != BOOL && ty != U8 && ty != U16 && ty != I32 && ty != I64 && ty != U32 && ty != U64 {
+        reject(c.ir, c.ir.nodes[cell.field], "unsupported record field");
+    }
+    work.fields.push(cell.field);
+    if ty == BOOL { out.append("S.choose("); }
+    if cell.inner >= 0 { out.append("S.chain("); }
+    out.append(str("S.member(v", slot, ", ", cell.ordinal, "n)"));
+    if cell.inner >= 0 { out.append(str(", +part => S.member(part, ", cell.inner, "n))")); }
+    if ty == BOOL { out.append(", S.word(1n), S.word(0n))"); }
 }
 
 fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
@@ -14278,17 +14314,15 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     }
     if ir.steps && item.kind == N_NAME && value_record(ir, element) {
         let slot = record_local(c, item);
-        var field = ir.types[element].first;
-        var count = 0;
-        while field >= 0 {
+        var cells: GivenCell[>..] = [];
+        given_columns(ir, item, cells);
+        for i in cells.len {
             out.append("R.cons(");
-            given_cell(c, slot, field, count, work, out);
+            given_cell(c, slot, cells[i], work, out);
             out.append(", ");
-            field = ir.nodes[field].next;
-            count++;
         }
         out.append("R.empty()");
-        for i in count { out.push(')'); }
+        for i in cells.len { out.push(')'); }
         return;
     }
     if item.kind == N_NAME && ir.types[element].kind == 8 {
