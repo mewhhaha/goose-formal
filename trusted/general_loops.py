@@ -309,8 +309,9 @@ class GeneralLoops:
                     init = f"G.Share{{{init}}}"
             else:
                 require(not mutable, "expected an immutable row")
-                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7 and not self.lives(fn, n):
-                    # A borrow shows later changes of its row, and the value that stands for it doesn't.
+                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
+                    # The loop rule consumes the borrow before the write, even
+                    # when the statement rule would keep the index live.
                     behind = [m for later in tail for m in self.below(later)]
                     if self.written_parts(behind, place.written)[1]:
                         # In a procedure the next immutable Boolean or integer can consume the borrow.
