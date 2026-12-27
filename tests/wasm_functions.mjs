@@ -280,6 +280,8 @@ const WIDTH = { Boolean: 1, Byte: 1, Halfword: 2, Unsigned16: 2, Dword: 4, Word:
 const BITS = { Long: 64, Wide: 64, Full32: 32, Small: 8, Half: 16, Signed8: 8, Signed16: 16, Float32: 32, Float64: 64 }
 const TEXT = [...'0123456789abcefinorstux_-+.,:; "\'/\\\n{}()<>=&|@#*'].map(c => BigInt(c.charCodeAt(0)))
 
+const textSlices = slot => slot?.$ === 'Listed' && slot.list.$ === 'TextColumn'
+
 function columnsOf(slot) {
   const out = []
   for (; slot.$ !== 'Unknown' && slot.$ !== 'Append'; slot = slot.rest ?? slot.columns)
@@ -307,7 +309,8 @@ function rolesOf(f) {
   visit(f.inputs, ({ tag, parts: p }) => {
     if (tag === 'W.Rows') {
       const columns = evaluate(p[2])
-      roles[name(p[3])] = { rows: columnsOf(columns), stride: Number(p[1].number), free: freeRows(columns) }
+      const stride = Number(p[1].number)
+      roles[name(p[3])] = textSlices(columns) ? { texts: true, stride } : { rows: columnsOf(columns), stride, free: freeRows(columns) }
     } else if (tag === 'W.Packed' || tag === 'W.DirectSlice') { if (name(p[2])) roles[name(p[2])] = { bytes: 8 }; else roles[name(p[1])] = { length: true } }
     else if (tag === 'W.Output') roles[name(p[1])] = { bytes: element }
     else if (tag === 'W.RowArgument') { roles[name(p[1])] = { row: true }; f.rowSize = Number(p[0].number) }
@@ -343,6 +346,7 @@ function randomInputs(f) {
     const role = f.roles[name]
     if (type === 'S.Atom') env[name] = f.known[name]
     else if (type === 'Bool') env[name] = below(few ? 4 : 2) === 1
+    else if (role?.texts) env[name] = many(size, () => many(pick([0, 1, 13, 14, 15, below(40)]), () => pick(TEXT)))
     else if (role?.rows) env[name] = many(Math.max(0, size + below(3) - 1), () => row(role.rows))
     else if (role?.row) env[name] = row(f.rowColumns)
     else if (role?.bytes) env[name] = many(below(3) ? below(6) : below(40), () => role.bytes > 8 ? integer(role.bytes, f, size) : below(3) ? pick(TEXT) : BigInt(below(256)))
@@ -384,13 +388,21 @@ function last(fields) {
 class Layout {
   constructor(f, env) {
     Object.assign(this, { f, tables: [], headers: new Map(), records: [], cells: [], loose: [], ends: new Map(), at: start + 64 })
+    // Assign each argument its own byte address before packing the
+    // table headers and evaluating the same rows in the interpreter.
+    for (const [name, role] of Object.entries(f.roles)) if (role.texts) {
+      env[name] = list(items(env[name]).map(data => {
+        const bytes = items(data)
+        return list([this.take(bytes.length, 1), ...bytes])
+      }))
+    }
     this.spare = this.promise(f.spare, env)
     this.room = this.promise(f.room, env)
     for (const [name] of f.params) {
       if (name in env) continue
       const role = f.roles[name.replace(/^(data|ptr)/, 'p')], [kind] = /^[a-z]+/.exec(name)
       if (kind === 'header' || name === f.ownedAt) env[name] = this.take(24, 1)
-      else if (kind === 'data' || kind === 'ptr') env[name] = this.pool(role?.rows ? role.stride : 1, env[name.replace(kind, 'p')], role?.bytes ? this.room : role?.free)
+      else if (kind === 'data' || kind === 'ptr') env[name] = this.pool(role?.stride ?? 1, env[name.replace(kind, 'p')], role?.bytes ? this.room : role?.free)
       else if (['record', 'inner', 'dest'].includes(kind)) env[name] = this.take(f.recordSize, 1)
       else throw new Unknown(`no address for ${name}`)
     }
@@ -458,8 +470,16 @@ class Layout {
   /** Store the elements of a slice. */
   slice(slot) {
     const bytes = slot.$ !== 'Rows', base = Number(slot.address ?? slot.base)
-    const columns = bytes ? [{ at: 0, key: 0, size: 1 }] : columnsOf(slot.columns)
+    const texts = textSlices(slot.columns)
+    const columns = bytes ? [{ at: 0, key: 0, size: 1 }] : texts ? [] : columnsOf(slot.columns)
     const rows = items(slot.data ?? slot.rows).map(row => bytes ? [row] : items(row)), stride = bytes ? 1 : Number(slot.stride)
+    if (texts) {
+      assert.equal(stride, 8)
+      rows.forEach(([address, ...data], i) => {
+        const header = this.view({ $: 'Packed', address, data: list(data) })
+        put(before, base + i * stride, 8, header)
+      })
+    }
     rows.forEach((row, i) => columns.forEach(c => put(before, base + i * stride + c.at, c.size, row[c.key] ?? 0n)))
     // Without its data, a slice has only a length.
     const table = { base, stride, columns, bytes, length: rows.length || Number(bytes && slot.length || 0n), opaque: bytes && !rows.length }

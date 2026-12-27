@@ -140,16 +140,26 @@ def row_slice(t, types):
             and row(types, t["element"])["kind"] == 8)
 
 
+def text_slice(t, inner):
+    """Both the outer slice and each byte view are packed pointer-length pairs."""
+    return (t["kind"] == 6 and t["element"] == inner["id"] and mutable_bytes(inner)
+            and all(a["array_kind"] == 5 and a["size"] == 8 and a["flags"] == a["storage"] == 0
+                    and a["count"] == a["tail"] == a["length_storage"] == -1 for a in (t, inner)))
+
+
 def slice_tables(fn):
     """Row layout of each slice parameter other than bytes. A scalar is a row of one column."""
     scalars = {k: {"stride": element_bytes(ty), "columns": [{"ordinal": 0, "offset": 0, "type": ty}]}
                for k, ty in fn.get("integer_slices", [])}
-    return {**scalars, **{item["id"]: item["table"] for item in fn.get("row_slices", [])}}
+    texts = {k: {"stride": 8, "columns": [], "texts": True} for k, _ in fn.get("text_slices", [])}
+    return {**scalars, **texts, **{item["id"]: item["table"] for item in fn.get("row_slices", [])}}
 
 
 def parameter_name(fn, ty):
     if ty == fn.get("row_argument", {}).get("id"):
         return fn["row_argument"]["name"]
+    if ty in dict(fn.get("text_slices", [])):
+        return "u8[:][:]"
     if ty in dict(fn.get("integer_slices", [])):
         qualifier = "" if "slice_write" in fn else "const "
         return qualifier + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
@@ -232,6 +242,8 @@ def _declaration(ir, root, name, params, module):
             if ty in TYPES:
                 return TYPES[ty][0]
             ref = row(ir["types"], ty)
+            if ref["kind"] == 6 and text_slice(ref, row(ir["types"], ref["element"])):
+                return "u8[:][:]"
             if slice_loan(ref):
                 return "i64[:]"
             if integer_slice(ref):
@@ -456,7 +468,11 @@ def slices_unchanged(function, bodies):
     store through it is a plain binding in the captured terms, so the two
     cannot stand together at all.
     """
-    tables = any(key in function for key in ("integer_slices", "row_slices"))
+    if "text_slices" in function:
+        # All views can alias. This path has no stores through any argument.
+        if WRITES.search(bodies):
+            return False
+    tables = any(key in function for key in ("integer_slices", "row_slices", "text_slices"))
     if stored_references(projected_records(function)) and WRITES.search(bodies):
         return False
     if tables and any(function.get(key) is not None for key in ("word_cell", "offset_ref", "reference")):
@@ -1658,6 +1674,10 @@ class Capture:
         return dict(self.evidence["functions"][0].get("integer_slices", []))
 
     @property
+    def text_slices(self):
+        return self.evidence["functions"][0].get("text_slices")
+
+    @property
     def row_slices(self):
         return self.evidence["functions"][0].get("row_slices")
 
@@ -1844,6 +1864,7 @@ class Projection(KnownCalls, GeneralLoops):
         # Changeable local copies of the returned record, by symbol.
         self.drafts = {}
         self.row_slices = {}
+        self.text_slices = {}
         self.records = {}
         self.byte_reads = []
         # The extractor projects the union of the fields used for each
@@ -3711,6 +3732,17 @@ class Projection(KnownCalls, GeneralLoops):
                     self.memory = True
                     integer_slices[t["id"]] = t["element"]
                     desc = {"name": ("const " if t["flags"] else "") + TYPES[t["element"]][0] + "[:]"}
+                elif t["kind"] == 6 and text_slice(t, row(self.types, t["element"])):
+                    require(not self.functions and len(params) == 2 and i == 0 and positions == [1]
+                            and read_only(projected) and results == [12],
+                            "expected a byte slice table and a shared record returning a view")
+                    self.check_type(6)
+                    self.components[t["id"]] = t
+                    self.components[t["element"]] = row(self.types, t["element"])
+                    self.components[6] = row(self.types, 6)
+                    self.text_slices[t["id"]] = t["element"]
+                    self.memory = True
+                    desc = {"name": "u8[:][:]"}
                 elif row_slice(t, self.types):
                     desc = row_slices[t["id"]] = self.row_slice(t)
                 elif mutable_bytes(t):
@@ -3747,6 +3779,8 @@ class Projection(KnownCalls, GeneralLoops):
                         and all(p["type_id"] == 5 for p in params[2:]),
                         "expected an exclusive leading record and a single mutable word slice")
                 entry["slice_write"] = 1
+        if not self.functions and self.text_slices:
+            entry["text_slices"] = [list(pair) for pair in self.text_slices.items()]
         if row_slices:
             entry["row_slices"] = list(row_slices.values())
         if slice_id is not None:
@@ -10833,7 +10867,12 @@ class Projection(KnownCalls, GeneralLoops):
                     else:
                         value = self.term(n["right"], scope, forward=(fn, prefixes))
                     require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
-                    slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+                    if n["type_id"] in self.text_slices.values():
+                        require(init["kind"] == 22 and value.startswith("G.AsSlice{G.Index{"),
+                                "expected a local view of a byte slice table")
+                        slot = self.bind(fn, n, 10, scope, {"name": "u8[:]"})
+                    else:
+                        slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif (fn["id"] in self.revising and self.finish_write(fn, n) and self.writes_after_walk(fn)):
                 # Every write in the function selects the same table. The
@@ -13536,10 +13575,23 @@ class Projection(KnownCalls, GeneralLoops):
                     "invalid i64 reference read")
             return f"G.Name{{{bindings[base['symbol']]['slot']}n}}"
         if k == 17 and sym in scope and (bindings[sym]["type"] == "u8[:]" or integer_slice(row(self.types, ty))
-                                         or slice_loan(row(self.types, ty)) or ty in self.row_slices):
+                                         or slice_loan(row(self.types, ty)) or ty in self.row_slices
+                                         or ty in self.text_slices):
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
+        if k in (22, 23) and ty in self.text_slices.values():
+            base = row(nodes, n["left"])
+            index = row(nodes, n["right"])
+            require(t["text"] == "[" and sym == n["third"] == n["first"] == n["captures"] == n["coerced_type"] == -1
+                    and base["kind"] == 17 and index["type_id"] == 5 and n["integer"] == 0,
+                    "expected an index or suffix of a borrowed byte view")
+            xs, i = term(base["id"]), term(index["id"])
+            if k == 22:
+                require(self.text_slices.get(base["type_id"]) == ty, "expected a table of byte slices")
+                return f"G.AsSlice{{G.Index{{{xs}, {i}}}}}"
+            require(base["type_id"] == ty, "wrong inner slice type")
+            return f"G.Slice{{{xs}, G.Pair{{{i}, G.Length{{{xs}}}}}}}"
         if k == 14:
             spelling = t["text"]
             # Every text is bound to the module data like a stream payload.

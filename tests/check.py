@@ -1724,6 +1724,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "driver_daemon_sock":
+        import daemon_sock
+        daemon_sock.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "life_prep_ev":
         import prep_event
         prep_event.check(folder)
@@ -4625,6 +4629,8 @@ def writer_checks(work):
     fixed_rows.fixture(GOOSEW)
     import word_loops
     word_loops.readers(GOOSEW)
+    import daemon_sock
+    daemon_sock.readers(GOOSEW)
     import prep_event
     prep_event.readers(GOOSEW)
     checked_casts(work)

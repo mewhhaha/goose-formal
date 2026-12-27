@@ -2974,6 +2974,7 @@ a parameter or a JSON array with the operation first.
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
+| `["view", xs, index]` | Select a byte slice in a table of type `u8[:][:]`. An i32 index is sign-extended. Check the index against `["len", xs]` first, as in [the socket option](../examples/lists/daemon-sock/conditions.json). |
 | `["len", xs]` | Length of a byte slice, another slice parameter or a table, usable as i64 in signed comparisons |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 

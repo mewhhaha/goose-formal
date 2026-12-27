@@ -684,6 +684,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
                           **({"row_slices": captured.row_slices} if captured.row_slices else {}),
+                          **({"text_slices": captured.text_slices} if captured.text_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
@@ -1493,6 +1494,13 @@ def state_scope(receipt, captured):
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
                 "and 8 for i64 or u64. Any bool byte other than zero reads as true.")
+        if captured.text_slices:
+            receipt["assumptions"].append(
+                "The byte-slice table consists of packed pairs of a u32 address and u32 length in linear memory, "
+                "with base + 8 * length <= 2^32. Each input row lists the address followed by exactly the bytes "
+                "at that address. An empty row denotes address zero and length zero. Each payload lies in linear "
+                "memory with address + length < 2^32. All views are read-only and agree on overlapping bytes. "
+                "The observation does not distinguish the addresses of views with identical backing bytes.")
         if captured.row_slices:
             receipt["assumptions"].append(
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
@@ -1678,7 +1686,9 @@ def audit_growth_scope(receipt, captured):
 
 
 def audit_result_scope(receipt, captured):
-    if captured.slice_write is not None:
+    if captured.text_slices:
+        label = "byte-slice table"
+    elif captured.slice_write is not None:
         label = "writable slice"
     elif captured.built and receipt.get("wasm") is not None:
         label = "record result"
