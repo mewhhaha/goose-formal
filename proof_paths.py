@@ -1033,7 +1033,17 @@ class Search:
     def unfilled(self, parts):
         """A shift to the right of a number without a sign fills nothing in."""
         for t in parts:
-            if t.name == "Bits_3a_fill" and t.args[0].name == ".False":
+            if t.name != "Bits_3a_fill":
+                continue
+            sign = t.args[0]
+            # In a short encoding the upper bound also rules out a sign
+            # bit. Clear it first, so that the ordinary shift rule applies.
+            if sign.name == "Signed_3a_high" and sign.args[0].name == "#":
+                width, value = sign.args
+                if fact := self.few_bits(width.args[0], value):
+                    self.used_guards.add("unfold")
+                    return sign, Term(".False"), f"Unfold.clear({width.pretty()}, {value.pretty()}, {fact})"
+            if sign.name == ".False":
                 self.used_guards.add("unfold")
                 return t, t.args[3], f"Unfold.unsigned({', '.join(x.pretty() for x in t.args[1:])})"
         return None
