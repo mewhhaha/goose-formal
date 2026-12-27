@@ -2276,8 +2276,7 @@ The [Wasm proof](../tests/guarded_steps/FlatScanMemo.bend) splits the
 actual caller after the two memo blocks and checks that the receiver
 and key remain in locals 0 and 1, the stack is empty and the saved
 state contains the original type rows. This establishes the inputs
-for the next guard. The complete miss computation still needs a
-general proof.
+for the next guard.
 
 The [cached fixture](../tests/guarded_steps/FlatScanCached.bend) runs
 the full caller on one struct whose key matches and whose code is 2.
@@ -2287,6 +2286,26 @@ captured getter to read the pair at bit 4. A separate Wasm edit
 changes the test from code 2 to code 3 and supplies its own encoding
 proof. The same change fails the general memo read and the cached
 fixture.
+
+The [size guard](../tests/guarded_steps/FlatScanSize.bend) uses the
+flat caller's [bindings](../tests/guarded_steps/FlatScanBindings.bend)
+to identify body 2 in the captured expression and query 8 in the model.
+The two readers agree for every key and pair of input tables, including
+the recursive size query, the class-one test and the returned table.
+The proof uses the table lengths for both recursive budgets and
+requires no assumption about previously cached sizes.
+
+For a non-struct row the [source](../tests/guarded_steps/FlatScanSkip.bend)
+and [checked rule](../tests/guarded_steps/FlatScanSkipChecks.bend)
+bypass the recursive size query. For a struct with a valid size graph,
+the [classification proof](../tests/guarded_steps/FlatScanClassify.bend)
+covers class zero and class two. In all three cases the lowered model,
+captured expression and checked rule agree under exact evaluation for
+an in-range key that fits the signed 32-bit cast. The
+[setter](../tests/guarded_steps/FlatScanWrite.bend) writes false to
+the rows returned by the guard, preserving any size updates. Changing
+the kind test from 8 to 9 or restoring the old receiver after the
+query fails an independent kernel check.
 
 The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
 a cached size class and an empty flat memo. Declaration 2 names field
@@ -2312,14 +2331,21 @@ mutation changes the memo merge from `i32.or` to
 `i32.and`. The kernel accepts the original writeback law and rejects
 the changed one.
 
-The [runtime test](../tests/guarded_layout.py) runs each fixture twice
-at fresh memory addresses. It compares all of memory after each call
-and rejects edits to the getter, the comparison and the setter.
+The [runtime test](../tests/guarded_layout.py) calls each fixture twice
+on the same memory. A second call must preserve all writes from the
+first. The test compares the full memory after each call and rejects
+edits to the getter, the comparison and the setter.
 The negative and reserved codes preserve a high flag bit, a negative
-frame and a nonzero region width. Empty tables exercise both early
+frame and a nonzero region width. A non-struct row with a stale tag
+clears the old word and saves false while keeping its frame and region
+width. Reversing the tag check fails this case. An uncached struct
+writes class zero on two rows before publishing false. A comparison
+with kind 9 still returns false but loses both size writes. A cached
+class-two result skips the scan without clearing unrelated flags.
+Empty tables exercise both early
 returns with keys `-1` and `0`. Changing the early result to true
 fails at the zero boundary. Together with its other flat cases the
-test exercises 44 calls and rejects nine edits.
+test exercises 50 calls and rejects 11 edits.
 
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose

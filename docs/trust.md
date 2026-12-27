@@ -2129,7 +2129,9 @@ paths and identifies the state entering the memo read. The memo proof
 covers all three matching nonzero codes for in-range keys. It checks
 the tag, bits 6 and 7, and the complete unchanged record. A miss
 preserves the receiver and key through the start of the size guard.
-One complete miss proof covers a break before the reference queries.
+The source proofs follow a false guard to the final write, including
+the rows returned by the recursive size query. One complete linked
+Wasm miss proof covers a break before the reference queries.
 
 ### Callers of a recursive query
 
