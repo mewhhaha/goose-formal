@@ -250,6 +250,7 @@ checker_operations.goose,operation_return,partial,same,same,changed
 checker_operations.goose,operation_type,full,same,same,changed
 checker_operations.goose,operation_unsigned_leaf,full,same,same,changed
 checker_operations.goose,operation_value_type,full,same,same,changed
+checker_operations.goose,operation_variant_arm,partial,same,same,changed
 checker_validation.goose,validation_array_type,full,same,same,changed
 checker_validation.goose,validation_builtin,full,same,same,changed
 checker_validation.goose,validation_c_identifier,full,same,not emitted,not emitted
@@ -257,6 +258,8 @@ checker_validation.goose,validation_contains_binding,full,same,same,changed
 checker_validation.goose,validation_fresh_local,full,same,same,changed
 checker_validation.goose,validation_optional,full,changed,not emitted,not emitted
 checker_validation.goose,validation_temporary_write,full,same,same,changed
+checker_validation.goose,validation_thread_call_target,reported,same,same,changed
+checker_validation.goose,validation_value_type,reported,same,not emitted,not emitted
 checker_validation.goose,validation_varint,full,same,same,changed
 checker_validation.goose,validation_zero_layout,full,same,same,changed
 codegen.goose,cg_abort_helper,partial,missing,,
@@ -271,6 +274,7 @@ codegen.goose,cg_borrowed_sequence,full,same,same,changed
 codegen.goose,cg_branch,reported,changed,same,changed
 codegen.goose,cg_byte_record,full,same,same,changed
 codegen.goose,cg_call_sroa_return,full,same,same,changed
+codegen.goose,cg_callback_expression,partial,same,same,changed
 codegen.goose,cg_canonical_address,partial,same,same,changed
 codegen.goose,cg_capture_count,full,same,not emitted,not emitted
 codegen.goose,cg_capture_head,full,same,not emitted,not emitted
@@ -315,6 +319,7 @@ codegen.goose,cg_hoist_unwrap,full,same,same,changed
 codegen.goose,cg_host_name,full,changed,not emitted,not emitted
 codegen.goose,cg_image_owner,partial,same,same,changed
 codegen.goose,cg_index_effects,full,same,same,changed
+codegen.goose,cg_inline_argument,partial,changed,same,changed
 codegen.goose,cg_inline_array_receiver,full,same,same,changed
 codegen.goose,cg_invert_comparison,full,same,same,changed
 codegen.goose,cg_length_load,full,changed,same,changed
@@ -329,6 +334,7 @@ codegen.goose,cg_memo_get,full,same,not emitted,not emitted
 codegen.goose,cg_memo_set,full,same,same,changed
 codegen.goose,cg_memo_write,full,same,not emitted,not emitted
 codegen.goose,cg_named_prefix,full,same,same,changed
+codegen.goose,cg_named_result,partial,same,not emitted,not emitted
 codegen.goose,cg_nonlocal_target,full,same,same,changed
 codegen.goose,cg_normalize,full,changed,same,changed
 codegen.goose,cg_numeric_opcode,full,same,same,changed
@@ -346,6 +352,7 @@ codegen.goose,cg_record_initializer,full,same,same,changed
 codegen.goose,cg_region_value,partial,changed,same,changed
 codegen.goose,cg_relative_type,full,changed,same,changed
 codegen.goose,cg_replayable,full,missing,,
+codegen.goose,cg_resolve_location,partial,same,same,changed
 codegen.goose,cg_resolve_pointer,partial,same,same,changed
 codegen.goose,cg_resolver_body,full,same,same,changed
 codegen.goose,cg_restore_publications,full,same,same,changed
@@ -385,6 +392,7 @@ codegen.goose,cg_static_prefix,full,same,same,changed
 codegen.goose,cg_storage_binding,full,same,same,changed
 codegen.goose,cg_tee,full,changed,same,changed
 codegen.goose,cg_temp_node_pins,full,missing,,
+codegen.goose,cg_temporary,partial,same,same,changed
 codegen.goose,cg_terminal,full,changed,same,changed
 codegen.goose,cg_thread_worker_id,full,same,not emitted,not emitted
 codegen.goose,cg_type_kind,full,same,not emitted,not emitted
@@ -456,6 +464,7 @@ codegen_c.goose,cc_has_yield,full,same,same,changed
 codegen_c.goose,cc_id,full,same,not emitted,not emitted
 codegen_c.goose,cc_image_padding,partial,changed,same,changed
 codegen_c.goose,cc_loop_path,full,same,same,changed
+codegen_c.goose,cc_map_value,partial,same,same,changed
 codegen_c.goose,cc_match_bytes,full,same,not emitted,not emitted
 codegen_c.goose,cc_needs_clone,full,same,same,changed
 codegen_c.goose,cc_number,full,same,same,changed
