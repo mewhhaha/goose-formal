@@ -15,7 +15,7 @@ from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain,
                       self_calls, value_positions)
 from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark, scan_bindings, skip_body)
+                     initialized_output, output_imports, saves_page_mark, scan_bindings, skip_body, updating_scan)
 from .loops import compiled_shape, local_width, source_shape, stores_words
 from .obligations import offset_cases
 
@@ -2117,6 +2117,8 @@ def decode(ir, captured, source, indices, module):
             expect(index in bodies and index not in nested and bodies[index].code.count("W.Loop{") == 1
                    and any(count == 1 and bodies[index].code.count(f"callee{i}()") == 1
                            for i, count in nested.items()), "unbound guarded scan or recursive fold")
+            if key == "entry_scan":
+                updating_scan(bodies[index].instructions, query)
             meta[key] = index
     rounds = [indices[f["root"]] for f in functions[1:]
               if "rounds" in f and indices.get(f["root"]) in bodies]

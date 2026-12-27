@@ -10,10 +10,12 @@ const [path, dir] = process.argv.slice(2);
 const {bodies, wasm_sha256, plans} = JSON.parse(readFileSync(0));
 const original = readFileSync(path);
 assert.equal(createHash("sha256").update(original).digest("hex"), wasm_sha256);
-const types = readFileSync(join(dir, "types.bin"));
-const nodes = readFileSync(join(dir, "nodes.bin"));
+const tables = {
+  types: readFileSync(join(dir, "types.bin")),
+  nodes: readFileSync(join(dir, "nodes.bin")),
+};
 
-function exercise(wasm, index, cases) {
+function exercise(wasm, index, cases, {types, nodes} = tables) {
   const bytes = expose(expose(expose(wasm, index), 11, 3, "a"), 1, 3, "s");
   const module = new WebAssembly.Module(bytes);
   const imports = {};
@@ -78,7 +80,7 @@ const exits = {
 for (const [name, body] of Object.entries(bodies)) {
   const suite = plans[name];
   exercise(original, body.function_index, suite);
-  function reject(which, from, to, failure) {
+  function reject(which, from, to, failure, test = suite[which], rows = tables) {
     const changed = Buffer.from(original);
     const instructions = changed.subarray(body.instruction_offset, body.end_offset);
     const at = instructions.indexOf(from);
@@ -86,10 +88,37 @@ for (const [name, body] of Object.entries(bodies)) {
     instructions.set(to, at);
     // Each edited copy must validate and run. A trap is not evidence of
     // a wrong decision or an omitted publication.
-    assert.throws(() => exercise(changed, body.function_index, {[which]: suite[which]}),
+    assert.throws(() => exercise(changed, body.function_index, {[which]: test}, rows),
       {name: "AssertionError", message: failure});
   }
   const hex = x => Buffer.from(x, "hex");
+  if (name === "cc_flat_relative_image") {
+    // Run the two linked proof fixtures with fresh memory addresses.
+    // FlatScanCached has no nodes. FlatScanColdSource has a struct
+    // and a leaf, with two fields in order 1, 0 under declaration 2.
+    const warm = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
+    warm.types.writeBigInt64LE(8n, 0);
+    const cold = {types: Buffer.alloc(360), nodes: Buffer.alloc(192)};
+    cold.types.writeBigInt64LE(8n, 0);
+    cold.types.writeBigInt64LE(2n, 24);
+    cold.types.writeBigInt64LE(1n, 32);
+    cold.types.writeBigInt64LE(4n, 180);
+    cold.types.writeUInt32LE(1, 180 + 160);
+    for (const field of [0, 64]) {
+      cold.nodes.writeUInt32LE(4, field + 16);
+      cold.nodes.writeUInt32LE(1, field + 48);
+    }
+    cold.nodes.writeInt32LE(-1, 32);
+    cold.nodes.writeUInt32LE(5, 128 + 16);
+    cold.nodes.writeUInt32LE(1, 128 + 24);
+    const hit = {key: "0", result: 1, initial: [[0, 0, 130, 0, 0]], writes: []};
+    const miss = {key: "0", result: 0, initial: [[0, 0, 2, 0, 0]], writes: [[0, 0, 66, 0, 0]]};
+    exercise(original, body.function_index, {hit}, warm);
+    exercise(original, body.function_index, {miss}, cold);
+    reject("hit", hex("200341024621020c01"), hex("200341034621020c01"), /^wrong result hit/, hit, warm);
+    reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
+    console.log(name, "4 Wasm calls on the linked proof fixtures and two rejected edits");
+  }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
     reject("active", hex("29030010"), hex("1a200110"), /^wrong result active/);

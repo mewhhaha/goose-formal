@@ -16,7 +16,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, cal
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
-from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
+from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body, updating_scan
 from .loops import loop_writer, stores_words, write_limits
 from .obligations import conditional_run
 
@@ -502,7 +502,7 @@ def audit_queries(kernel, target, callees, writer=False):
         # The second scan belongs to an ordinary Boolean callee. It
         # cannot double as the caller or either half of the frame pair.
         inner = callees.get(target.get("scan")) if type(target.get("scan")) is int else None
-        if (not {"helper", "entered", "layered"} <= target.keys()
+        if (not {"helper", "entered", "layered"} <= target.keys() or type(target["entered"]) is not dict
                 or target["entry_scan"] != target["function_index"] or target["entry_scan"] == target["helper"]
                 or not inner or inner.get("runtime") or inner.get("result_abi")
                 or inner["results"] != ["bool"] or inner["parameters"] != target["parameters"]):
@@ -529,9 +529,9 @@ def audit_queries(kernel, target, callees, writer=False):
             raise ValueError("helper index differs from the execution binding")
     entered = target.get("entered")
     if entered is not None:
-        # W.enter_pair links a query below its caller. The caller's code and
-        # the query's code are bound like any other pair of functions, and
-        # each call back in the query is an empty leaf.
+        # W.enter_pair and W.enter_scan link a query below its caller.
+        # Bind the two bodies like any other pair of functions. Each call
+        # back in the query is an empty leaf.
         query = entered.get("index")
         callee = callees.get(query) if type(query) is int else None
         if ("helper" not in target or entered.keys() != {"index", "calls"} or type(entered["calls"]) is not int
@@ -726,6 +726,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         if (type(scan) is not int or scan in nested or (scan != main and scan not in callees)
                 or 1 not in nested.values() or theorem not in kernel.splitlines()):
             raise ValueError("missing guarded scan loop or nested fold binding")
+    if "entry_scan" in target:
+        updating_scan(module[target["instruction_offset"]:target["end_offset"]], target["entered"]["index"])
     if "entered" in target:
         nested[target["entered"]["index"]] = target["entered"]["calls"]
     remaining = dict.fromkeys(nested, 0)
@@ -4617,7 +4619,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                     if "entered" in wasm:
                         query, helper = wasm["entered"]["index"], wasm["helper"]
                         other = "code" if helper == wasm["function_index"] else f"callee{helper}"
-                        runner = (f"(Wasm_3a_enter__pair Target_3a_code {slots} x{m} +Target_3a_target{query} "
+                        method = "enter__scan" if "entry_scan" in wasm else "enter__pair"
+                        runner = (f"(Wasm_3a_{method} Target_3a_code {slots} x{m} +Target_3a_target{query} "
                                   f"+Target_3a_helper Target_3a_callee{query} Target_3a_{other} "
                                   f"+Target_3a_queries x{index} {key} {entry} x{walk})")
                     else:

@@ -2277,8 +2277,6 @@ relative flag stale in the lowered step.
 These are concrete cases. The loop theorem still needs proofs of the
 actual linked child bodies in this execution mode, and of the surrounding
 entry and writeback code. No new function receipt follows from this test.
-The separate [runtime test](../tests/guarded_layout.py) exercised 32 flat
-calls with full memory comparison and rejected four edits.
 
 ### Two guarded loops in one Wasm quote
 
@@ -2291,6 +2289,17 @@ a separate `W.looping` proof on its own code. The kernel checks the
 original instruction spans and call bindings, including the back edges
 of six more recursive queries.
 
+The outer loop has two backedges. Padding continues immediately,
+and ordinary fields reach the bottom of the loop. The single-backedge
+unroller used by `W.enter_pair` cannot handle the former. For this
+caller, `W.enter_scan` substitutes the linked pair at the frame call
+and keeps the original loop. `W.bounded` charges a visit for each
+iteration, with one more visit than there are nodes. The pair still
+uses the original query descent. The quote and replay both check
+the signed cursor test and assignment, both backedges, the two distinct
+breaks and the single frame call. Nine stack-valid edits test these
+checks, including replacing a break with a return before the setter.
+
 The [cached case](../tests/guarded_steps/FlatScanCached.bend) executes
 the full linked body, the captured expression and the lowered model on
 one struct whose key matches and whose memo bits 6 and 7 hold code 2.
@@ -2298,17 +2307,54 @@ All three must return true without changing the tables. The proof
 splits the linked body at the initial bounds test. The next block
 receives the original locals plus the types header in local 5. The
 proof follows the memo hit to the function exit, then composes the
-two blocks under `W.enter_pair`. A separate mutation changes the
+two blocks under `W.enter_scan`. A separate mutation changes the
 comparison to code 3 and supplies its own encoding proof. With the
 original dependencies the cached return law passes. With that one
 instruction changed the kernel rejects the same law.
 
+The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
+a cached size class and an empty flat memo. Declaration 2 names field
+1, followed by field 0. Both point to the same leaf type. The checked
+rule validates the size query's graph, including the unvisited field,
+for any negative signed 32-bit link after field 0.
+The size check succeeds, the first non-scalar field breaks the loop
+and the setter records false. The memo word must change from 2 to 66,
+preserving the size class. The rule, captured expression, lowered model
+and linked Wasm each check the complete returned record.
+The [source proof](../tests/guarded_steps/FlatScanColdSource.bend)
+reconstructs the prepared tree, splits the size lookup at its cache hit
+and follows the field from cursor 1 to 0. It checks the stop flag, the
+cleared `ok` flag and the returned receiver. Execution leaves field 0's
+successor arbitrary. The lowered model agrees with exact evaluation.
+The linked Wasm agrees with wrapping evaluation for every modulus on
+these inputs.
+
+Leaving `ok` true on this break would still yield false because
+`relative` is false. A mutation of the captured tree checks that the
+intermediate state law detects the stale flag. A separate encoded
+mutation changes the memo merge from `i32.or` to
+`i32.and`. The kernel accepts the original writeback law and rejects
+the changed one.
+
+The [runtime test](../tests/guarded_layout.py) runs each fixture twice
+at fresh memory addresses. It compares all of memory after each call
+and rejects the same two Wasm edits. Together with its other flat cases
+the test exercises 36 calls and rejects six edits.
+
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose
 projection and one decoded target. All three are `cc_flat_relative_image`.
-The other seven still fail at least one source reader. The quote ends
+Neither source reader projects any of the other seven. The quote ends
 before the general execution claim, so there are **zero new receipts**
-in this group. The linked scan paths still need execution proofs.
+in this group. General source and Wasm correspondence is still open,
+including the linked reference paths through the child queries.
+
+To repeat the projection count, use a raw directory with `Checked.json`,
+`Stats.json` and `Module.wasm` from the same optimized archive.
+
+```sh
+python3 tests/guarded_callers.py "$raw" --first-stop cc_flat_relative_image
+```
 
 ## Specify the return value
 
