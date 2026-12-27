@@ -14,6 +14,7 @@ for (const [from, to, operands, results] of [
   [0x30, 0x35, 'i', 'l'], [0x36, 0x36, 'ii', ''], [0x37, 0x37, 'il', ''], [0x38, 0x38, 'if', ''], [0x39, 0x39, 'id', ''],
   [0x3a, 0x3b, 'ii', ''], [0x3c, 0x3e, 'il', ''], [0x3f, 0x3f, '', 'i'], [0x40, 0x40, 'i', 'i'], [0x41, 0x41, '', 'i'],
   [0x42, 0x42, '', 'l'], [0x45, 0x45, 'i', 'i'], [0x46, 0x4f, 'ii', 'i'], [0x50, 0x50, 'l', 'i'], [0x51, 0x5a, 'll', 'i'],
+  [0x5b, 0x60, 'ff', 'i'], [0x61, 0x66, 'dd', 'i'],
   [0x67, 0x69, 'i', 'i'], [0x6a, 0x78, 'ii', 'i'], [0x79, 0x7b, 'l', 'l'], [0x7c, 0x8a, 'll', 'l'], [0xa7, 0xa7, 'l', 'i'],
   [0xac, 0xad, 'i', 'l'], [0xb6, 0xb6, 'd', 'f'], [0xbb, 0xbb, 'f', 'd'], [0xbc, 0xbc, 'f', 'i'], [0xbd, 0xbd, 'd', 'l'],
   [0xbe, 0xbe, 'i', 'f'], [0xbf, 0xbf, 'l', 'd'], [0xc0, 0xc1, 'i', 'i'], [0xc2, 0xc4, 'l', 'l'], [0x23, 0x23, '', 'i'],
@@ -36,6 +37,7 @@ const encodable = code => code.every(n => n.parts ? n.parts.every(encodable) : !
 const ALIKE = [
   'Add32 Sub32 Mul32 And32 Or32 Xor32 Shl32 Shr32 Eq32 Ne32 Lt32 Gt32 Le32 Ge32 LtS32 GtS32 LeS32 GeS32',
   'Add64 Sub64 Mul64 And64 Or64 Xor64 Shl64 Shr64 ShrS64 DivS64 RemS64 DivU64 RemU64',
+  'FEq32 FNe32 FLt32 FGt32 FLe32 FGe32', 'FEq64 FNe64 FLt64 FGt64 FLe64 FGe64',
   'Eq64 Ne64 Lt64 Gt64 Le64 Ge64 LtS64 GtS64 LeS64 GeS64', 'Extend32 ExtendS32', 'ReadFrame ReadSP', 'WriteFrame WriteSP',
   'Load8 LoadS16 LoadU16', 'Extend8 Extend16 Eqz32',
 ].map(names => names.split(' '))

@@ -2461,6 +2461,74 @@ def from_power(mul: Bool,op: Op,policy: Policy,bits: Nat,b: Value) -> Value:
         case Fault{}: Fault{}
     case False{}: combine(b,op,B.unit64(bits))
 
+def any_bit(bits: List<&2,Bool>) -> Bool:
+  match bits:
+    case Nil{}: False{}
+    case True{} <> _: True{}
+    case False{} <> xs: any_bit(xs)
+
+def nan_bits(+frac: Nat,+exp: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.and(B.uniform(True{},B.truncate(exp,B.skip(frac,bits))),any_bit(B.truncate(frac,bits)))
+
+def ordered64(+x: Nat) -> Bool:
+  Bool.not(nan_bits(52n,11n,B.digits(64n,x)))
+
+def ordered32(+x: Nat) -> Bool:
+  Bool.not(nan_bits(23n,8n,B.digits(32n,x)))
+
+# For ordered binary32 and binary64 numbers, the biased exponent
+# followed by the fraction orders the magnitudes, including subnormal
+# values and infinity. Reverse this order for two negative values.
+def magnitude_order(+a: List<&2,Bool>, +b: List<&2,Bool>) -> Cmp:
+  Bool.pick(Cmp,B.unsigned_below(a,b,False{}),LT{},
+    Bool.pick(Cmp,B.unsigned_below(b,a,False{}),GT{},EQ{}))
+
+def float_magnitudes(left: Bool, right: Bool, a: List<&2,Bool>, b: List<&2,Bool>) -> Cmp:
+  match left right:
+    case True{} True{}: magnitude_order(b,a)
+    case False{} False{}: magnitude_order(a,b)
+    case True{} False{}: Bool.pick(Cmp,Bool.or(any_bit(a),any_bit(b)),LT{},EQ{})
+    case False{} True{}: Bool.pick(Cmp,Bool.or(any_bit(a),any_bit(b)),GT{},EQ{})
+
+def float_order(+top: Nat, +a: List<&2,Bool>, +b: List<&2,Bool>) -> Cmp:
+  float_magnitudes(B.at(top,a),B.at(top,b),B.truncate(top,a),B.truncate(top,b))
+
+# A NaN on either side makes only != true, even for identical payloads.
+def float_test(op: Op, valid: Bool, c: Cmp) -> Value:
+  match op:
+    case Eq{}: bit(Bool.and(valid,Cmp.is_eq(c)))
+    case Ne{}: bit(Bool.not(Bool.and(valid,Cmp.is_eq(c))))
+    case Lt{}: bit(Bool.and(valid,Cmp.is_lt(c)))
+    case Gt{}: bit(Bool.and(valid,Cmp.is_gt(c)))
+    case Le{}: bit(Bool.and(valid,Cmp.is_le(c)))
+    case Ge{}: bit(Bool.and(valid,Cmp.is_ge(c)))
+    case _: Fault{}
+
+def compare_float_bits(op: Op, +frac: Nat, +exp: Nat, +a: List<&2,Bool>, +b: List<&2,Bool>) -> Value:
+  valid = Bool.and(Bool.not(nan_bits(frac,exp,a)),Bool.not(nan_bits(frac,exp,b)))
+  float_test(op,valid,float_order(Nat.add(frac,exp),a,b))
+
+# Only comparisons inspect the other operand of a floating value.
+# In particular, logical and/or fault even if its width or right
+# operand is not yet known in a proof of a short-circuit expression.
+def float_relation(op: Op) -> Bool:
+  match op:
+    case Eq{}: True{}
+    case Ne{}: True{}
+    case Lt{}: True{}
+    case Gt{}: True{}
+    case Le{}: True{}
+    case Ge{}: True{}
+    case _: False{}
+
+def float_compare(enabled: Bool, other: Value, op: Op, width: Nat, x: Nat) -> Value:
+  match enabled other width:
+    case True{} Good{Float{32n,y}} 32n:
+      compare_float_bits(op,23n,8n,B.digits(32n,x),B.digits(32n,y))
+    case True{} Good{Float{64n,y}} 64n:
+      compare_float_bits(op,52n,11n,B.digits(64n,x),B.digits(64n,y))
+    case _ _ _: Fault{}
+
 def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
     case Fault{}:
@@ -2469,6 +2537,9 @@ def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       logic(op, x, b)
     case Good{Word{x}}:
       right(op, policy, x, b)
+    case Good{Float{width,x}}:
+      +op = op
+      float_compare(float_relation(op),b,op,width,x)
     case Good{Limit{low,k}}:
       from_boundary(b,low,op,k)
     case Good{Power{n}}:
@@ -2570,12 +2641,6 @@ def f64(bits: Nat) -> Value:
 # Conversions between binary64 and binary32 act on their bits, lowest
 # first. The magnitude excludes the sign. A NaN has no single result in
 # Wasm, which may choose its sign and payload, so converting one faults.
-def any_bit(bits: List<&2,Bool>) -> Bool:
-  match bits:
-    case Nil{}: False{}
-    case True{} <> _: True{}
-    case False{} <> xs: any_bit(xs)
-
 def glue(lo: List<&2,Bool>,hi: List<&2,Bool>) -> List<&2,Bool>:
   match lo:
     case Nil{}: hi
@@ -2626,15 +2691,6 @@ def promoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
 
 def promote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
   glue(promoted(B.value(B.truncate(8n,B.skip(23n,bits))),B.truncate(23n,bits)),B.at(31n,bits) <> Nil{})
-
-def nan_bits(+frac: Nat,+exp: Nat,+bits: List<&2,Bool>) -> Bool:
-  Bool.and(B.uniform(True{},B.truncate(exp,B.skip(frac,bits))),any_bit(B.truncate(frac,bits)))
-
-def ordered64(+x: Nat) -> Bool:
-  Bool.not(nan_bits(52n,11n,B.digits(64n,x)))
-
-def ordered32(+x: Nat) -> Bool:
-  Bool.not(nan_bits(23n,8n,B.digits(32n,x)))
 
 def demoted64(+x: Nat) -> Nat:
   B.value(demote_bits(B.digits(64n,x)))

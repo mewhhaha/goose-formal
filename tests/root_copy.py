@@ -177,13 +177,24 @@ def check_sources(folder):
     change(step, ("integer", 37), ("left", nodes[step["right"]]["left"]))
     change(call, ("kind", 21), ("symbol", first["symbol"]))
     reject_ir(ir, root, changes)
-    # The procedure rule can also read a loop without the call to check_add_root, or without its test of the sign.
-    reject_stale_source(folder, ir, root, original, [(step, "next", -1), (loop, "left", both["right"])])
+    # The procedure rule can read either a different guard or a loop
+    # without the call to check_add_root. Neither matches this source.
+    reject_stale_source(folder, ir, root, original, [(loop, "left", both["right"]), (step, "next", -1)])
+    guard = loop["left"]
+    loop["left"] = both["right"]
+    try:
+        capture.project_root(ir, root)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted a list walk without its nonnegative guard")
+    finally:
+        loop["left"] = guard
     check_cursor(ir, root, loop, nodes[nodes[both["left"]]["left"]])
 
 
 def check_cursor(ir, root, loop, cursor):
-    """Move the loop before a second update, which then reads the last cursor."""
+    """Only the statement rule can pass a changed cursor to a later call."""
     nodes = ir["nodes"]
     last, = (n for n in nodes.values() if n["kind"] == 33 and n["first"] == loop["id"])
     before, = (n for n in nodes.values() if n["next"] == last["id"])
@@ -195,14 +206,31 @@ def check_cursor(ir, root, loop, cursor):
     # The guard that held the call keeps only its return.
     block, = (n for n in guards if n["first"] == share["id"])
     block["first"] = ends
-    capture.capture_root(ir, root)
+    assert "G.Relay{" in capture.project_root(ir, root).definitions[-1]
     row["symbol"], row["token"], row["integer"] = (cursor[k] for k in ("symbol", "token", "integer"))
-    # The loop hands its last cursor on, and the call behind the loop reads that one.
-    tree = capture.capture_root(ir, root).modules()["Capture.bend"]
+    try:
+        capture.project_root(ir, root)
+    except ValueError as exc:
+        assert "expected a module constant" in str(exc), exc
+    else:
+        raise AssertionError("accepted a read of the cursor after the loop")
+    # The specialized walk returns only the receiver. The statement rule
+    # returns a pair and binds its second component before the next call.
+    other = capture.capture_root(ir, root)
+    assert other.emission["steps"]
+    slot = other.evidence["symbols"][cursor["symbol"]]["slot"]
+    tree = other.definitions[-1]
+    result = f"G.Pair{{G.Name{{0n}}, G.Name{{{slot}n}}}}"
+    bind = f"G.Let{{{slot}n, G.Second{{"
+    _, bound, rest = tree.rpartition(bind)
+    assert bound and result in tree
+    _, call, arguments = rest.partition("G.Call{")
+    assert call and f"G.Name{{{slot}n}}" in arguments
+    tree = other.modules()["Capture.bend"]
     handed = r"G\.Let\{(\d+n), G\.Second\{G\.Name\{\d+n\}\}, G\.Let\{0n, G\.Share\{G\.Call\{[^()]*G\.Name\{\1\}, body\d+\(\)"
     if len(re.findall(handed, tree)) != 1:
         raise AssertionError("the call after the loop doesn't read the loop's last cursor")
-    print("Read the last cursor after the loop")
+    print("Only the statement rule passed the updated cursor to the next call")
 
 
 def check(folder):
