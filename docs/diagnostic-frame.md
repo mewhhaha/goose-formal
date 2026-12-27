@@ -1,4 +1,4 @@
-# Checked frame allocation in diag_edit_distance
+# Frame allocation and row operations in diag_edit_distance
 
 [Issue #213](https://github.com/mewhhaha/goose-formal/issues/213) needs
 three 520-byte rows and three equally sized initialization temporaries.
@@ -100,23 +100,141 @@ a row crossing the frame end, an unaligned offset, the wrong local or
 operand origin and an unsigned carry. The encoding audit also rejects
 substituting local 22 or displacement 512 in a copy of the module.
 
+## Whole-program controls
+
+The same command checks all three checked row declarations, the four
+calls to `diag_lower_byte` and the optimized helper's standalone layout.
+It runs [the optimized distance function](../tests/diagnostic_distance.mjs)
+with 540 pairs of byte strings and limits. A full distance matrix predicts
+both the result and all 3,120 scratch bytes. The scratch starts dirty.
+Rejection before the initializers must leave it untouched. A cutoff in
+the outer loop must retain the previous two rows and the current row
+before rotation. The three initialization temporaries must be zero after
+the initializers. On success the last copied row occupies both `prev`
+and `curr`. The test checks the surrounding memory and globals as well.
+
+Inputs exercise empty and oversized slices, 64-byte boundaries, case
+folding, adjacent transpositions at both ends, negative limits, ties
+and cutoffs. The test also checks all 256 standalone helper inputs,
+a one-byte-short reservation and eight executable mutations to row
+placement, indexing, rotation, cutoff and the final read.
+
+## Initialized scratch regions
+
+The regular interpreter admits a positive aligned displacement from
+`Frame(0)` in a live `Copying` frame only if an entire eight-byte word
+fits at that offset. A fresh frame still requires the separate allocation
+rule. A zero fill establishes an aligned, disjoint region of complete
+words. A copy takes a snapshot of a whole initialized region into fresh
+space. Each write updates just the addressed word. Restoring the frame
+forgets all these regions.
+
+The [word checks](../tests/WordSpans.bend) cover the first and last
+words, a write after copying, repeated writes and disjointness.
+An index scaled by eight must start at a region base and fit within that
+same region. Consequently index 65 fails even if the following word is
+already initialized. Partial copies, holes, unaligned accesses and byte
+loads and stores on word regions fail. The unsigned initializer loop
+runs its actual body on every admitted backedge and once for the exit
+test, with a bound checked against the live word capacity.
+
+## Optimized row operations
+
+Run the additional checks on the same archive with the pinned tools.
+The mutation probes invoke BendTT directly, so give them the kernel
+stack setting used for receipt checks.
+
+```sh
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --rows
+```
+
+The [source check](../tests/diagnostic_syntax.py) follows both declarations
+through the checked representation and compares each with the source
+syntax. It rejects a shorter repeat, a changed range endpoint, a different
+transposition index, a different array binding and a lost assignment in
+the rotation. A separate reader translates individual expressions into ordinary
+`Goose.Expr` terms. It represents an array as 65 rows of one integer
+each. This translation is confined to the tests.
+
+The [proofs](../tests/diagnostic_row_proofs/) select instructions from
+the entire encoded body of function 595. The audit checks its 45 links
+to the resolver, the 3,120-byte scratch requirement and both the source
+tree and the encoded body of helper 594. The kernel checks the ordinary
+generated `diag_lower_byte` execution theorem. `DiagnosticFold` starts
+at the bounds check for each of the four inlined calls and compares
+the loaded and folded byte with the source call for every in-bounds
+position.
+
+* `DiagnosticGuards` proves both entry guards for arbitrary byte lists
+  and limits. It checks the short circuit on empty or oversized inputs,
+  the signed absolute difference and the strict comparison with the
+  limit. A taken exit restores the frame and reads the return local.
+  The continuation into the initializers can have any result.
+* `DiagnosticRows` splits the program at the actual allocation, guards,
+  initializers and continuation. `DiagnosticRepeat` proves by induction
+  that an initializer executes all 65 stores before leaving its loop.
+  `DiagnosticInitialize` follows all three fills through their loops
+  and whole-row copies. `DiagnosticZero` compares each entire row with
+  its source initializer after the third copy.
+* `DiagnosticLoops` checks the range endpoints, signed continuation
+  test and unit increment on the actual backedge for the seed, outer,
+  inner and rotation loops.
+* `DiagnosticIndex` and `DiagnosticWord` cover every subscript below 65
+  in each working row. Each store changes just the selected word and
+  preserves all five other histories. `DiagnosticJoin` compares the
+  whole resulting row with the corresponding source assignment for
+  both seed stores, the first column, the current result and both
+  rotation stores. It also checks the final indexed answer.
+* `DiagnosticRecurrence` proves the four candidate updates for arbitrary
+  valid predecessor positions. They use `prev[j]`, `curr[j-1]`,
+  `prev[j-1]` and `prev2[j-2]`. The last three include the second read
+  on the path that replaces the minimum. `DiagnosticAgreement` checks
+  the substitution price, the row minimum and the strict cutoff.
+  The compiled cutoff skips the rotation only when the minimum exceeds
+  the limit.
+* `DiagnosticSwap` proves the complete 34-instruction transposition
+  condition for every valid predecessor position. Both dimension tests,
+  the checked byte read, the inlined helper and the two comparisons
+  share the same operand stack. The first row and column tests run
+  without any pointer or byte locals, so an extra read would trap.
+
+The [mutation check](../tests/diagnostic_rows.py) changes immediates or
+opcodes in thirteen copies of the body and regenerates the encoding theorem
+for each. The changes exercise overlapping rows, both cutoff tests, the
+initializer, seed and result strides, the seed bound, a predecessor row,
+the inlined case range, the transposition condition and index, rotation
+and the final read. For every execution goal, the test
+first replays the original terms in BendTT. A changed body must then fail
+at the named execution goal.
+Malformed encodings, crashes and failures in other goals fail the test.
+
 ## Remaining work
 
-The correspondence is a proof about a candidate address and separate
-numeric operands. The interpreter still traps on the actual
-`Large(520)` and `Frame(0)` operands at byte 90. A typed rule would need
-to preserve the saved origin, check the positive static displacement
-against the live frame and leave its size and contents unchanged.
-The existing allocation rule applies only to a fresh frame.
+These tests establish operation-level equations for the pinned program.
+A whole-function proof still needs the two production readers to agree
+on mutable local arrays and the nested integer loops. It must connect
+the verified steps with loop invariants and establish the source
+contract. The independent extractor stops on the repeat at
+`checker.goose:3508` (node kind 25). The operation checks and runtime
+cases issue no `diag_edit_distance` proof receipt.
 
-General large frame offsets, row initialization and copying, the
-recurrence, rotation and cutoff are outside the allocation proof.
-The source projections still stop on the repeat expression at
-`checker.goose:3508` and the typed byte addition at line 3500. The
-independent IR checks reject nodes 89545 and 89466. Neither
-`diag_edit_distance` nor `diag_lower_byte` has a whole-function receipt.
+`diag_lower_byte` has a separate whole-function proof in
+[the compiler plan](../examples/compiler.json). To check and replay
+its optimized proof, run these commands. The last line of successful
+verification gives the path to the receipt.
+
+```sh
+set -eu
+log=$(./gooxedo verify "$SELFHOST/main.goose" diag_lower_byte --module "$SELFHOST/checker.goose" \
+  --auto --wasm -O2)
+printf '%s\n' "$log"
+./gooxedo replay "$(printf '%s\n' "$log" | tail -n 1)" --kernel-only
+```
+
+This separate command exercises the unsupported distance function.
 
 ```sh
 ./gooxedo verify "$SELFHOST/main.goose" diag_edit_distance --module "$SELFHOST/checker.goose" --auto --wasm -O2
-./gooxedo verify "$SELFHOST/main.goose" diag_lower_byte --module "$SELFHOST/checker.goose" --auto --wasm -O2
 ```

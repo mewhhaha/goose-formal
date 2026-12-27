@@ -373,6 +373,16 @@ type RebuildPart is Data:
   OuterFrame{offset: Nat}
   LiveChannels{}
 
+# A zero-filled span owns every byte of its aligned i64s. Writes use
+# relative byte offsets so a whole-span copy can share the snapshot.
+type WordWrites is Data:
+  AllZero{}
+  WordAt{offset: Nat, value: Nat, older: WordWrites}
+
+type WordSpans is Data:
+  NoSpans{}
+  WordSpan{base: Nat, size: Nat, cells: WordWrites, other: WordSpans}
+
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
@@ -560,6 +570,9 @@ type State is Data:
   Plain{global: Slot}
   FinalAppend{global: Slot, top: Nat, result: S.Value}
   Copying{global: Slot, top: Nat, fields: Slot}
+  # A scratch frame owns zeroed spans. Copied records keep their own
+  # load rule for arbitrary field lists, including an unknown tail.
+  WordFrame{global: Slot, top: Nat, rows: WordSpans}
   Editing{global: Slot, fields: Slot}
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
@@ -623,6 +636,7 @@ def read_sp(state: State) -> Slot:
       sp
     case Copying{sp, top, fields}:
       sp
+    case WordFrame{sp, top, rows}: sp
     case FinalAppend{sp,top,value}: sp
     case Plain{sp}:
       sp
@@ -642,6 +656,7 @@ def write_sp(state: State, value: Slot) -> State:
       Editing{value, fields}
     case Copying{sp, top, fields}:
       Copying{value, top, fields}
+    case WordFrame{sp, top, rows}: WordFrame{value, top, rows}
     case FinalAppend{sp,top,result}: FinalAppend{value,top,result}
     case Plain{sp}:
       Plain{value}
@@ -1264,6 +1279,7 @@ def frame(state: State) -> Slot:
       Frame{0n}
     case Copying{sp, top, fields}:
       Frame{top}
+    case WordFrame{sp, top, rows}: Frame{top}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{top, bytes, image}}:
       Frame{top}
     case Returning{base, out, scratch, top}:
@@ -1295,6 +1311,8 @@ def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flo
       next : State = Copying{sp, offset, Unknown{}}
       Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
     case Copying{sp, top, fields}:
+      Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
+    case WordFrame{sp, top, rows}:
       Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, +image}}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
@@ -1487,6 +1505,110 @@ def fresh_column(at: Nat, +n: Nat, value: Slot, ls: Locals, s: Stack, state: Sta
       next_column(left_columns(cols,cells),at,n,fresh_cell(n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
     case _: Trap{}
 
+# A fill or copy introduces a complete new region. Never put an i64
+# overlay on an existing row, a previous scratch region, or a gap that
+# is too short. Scratch spans and ordinary copied record fields are
+# distinct, so a byte or partial-word load cannot use a zero default.
+def fresh_span(+start: Nat,+end: Nat,rows: WordSpans) -> Bool:
+  match rows:
+    case NoSpans{}: True{}
+    case WordSpan{+base,size,cells,other}:
+      apart = Bool.or(Nat.is_le(end,base),Nat.is_le(Nat.add(base,size),start))
+      Bool.and(apart,fresh_span(start,end,other))
+
+def put_span(+base: Nat,+size: Nat,cells: WordWrites,+rows: WordSpans,
+             sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  aligned = Bool.and(Nat.is_gt(size,0n),Nat.is_eq(Nat.mod(size,8n),0n))
+  valid = Bool.and(aligned,Bool.and(room(base,size,top),fresh_span(base,Nat.add(base,size),rows)))
+  data : WordSpans = WordSpan{base,size,cells,rows}
+  Fork{valid,Run{ls,s,WordFrame{sp,top,data}},Trap{}}
+
+def clear_span(base: Nat,size: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case Copying{sp,top,Unknown{}}:
+      put_span(base,size,AllZero{},NoSpans{},sp,top,ls,s)
+    case WordFrame{sp,top,rows}:
+      put_span(base,size,AllZero{},rows,sp,top,ls,s)
+    case _: Trap{}
+
+def snapshot_span(+source: Nat,+size: Nat,rows: WordSpans) -> Maybe<&2,WordWrites>:
+  match rows:
+    case NoSpans{}: None{}
+    case WordSpan{base,n,cells,other}:
+      ok = Bool.and(Nat.is_eq(source,base),Nat.is_eq(size,n))
+      Bool.pick(Maybe<&2,WordWrites>,ok,Some{cells},snapshot_span(source,size,other))
+
+def install_span(data: Maybe<&2,WordWrites>,source: Nat,dest: Nat,+size: Nat,rows: WordSpans,
+                 sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  match data:
+    case Some{cells}:
+      Fork{room(source,size,top),put_span(dest,size,cells,rows,sp,top,ls,s),Trap{}}
+    case None{}: Trap{}
+
+def clone_span(+source: Nat,dest: Nat,+size: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,top,+rows}:
+      install_span(snapshot_span(source,size,rows),source,dest,size,rows,sp,top,ls,s)
+    case _: Trap{}
+
+def within_span(+base: Nat,size: Nat,+at: Nat) -> Bool:
+  Bool.and(Nat.is_le(base,at),Nat.is_le(Nat.add(at,8n),Nat.add(base,size)))
+
+def word_value(+at: Nat,cells: WordWrites) -> Nat:
+  match cells:
+    case AllZero{}: 0n
+    case WordAt{offset,value,older}:
+      Bool.pick(Nat,Nat.is_eq(at,offset),value,word_value(at,older))
+
+def span_read(+at: Nat,rows: WordSpans) -> Slot:
+  match rows:
+    case NoSpans{}: Unknown{}
+    case WordSpan{+base,size,cells,other}:
+      value : Slot = Long{word_value(Nat.sub(at,base),cells)}
+      Bool.pick(Slot,within_span(base,size,at),value,span_read(at,other))
+
+def span_write(+at: Nat,+x: Nat,rows: WordSpans) -> WordSpans:
+  match rows:
+    case NoSpans{}: NoSpans{}
+    case WordSpan{+base,+size,+cells,+other}:
+      updated : WordWrites = WordAt{Nat.sub(at,base),x,cells}
+      Bool.pick(WordSpans,within_span(base,size,at),
+        WordSpan{base,size,updated,other},WordSpan{base,size,cells,span_write(at,x,other)})
+
+def write_slot(old: Slot,+at: Nat,x: Nat,rows: WordSpans,sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  match old:
+    case Long{value}:
+      data : WordSpans = span_write(at,x,rows)
+      Fork{room(at,8n,top),Run{ls,s,WordFrame{sp,top,data}},Trap{}}
+    case _: Trap{}
+
+def store_span(+at: Nat,x: Nat,+rows: WordSpans,sp: Slot,top: Nat,ls: Locals,s: Stack) -> Flow:
+  write_slot(span_read(at,rows),at,x,rows,sp,top,ls,s)
+
+# A scaled address starts at a live span's base. Even when the next
+# span is initialized, a subscript one past this one is inadmissible.
+def span_size(+at: Nat,rows: WordSpans) -> Nat:
+  match rows:
+    case NoSpans{}: 0n
+    case WordSpan{base,size,cells,other}:
+      Bool.pick(Nat,Nat.is_eq(at,base),size,span_size(at,other))
+
+def indexed_span(+base: Nat,i: Nat,+state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,top,rows}:
+      +delta = Nat.mul(i,8n)
+      +at = Nat.add(base,delta)
+      ok = Bool.and(Nat.is_le(Nat.add(delta,8n),span_size(base,rows)),room(at,8n,top))
+      Fork{ok,Run{ls,Push{Frame{at},s},state},Trap{}}
+    case _: Trap{}
+
+def next_span_index(+i: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,+top,rows}:
+      updated : Flow = Run{ls,Push{Offset{1n+i},s},WordFrame{sp,top,rows}}
+      Fork{Nat.is_le(Nat.mul(1n+i,8n),top),updated,Trap{}}
+    case _: Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
@@ -1507,6 +1629,8 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       Run{ls, s, Returning{base, SetAt{8n, v, out}, scratch, top}}
     case Push{v, Push{Frame{+at}, s}} Returning{base, out, mem, +top}:
       Fork{room(at, 8n, top), Run{ls, s, Returning{base, out, SetAt{at, v, mem}, top}}, Trap{}}
+    case Push{Long{x}, Push{Frame{at}, s}} WordFrame{sp,top,rows}:
+      store_span(at,x,rows,sp,top,ls,s)
     # A frame that holds one i64 local lent to a callee. The word must
     # fill the frame, so no other field can overlap it.
     case Push{Long{x}, Push{Frame{at}, s}} Copying{sp, +top, fields}:
@@ -1936,10 +2060,14 @@ def saved_load(value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
     case Long{x}: Run{ls,Push{Long{x},s},state}
     case _: Trap{}
 
-def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
+def copied(+at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Revising{sp,xs,top,+data}:
       load_field(field(data,at),wide,ls,s,Revising{sp,xs,top,data})
+    case WordFrame{sp,+top,+rows}:
+      valid = Bool.and(wide,room(at,8n,top))
+      loaded = push(span_read(at,rows),ls,s,WordFrame{sp,top,rows})
+      Fork{valid,loaded,Trap{}}
     case Copying{sp, top, +data}:
       load_field(field(data, at), wide, ls, s, Copying{sp, top, data})
     case Writing{sp,xs,ys,n,pos,cap,Area{+top,+mem,Unknown{}}}:
@@ -2822,6 +2950,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
+    case Fill{} Push{Large{size},Push{Flag{False{}},Push{Frame{at},s}}}:
+      clear_span(at,size,state,ls,s)
+    case Copy{} Push{Large{size},Push{Frame{src},Push{Frame{dst},s}}}:
+      clone_span(src,dst,size,state,ls,s)
     case Fill{} Push{Small{n}, Push{Flag{False{}}, Push{Frame{at}, s}}}:
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{size}, Push{Existing{j,RowData{stride,from},0n}, Push{Existing{i,RowData{width,to},0n}, s}}}:
@@ -2964,7 +3096,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Shl32{} Push{Small{n}, Push{PageCount{}, s}}:
       Bool.pick(Flow,Nat.is_eq(n,16n),Run{ls,Push{Capacity{},s},state},Trap{})
     # i32.const size, i32.add at a fresh relative frame base saved
-    # by local.tee. No general addition on Large or nonzero offsets.
+    # by local.tee. This is the only rule for a fresh reservation.
     case FrameAdd{size} Push{Frame{0n},EmptyStack{}}:
       match ls:
         case SetAt{+i,Frame{0n},rest}:
@@ -2972,6 +3104,30 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           ok = Bool.and(Nat.is_lt(i,128n),Bool.and(Nat.is_gt(end,0n),Nat.is_le(end,budget)))
           Fork{ok,Run{SetAt{i,Frame{0n},rest},Push{Frame{end},EmptyStack{}},state},Trap{}}
         case _: Trap{}
+    # Displacements into an already live frame use its top, never the
+    # allowance of a new call. A static base points to an aligned word.
+    case Add32{} Push{Large{+at}, Push{Frame{0n}, s}}:
+      match state:
+        case Copying{sp,+top,fields}:
+          ok = Bool.and(Nat.is_gt(at,0n),room(at,8n,top))
+          Fork{ok,Run{ls,Push{Frame{at},s},Copying{sp,top,fields}},Trap{}}
+        case WordFrame{sp,+top,rows}:
+          ok = Bool.and(Nat.is_gt(at,0n),room(at,8n,top))
+          Fork{ok,Run{ls,Push{Frame{at},s},WordFrame{sp,top,rows}},Trap{}}
+        case _: Trap{}
+    case Add32{} Push{Scaled{i,8n}, Push{Frame{base}, s}}:
+      indexed_span(base,i,state,ls,s)
+    # The first iteration uses i32.const 0. Later counters have an
+    # Offset tag. Increment only as far as a word count in this frame.
+    case Mul32{} Push{Small{8n},Push{Flag{False{}},s}}:
+      match state:
+        case WordFrame{sp,top,rows}:
+          Run{ls,Push{Scaled{0n,8n},s},WordFrame{sp,top,rows}}
+        case _: Trap{}
+    case Add32{} Push{Flag{True{}},Push{Flag{False{}},s}}:
+      next_span_index(0n,state,ls,s)
+    case Add32{} Push{Flag{True{}},Push{Offset{i},s}}:
+      next_span_index(i,state,ls,s)
     case Add32{} Push{Flag{b}, Push{Frame{at}, s}}:
       +end = Nat.add(at, Bool.pick(Nat,b,1n,0n))
       Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
@@ -4711,6 +4867,13 @@ def fill_repeat(+counter: Nat,+address: Nat,+temporary: Nat,ls: Locals,ok: Bool,
       Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,len,pos,cap,area}},Trap{}}
     case _ _ _ _ _ _: Trap{}
 
+def span_rounds(bound: Slot,code: Code,ls: Locals,state: State,first: Flow,m: Nat) -> Flow:
+  match bound state:
+    case Offset{+n} WordFrame{sp,+top,rows}:
+      start : Flow = Jump{0n,ls,WordFrame{sp,top,rows}}
+      Fork{Nat.is_le(Nat.mul(n,8n),top),rounds(1n+n,code,start,m),Trap{}}
+    case _ st: loop_result(code,ls,st,first)
+
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
     case Step{Get{11n},Step{Get{9n},Step{Ge32{},Step{BrIf{1n},Step{Get{8n},
@@ -4727,6 +4890,10 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
          Step{Set{8n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
       +ls = ls
       fill_repeat(8n,9n,10n,ls,empty_resolver(resolver1),get(ls,8n),get(ls,6n),get(ls,7n),get(ls,5n),state)
+    case Step{Get{i},Step{Get{+j},Step{Ge32{},Step{BrIf{1n},ops}}}}:
+      +ls = ls
+      code : Code = Step{Get{i},Step{Get{j},Step{Ge32{},Step{BrIf{1n},ops}}}}
+      span_rounds(get(ls,j),code,ls,state,first,m)
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:

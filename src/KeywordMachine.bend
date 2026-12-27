@@ -565,6 +565,8 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Copying{_,_,_}}:
       match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.WordFrame{_,_,_}}:
+      match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.FinalAppend{_,_,_}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Revising{_,_,_,_}}:
