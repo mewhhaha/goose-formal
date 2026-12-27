@@ -31,6 +31,7 @@ VERY_SLOW = {
     "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
     "validation_c_nested_ref",
     "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
+    "lex_float_integer",
     "source_spmd_find_file",
     "life_class_slot", "life_target_activation",
 }
@@ -63,6 +64,7 @@ RUNTIME_SECONDS = {
     "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
     "validation_c_nested_ref": 150,
+    "lex_float_integer": 180,
     "source_spmd_find_file": 150,
     "life_class_slot": 120,
     "life_target_activation": 150,

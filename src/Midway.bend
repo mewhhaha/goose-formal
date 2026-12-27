@@ -122,3 +122,10 @@ def next(+rest: Nat, +at: Nat, +end: Nat, +size: Nat, +small: {Z.high(63n,size) 
     Falling.first(Nat.is_le(size,Nat.add(at,rest)),Bool.and(Bool.not(Z.high(63n,at)),Cmp.is_le(Z.compare(end,size))),ok),
     Falling.flat(Z.high(63n,at),Falling.first(Bool.not(Z.high(63n,at)),Cmp.is_le(Z.compare(end,size)),later)),
     Falling.second(Bool.not(Z.high(63n,at)),Cmp.is_le(Z.compare(end,size)),later))
+
+# A scan can start after a prefix and still have the whole table as its upper bound.
+def same(+size: Nat, +h: {Z.high(63n,size) == False{} : Bool}) ->
+  {Cmp.is_le(Z.compare(size,size)) == True{} : Bool}:
+  %Equal.sym(Cmp,Z.compare(size,size),Nat.cmp(size,size),Falling.plain(size,size,h,h)) :
+    {Cmp.is_le(_) == True{} : Bool}
+  Falling.same(size)
