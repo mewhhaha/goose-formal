@@ -1026,12 +1026,12 @@ class Search:
                 return t, value, f"Literal.counted({value.pretty()}, {t.pretty()}, {{==}})"
         return self.literal_number(data, parts)
 
-    def literal_number(self, data, parts=()):
+    def literal_number(self, data, parts=(), only=("Nat.cmp", "Signed_3a_compare")):
         """A number that the path has found equal to a literal, or arithmetic with it."""
         if not self.sizes:
             return None
         for test, outcome in self.decided.items():
-            if test.name not in ("Nat.cmp", "Signed_3a_compare") or outcome != "EQ" or test.args[1].name != "#":
+            if test.name not in only or outcome != "EQ" or test.args[1].name != "#":
                 continue
             number, value = test.args
             for t in (*parts, *({number: None} if any(number in set(terms(x)) for x in data) else ())):
@@ -1121,7 +1121,7 @@ class Search:
         flags = self.compared_flags(data)
         aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data)
         # Equal numbers in the questions to a callee make them the same question.
-        aligned = aligned or self.literal_number(data)
+        aligned = aligned or self.literal_number(data, only=("Signed_3a_compare",))
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.

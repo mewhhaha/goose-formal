@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const BLOCK = 11, FUNCTION_VALUE = 43, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
+const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, CALL = 20, FUNCTION_VALUE = 43;
+const S_FUNCTION = 1, S_BUILTIN = 64;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
@@ -479,6 +480,27 @@ export const loopFunctions = {
       let node = declaration;
       for (let next; node >= 0 && (next = extra(tables, node, "origin")) >= 0 && kind(next) === kind(node); node = next) step();
       return node;
+    },
+  },
+  cg_inline_argument: {
+    columns: {...extraColumns, kind: [PARAM, READ, READ], origin: [-1, 0, 1, 2, 3]},
+    answer(tables, id) {
+      if (id < 0 || at(tables.nodes, id).kind !== READ) return false;
+      const origin = extra(tables, id, "origin");
+      return origin >= 0 && at(tables.nodes, origin).kind === PARAM;
+    },
+  },
+  cg_callback_expression: {
+    columns: {...extraColumns, kind: [BLOCK, CALL, CALL, FUNCTION_VALUE], origin: [-1, 0, 1, 2, 3], symbol: [-1, 0, 1, 2, 3],
+      "symbols.flags": [0, 1, 1, 8, 9, 65], "symbols.node": [-1, 0, 1, 2, 3]},
+    answer(tables, id) {
+      const {nodes, symbols} = tables, {kind, symbol} = at(nodes, id), value = node => at(nodes, node).kind === FUNCTION_VALUE;
+      const origin = kind === BLOCK ? extra(tables, id, "origin") : -1;
+      if (origin >= 0) return value(origin);
+      if (kind !== CALL) return false;
+      if (symbol < 0) return true;
+      const {flags, node} = at(symbols, symbol);
+      return (flags & (S_FUNCTION | S_BUILTIN)) === S_FUNCTION && node >= 0 && value(node);
     },
   },
   cg_named_result: {

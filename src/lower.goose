@@ -2100,14 +2100,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         out.push(')');
     } else if n.kind == N_MEMBER && row_call(ir, n) >= 0 {
+        // The returned row gets a name, as in the checked source.
         let key = column_key(ir, ir.nodes[n.left], n);
+        out.append("S.bind(");
+        expr(c, row_call(ir, n), work, out);
+        out.append(", +at => ");
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if n.ty == I16 { out.append("S.wrap_i16("); }
-        out.append("S.member(");
-        expr(c, row_call(ir, n), work, out);
-        out.append(str(", ", key, "n)"));
+        out.append(str("S.member(at, ", key, "n)"));
         if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
+        out.push(')');
     } else if n.kind == N_MEMBER && local_row(c, n) >= 0 {
         let slot = local_row(c, n);
         let key = column_key(ir, ir.nodes[n.left], n);
