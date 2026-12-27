@@ -5,6 +5,7 @@ struct Ends { first: i64, last: i64, count: i64 }
 root struct Book { count: i64, open: bool, rows: Row[>..] }
 root struct Log { last: i64, marks: Row[>..] }
 struct Page { lines: i64, text: u8[>..]& }
+struct Sheet { width: i64, text: u8[>..]& }
 
 // The new row goes to one record and its place to another one.
 fn link(b: Book&, e: Ends&, v: Row) {
@@ -85,6 +86,22 @@ fn add_line(b: Book&, t: Page&, k: i64) {
     put(t.text, ";");
 }
 
+// Both records have a text, and one of them grows.
+fn add_first(s: Sheet&, t: Page&, k: i64) {
+    var y = 0;
+    if k >= 0 && k < t.text.len { y = t.text[k] as i64; }
+    s.width = k;
+    put_sign(s.text, k);
+    t.lines = y;
+}
+fn add_second(s: Sheet&, t: Page&, k: i64) {
+    var y = 0;
+    if k >= 0 && k < s.text.len { y = s.text[k] as i64; }
+    s.width = k;
+    put_sign(t.text, k);
+    t.lines = y;
+}
+
 fn main() {
     var b = Book { count: 0, open: false, rows: [] };
     var g = Log { last: 0, marks: [] };
@@ -103,6 +120,10 @@ fn main() {
     var text: u8[>..] = [];
     var t = Page { lines: 3, text: text };
     add_line(b, t, b.count); add_line(b, t, 12);
+    var other: u8[>..] = [];
+    var h = Sheet { width: 0, text: other };
+    add_first(h, t, 2); add_second(h, t, 1);
+    print(h.text, " ", h.width, "\n");
     print(t.text, " ", t.lines, " ", b.count, "\n");
     print(e.first, " ", e.last, " ", e.count, " ", b.count, " ", g.last, "\n");
 }

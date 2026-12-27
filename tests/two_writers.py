@@ -20,7 +20,7 @@ FOLDER = ROOT / "examples/two_writers"
 JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)],
           "attach": [(0, 0, 0), (1, 3, 40)], "append_first": [(0, 0, 0), (1, 3, 40)], "seek": [(0, 0, 0), (1, 3, 40)],
           "pass_on": [(0, 0, 0), (1, 3, 24), (2, 5, 56)], "tally": [(0, 0, 0), (1, 3, 40)], "enlist": [(0, 0, 0), (1, 3, 24)],
-          "add_line": [(0, 0, 0), (1, 3, 40)]}
+          "add_line": [(0, 0, 0), (1, 3, 40)], "add_first": [(0, 0, 0), (1, 2, 12)], "add_second": [(0, 0, 0), (1, 2, 12)]}
 WASM = {
     "link": [
         ("store the first number as the last one", "2009210a2003200a3703000c01", "2009210a2003200a3703080c01"),
@@ -66,6 +66,14 @@ WASM = {
         ("store the line in the other record", "20002106200620033703", "20012106200620033703"),
         ("clear the flag", "410121072006", "410021072006"),
         ("write another text", "42d288808010", "42d188808010")],
+    "add_first": [
+        ("add to the other text", "2000280208210620022104230b", "2001280208210620022104230b"),
+        ("read a byte of the other text", "2002200128020822", "2002200028020822"),
+        ("write a comma", "2108412d2109", "2108412c2109")],
+    "add_second": [
+        ("add to the other text", "2001280208210620022104230b", "2000280208210620022104230b"),
+        ("read a byte of the other text", "2002200028020822", "2002200128020822"),
+        ("write a comma", "2108412d2109", "2108412c2109")],
 }
 # The address of an earlier record and the offset that the machine gives to a field of a later one.
 CROSSED = {
@@ -79,6 +87,8 @@ CROSSED = {
     "tally": ("200121032000290300210420032004370300", "200021032000290300210420032004370328"),
     "enlist": ("2001290300210420032004", "2000290318210420032004"),
     "add_line": ("200129030021032001", "200029032821032001"),
+    "add_first": ("20012106200620033703000b0b", "200021062006200337030c0b0b"),
+    "add_second": ("20012106200620033703000b0b", "200021062006200337030c0b0b"),
 }
 REFUSED = """
 struct Row { next: i64, key: i64, on: bool }
@@ -137,13 +147,14 @@ def forged(folder, receipt):
         lambda emission, target: emission.update(calls=[{"function": 9, "kind": "whole", "fields": []}])))
     reject("a changed field of another record", lambda: audit(
         lambda emission, target: emission.update(stores=[k + 1 for k in emission["stores"]])))
+    texts = []
     if "code" in entry["emission"]:
-        # The text lies in one record, and only it is open for more bytes.
-        code = entry["emission"]["code"]
-        for label, at in {"the text of another record": code - capture.ordinal_shift(entry, records[-1]),
-                          "a number in the place of the text": code - 1, "a text behind the records": code + 9}.items():
-            reject(label, lambda: audit(lambda emission, target: emission.update(code=at)))
-        reject("no text", lambda: audit(lambda emission, target: emission.pop("code")))
+        # The text lies in one record, and only it is open for more bytes. The last number belongs to no field.
+        fields = sum(len(r["fields"]) for r in map(capture.projected_records(entry).__getitem__, records))
+        texts = [k for k in range(fields + 1) if k != entry["emission"]["code"]]
+        for at in texts:
+            reject("another field as the open text", lambda: audit(lambda emission, target: emission.update(code=at)))
+        reject("no open text", lambda: audit(lambda emission, target: emission.pop("code")))
     if entry["emission"]["rows"]:
         # The room for a new row belongs to one array of one record.
         reject("room in another record", lambda: audit(
@@ -173,7 +184,7 @@ def forged(folder, receipt):
         check()
         (case / "Proof.bendtt").write_text(text.replace(sizes(0), sizes(1)))
         reject("another number of fields", check)
-    print(name, "rejected", len(others) + 5 + len(starts) + bool(entry["emission"]["rows"]), "other places of its written records")
+    print(name, "rejected", len(others) + 5 + len(starts) + bool(entry["emission"]["rows"]) + len(texts) + bool(texts), "other places of its written records")
 
 
 def crossed(folder, receipt):

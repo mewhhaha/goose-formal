@@ -725,6 +725,18 @@ const UPDATES = {
     b.count = line;
     print(t.text, ";");
   },
+  add_first([s, t], k) {
+    const seen = k >= 0n && k < t.text.length ? at(t.text, k) : 0n;
+    s.width = k;
+    print(s.text, k < 0n ? "-" : " no ");
+    t.lines = seen;
+  },
+  add_second([s, t], k) {
+    const seen = k >= 0n && k < s.text.length ? at(s.text, k) : 0n;
+    s.width = k;
+    print(t.text, k < 0n ? "-" : " no ");
+    t.lines = seen;
+  },
   append_first([b, e], key) { e.first = addRow(b, key); e.last = e.first; },
   attach([b, e], key) {
     const id = addRow(b, key);
