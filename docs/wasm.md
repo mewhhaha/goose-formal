@@ -687,6 +687,14 @@ decimal value and a newline. This includes zero and the most negative
 The compiled function needs 48 bytes of stack space, including its
 helpers. The prefix of the buffer and the input tag stay unchanged.
 
+`cc_thread_emit_image` writes five numbers between six literals.
+It prints the type twice, the packet once and the value twice.
+`cc_stage_caught` reads `stage_marks` from its record twice and writes
+the count in the two generated C loops. The two writers require 405
+and 542 free output bytes, respectively, and 160 and 64 stack bytes.
+Each number uses its own 32-byte slot. The literal bytes must keep
+their original values throughout the call.
+
 [The proof search](../proof_format.py) finds the loop at instruction
 boundaries. It quotes the code that computes the magnitude, writes the
 digits backwards, stores an optional minus sign and calls the append
@@ -694,12 +702,16 @@ helper. [The loop proof](../src/InlineDigits.bend) uses induction on the
 remaining turns. Each step stores one remainder and divides by ten.
 [The copy proof](../src/InlineFormat.bend) reads the actual bytes from
 the frame and appends them to the previous contents. It also establishes
-which locals still hold their old values. The proof of the whole writer
-checks that the reassembled code is the body of the selected function.
+which locals still hold their old values. For repeated fields,
+[the composition proof](../src/InlineText.bend) carries the output,
+scratch memory and remaining inputs from each append to the next.
+The proof of the whole writer checks that the reassembled code is the
+body of the selected function.
 
 The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
-including the scratch bytes, on 702 cases. The compiler tests also
-re-encode changes to the quotient, remainder, digit position and sign.
+including the scratch bytes, on 702 tagged writes and 234 calls to
+each of the other writers. The compiler tests also re-encode changes
+to the quotient, remainder, digit position, sign, input and frame slot.
 Each must fail at the link between the quoted code and the writer.
 
 Run `python3 tests/inline_digits.py` to check the individual fragments

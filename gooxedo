@@ -306,6 +306,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "InlineDigits.bend", "InlineRun.bend", "InlineTail.bend", "InlineStart.bend", "InlineBytes.bend",
                      "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
+                     "InlineLiteral.bend", "InlineView.bend", "InlineText.bend", "InlineLoad.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
@@ -908,7 +909,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         backend = None
         if generate and not split:
             if not supplied_laws and not contracts and post is None:
-                formatted = proof_format.tagged(captured, quoted)
+                formatted = proof_format.tagged(captured, quoted) or proof_format.formatted(captured, quoted)
             backend = formatted[1] if formatted else proof_search.backend(captured, quoted)
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()

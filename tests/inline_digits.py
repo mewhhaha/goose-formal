@@ -1,7 +1,7 @@
 """Check the signed format sites in the pinned optimized selfhost.
 
-The compiler suite checks the complete cache writer. Running this file
-also checks the extracted sites in all five functions independently.
+The compiler suite checks the complete cache, stage and thread image writers.
+Running this file also checks the extracted sites in all five functions independently.
 """
 import gc
 import json
@@ -33,16 +33,60 @@ def check_writer(folder):
 
     record = json.loads((folder / "receipt.json").read_bytes())
     target = record["wasm"]
+    name = record["function"]
+    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught")
+    module = (folder / "Module.wasm").read_bytes()
+    subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"]), name],
+                   input=module, check=True)
+    if name in ("cc_thread_emit_image", "cc_stage_caught"):
+        changes = repeated_edits(module, target, name)
+        reject_wasm(folder, record, changes, goal="BACKEND.linked")
+        return
     assert target["scratch_bytes"] == 48 and target["spare_bytes"] == 66
     assert target["spare_lengths"] == [1]
-    subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"])],
-                   input=(folder / "Module.wasm").read_bytes(), check=True)
     reject_wasm(folder, record, [
         ("digit quotient", "420a80", "420a82"),
         ("digit remainder", "420a82", "420a80"),
         ("digit position", "41016b2207200a", "41016a2207200a"),
         ("minus sign", "412d3a", "412b3a"),
     ], goal="BACKEND.linked")
+
+
+def repeated_edits(module, target, name):
+    """Use the distinct frame setups to change one copy of the loop at a time."""
+    if name == "cc_thread_emit_image":
+        assert target["scratch_bytes"] == 160 and target["spare_bytes"] == 405
+        edits = [
+            (0, "first quotient", "420a80", "420a82"),
+            (1, "packet argument", "20032109", "20022109"),
+            (2, "second type remainder", "420a82", "420a80"),
+            (3, "first value minus", "412d3a", "412b3a"),
+            (4, "second value position", "41016b22082009", "41016a22082009"),
+        ]
+        prefix, count = 16, 5
+    else:
+        assert target["scratch_bytes"] == 64 and target["spare_bytes"] == 542
+        edits = [
+            (0, "first count field", "41cc016a", "41d4016a"),
+            (0, "first quotient", "420a80", "420a82"),
+            (1, "second remainder", "420a82", "420a80"),
+            (1, "second position", "41016b22062007", "41016a22062007"),
+            (1, "reuse the first frame", "200241206a", "200241006a"),
+        ]
+        prefix, count = 32, 2
+    assert len(target["static_views"]) == 6
+    body = module[target["instruction_offset"]:target["end_offset"]]
+    append, = [c["function_index"] for c in target["callees"] if c.get("name") == "$append"]
+    sites = proof_format.sites(body, append)
+    assert len(sites) == count
+    changes = []
+    for index, label, old, new in edits:
+        site = sites[index]
+        raw = body[site.offset - prefix:site.offset] + site.wire
+        before, after = bytes.fromhex(old), bytes.fromhex(new)
+        assert raw.count(before) == 1, label
+        changes.append((label, raw.hex(), raw.replace(before, after).hex()))
+    return changes
 
 
 def compiled_sites(folder):
