@@ -445,8 +445,9 @@ the row, moves the cursor to an i32 link column of that row, and ends with
 one update of the exclusive receiver that does not read the cursor. The
 [meaning](../src/Goose.bend) reads the scalars and the link before the
 update and passes the updated receiver to the next visit. It faults after
-one visit more than the table had rows when the loop began. Code
-after the loop cannot read the cursor, because the walk does not return it.
+one visit more than the table had rows when the loop began. This walk
+returns only the receiver. A later use of the cursor needs the separate
+statement rule, which returns both the receiver and the updated cursor.
 
 The interpreter uses the matching rule for a loop that starts by leaving
 on a negative cursor and also writes memory or calls a function that does.
@@ -778,14 +779,33 @@ unsigned forms described elsewhere.
 | `~a` | u8, u16, i32 | Complement of the bits of that width |
 | `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
 | `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
+| `a << n` | u8 with a u8 count or a literal from 0 to 7 | Shift by the low three count bits and keep the low byte |
+| `a << n` | i64 with an i32 count | Shift by the low six count bits and keep the low 64 bits |
 | `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
 | Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
 | Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
-| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64 | The value, or a fault when the target cannot hold it |
+| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
 | `as!` | i32 to u64, i64 to i32 | The low bits of the sign extended operand |
 
-The source capture also accepts `as` from i64 to i8 or i16, but the Wasm
-capture has no results of those types.
+The pinned checker masks shift counts by the operand width minus one
+and wraps the result (`selfhost/checker.goose`, `T_SHL`). A shift can
+discard signed high bits without an overflow fault. In the
+[byte shift](../examples/integers/shift_u8/BACKEND.bend), the compiler
+uses `i32.and` with 7 before `i32.shl` and with 255 after it. See
+`cg_numeric` and `cg_normalize` in `selfhost/codegen.goose`. For an
+[i32 count on i64](../examples/integers/shift_i64_32/PROOF.bend),
+`i64.extend_i32_s` preserves the low six bits consumed by `i64.shl`.
+Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
+forms require no range condition.
+
+The [signed narrowing proof](../src/NarrowCast.bend) shows that the
+source accepts an i64 exactly when sign extending its low 8 or 16 bits
+restores the original value. The contracts state this independently
+using a left shift followed by an arithmetic right shift by 56 or 48.
+The Wasm interpreter returns a signed narrow value from its corresponding
+slot. The cast examples obtain that slot with `i32.wrap_i64` followed by
+`i32.extend8_s` or `i32.extend16_s`. An out-of-range `as` faults in
+the source model and aborts in the compiler's `--debug` mode.
 
 An optimized build omits overflow checks on casts, sums and products, so those
 functions need a contract that excludes the failing inputs. The proof
@@ -800,12 +820,47 @@ to the appropriate endpoint for each sign. Under
 `["defined", ["i32.mul", "a", "b"]]` the source succeeds and the low
 32 bits returned by `i32.mul` are the answer.
 
-[The test](../tests/integers.py) compares each compiled function with
-exact integers around every type boundary, changes the types and
-operators in the checked IR, and edits the compiled bytes. Every edit is
-valid Wasm and must fail in the execution proof. Forms outside the table
-remain unsupported, such as u8 shifts, i8 negation
-and i8 or i16 comparisons with a negated literal.
+[The runtime test](../tests/integers.mjs) compares each compiled function
+with exact integers around every type boundary. It checks every pair of
+byte shift operands and every in-range input to the signed casts, including
+the extension bits in the returned i32. [The mutation test](../tests/integers.py)
+changes types and operators in the checked IR and edits the compiled bytes.
+Every edit is valid Wasm and must fail in the execution proof. Forms
+outside the table remain unsupported, such as u8 shifts with an i32
+count, i8 negation and i8 or i16 comparisons with a negated literal.
+
+### Floating-point comparisons
+
+The [comparison examples](../examples/floats/compare/compare.goose) cover
+`==`, `!=`, `<`, `>`, `<=` and `>=` on two f32 or two f64 operands.
+The readers require the checked comparison width to agree with both
+operands. Mixed precision, implicit conversions and floating-point
+arithmetic remain outside these rules.
+
+For an ordered pair, the biased exponent and fraction together give
+the magnitude order. This includes subnormals, the transition to normal
+numbers and infinity. Two negative numbers use the reverse order. Of
+opposite signs, the negative number is smaller unless both magnitudes
+are zero. Positive and negative zero compare equal. A NaN in either
+position makes only `!=` true, including comparisons with itself.
+
+The source and Wasm interpreters share the NaN classification and the
+order of bit patterns. Each reads its own comparison operator. The
+[order proof](../tests/float_compare.bend) shows that the bit-list
+comparison agrees with unsigned comparison of the encoded magnitudes
+for any two equally wide fields. It also connects the bit-list tests
+with the actual operations on both widths. The
+[model tests](../tests/float_compare.py) check all six answers on
+ordered and unordered inputs against the host. The
+[Wasm tests](../tests/float_compare.mjs) pass integer bits through
+a Wasm adapter so the host cannot change the payload of a signaling
+or quiet NaN before it reaches the comparison.
+
+The pinned compiler's [`cg_numeric_opcode`](https://github.com/mewhhaha/goose-to-wasm/blob/2ac92981326333b71a1e6b3c911c69171c149cca/selfhost/codegen.goose#L926-L935)
+emits opcodes `0x5b` through `0x60` for f32 and `0x61` through `0x66`
+for f64 in the order above. The mutation checks replace each opcode
+with another valid comparison of the same width. The kernel must
+accept the original body and reject every changed execution proof.
 
 ### Conversions between f32 and f64
 
@@ -1080,6 +1135,11 @@ open part, so a wrong plan makes the execution law false. It also faults
 - when a call writes an output stream, which the record cannot show;
 - when a call needs more scratch bytes than the receipt states. Any body
   that uses the scratch pointer counts for at least 48.
+
+A record field describes a table by its rows. The runner refuses a
+procedure that returns the table header address or the packed pointer
+and length as its numeric result. Two tables with identical rows can
+have different addresses. Extracting the length alone is supported.
 
 The free bytes, the free rows of each table and the scratch bytes are
 assumptions, and the receipt lists them. The kernel checks that they
@@ -2466,7 +2526,9 @@ The [reference inventory](../trusted/reference.json) retains earlier
 reviewed profiles of the source, contract and store groups. It holds only
 the current Wasm profile. Earlier Wasm interpreters ran some counted loops
 in a separate state without checking that every instruction in the loop
-could be repeated there. A receipt that uses one of them needs a new proof.
+could be repeated there. An earlier result check could also read a table
+address as a numeric answer. Receipts that use a retired Wasm profile need
+a new proof.
 Review changes using `python3 -m trusted.reference` before adding an
 entry. Preserve earlier entries for historical replay unless a flaw in
 them lets a proof describe other behavior. To select a specific historical

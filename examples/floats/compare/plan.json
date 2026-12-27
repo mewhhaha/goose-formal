@@ -1,0 +1,14 @@
+[
+  {"function": "eq_f32", "auto": true},
+  {"function": "ne_f32", "auto": true},
+  {"function": "lt_f32", "auto": true},
+  {"function": "gt_f32", "auto": true},
+  {"function": "le_f32", "auto": true},
+  {"function": "ge_f32", "auto": true},
+  {"function": "eq_f64", "auto": true},
+  {"function": "ne_f64", "auto": true},
+  {"function": "lt_f64", "auto": true},
+  {"function": "gt_f64", "auto": true},
+  {"function": "le_f64", "auto": true},
+  {"function": "ge_f64", "auto": true}
+]

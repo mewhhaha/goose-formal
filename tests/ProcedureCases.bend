@@ -275,6 +275,35 @@ def opened(n: Nat, rest: W.Plan) -> W.Plan:
 def tables(number: Nat, first: Nat, second: Nat) -> S.Value:
   S.Good{S.Field{0n,S.Word{number},S.Field{1n,S.Table{[[first]]},S.Field{2n,S.Table{[[second]]},S.EmptyRecord{}}}}}
 
+# Keep the packed word of an inline table across a local, as in claim.
+# Only its length can be returned without exposing the data address.
+def held_table(back: List<&2,W.Instr>, n: Nat) -> S.Value:
+  W.run_procedure(0n,alone(app([W.Get{0n},W.Small32{20n},W.Add32{},W.Load64{},W.Set{4n},W.Get{4n}],back)),
+    receiver(W.Cell{20n,W.Inline{W.Rows{3000n,8n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[42n]]}},W.Unknown{}}),0n,
+    opened(n,W.Arrived{}),[0n],0n,0n)
+
+def return_inline_refused() -> {held_table(Nil{},6n) == S.Fault{} : S.Value}:
+  {==}
+
+def return_length_honest() ->
+  {held_table([W.Count64{},W.Shr64{}],8n) == S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Table{[[42n]]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# For a separate header the address and the packed word are distinct.
+def table_part(back: List<&2,W.Instr>, n: Nat) -> S.Value:
+  W.run_procedure(0n,alone(app([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n}],back)),
+    receiver(W.Cell{8n,numbers(2000n,3000n),W.Unknown{}}),0n,opened(n,W.Arrived{}),[0n],0n,0n)
+
+def return_header_refused() -> {table_part(Nil{},4n) == S.Fault{} : S.Value}:
+  {==}
+
+def return_rows_refused() -> {table_part([W.Load64{}],5n) == S.Fault{} : S.Value}:
+  {==}
+
+def return_count_honest() ->
+  {table_part([W.Load64{},W.Count64{},W.Shr64{}],7n) == S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Table{[[42n]]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
 def set_row(field: Nat, at: Nat) -> W.Code:
   steps(row_at(field,at),alone([W.Const64{9n},W.Store64{}]))
 
