@@ -309,9 +309,11 @@ class GeneralLoops:
                     init = f"G.Share{{{init}}}"
             else:
                 require(not mutable, "expected an immutable row")
-                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
-                    # The loop rule consumes the borrow before the write, even
-                    # when the statement rule would keep the index live.
+                # With a single version of the record a saved index can
+                # read the updated row. A sizing loop retains a second version.
+                if (place.written is not None and (place.results or self.steps)
+                        and self.types[n["type_id"]]["kind"] == 7
+                        and (fn["id"] in self.first_versions or not self.lives(fn, n))):
                     behind = [m for later in tail for m in self.below(later)]
                     if self.written_parts(behind, place.written)[1]:
                         # In a procedure the next immutable Boolean or integer can consume the borrow.

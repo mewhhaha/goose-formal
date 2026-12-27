@@ -3144,10 +3144,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Bool.pick(Flow,Nat.is_eq(n,8n),indexed_span(base,i,state,ls,s),Trap{})
     # The first iteration uses i32.const 0. Later counters have an
     # Offset tag. Increment only as far as a word count in this frame.
-    case Mul32{} Push{Small{8n},Push{Flag{False{}},s}}:
+    # As for Add32, leave the factor symbolic for ordinary offsets.
+    case Mul32{} Push{Small{n},Push{Flag{False{}},s}}:
       match state:
         case WordFrame{sp,top,rows}:
-          Run{ls,Push{Scaled{0n,8n},s},WordFrame{sp,top,rows}}
+          Bool.pick(Flow,Nat.is_eq(n,8n),Run{ls,Push{Scaled{0n,8n},s},WordFrame{sp,top,rows}},Trap{})
         case _: Trap{}
     case Add32{} Push{Flag{True{}},Push{Flag{False{}},s}}:
       next_span_index(0n,state,ls,s)
