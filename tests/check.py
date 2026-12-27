@@ -4671,6 +4671,9 @@ def agreed(work, index):
             elif name in ("check_binding_at", "check_interval_at"):
                 import counting_rows
                 counting_rows.check(folder)
+            elif name == "lin_fresh_remove":
+                import fresh_remove
+                fresh_remove.check(folder)
     if "cc_run_skip" in own:
         import known_calls
         pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)

@@ -17,7 +17,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, b
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body, updating_scan
-from .loops import loop_writer, stores_words, write_limits
+from .loops import guarded_call, loop_writer, stores_words, write_limits
 from .obligations import conditional_run
 
 
@@ -3043,6 +3043,11 @@ def audit_procedure(capture, root, emission, groups, target):
                      if len(siblings(n["first"], nodes)) == 3}
             if fills or any("fill" in item for item in root["loops"]):
                 statements = siblings(nodes[nodes[root["root"]]["right"]]["first"], nodes)
+                # A final guarded resize still contributes a static Wasm
+                # loop. No source loop follows it when the guard is false.
+                final = guarded_call(statements, nodes)
+                if final in fills:
+                    statements[-1] = nodes[final]
                 # The checker can wrap a final void loop in an implicit return.
                 if statements and statements[-1]["kind"] == 33 and statements[-1]["first"] >= 0:
                     statements[-1] = nodes[statements[-1]["first"]]

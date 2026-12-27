@@ -720,7 +720,13 @@ class Loop(Search):
         # A negative size traps. Compare the signed model test with the
         # high bit used by the target before asking about available space.
         if left.name == "Semantics_3a_choose":
-            test = left.args[0]
+            test, yes, no = left.args
+            # A failed write cursor can be read in a later round. Taking
+            # the update branch then faults, and skipping it keeps the
+            # failure in the arguments of the next round.
+            if (right == Term(".Semantics_3a_Fault") and yes.name == "Semantics_3a_chain"
+                    and yes.args[1].name == FUNCTION and yes.args[1].args[1] == right):
+                return call("Unfold.failed_update", show(test), show(yes.args[0]), show(no), self.prove(no, right))
             if test.name == ".Semantics_3a_Good" and test.args[0].name == ".Semantics_3a_Bit":
                 asked = test.args[0].args[0]
                 if (asked.name == "Cmp.is__lt" and asked.args[0].name == "Signed_3a_compare"
@@ -761,7 +767,18 @@ class Loop(Search):
             # Nothing is known of what an earlier loop left, but both sides ask the same of it.
             pairs = list(zip(left.args[1:], right.args[1:]))
             shown = [self.text.show(x) for x in (left.args[0], *left.args[1:], *right.args[1:])]
-            return call("Unfold.branches", *shown, *("{==}" if x == y else self.prove(x, y) for x, y in pairs))
+            proofs = ["{==}" if x == y else self.prove(x, y) for x, y in pairs]
+            # An induction hypothesis is a function. It can appear in both
+            # arms of a match, but cannot be passed to two proof arguments.
+            if any(all(re.search(rf"\bh{i}\b", p) for p in proofs) for i in self.around):
+                body = f"  match bit:\n    case True{{}}: {proofs[0]}\n    case False{{}}: {proofs[1]}\n"
+                values, facts = self.scope((*left.args[1:], *right.args[1:]), body)
+                branch = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (var("bit"),)),))
+                goal = self.goal(*(Term(t.name, (branch, *t.args[1:])) for t in (left, right)))
+                name = self.helper([*self.binders(values, facts), "+bit: Bool"], goal, body)
+                path = call(name, *values, *(n for n, _ in facts), "bit")
+                return call("Unfold.by_choice", *shown, "+bit => " + path)
+            return call("Unfold.branches", *shown, *proofs)
         ends = [self.last(t) for t in (a, b) if not (t.name.startswith(".") and not t.args)]
         if self.plan.alone and len(ends) == 2 and ends[0] == ends[1] and is_loop(ends[0]):
             # Both sides wait for the same loop, so they differ in what follows it.
@@ -1954,6 +1971,12 @@ class Loop(Search):
     def covers(self, lemma, sides, begins):
         """Whether one statement can hold for both, or what follows the loop differs."""
         merged, kinds, _, pairs = generalise(self.plan.types, lemma, sides, count(10**6))
+        # A failed local update and a failed scan step can reach the same
+        # model loop. Keep the failed argument in the induction statement.
+        # Generalising both to arbitrary values would forget the fault.
+        fault = Term(".Semantics_3a_Fault")
+        if self.plan.filling and fault in sides and any(fault in pair for pair in pairs):
+            return False
         follows = set().union(*(variables(ahead(t)) for t in merged))
         if begins:
             # Two branches reach the loop with other locals, which the code after it can read.

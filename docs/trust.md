@@ -1356,6 +1356,21 @@ records, or if the loop returns a value. A `for` loop over a table copies
 its row at the start of each round, so a store to that row does not
 change the copy.
 
+In [`lin_fresh_remove`](../tests/fresh_remove.mjs) the source scans the
+original rows of `linear_fresh` once. It copies each retained word to
+the write cursor. The limit is the original length plus one, including
+the exit test. The last statement resizes the array only if it got
+shorter. The compiled body of that conditional still contains the fill
+loop for growth. The capture and kernel recognize a single resize call
+inside a final `if` with no `else`, including an implicit return wrapped
+around the `if`. They mark the fill after the scan. The fill has no
+source rounds to spend, even when the conditional is skipped.
+
+The [checks](../tests/fresh_remove.py) reject a wrong limit, a reordered
+fill and changes to the scan, write cursor, resize guard and published
+length. This is a partial agreement proof under the procedure's storage
+assumptions. It does not claim that every input reaches an answer.
+
 The [read table rebuild](../tests/read_rehash.mjs) first sizes the bucket
 array. Its loop `while 2 * count <= l.reads.len { count <<= 1; }` has no
 moving subscript. Both readers use the number of input rows plus one as

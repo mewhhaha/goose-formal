@@ -41,6 +41,23 @@ def stores_words(root):
     return root.get("stores") == [0] or "loops" in root and (not root["results"] or root.get("receiver") is not None)
 
 
+def guarded_call(statements, nodes):
+    """The sole call behind a final if, with no else and no other statements."""
+    if not statements:
+        return None
+    last = statements[-1]
+    # The checker can wrap a final void statement in a return.
+    if last["kind"] == 33 and last["first"] >= 0:
+        last = nodes[last["first"]]
+    if last["kind"] != 27 or last["next"] != -1 or last["third"] != -1 or last["right"] < 0:
+        return None
+    block = nodes[last["right"]]
+    if block["kind"] != 11 or block["first"] < 0:
+        return None
+    call = nodes[block["first"]]
+    return call["id"] if call["kind"] == 20 and call["next"] == -1 else None
+
+
 def loop_limits(functions, observed, lengths, texts=()):
     """Return the limits of the root and of each callee with loops, or None without such loops.
 

@@ -290,6 +290,33 @@ def following(test: S.Value, -f: @+v:S.Value -> S.Value, -g: @+v:S.Value -> S.Va
     case S.Fault{}: {==}
     case S.Good{+x}: same(x)
 
+# When the update's continuation and the alternative both fail,
+# evaluating the condition or the update cannot produce an answer.
+def failed_update(test: S.Value, change: S.Value, other: S.Value,
+                  skipped: {other == S.Fault{} : S.Value}) ->
+  {S.choose(test,S.chain(change,+v => S.Fault{}),other) == S.Fault{} : S.Value}:
+  match test:
+    case S.Good{S.Bit{False{}}}: skipped
+    case S.Good{S.Bit{True{}}}:
+      match change:
+        case S.Fault{}: {==}
+        case S.Good{a}: {==}
+    case S.Fault{}: {==}
+    case S.Good{S.Word{w}}: {==}
+    case S.Good{S.Int{width,bits}}: {==}
+    case S.Good{S.Float{width,bits}}: {==}
+    case S.Good{S.Limit{sign,bits}}: {==}
+    case S.Good{S.Power{bits}}: {==}
+    case S.Good{S.Flags{xs}}: {==}
+    case S.Good{S.Table{rows}}: {==}
+    case S.Good{S.Row{cells}}: {==}
+    case S.Good{S.PendingRow{cells}}: {==}
+    case S.Good{S.EmptyRecord{}}: {==}
+    case S.Good{S.Field{key,value,rest}}: {==}
+    case S.Good{S.Buffer{start,xs}}: {==}
+    case S.Good{S.View{i,j,d}}: {==}
+    case S.Good{S.Pair{a,b}}: {==}
+
 def below_zero(+sign: Bool, +x: Nat) ->
   {sign == Cmp.is_lt(Z.order(sign,False{},x,0n)) : Bool}:
   match sign:
@@ -302,6 +329,29 @@ def below_zero(+sign: Bool, +x: Nat) ->
 def negative(+x: Nat) ->
   {Z.high(63n,x) == Cmp.is_lt(Z.compare(x,0n)) : Bool}:
   below_zero(Z.high(63n,x),x)
+
+# When both paths need the same induction hypothesis, select the path
+# before applying it. A non-boolean test makes both programs fault.
+def by_choice(test: S.Value, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value,
+              path: @+bit:Bool -> {S.choose(S.Good{S.Bit{bit}},a,b) == S.choose(S.Good{S.Bit{bit}},c,d) : S.Value}) ->
+  {S.choose(test,a,b) == S.choose(test,c,d) : S.Value}:
+  match test:
+    case S.Good{S.Bit{bit}}: path(bit)
+    case S.Fault{}: {==}
+    case S.Good{S.Word{w}}: {==}
+    case S.Good{S.Int{width,bits}}: {==}
+    case S.Good{S.Float{width,bits}}: {==}
+    case S.Good{S.Limit{sign,bits}}: {==}
+    case S.Good{S.Power{bits}}: {==}
+    case S.Good{S.Flags{xs}}: {==}
+    case S.Good{S.Table{rows}}: {==}
+    case S.Good{S.Row{cells}}: {==}
+    case S.Good{S.PendingRow{cells}}: {==}
+    case S.Good{S.EmptyRecord{}}: {==}
+    case S.Good{S.Field{key,value,rest}}: {==}
+    case S.Good{S.Buffer{start,xs}}: {==}
+    case S.Good{S.View{i,j,d}}: {==}
+    case S.Good{S.Pair{a,b}}: {==}
 
 # Two programs that take the same branches and agree in each of them.
 def branches(+test: S.Value, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value,

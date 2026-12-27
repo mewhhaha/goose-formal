@@ -14,7 +14,7 @@ from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
 from .known import ANSWERS, KnownCalls, before
-from .loops import loop_limits, own_loops, stores_words, write_limits
+from .loops import guarded_call, loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .names import with_fields
 from .variables import with_record
@@ -7884,9 +7884,10 @@ class Projection(KnownCalls, GeneralLoops):
         if fill and entry.get("loops"):
             # Account separately for the fill loop emitted by the compiler.
             # It executes under the resize plan, without a source loop budget.
+            statements = self.siblings(self.node(fn["right"])["first"])
             require(not entry["index"] and self.open_loops.get(fn["id"]) is entry["loops"]
                     and not entry["emission"]["fits"]
-                    and call in self.siblings(self.node(fn["right"])["first"]),
+                    and (call in statements or guarded_call(statements, self.nodes) == call["id"]),
                     "expected one top-level fill after a loop")
             entry["loops"].append({"fill": shift + ordinal})
         entry["emission"]["fits"].append(shift + ordinal)
