@@ -2658,6 +2658,13 @@ own proof asks for (`LendAnswer`), and the machine traps if it has fewer left,
 if the writer wants a field or a row, or if the buffer isn't open. A writer
 that needs as many free bytes as a text is long has no such form yet.
 
+`cg_vector_memory` writes a prefix byte and calls `wb_u` three times
+on the same buffer for the opcode, the alignment and the offset. The
+procedure proof reserves one byte for the prefix and at most ten
+for each call. Each request includes all the preceding bytes, even
+when two operands are equal. The [closed examples](../tests/step_entries.py)
+check that an answer about a different buffer cannot justify the call.
+
 A condition can use the answers too. `["answer", ["weight", "b", "i"]]` is
 the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
