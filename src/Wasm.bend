@@ -3130,8 +3130,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           ok = Bool.and(Nat.is_gt(at,0n),room(at,8n,top))
           Fork{ok,Run{ls,Push{Frame{at},s},WordFrame{sp,top,rows}},Trap{}}
         case _: Trap{}
-    case Add32{} Push{Scaled{i,8n}, Push{Frame{base}, s}}:
-      indexed_span(base,i,state,ls,s)
+    # Test the scale only for a frame. A table address must reduce
+    # for an arbitrary scale in TableMemory.indexed.
+    case Add32{} Push{Scaled{i,n}, Push{Frame{base}, s}}:
+      Bool.pick(Flow,Nat.is_eq(n,8n),indexed_span(base,i,state,ls,s),Trap{})
     # The first iteration uses i32.const 0. Later counters have an
     # Offset tag. Increment only as far as a word count in this frame.
     case Mul32{} Push{Small{8n},Push{Flag{False{}},s}}:
