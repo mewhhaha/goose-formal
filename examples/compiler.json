@@ -2413,6 +2413,7 @@
   {"function": "life_fp_map_clear", "module": "checker_lifetimes.goose", "auto": true, "contracts": "step_writers/life_fp_map_clear.json"},
   {"function": "life_fp_map_get", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_fp_map_get.json"},
   {"function": "life_i32map_get", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_i32map_get.json"},
+  {"function": "life_mod_map_get", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "loops/life_mod_map_get.json"},
   {"function": "life_walk_set_has", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_walk_set_has.json"},
   {"function": "life_build_slot", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_build_slot.json"},
   {"function": "opt_snap_discard", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_snap_discard.json"},
