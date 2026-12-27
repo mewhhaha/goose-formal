@@ -12,6 +12,7 @@ import diagnostic_rows
 import diagnostic_query
 import diagnostic_modular
 import diagnostic_trip
+import diagnostic_total
 from decimal_initializer import reject
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
 from trusted.specializations import checked_json
@@ -188,13 +189,17 @@ if __name__ == "__main__":
                       help="check the execution-side source translation for all inputs and moduli")
     mode.add_argument("--initializers", action="store_true",
                       help="check the three fills and copies under the actual loop schedule")
+    mode.add_argument("--source", type=Path, metavar="DIR",
+                      help="write the source proof to DIR, verify it and replay its receipt")
     mode.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
     args = parser.parse_args()
     data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest,
-                             args.rows, args.query or args.modular or args.initializers)
+                             args.rows, args.query or args.modular or args.initializers or args.source is not None)
     gc.collect()
     with tempfile.TemporaryDirectory() as work:
-        if args.initializers:
+        if args.source is not None:
+            diagnostic_total.prove(Path(work), companion, args.checkout, args.source)
+        elif args.initializers:
             diagnostic_trip.prove(Path(work), data, companion, quote(data, runtime=False)[0])
         elif args.modular:
             diagnostic_modular.prove(Path(work), companion)
