@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from proof_paths import replace
-from proof_terms import FUNCTION, Term, rebuilt, substitute
+from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
 class TermRewrites(unittest.TestCase):
@@ -19,6 +19,27 @@ class TermRewrites(unittest.TestCase):
                 expr = Term("Nat.add", (zero, one))
                 self.assertEqual(rewrite(expr, target, x), Term("Nat.add", (x, one)))
 
+    def test_numeric_replacement_is_not_rewritten(self):
+        one = Term("#", (1,))
+        expr = Term("Nat.add", (one, Term("#", (1,))))
+        # The replacement contains the target. Only rewrite the original terms.
+        value = Term(".Succ", (one,))
+        for rewrite in (replace, substitute):
+            with self.subTest(rewrite=rewrite.__name__):
+                left, right = rewrite(expr, one, value).args
+                self.assertIs(left, value)
+                self.assertIs(right, value)
+
+    def test_apply_literal_abstraction_under_binder(self):
+        book = Book("")
+        x, y = Term("$x"), Term("$y")
+        one, two = Term("#", (1,)), Term("#", (2,))
+        body = Term(FUNCTION, (y, Term(".Pair", (y, one))))
+        fn = Term(FUNCTION, (x, replace(body, one, x)))
+        self.assertEqual(book.applied(fn, two), Term(FUNCTION, (y, Term(".Pair", (y, two)))))
+        with self.assertRaisesRegex(Unsupported, "capture"):
+            book.applied(fn, y)
+
     def test_substitute_respects_shadowing(self):
         x, y, zero = Term("$x"), Term("$y"), Term("#", (0,))
         body = Term("Nat.add", (x, zero))
@@ -31,7 +52,7 @@ class TermRewrites(unittest.TestCase):
 
     def test_shared_parts_are_visited_once(self):
         zero, x = Term("#", (0,)), Term("$x")
-        add = Term("Nat.add", (zero, zero))
+        add = Term("Nat.add", (zero, Term("#", (0,))))
         pair = Term(".Pair", (add, add))
         seen = []
 
