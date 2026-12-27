@@ -2267,14 +2267,31 @@ A cursor of zero passes the sign test and still needs a bounds check.
 Changing the quoted test from `i32.lt_s` to `i32.le_s` fails an
 independent kernel check.
 
-For each nonnegative cursor the proof requires agreement for the
-remaining field instructions, starting with the owner load. The
-[restart proof](../tests/guarded_steps/FlatScanRestarted.bend)
+The [field proof](../tests/guarded_steps/FlatScanRawLink.bend) reads
+the loop from the complete quote and substitutes the four query bodies
+at their call indices. For a nonnegative cursor it checks the
+[node and type bounds](../tests/guarded_steps/FlatScanRawPrefix.bend),
+saves the next link and skips padding. A scalar continues. An
+unsupported kind clears the success flag and breaks. The proof covers
+all paths that reach no reference without any assumptions on the
+results of the four queries.
+
+At each reached reference the [call contracts](../tests/guarded_steps/FlatScanRawAnswers.bend)
+require the four linked bodies to implement their rules on tables
+with the original row count. The [caller](../tests/guarded_steps/FlatScanRawInvoke.bend)
+uses a result only when control reaches the corresponding call. It
+reloads the element from the latest rows before each query and
+[compares the frame size](../tests/guarded_steps/FlatScanRawFrame.bend)
+using the table returned by the final query. A failed query traps.
+The kernel rejects redirecting the image substitution to the fixed
+storage call and reversing the quoted frame comparison.
+
+The [restart proof](../tests/guarded_steps/FlatScanRestarted.bend)
 carries the returned locals and revised table into the next visit.
 It checks the receiver, key, cursor, relative and success flags, alias
 flag and shared base. There is no premise for a field after a break
-or fault. Proving these per-field results for all linked calls remains
-open.
+or fault. Connecting the four contracts to the compiled query proofs
+and joining the loop to the rest of the caller remain open.
 
 The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
 captured expression, lowered model and linked Wasm on the same signed

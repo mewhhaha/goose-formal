@@ -5,8 +5,8 @@ quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
 Check the exact source translation and wrapping evaluation for every
 input, plus agreement with every successful checked reply. Check signed
-loop exits and restarts given the result of each reached field. General
-Wasm execution on misses remains open.
+loop exits and restarts, including reference fields given the linked
+query contracts. General Wasm execution on misses remains open.
 """
 from copy import deepcopy
 import gc
@@ -233,6 +233,20 @@ def controls(work, defs, cold, fields):
     theorem = "FlatScanReach_3a_actual"
     probe(work, defs, "original", {}, theorem, check_encoding=False)
     probe(work, {**defs, changed: edited}, "skip field zero", {second: changed}, theorem, check_encoding=False)
+    # Redirect the substitution of the image body to the fixed
+    # storage call. Keep the actual linked body unchanged.
+    theorem = "FlatScanRawBodies_3a_shape"
+    probe(work, defs, "original", {}, theorem, check_encoding=False)
+    probe(work, defs, "wrong image call", {"Target_3a_cc__image__type__index": "Target_3a_target2834"},
+          theorem, check_encoding=False)
+    # Reverse only the final comparison in the linked frame arm.
+    head, call, tail = defs[second].partition("Target_3a_callee2816")
+    same(bool(call), True, "flat frame call")
+    same(tail.count("Wasm_3a_Ne64"), 1, "flat frame comparison")
+    edited = head.replace(second, changed) + call + tail.replace("Wasm_3a_Ne64", "Wasm_3a_Eq64")
+    theorem = "FlatScanRawFrame_3a_compared"
+    probe(work, defs, "original", {}, theorem, check_encoding=False)
+    probe(work, {**defs, changed: edited}, "wrong frame test", {second: changed}, theorem, check_encoding=False)
     source_controls(work, defs, cold, fields)
 
 
@@ -310,12 +324,19 @@ def execute(work, code, source):
                  "Size", "Write", "Skip", "Syntax", "Fold", "Field", "Visit", "Walk", "Region",
                  "Plain", "Wrap", "Stable", "PlainWrap", "Wrapped", "SkipChecks", "Classify",
                  "Budget", "Outer", "Restarted", "SignedGate", "Reach",
+                 "Flow", "Gate", "Path", "Step", "Calls",
+                 "RawAlias", "RawAnswers", "RawBodies", "RawBound", "RawCut", "RawFlow", "RawFrame",
+                 "RawIndex", "RawInvoke", "RawKind", "RawLink", "RawMove", "RawPending", "RawPrefix",
+                 "RawQuery", "RawRegion", "RawReport", "RawRoute", "RawSimple", "RawSplit",
+                 "RawSupply", "RawSwitch", "RawTable", "RawTurn", "RawVisit",
                  "Accepted", "Hits", "SourceCases", "Arguments", "Image", "Fixed", "Width", "Frame",
                  "Arm", "ArmAdmission", "ArmBridge", "ArmChecked", "ArmChildren", "ArmComplete",
                  "ArmContract", "ArmCount", "ArmMode", "ArmPlain", "ArmRegion", "ArmSelected",
                  "ArmTrace", "ArmWalk", "ArmWrapped", "ArmWrite", "ArmFailed", "ArmFault",
                  "ArmReplies", "BadDeclaration", "BadKey", "BadSize", "PlainCases", "Translate"):
         shutil.copy(steps / f"FlatScan{name}.bend", work)
+    shutil.copy(steps / "ScanFlow.bend", work)
+    shutil.copy(steps / "FlatScanLoopTarget.bend", work / "FlatScanTarget.bend")
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")
 
     def run(file, guards=None):
