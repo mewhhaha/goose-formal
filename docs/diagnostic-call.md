@@ -27,17 +27,64 @@ block structure, not derived by running the whole body at once.
 
 ## What is not proved
 
-`diagnose_at` is an open assumption. The proof stops at its operands and
-says nothing about the message, the position or the memory it writes. The
+The proof of `diagnose` stops at the operands of `diagnose_at`. It treats
+the callee as an open assumption, even when the depth is zero. The
 program is a read-only record here, whereas the real callee appends to it.
 So `diagnose`, `cg_fail` and their callers do not count as proved, and they
 are not in `examples/compiler.json`. The usual assumptions of the
 interpreter apply: the token table is contiguous, the resolver's alias list
 is empty, and the reserved frame fits below the stack limit. The segmented
-lookup and the abort calls trap. To close the group, prove
-`record_diagnostic`, `format_token_location` and `diagnose_at` first.
-[The first one](record-diagnostic.md) has a proof of its body outside the plan.
-Some callers have [incomplete proofs up to this call](wasm.md#errors-reported-to-an-unproved-function).
+lookup and the abort calls trap. The compiler plan now covers
+`record_diagnostic` and `format_token_location`. Some callers have
+[incomplete proofs up to this call](wasm.md#errors-reported-to-an-unproved-function).
+
+## Recording a message without notes
+
+[DiagnosticMessage](../tests/DiagnosticMessage.bend) starts at the entry of
+`diagnose_at`. At any signed instantiation depth it reserves a 72-byte frame,
+opens the local array `full` and copies the input slice into a fresh channel.
+The proof uses the local array and byte append operations of the interpreter.
+The header occupies the first 24 bytes of this frame.
+
+At depth zero or below, the optimized signed branch skips note construction.
+The proof follows this branch and binds all seven operands of the linked
+`record_diagnostic` call. They include the diagnostic table at offset 52 of
+the same program, a view of the current revision of the local array, and
+severity 1. The theorem `entered` identifies the resulting locals with
+the entry of the [recording proof](record-diagnostic.md). Theorem
+`recorded` then runs that body. It gives the same duplicate check, line,
+column, appended message and row as its source rule.
+
+The bounds and memory assumptions of that proof still apply. The 72-byte
+frame must fit alongside the callee's 128 bytes. The local channel must
+be free, disjoint from all inputs and outputs, and large enough for the
+message. Its length must fit in a u32. The alias list must be empty and
+tables contiguous. As in the recording proof, the result describes the
+message and table changes. The test checks the epilogue instructions and
+their saved values separately.
+
+This is a proof in stages for one path. The source check reads only the
+statements and condition needed on that path. The entire body, including
+the skipped code, is re-encoded against the module. Positive depth,
+the caller's transition from `diagnose`, and the physical placement of
+the fresh channel remain outside the theorem. No compiler proof count
+changes.
+
+Run the separate check with `FOLDER` set to the directory containing
+`Module.wasm`, `Checked.json` and `Stats.json` from the pinned `-O2` build.
+It regenerates the proof and rechecks it in BendTT.
+
+```sh
+python3 tests/diagnose_at.py "$FOLDER"
+```
+
+[The test](../tests/diagnose_at.py) changes source operands and instruction
+bytes, checks for stale evidence and rechecks the affected execution
+lemmas with different instructions. [The runtime control](../tests/diagnose_at.mjs)
+calls the original optimized bodies, both directly and through `diagnose`.
+It covers a repeated diagnostic with no remaining row capacity, empty
+and binary messages, negative depth and positive depth, including repeated
+sites and the eight-note limit.
 
 ## The unsigned load
 
