@@ -25,8 +25,12 @@ marked `outside plan` because it skips the compiler's specialization check.
 Without a replay option the proof columns count reports in member
 receipts and the replay count is zero. Use replay before trusting the
 evidence. The report checks source and IR hashes and runs the current
-projection again. A new projector may accept more or fewer declarations
-than an old archive proves. IDs are local to the checked IR hash.
+projection again. When a caller uses a callee's own proof, the report
+repeats the projection and syntax check with the callee declarations
+and loop readings recorded in the capture. The initial survey of the
+checked IR has no such proof list. A new projector may accept more or
+fewer declarations than an old archive proves. IDs are local to the
+checked IR hash.
 
 ## Reverse lifetime marks
 
