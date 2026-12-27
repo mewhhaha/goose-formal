@@ -194,6 +194,15 @@ def entered(+tree: G.Expr, +inputs: G.Env, +env: G.Env, +policy: S.Policy, +to: 
     {G.execute(tree,_,policy) == to : S.Value}
   rest
 
+# The same run with the tree and its locals spelled in another way.
+def spelled(+tree: G.Expr, +env: G.Env, +tree2: G.Expr, +env2: G.Env, +policy: S.Policy, +to: S.Value,
+            first: {tree == tree2 : G.Expr}, second: {env == env2 : G.Env},
+            rest: {G.execute(tree2,env2,policy) == to : S.Value}) ->
+  {G.execute(tree,env,policy) == to : S.Value}:
+  %Equal.sym(G.Expr,tree,tree2,first) : {G.execute(_,env,policy) == to : S.Value}
+  %Equal.sym(G.Env,env,env2,second) : {G.execute(tree2,_,policy) == to : S.Value}
+  rest
+
 def in_block(+x: G.Expr, +env: G.Env, +policy: S.Policy, +to: S.Value, rest: {G.execute(x,env,policy) == to : S.Value}) ->
   {G.execute(G.Block{x},env,policy) == to : S.Value}:
   rest
@@ -236,6 +245,38 @@ def let_open(+slot: Nat, +x: G.Expr, +rest: G.Expr, +env: G.Env, +policy: S.Poli
   %Equal.sym(S.Value,G.execute(x,env,policy),value,first) :
     {S.stage(G.replaces(slot,x),_,+v => G.execute(rest,G.Bind{slot,v,env},policy)) == to : S.Value}
   then
+
+# Two programs that go on with the same value and agree for each.
+def chained(value: S.Value, a: @+v:S.Value -> S.Value, b: @+v:S.Value -> S.Value, then: @+v:S.Value -> {a(v) == b(v) : S.Value}) ->
+  {S.chain(value,a) == S.chain(value,b) : S.Value}:
+  match value:
+    case S.Fault{}: {==}
+    case S.Good{x}: then(S.Good{x})
+
+# The two kinds of locals with what follows them checked for any value of the local.
+def let_chained(+slot: Nat, +x: G.Expr, +rest: G.Expr, +env: G.Env, +policy: S.Policy, +value: S.Value, after: @+v:S.Value -> S.Value,
+                waits: {G.replaces(slot,x) == True{} : Bool},
+                first: {G.execute(x,env,policy) == value : S.Value},
+                then: @+v:S.Value -> {G.execute(rest,G.Bind{slot,v,env},policy) == after(v) : S.Value}) ->
+  {G.execute(G.Let{slot,x,rest},env,policy) == S.chain(value,after) : S.Value}:
+  %Equal.sym(S.Value,G.execute(x,env,policy),value,first) :
+    {S.stage(G.replaces(slot,x),_,+v => G.execute(rest,G.Bind{slot,v,env},policy)) == S.chain(value,after) : S.Value}
+  %Equal.sym(Bool,G.replaces(slot,x),True{},waits) :
+    {S.stage(_,value,+v => G.execute(rest,G.Bind{slot,v,env},policy)) == S.chain(value,after) : S.Value}
+  chained(value,+v => G.execute(rest,G.Bind{slot,v,env},policy),after,then)
+
+def let_bound(+slot: Nat, +x: G.Expr, +rest: G.Expr, +env: G.Env, +policy: S.Policy, +value: S.Value, after: @+v:S.Value -> S.Value,
+              strict: {G.replaces(slot,x) == False{} : Bool},
+              first: {G.execute(x,env,policy) == value : S.Value},
+              then: @+v:S.Value -> {G.execute(rest,G.Bind{slot,v,env},policy) == after(v) : S.Value}) ->
+  {G.execute(G.Let{slot,x,rest},env,policy) == S.bind(value,after) : S.Value}:
+  %Equal.sym(S.Value,G.execute(x,env,policy),value,first) :
+    {S.stage(G.replaces(slot,x),_,+v => G.execute(rest,G.Bind{slot,v,env},policy)) == S.bind(value,after) : S.Value}
+  %Equal.sym(Bool,G.replaces(slot,x),False{},strict) :
+    {S.stage(_,value,+v => G.execute(rest,G.Bind{slot,v,env},policy)) == S.bind(value,after) : S.Value}
+  %Equal.sym(S.Value,G.execute(rest,G.Bind{slot,value,env},policy),after(value),then(value)) :
+    {S.seq(value,_) == S.bind(value,after) : S.Value}
+  {==}
 
 # The same for a local that is bound strictly. What follows it is checked for any
 # value of the local.
@@ -411,5 +452,35 @@ def evaluated_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a
   %Equal.sym(S.Value,b,d,right) : {c == _ : S.Value}
   rest
 
+# The first configuration of a run with loops. The program and the plan are variables here, so that nothing runs yet.
+def begins(+at: Nat, +depth: Nat, +code: W.Code, +ls: W.Locals, +m: Nat, +plan: W.Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
+           +width: Nat, +trips: W.Trips, +callees: W.Callees, +r: Nat, +place: Nat, +first: W.Slot, +rest: W.Slot,
+           +turns: Nat, +size: Nat, +copies: W.Code, +parts: W.Plan, +held: W.Locals, +cells: W.Slot,
+           record: {W.get(ls,at) == W.Record{r,0n,W.Cell{place,first,rest}} : W.Slot},
+           enough: {Bool.and(W.without_rounds(plan),Nat.is_le(W.stack_need(code),limit)) == True{} : Bool},
+           counted: {W.plan_size(plan) == turns : Nat}, sized: {Nat.add(W.code_size(code),W.plan_size(plan)) == size : Nat},
+           copied: {W.with_trips(code,width,trips,callees) == copies : W.Code}, planned: {plan == parts : W.Plan}, given: {ls == held : W.Locals},
+           laid: {W.Cell{place,first,rest} == cells : W.Slot}) ->
+  {W.run_looped(at,depth,code,ls,m,plan,keys,room,limit,width,trips,callees) ==
+   W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}:
+  %Equal.sym(W.Slot,W.get(ls,at),W.Record{r,0n,W.Cell{place,first,rest}},record) :
+    {W.procedure_looped(depth,code,ls,_,m,plan,keys,room,limit,W.with_trips(code,width,trips,callees)) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(Bool,Bool.and(W.without_rounds(plan),Nat.is_le(W.stack_need(code),limit)),True{},enough) :
+    {S.within(_,W.looped_run(depth,W.plan_size(plan),W.End{},Nat.add(W.code_size(code),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},W.with_trips(code,width,trips,callees),plan,Nil{}},Nat.add(W.code_size(code),W.plan_size(plan)),r,W.Cell{place,first,rest},keys,m,limit)) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(Nat,Nat.add(W.code_size(code),W.plan_size(plan)),size,sized) : {W.looped_run(depth,W.plan_size(plan),W.End{},_,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},W.with_trips(code,width,trips,callees),plan,Nil{}},_,r,W.Cell{place,first,rest},keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(Nat,W.plan_size(plan),turns,counted) : {W.looped_run(depth,_,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},W.with_trips(code,width,trips,callees),plan,Nil{}},size,r,W.Cell{place,first,rest},keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(W.Code,W.with_trips(code,width,trips,callees),copies,copied) : {W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},_,plan,Nil{}},size,r,W.Cell{place,first,rest},keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(W.Plan,plan,parts,planned) : {W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},copies,_,Nil{}},size,r,W.Cell{place,first,rest},keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(W.Locals,ls,held,given) : {W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},_,0n,room},copies,parts,Nil{}},size,r,W.Cell{place,first,rest},keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  %Equal.sym(W.Slot,W.Cell{place,first,rest},cells,laid) : {W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,_,keys,m,limit) == W.looped_run(depth,turns,W.End{},size,W.Walk{W.Resting{W.EmptyStack{},held,0n,room},copies,parts,Nil{}},size,r,cells,keys,m,limit) : S.Value}
+  {==}
+
 def same_number(+a: Nat, +b: Nat, same: {a == b : Nat}) -> {a == b : Nat}:
   same
+
+# A run with some of its turns made, whose fuel is written in another way.
+def ran(run: Nat -> S.Value, +a: Nat, +b: Nat, +now: S.Value, +end: S.Value, same: {a == b : Nat},
+        +made: {run(a) == now : S.Value}, +rest: {now == end : S.Value}) -> {run(b) == end : S.Value}:
+  %same : {run(_) == end : S.Value}
+  %Equal.sym(S.Value,run(a),now,made) : {_ == end : S.Value}
+  rest
