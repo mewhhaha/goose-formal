@@ -215,6 +215,7 @@ checker_lifetimes.goose,life_root_is_slot_container,full,same,not emitted,not em
 checker_lifetimes.goose,life_root_relation,partial,same,not emitted,not emitted
 checker_lifetimes.goose,life_same,full,same,same,changed
 checker_lifetimes.goose,life_same_list,full,missing,,
+checker_lifetimes.goose,life_same_path,partial,same,same,changed
 checker_lifetimes.goose,life_set_has_nonstatic,full,missing,,
 checker_lifetimes.goose,life_set_is_shallow_for,full,same,not emitted,not emitted
 checker_lifetimes.goose,life_set_kept,full,same,not emitted,not emitted
@@ -283,6 +284,7 @@ codegen.goose,cg_decl_diverges,full,same,same,changed
 codegen.goose,cg_destination,full,same,same,changed
 codegen.goose,cg_diverges,full,same,not emitted,not emitted
 codegen.goose,cg_elements_function,full,changed,not emitted,not emitted
+codegen.goose,cg_emit_in_span,partial,same,same,changed
 codegen.goose,cg_emit_type,full,same,not emitted,not emitted
 codegen.goose,cg_encoded_scalar,full,same,same,changed
 codegen.goose,cg_end,full,changed,same,changed
@@ -371,12 +373,14 @@ codegen.goose,cg_slot_at,full,same,not emitted,not emitted
 codegen.goose,cg_slot_probe,full,same,same,changed
 codegen.goose,cg_slot_size,full,same,same,changed
 codegen.goose,cg_snapshot_field,full,same,same,changed
+codegen.goose,cg_sp_call_fix,partial,same,same,changed
 codegen.goose,cg_sp_call_newnode,full,same,same,changed
 codegen.goose,cg_sp_dropnode,full,changed,same,changed
 codegen.goose,cg_sp_load64,partial,changed,same,changed
 codegen.goose,cg_sp_node_ptr,full,same,same,changed
 codegen.goose,cg_sroa_field_index,full,same,same,changed
 codegen.goose,cg_sroa_field_type,full,same,same,changed
+codegen.goose,cg_sroa_has_padding,partial,missing,,
 codegen.goose,cg_static_prefix,full,same,same,changed
 codegen.goose,cg_storage_binding,full,same,same,changed
 codegen.goose,cg_tee,full,changed,same,changed
@@ -392,6 +396,7 @@ codegen.goose,cg_variant_result,full,same,same,changed
 codegen.goose,cg_vector_offset,full,same,same,changed
 codegen.goose,cg_wasm_type,full,changed,same,changed
 codegen.goose,cg_watch_wasm_clear,full,same,same,changed
+codegen.goose,cg_wire_add_i64,partial,same,same,changed
 codegen.goose,cg_wire_advance,full,same,same,changed
 codegen.goose,cg_ws_clear_pending,full,same,same,changed
 codegen.goose,cg_ws_pack_hflags,full,same,same,changed
