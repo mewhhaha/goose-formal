@@ -205,11 +205,12 @@ CASES |= {
 }
 
 
-def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None, flags=0):
+def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None,
+              flags=0, index=0):
     """A type with the columns that the queries over its fields read."""
-    element, declaration, first, size, length, tail = (
-        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail))
-    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
+    element, declaration, first, size, length, tail, index = (
+        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail, index))
+    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,{index},0n,{tail}]")
 
 
 PAD, KEPT = "Z.weight(19n)", "Z.weight(43n)"
@@ -244,7 +245,24 @@ def typed(answers, depths=None):
 BYTE_FIELDS = rows(node(10, type=0), node(10, type=1), node(5, first=0), node(5, first=1), node(10, type=99, flags=PAD))
 BYTE_TYPES = rows(described(7), described(3), described(8, first=0, declaration=3), described(8, first=1, declaration=2),
                   described(8, first=0), described(13, first=0, declaration=3), described(8, first=4))
+ZERO_TYPES = rows(described(7), described(7, flags=2), described(3, index=None), described(3, index=0),
+                  described(8, first=0, declaration=3), described(9, first=1, declaration=2), described(13, first=0, declaration=3),
+                  described(8, first=99), described(13, first=4), described(5, element=99, array=3), described(5, element=0))
 CASES |= {
+    "model_zero_is_value": [
+        (f"{BYTE_FIELDS},{ZERO_TYPES},{i}n,0n", True, answer)
+        for i, answer in enumerate((False, True, True, False, True, False, False, True, True, True, False))
+    ] + [
+        (f"{BYTE_FIELDS},{ZERO_TYPES},10n,63n", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},10n,64n", True, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,64n", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,65n", True, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},0n,Z.mask(64n)", True, False),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},99n,65n", False, True),
+        (f"{BYTE_FIELDS},{ZERO_TYPES},99n,64n", False, FAULT),
+        (f"{rows(node(10, type=1, next=0))},{rows(described(13, first=0), described(2))},0n,0n", False, FAULT),
+        (f"{BROKEN[0][0]},0n", False, FAULT), (f"{BROKEN[2][0]},0n", False, FAULT),
+    ],
     "cg_from_bytes_needs_check": typed({
         0: True, 1: False, 2: True, 3: True, 4: False, 5: True, 6: False, 9: (False, False), 11: True,
         12: False, 14: False, 15: (False, False), 16: False, 18: (False, FAULT), 99: (False, False)})
@@ -380,6 +398,13 @@ CASES |= {
         ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
 }
 CHANGES = {
+    "model_zero_is_value": [
+        ("depth cutoff", "42c00057", "42c10057"),
+        ("optional reference", "420283420052", "420483420052"),
+        ("index type", "41f0006a4108", "41e8006a4108"),
+        ("tuple cursor", "420d520d00", "4208520d00"),
+        ("padding flag", "4280802083", "4280801083"),
+    ],
     "cg_from_bytes_needs_check": [
         ("declaration guard", "4208520d00", "420d520d00"),
         ("first field of declaration", "41c00010fd1741186a", "41c00010fd1741206a"),
@@ -543,7 +568,7 @@ def depth_contract(folder, last=11):
     print("Rejected three changed depths and six invalid two-table paths")
 
 
-def cyclic_fields(goosew):
+def cyclic_fields(goosew, *, zero=False):
     """Project the links of a real checked struct containing a reference to itself."""
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "cell.goose"
@@ -554,10 +579,14 @@ def cyclic_fields(goosew):
     assert ref["kind"] == 7 and ref["element"] == cell["id"]
     link = lambda i: i if i >= 0 else None
     nodes = rows(*(node(n["kind"], flags=PAD if n["flags"] & (1 << 19) else 0,
-                        next=link(n["next"]), type=link(n["type_id"])) for n in ir["nodes"]))
-    types = rows(*(described(t["kind"], element=link(t["element"]), first=link(t["first"]), array=t["array_kind"])
+                        first=link(n["first"]), next=link(n["next"]), type=link(n["type_id"])) for n in ir["nodes"]))
+    types = rows(*(described(t["kind"], element=link(t["element"]), first=link(t["first"]), array=t["array_kind"],
+                             declaration=link(t["declaration"]), flags=t["flags"] & 2)
                    for t in ir["types"]))
-    return f"{nodes},{types},{cell['id']}n,0n", True, True
+    # The first field is a non-optional reference, so zero is not a value
+    # and the query never reads the index type of the second field.
+    assert cell["declaration"] >= 0 and not ref["flags"] & 2
+    return f"{nodes},{types},{cell['id']}n,0n", True, not zero
 
 
 def word(value, bits=32):
@@ -717,6 +746,7 @@ def check(folder, goosew):
                   "life_has_generics": ["checker/recursive/has-generics", False, 1],
                   "source_embed_literal": ["paths/embed-literal"],
                   "cg_from_bytes_needs_check": ["codegen/recursive/from-bytes", False, 1],
+                  "model_zero_is_value": ["codegen/recursive/zero-value", False, 1],
                   "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
@@ -744,6 +774,8 @@ def check(folder, goosew):
         check_examples(folder, [*CASES[name], cyclic_fields(goosew)], model=True, predicate=True)
     elif name == "cg_from_bytes_needs_check":
         check_examples(folder, [*CASES[name], checked_fields(goosew)], model=True, predicate=True)
+    elif name == "model_zero_is_value":
+        check_examples(folder, [*CASES[name], cyclic_fields(goosew, zero=True)], model=True, predicate=True)
     else:
         check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

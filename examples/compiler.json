@@ -1027,6 +1027,7 @@
   {"function": "cg_may_contain_owner", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/may-own.json"},
   {"function": "cg_field_defaults", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/field-defaults.json"},
   {"function": "type_has_field_defaults", "module": "model.goose", "auto": true, "contracts": "codegen/recursive/declared-defaults.json"},
+  {"function": "model_zero_is_value", "module": "model.goose", "auto": true, "contracts": "codegen/recursive/zero-value.json"},
   {"function": "check_literal_tree", "module": "checker.goose", "proofs": "checker/literal-tree",
    "contracts": "checker/literal-tree/conditions.json"},
   {"function": "check_float_constant_tree", "module": "checker.goose", "proofs": "checker/float-constant-tree",
