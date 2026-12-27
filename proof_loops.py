@@ -242,6 +242,9 @@ class Rounds(Text):
             if self.stepped:
                 return f"W.drive(~W.held_ordinary,~W.round_start,{code},{flow},{m},10n,10n,{budget})"
             return f"W.looped_within({code}, {flow}, {m}, {budget})"
+        if term.name == "Wasm_3a_run__looped":
+            # The theorem writes these numbers without names, and the kernel would run the function for each spelling.
+            return call("W.run_looped", *(f"{x.args[0]}n" if x.name == "#" else self.show(x) for x in term.args))
         return super().plain(term)
 
     def nameable(self, term):
