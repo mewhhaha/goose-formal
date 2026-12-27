@@ -1036,13 +1036,13 @@ class Target:
             decimal = {f["function"] for f in capture.evidence["functions"]
                        if f.get("writer", {}).get("scratch_loops")}
             candidates = [b for b in (self.metadata, *self.metadata["callees"]) if b["name"] in loops]
-            for k, body in enumerate(candidates):
-                index = body["function_index"]
+            for k, candidate in enumerate(candidates):
+                index = candidate["function_index"]
                 label = "code" if index == main else f"callee{index}"
                 definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
                 # Direct calls use the bound in the audited input. A deferred
                 # writer is run in its own 64-byte region by W.called_texts.
-                if body["name"] in decimal:
+                if candidate["name"] in decimal:
                     room = self.metadata["spare_bytes"] if index == main else 64
                     definitions += f"\n\ndef writer_room{k}() -> Nat:\n  {room}n"
         # A query that calls itself up to a depth has its own arity.
