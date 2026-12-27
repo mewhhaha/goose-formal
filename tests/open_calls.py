@@ -338,6 +338,14 @@ SHAPES = [
     ("if row > 0 { fail(p, row); } p.n = 1;", ""),
     ("while row > 3 { fail(p, row); }", ""),
     ('var s: u8[>..] = []; s.append("x"); diagnose(p, s.len, s);', None),
+    ('var s: u8[>..] = []; if row >= 0 { s.append("x"); } diagnose(p, s.len, s);', None),
+    ('var s: u8[>..] = []; s.append("a"); if s.len > 0 { s.append("x"); } else { s.append("z"); } diagnose(p, s.len, s);', None),
+    ('var s: u8[>..] = []; if row != 0 { if row >= 0 { s.append("a"); } else { s.append("b"); } } '
+     'if s.len != 0 { s.append("c"); } diagnose(p, s.len, s);', None),
+    ('var s: u8[>..] = []; if row >= 0 { s.clear(); } diagnose(p, row, s);', ""),
+    ('var s: u8[>..] = []; if row >= 0 { s.append("x"); } else { p.n = row; } diagnose(p, row, s);', ""),
+    ('var s: u8[>..] = []; if row >= 0 { diagnose(p, row, s); } diagnose(p, row, s);', ""),
+    ('var s: u8[>..] = []; if row >= 0 { s.append(s[0..1]); } diagnose(p, row, s);', ""),
     ('var s: u8[>..] = [65]; s.append("x"); diagnose(p, s.len, s);', ""),
     ('var s: u8[>..] = []; s.append("x"); s.clear(); diagnose(p, row, s);', ""),
     ('var s: u8[>..] = []; s.append("x"); diagnose(p, row, s); s.clear();', ""),
@@ -411,11 +419,13 @@ def inspect(module, output):
     counted(module, output)
     replayed(module)
     import local_text
-    entry, = (e for e in json.loads(module.read_bytes())["functions"] if e["function"] == "diag_tok_err")
-    folder = module.parent / f"function-{entry['root']}"
-    local_text.check(folder, json.loads((folder / "receipt.json").read_bytes()))
+    functions = json.loads(module.read_bytes())["functions"]
+    for name, run in (("diag_tok_err", local_text.check), ("validation_extern_diagnostic", local_text.conditional)):
+        entry, = (e for e in functions if e["function"] == name)
+        folder = module.parent / f"function-{entry['root']}"
+        run(folder, json.loads((folder / "receipt.json").read_bytes()))
     for name in ("cg_fail", "validation_value_type"):
-        entry, = (e for e in json.loads(module.read_bytes())["functions"] if e["function"] == name)
+        entry, = (e for e in functions if e["function"] == name)
         folder = module.parent / f"function-{entry['root']}"
         receipt = json.loads((folder / "receipt.json").read_bytes())
         signature(folder, receipt)

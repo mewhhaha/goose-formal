@@ -26,7 +26,7 @@ root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
     finding: bool = false, querying: bool = false, tailing: bool = false, outer: Binding = Binding { -1, -1 },
-    lending: i64 = -1,
+    lending: i64 = -1, text_guard: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     field_writer: bool = false, counted: i64 = -1, field_ordinal: i64 = -1, counter: i64 = 0,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
@@ -2127,6 +2127,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
     for part in work.lifted { if part.node == id { out.append(str("v", part.slot)); return; } }
+    if work.text_guard >= 0 && length_builtin(ir, n) && ir.nodes[n.first].symbol == ir.nodes[work.text_guard].symbol {
+        text_length(c, n, work.text_guard, out);
+        return;
+    }
     if relative_bound(n) { reject(ir, n, "indexing from the end is unsupported"); }
     if n.kind == N_BINARY && (n.left < 0 || n.right < 0 || n.third != -1 || n.first != -1 || n.symbol != -1) {
         reject(ir, n, "expected two operands for a built-in binary expression");
@@ -11579,9 +11583,87 @@ fn text_name(ir: IR, n: Node, local: i64) -> bool {
         n.coerced < 0 && n.captures < 0 && n.left < 0 && n.right < 0 && n.third < 0 && n.first < 0
 }
 
-// The one text is private until it becomes the last argument of the report.
-// All appended views come from the original inputs, so the model can build
-// the complete value before binding the name.
+fn text_length(c: Context, n: Node, local: i64, out: u8[>..]&) {
+    let ir = c.ir;
+    if n.ty != I64 || !length_builtin(ir, n) || n.left < 0 ||
+       n.coerced >= 0 || n.captures >= 0 || n.right >= 0 || n.third >= 0 ||
+       ir.nodes[n.left].kind != N_NAME || ir.nodes[n.left].symbol != n.symbol ||
+       ir.nodes[n.left].token != n.token || !ir.tokens[n.token].len_name ||
+       !text_name(ir, ir.nodes[n.first], local) || ir.nodes[n.first].next >= 0 {
+        reject(ir, n, "expected the length of the local text");
+    }
+    out.append(str("S.length(S.argument(v", c.bindings.len, "))"));
+}
+
+fn text_open(ir: IR, start: i64, out: u8[>..]&) -> i64 {
+    var at = start;
+    var updates: i64[>..] = [];
+    while at >= 0 && (append_builtin(ir, ir.nodes[at]) || ir.nodes[at].kind == N_IF) {
+        updates.push(at);
+        at = ir.nodes[at].next;
+    }
+    for i in updates.len {
+        if ir.nodes[updates[updates.len-1-i]].kind == N_IF { out.append("S.bind("); }
+        else { out.append("S.apply(~S.splice, "); }
+    }
+    return at;
+}
+
+// Read a sequence of appends as a value, binding the prefix once at each
+// guard. Within a guard the program can ask for its current length. No
+// appended slice can refer to the private text.
+recursive fn text_updates(c: Context, id: i64, start: i64, arm: bool, work: Work&, out: u8[>..]&) -> i64 {
+    let ir = c.ir;
+    let at = text_open(ir, start, out);
+    if arm && at >= 0 { reject(ir, ir.nodes[at], "expected an append in the local text arm"); }
+    if arm { out.append(str("v", c.bindings.len)); }
+    else { out.append("S.buffer(Nil{})"); }
+    var next = start;
+    while next != at {
+        let call = ir.nodes[next];
+        next = call.next;
+        if call.kind == N_IF {
+            if call.ty != 0 || call.symbol >= 0 || call.left < 0 || call.right < 0 ||
+               call.first >= 0 || call.captures >= 0 || call.coerced >= 0 ||
+               ir.nodes[call.left].ty != BOOL || ir.nodes[call.left].next >= 0 {
+                reject(ir, call, "expected a local text guard");
+            }
+            out.append(str(", +v", c.bindings.len, " => S.choose("));
+            work.text_guard = id;
+            expr(c, call.left, work, out);
+            work.text_guard = -1;
+            for n in 2 {
+                let side = if n == 0 { call.right } else { call.third };
+                out.append(", ");
+                if side < 0 { out.append(str("v", c.bindings.len)); continue; }
+                let branch = ir.nodes[side];
+                if branch.kind != N_BLOCK || branch.ty != 0 || branch.left >= 0 || branch.right >= 0 ||
+                   branch.third >= 0 || branch.next >= 0 || branch.captures >= 0 || branch.coerced >= 0 {
+                    reject(ir, branch, "expected a branch of local text updates");
+                }
+                text_updates(c, id, branch.first, true, work, out);
+            }
+            out.append("))");
+            continue;
+        }
+        let dest = ir.nodes[call.first];
+        if call.ty != 0 || call.left < 0 || call.right >= 0 || call.third >= 0 || call.captures >= 0 ||
+           call.coerced >= 0 || ir.nodes[call.left].kind != N_NAME || ir.nodes[call.left].symbol != call.symbol ||
+           ir.nodes[call.left].token != call.token || !ir.tokens[call.token].append_name ||
+           !text_name(ir, dest, id) || dest.next < 0 {
+            reject(ir, call, "expected append to the local text");
+        }
+        let piece = ir.nodes[dest.next];
+        if piece.next >= 0 || piece.ty < 0 || piece.coerced >= 0 || piece.captures >= 0 ||
+           (piece.kind != N_NAME && piece.kind != N_CALL && piece.kind != N_SLICE && piece.kind != N_STRING) ||
+           !byte_slice(ir.types[piece.ty]) { reject(ir, piece, "expected an appended byte slice"); }
+        out.append(", S.part(");
+        expr(c, dest.next, work, out, false, false, -1, false, piece.kind == N_CALL);
+        out.append("))");
+    }
+    return at;
+}
+
 fn text_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
@@ -11601,31 +11683,7 @@ fn text_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         reject(ir, n, "expected an empty local text");
     }
     out.append("S.bind(");
-    var at = n.next;
-    while at >= 0 && append_builtin(ir, ir.nodes[at]) {
-        out.append("S.apply(~S.splice, ");
-        at = ir.nodes[at].next;
-    }
-    out.append("S.buffer(Nil{})");
-    var next = n.next;
-    while next != at {
-        let call = ir.nodes[next];
-        let dest = ir.nodes[call.first];
-        if call.ty != 0 || call.left < 0 || call.right >= 0 || call.third >= 0 || call.captures >= 0 ||
-           call.coerced >= 0 || ir.nodes[call.left].kind != N_NAME || ir.nodes[call.left].symbol != call.symbol ||
-           ir.nodes[call.left].token != call.token || !ir.tokens[call.token].append_name ||
-           !text_name(ir, dest, id) || dest.next < 0 {
-            reject(ir, call, "expected append to the local text");
-        }
-        let piece = ir.nodes[dest.next];
-        if piece.next >= 0 || piece.ty < 0 || piece.coerced >= 0 || piece.captures >= 0 ||
-           (piece.kind != N_NAME && piece.kind != N_CALL && piece.kind != N_SLICE && piece.kind != N_STRING) ||
-           !byte_slice(ir.types[piece.ty]) { reject(ir, piece, "expected an appended byte slice"); }
-        out.append(", S.part(");
-        expr(c, dest.next, work, out, false, false, -1, false, piece.kind == N_CALL);
-        out.append("))");
-        next = call.next;
-    }
+    var at = text_updates(c, id, n.next, false, work, out);
     if at < 0 || ir.nodes[at].next >= 0 { reject(ir, n, "expected a final report with the local text"); }
     if ir.nodes[at].kind == N_RETURN {
         if ir.nodes[at].symbol != c.function.symbol || ir.nodes[at].first < 0 { reject(ir, n, "expected a final void action"); }
@@ -11667,14 +11725,7 @@ fn emit_report(c: Context, id: i64, work: Work&, out: u8[>..]&, local: i64 = -1)
     out.append("S.apply(~S.pair, S.apply(~S.pair, ");
     if token.ty == I32 { out.append("S.widen32("); }
     if local >= 0 && token.kind == N_CALL {
-        if token.ty != I64 || !length_builtin(ir, token) || token.first < 0 || token.left < 0 ||
-           token.coerced >= 0 || token.captures >= 0 || token.right >= 0 || token.third >= 0 ||
-           ir.nodes[token.left].kind != N_NAME || ir.nodes[token.left].symbol != token.symbol ||
-           ir.nodes[token.left].token != token.token || !ir.tokens[token.token].len_name ||
-           !text_name(ir, ir.nodes[token.first], local) || ir.nodes[token.first].next >= 0 {
-            reject(ir, token, "expected the length of the local text");
-        }
-        out.append(str("S.length(S.argument(v", c.bindings.len, "))"));
+        text_length(c, token, local, out);
     } else { expr(c, owner.next, work, out); }
     if token.ty == I32 { out.push(')'); }
     out.append(", ");
