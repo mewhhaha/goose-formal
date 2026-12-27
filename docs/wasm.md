@@ -695,6 +695,21 @@ and 542 free output bytes, respectively, and 160 and 64 stack bytes.
 Each number uses its own 32-byte slot. The literal bytes must keep
 their original values throughout the call.
 
+[`ci_array_args`](../examples/emission/array-args) appends three signed
+decimal fields separated by commas. The first is the array kind, with
+the slice override. The second is the count in the saved type row.
+The last is the result of `cc_prefix`, which uses the original stored
+array kind even for slices. The initial `p.types[id]` access must be
+in bounds. The proof also relates an invalid subscript to a trap before
+the first append. The writer needs 194 free bytes and 280 stack bytes.
+Its input table, output and frame must occupy separate memory.
+
+The [frame proof](../src/ArrayArgsFrame.bend) keeps the 180-byte copy
+at the base of the frame while the first number is written. Reloading
+the count requires the eight bytes at offset 16 to be intact. A byte
+store in this interval invalidates the load. The [machine tests](../tests/writer_row.bend)
+check overlap, incomplete copies, misalignment and frame bounds.
+
 [The proof search](../proof_format.py) finds the loop at instruction
 boundaries. It quotes the code that computes the magnitude, writes the
 digits backwards, stores an optional minus sign and calls the append
@@ -710,7 +725,10 @@ body of the selected function.
 
 The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
 including the scratch bytes, on 702 tagged writes and 234 calls to
-each of the other writers. The compiler tests also re-encode changes
+each of the stage and thread writers. The [array test](../tests/array_args.mjs)
+checks 320 calls, including the copied row and all three scratch slots,
+and checks that four invalid indices fail before writing memory.
+The compiler tests also re-encode changes
 to the quotient, remainder, digit position, sign, input and frame slot.
 Each must fail at the link between the quoted code and the writer.
 
