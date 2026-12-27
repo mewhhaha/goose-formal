@@ -12,15 +12,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Each stub must see the other one start before it can finish. Bound the wait
-# so a serialization regression will also terminate the child processes.
+# Neither stub may finish until the other starts. Opening the FIFO for writing
+# blocks until the kernel stub opens it. The timeouts bound a serialization bug.
 KERNEL = r"""
 set -euo pipefail
 echo private-kernel-output
 echo private-kernel-diagnostic >&2
 cd "$RUNNER_TEMP"
 echo "${GOOXEDO_TIMING:?}" > kernel.started
-until [[ -s bootstrap.started || $SECONDS -ge 4 ]]; do sleep 0.01; done
+read -r -t 25 peer <> bootstrap.ready
+test "$peer" = started
 test -s bootstrap.started
 mkdir -p bend/bin bend/bend2
 touch bend/bin/bend bendtt
@@ -35,19 +36,18 @@ exit "$KERNEL_STATUS"
 COMPILER = r"""
 from pathlib import Path
 import os
+import signal
 import sys
-import time
 
 print("private-bootstrap-output")
 print("private-bootstrap-diagnostic", file=sys.stderr)
 assert sys.argv[1:] == ["--verify"] and os.environ["CC"] == "clang-18"
 base = Path(os.environ["RUNNER_TEMP"])
 (base / "bootstrap.started").write_text(os.environ["GOOXEDO_TIMING"])
-deadline = time.monotonic() + 4
-while not (base / "kernel.started").exists():
-    if time.monotonic() >= deadline:
-        sys.exit(2)
-    time.sleep(0.01)
+signal.alarm(25)
+(base / "bootstrap.ready").write_text("started\n")
+signal.alarm(0)
+assert (base / "kernel.started").stat().st_size
 exe = Path("build/bin/goosew")
 exe.parent.mkdir(parents=True)
 exe.write_text('#!/bin/bash\ntest "$1" = --version || exit 5\necho "$VERSION"\nexit "$VERSION_STATUS"\n')
@@ -67,6 +67,7 @@ class Bootstrap(unittest.TestCase):
             tools.mkdir(parents=True)
             (compiler / "scripts").mkdir(parents=True)
             runner.mkdir()
+            os.mkfifo(runner / "bootstrap.ready")
             for name in ("ci_bootstrap.sh", "ci_timing.py"):
                 shutil.copyfile(ROOT / "tools" / name, tools / name)
             (tools / "ci-bend.sh").write_text(KERNEL)
@@ -79,7 +80,7 @@ class Bootstrap(unittest.TestCase):
                        VERSION="goose-to-wasm v2026.6-2 (Goose v2026.6)", VERSION_STATUS="0")
             env.update(changes)
             result = subprocess.run(["bash", "tools/ci_bootstrap.sh"], cwd=tools.parent, env=env,
-                                    text=True, capture_output=True, timeout=10)
+                                    text=True, capture_output=True, timeout=40)
             self.assertEqual(result.returncode, status, result.stdout + result.stderr)
             summary = (base / "summary").read_text()
             self.assertNotIn("private-", result.stdout + result.stderr + summary)
