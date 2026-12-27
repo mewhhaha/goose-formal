@@ -17,6 +17,9 @@ fn paged(x: i32[>..]&, y: i32[>..]&, k: i64, v: i64) {
     if off < 0 { off = y.len; x[k] = off as i32; y.resize(off + 4, -1); }
     y[off] = v as i32;
 }
+fn one_write(x: i32[>..]&, y: i32[>..]&) { x.resize(y.len, -1); }
+fn no_resize(x: i32[>..]&, y: i32[>..]&) { x[0] = 1; y[0] = 1; }
+fn short(x: i32[>..]&, y: i32[>..]&, k: i64) { if k < 0 { return; } x.resize(k, -1); y[0] = 1; }
 fn early(x: i32[>..]&, k: i64) { if k < 0 { return; } x.resize(k, -1); x[0] = 1; }
 fn late(x: i32[>..]&, k: i64) { x.resize(k, -1); return; }
 fn cleared(x: i32[>..]&, k: i64) { x.resize(k, -1); x.clear(); }
@@ -38,6 +41,10 @@ fn main() {}
 """
 
 REASONS = {
+    "one_write": "expected updates to both arrays and a resize",
+    "no_resize": "expected updates to both arrays and a resize",
+    "short": "expected a void block",
+    "nested": "expected an array update",
     "one_array_twice": "expected distinct arrays",
     "early_return": "expected a void block",
     "final_return": "expected a void block",
@@ -105,16 +112,17 @@ def check_projection(work):
     _, _, data = cli["checked_ir"](compiler, path, None, True)
     lookup = Selector(json.loads(data))
     command = cli["extractor"].command(len(data))
-    for name in ("accepted", *REASONS):
+    accepted = ("accepted", "paged")  # inlined and direct
+    for name in (*accepted, *REASONS):
         root = lookup.select(name, None, 0)
         model = subprocess.run([*command, name, str(root["id"])], input=data, capture_output=True)
-        assert (model.returncode == 0) == (name == "accepted"), (name, model.stderr)
+        assert (model.returncode == 0) == (name in accepted), (name, model.stderr)
         try:
             lookup.capture(name, None, 0)
         except ValueError as error:
             assert name in REASONS and REASONS[name] in str(error), (name, error)
         else:
-            assert name == "accepted", name
+            assert name in accepted, name
     print("Rejected", len(REASONS), "array helpers in both projections")
 
 

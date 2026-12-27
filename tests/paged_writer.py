@@ -2,7 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import subprocess
 import sys
+
+from trusted import capture, kernel, layout, syntax
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
@@ -61,12 +64,96 @@ def check_source(folder):
     reject_ir(ir, root, changes)
 
 
+def check_pair(folder, record):
+    """The direct helper takes two references of the same type, with independent storage."""
+    ir, root, original = checked_rows(folder)
+    assert original.resized == [1, 2] and not original.evidence.get("inlined")
+    assert set(record["claims"]) == {"stored", "others"} and "partial" not in record
+    assert {"satisfiable", "total", "execution"} <= record["checks"].keys()
+    assert any("two exclusive 24-byte array headers" in a for a in record["assumptions"])
+    nodes = ir["nodes"]
+    directory = nodes[nodes[root]["first"]]
+    pool = nodes[directory["next"]]
+    key = nodes[pool["next"]]
+    value = nodes[key["next"]]
+    resize, = [n for n in nodes.values() if n["kind"] == 20 and nodes[n["first"]]["next"] >= 0]
+    dest = nodes[resize["first"]]
+    length = nodes[dest["next"]]
+    fill = nodes[length["next"]]
+    stores = [n for n in nodes.values() if n["kind"] == 36]
+    first, last = sorted((nodes[n["left"]] for n in stores if nodes[n["left"]]["kind"] == 22),
+                         key=lambda n: n["id"])
+    left, right = [nodes[nodes[index["left"]]["left"]] for index in (first, last)]
+    reject_ir(ir, root, [
+        (pool, "symbol", directory["symbol"]), (pool, "type_id", key["type_id"]),
+        (value, "right", fill["left"]), (left, "symbol", pool["symbol"]),
+        (nodes[first["left"]], "integer", 22), (resize, "symbol", -1),
+        (length, "next", -1), (nodes[fill["left"]], "integer", 2),
+        *((n, "integer", 38) for n in stores),
+    ])
+    sources = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+    syntax.check_syntax(original.evidence, original.checked_rows, sources)
+    # Both are otherwise valid updates. The unchanged source cannot authorize
+    # a resize or the final store through a different argument.
+    for node in dest, right:
+        assert node["symbol"] == pool["symbol"]
+        node["symbol"] = directory["symbol"]
+        try:
+            changed = capture.capture_root(ir, root)
+            assert changed.modules()["Capture.bend"] != original.modules()["Capture.bend"]
+            try:
+                syntax.check_syntax(changed.evidence, changed.checked_rows, sources)
+            except ValueError as exc:
+                assert "resolves to a different binding" in str(exc), exc
+            else:
+                raise AssertionError("accepted a different array for the same source")
+        finally:
+            node["symbol"] = pool["symbol"]
+    # Also recheck the set of writable headers independently of their
+    # shared type. An assignment to the wrong parameter leaves dir unused.
+    left["symbol"] = pool["symbol"]
+    try:
+        changed = {**original.evidence, "nodes": [nodes[n["id"]] for n in original.evidence["nodes"]]}
+        try:
+            kernel.projected_fields(changed, original.projected)
+        except ValueError as exc:
+            assert "inconsistent growing array argument" in str(exc), exc
+        else:
+            raise AssertionError("one array's store counted for both")
+    finally:
+        left["symbol"] = directory["symbol"]
+
+    # Crossing the end of the first header could read the second one in
+    # the model, even though their actual addresses need not be adjacent.
+    data = (folder / "Module.wasm").read_bytes()
+    target, functions = record["wasm"], original.evidence["functions"]
+    start, end = target["instruction_offset"], target["end_offset"]
+    body = data[start:end]
+    layout.audit_layout(data, target, functions)
+    for old, new in (("28021445047e20072903000520074194", "28021845047e20072903000520074194"),
+                     ("2007200a360204", "2007200a360218")):
+        before, after = bytes.fromhex(old), bytes.fromhex(new)
+        assert body.count(before) == 1
+        try:
+            layout.audit_layout(data[:start] + body.replace(before, after) + data[end:], target, functions)
+        except ValueError as exc:
+            assert "a load or a store leaves its record" in str(exc), exc
+        else:
+            raise AssertionError("accepted a load or store outside an array header")
+
+
 def check(folder):
     # A new page is a term with 1024 nested rows.
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 100_000))
     record = json.loads((folder / "receipt.json").read_bytes())
-    fields, pool = MAPS[record["function"]]
-    check_source(folder)
+    direct = record["function"] == "life_paged_set"
+    if direct:
+        check_pair(folder, record)
+        subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+        fields = (1, 2)
+    else:
+        fields, pool = MAPS[record["function"]]
+        check_source(folder)
 
     old = "[[Z.mask(32n)],[1n]],[[5n],[6n],[7n]],"
     page = "[[0n],[1n]],[[5n],[6n],[7n]],"
@@ -84,6 +171,21 @@ def check(folder):
         (page + "Z.mask(64n),9n", False, "S.Fault{}"),
         (page + "0n,Z.weight(31n)", False, "S.Fault{}"),
     ], model=True, fuel=100_000_000)
+    if direct:
+        reject_wasm(folder, record, [
+            ("page number", "2002420a87", "2002420b87"),
+            ("slot number", "200242ff0783", "200242ff0683"),
+            ("page size", "4280087c", "4281087c"),
+            ("fill", "8a18000b427f", "8a18000b427e"),
+            ("new length", "2007200a360204", "20072009360204"),
+            ("fill cursor", "200c200e3602", "200c200d3602"),
+            ("wrong array to resize", "2001411810fd172107", "2000411810fd172107"),
+            ("page load index", "2005a72004a74102746a", "2005a72005a74102746a"),
+            ("page store value", "2005a721082007", "2004a721082007"),
+            ("slot destination", "2004a72005a74102746a", "2004a72004a74102746a"),
+            ("slot value", "2003a721082007", "2002a721082007"),
+        ], "machine")
+        return
     cases = [
         ("page number", "200f420a87", "200f420b87"),
         ("slot number", "200f42ff0783", "200f42ff0683"),

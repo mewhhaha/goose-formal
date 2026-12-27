@@ -588,6 +588,48 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     }
   }
   console.log(name, cases, "identifier and token comparisons passed");
+} else if (name === "life_paged_set") {
+  // Keep the headers far apart and reverse their physical order. The
+  // second header must never be reached via the first one's address.
+  const bytes = Buffer.from(instance.exports.memory.buffer, 0, 32768);
+  const dir = 6103, pool = 8219, dirs = 6303, pages = 25613;
+  for (const [d, p] of [[311, 3113], [3113, 311]]) {
+    bytes.fill(0x5b);
+    const table = (header, data, count, arena) => {
+      bytes.fill(0, header, header + 24);
+      tableHeader(bytes, header, data, count);
+      bytes.writeUInt32LE(arena, header + 8);
+      bytes.fill(0, arena, arena + 16);
+      bytes.writeUInt32LE(data + count * 4, arena);
+      bytes.writeUInt32LE(data, arena + 8);
+    };
+    table(d, dir, 3, dirs);
+    table(p, pool, 2, pages);
+    [-1, 0, -2147483648].forEach((v, i) => bytes.writeInt32LE(v, dir + i * 4));
+    [7, 9].forEach((v, i) => bytes.writeInt32LE(v, pool + i * 4));
+    // The existing page starts at slot zero and initially has just two elements.
+    assert.throws(() => call(d, p, 1026n, 0n), /unreachable|unexpected import call/);
+    const expected = Buffer.from(bytes);
+    for (const [k, v] of [[1025, -2], [1023, 2147483647], [2048, -2147483648], [0, 99], [3071, 13]]) {
+      const field = dir + 4 * (k >> 10);
+      let offset = expected.readInt32LE(field);
+      if (offset < 0) {
+        offset = expected.readUInt32LE(p + 4);
+        expected.writeInt32LE(offset, field);
+        expected.writeUInt32LE(offset + 1024, p + 4);
+        expected.writeUInt32LE(pool + 4 * (offset + 1024), pages);
+        expected.fill(0xff, pool + offset * 4, pool + (offset + 1024) * 4);
+      }
+      expected.writeInt32LE(v, pool + 4 * (offset + (k & 1023)));
+      call(d, p, BigInt(k), BigInt(v));
+      assert(bytes.equals(expected));
+      assert.equal(instance.exports.a.value, 0);
+    }
+    for (const k of [-1n, 3072n, 1n << 48n]) {
+      assert.throws(() => call(d, p, k, 0n), /unreachable|unexpected import call/);
+    }
+  }
+  console.log(name, "passed disjoint page stores and faults in both header orders");
 } else if (["life_paged_get", "life_par_sr_get", "life_par_ss_get"].includes(name)) {
   const record = 131, field = name === "life_par_sr_get" ? 24 : 96;
   const bytes = Buffer.from(instance.exports.memory.buffer);

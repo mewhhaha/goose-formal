@@ -5,8 +5,7 @@ import ir;
 // its arguments, even if a parameter is unused in the body.
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
-// An array parameter of an inlined helper, with the ordinal of the field
-// that it borrows.
+// An array parameter and its field in the record of updates.
 struct ArrayView { symbol: i64, ty: i64, field: i64 }
 struct IndexedFold {
     loop_id: i64, condition: i64, child: i64, action: i64, advance: i64,
@@ -65,6 +64,7 @@ root struct Work {
     // The code behind branches of a function that places rows.
     tails: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
+    pair_first: bool = false, pair_second: bool = false, pair_growth: bool = false,
     // The fields of the byte arrays read as one view.
     byte_reads: i64[>..], walks: i64 = 0,
     // Field writers that get the whole record from this one.
@@ -3524,6 +3524,23 @@ fn exclusive_array(ir: IR, ty: i64) -> bool {
     return ty >= 0 && ir.types[ty].kind == 7 && ir.types[ty].flags == 0 && row_type(ir, ty) == I32;
 }
 
+// A pair of exclusive array headers followed by scalar arguments. Both
+// updates use slot zero, after packing the headers as fields 1 and 2.
+fn array_pair(ir: IR, f: Node) -> bool {
+    if f.left >= 0 || f.first < 0 || ir.steps { return false; }
+    var id = f.first;
+    for _ in 2 {
+        if id < 0 || !exclusive_array(ir, ir.nodes[id].ty) || ir.nodes[id].right >= 0 { return false; }
+        id = ir.nodes[id].next;
+    }
+    while id >= 0 {
+        let p = ir.nodes[id];
+        if p.right >= 0 || p.ty < BOOL || p.ty > U64 { return false; }
+        id = p.next;
+    }
+    return true;
+}
+
 // A void helper whose leading parameters are exclusive i32 arrays. Its
 // body is part of the caller, so no array reference reaches the model.
 fn array_call(ir: IR, n: Node) -> bool {
@@ -3540,7 +3557,7 @@ fn table_update(ir: IR, id: i64) -> bool {
 
 // An i32 array stored inline in the borrowed record. Its header and
 // elements have no other live reference during the update.
-fn owned_array(c: Context, header: Node, work: Work&) -> i64, i64 {
+fn owned_array(c: Context, header: Node, work: Work&, grow: bool = false) -> i64, i64 {
     let ir = c.ir;
     let base = if header.kind == N_UNARY && header.integer == 23 && header.left >= 0 { ir.nodes[header.left] } else { header };
     let view = base.kind == N_NAME && exclusive_array(ir, base.ty);
@@ -3550,6 +3567,11 @@ fn owned_array(c: Context, header: Node, work: Work&) -> i64, i64 {
     }
     let slot, key = table_member(c, header, work);
     if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    if view {
+        if key == 1 { work.pair_first = true; }
+        if key == 2 { work.pair_second = true; }
+        if grow { work.pair_growth = true; }
+    }
     return slot, key;
 }
 
@@ -3594,7 +3616,7 @@ fn resize_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
        ir.nodes[fill.left].ty != I64 || ir.nodes[fill.left].coerced >= 0 {
         reject(ir, fill, "expected a fill value of minus one");
     }
-    let slot, key = owned_array(c, header, work);
+    let slot, key = owned_array(c, header, work, true);
     out.append(str("S.update(S.apply(~S.resize, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
     expr(c, header.next, work, out);
     out.append(str(", S.apply(~S.row_cell, S.boundary(False{}, 32n), S.Good{S.PendingRow{Nil{}}}))), v",
@@ -11312,7 +11334,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         return;
     }
     var bindings: Binding[>..] = [];
-    let output_slot = edit_slot(ir, f);
+    let pair = work.ordinal == 0 && array_pair(ir, f);
+    let output_slot = if pair { 0 } else { edit_slot(ir, f) };
     work.revising = returns_receiver(ir, f);
     var cell = if output_slot >= 0 { output_slot } else if word_cell(ir, f) >= 0 { word_cell(ir, f) }
                    else if stateful(ir, f) { 0 } else { -1 };
@@ -11341,6 +11364,18 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if pair {
+        for i in 2 { work.views.push(ArrayView { bindings[i].symbol, bindings[i].ty, i + 1 }); }
+        var todo: i64[>..] = [f.right];
+        out.append("  S.bind(S.put(1n, S.member(v0, 0n), S.put(2n, S.member(v1, 0n), S.blank())), +v0 => ");
+        array_actions(ir, f, 0, &bindings, &todo, work, out);
+        if !work.pair_first || !work.pair_second || !work.pair_growth {
+            reject(ir, f, "expected updates to both arrays and a resize");
+        }
+        work.views.clear();
+        out.append(")\n\n");
+        return;
+    }
     if places_rows(ir, f) {
         work.memory = true;
         out.append("  ");

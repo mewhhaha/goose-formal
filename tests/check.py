@@ -1372,7 +1372,7 @@ def compiler_runtime(name, folder):
     elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
         import array_push
         array_push.check(folder)
-    elif name in ("life_par_sr_set", "life_par_ss_set"):
+    elif name in ("life_paged_set", "life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
     elif name == "life_par_set_wl_r2s":

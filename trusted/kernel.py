@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
+from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, by_value, called_queries, element_bytes, holds_variables, leaves,
                       limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
                       projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
@@ -1722,7 +1722,12 @@ def borrowed_array(capture, record):
     enlarged = "collected" in capture["functions"][0] and not ref["flags"]
     views = {}
     for fn in capture["functions"]:
-        for param in siblings(nodes[fn["root"]]["first"], nodes):
+        params = siblings(nodes[fn["root"]]["first"], nodes)
+        if array_pair(fn):
+            # Only the first descriptor carries "others". The two
+            # arguments can share a type, but not a witness of a write.
+            params = [params[0 if "others" in record else 1]]
+        for param in params:
             borrow = types.get(param["type_id"], {})
             if borrow.get("kind") == 7 and borrow["element"] == array["id"]:
                 views[param["symbol"]] = field, param["type_id"]
@@ -3537,6 +3542,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid output buffer argument")
         params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
     records = []
+    direct_arrays = array_pair(root)
     if projected:
         records = [projected, *projected.get("others", [])]
         positions = record_positions(root)
@@ -3554,7 +3560,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         named = effect.get("procedure") is True and effect.get("written") in writable
         if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
                 or not root["results"] and receiver is None and not stores and not writer and not named and "steps" not in effect
-                and len(writable) != (2 if link == "list" else 1)
+                and len(writable) != (2 if link == "list" or direct_arrays else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         # The address of a record passed by value can be that of the caller's own row, so nothing may
@@ -3647,7 +3653,17 @@ def audit_inputs(kernel, signature, capture, function, target):
         elif signature.get("collected") is not None:
             raise ValueError("invalid array of collected numbers")
         grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow") and collected is None and placed is None]
-        if grown != (resized or []) or (resized is not None and (
+        if direct_arrays:
+            # Source inputs are separate one-field records. The result
+            # keys 1 and 2 distinguish their two field-zero arrays.
+            if (resized != [1, 2] or any(type(i) is not int for i in resized)
+                    or grown != [0, 0] or positions != [0, 1]
+                    or any(r["declaration"] != -1 or r["name"] != "i32[>..]&" for r in records)
+                    or any(f["table"]["mode"] != "inline" or f["table"]["row"] != 4 for f in fields)
+                    or any(t not in range(1, 10) for t in params[2:]) or capture.get("inlined")
+                    or any(k in root for k in ("stores", "lists", "loops", "collected", "placed", "writer"))):
+                raise ValueError("invalid pair of resized arrays")
+        elif grown != (resized or []) or (resized is not None and (
                 len(records) != 1 or read_only(records[0]) or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
             raise ValueError("invalid enlarged array layout")
@@ -3946,6 +3962,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     procedure = emission if emission and emission.get("procedure") else None
     joined = {i: base for i, _, base in joined_records(root)} if procedure else {}
     shifts = {i: shift for i, shift, _ in joined_records(root)} if procedure else {}
+    if direct_arrays:
+        joined = {0: 0, 1: records[0]["bytes"]}
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
         beside = procedure and position not in joined
@@ -4048,7 +4066,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             elif not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
-                cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
+                key = nat(position + 1) if direct_arrays else ordinal
+                cells = constructor("Wasm_3a_Entry", offset, key, slot, cells)
         if reserved:
             cells = constructor("Wasm_3a_Cell", *reserved, cells)
         if position in inner_pointers and target is not None:
