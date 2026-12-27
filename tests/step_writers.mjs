@@ -636,6 +636,14 @@ const UPDATES = {
     reset(module, {watch_lfp_gen: -1n, watch_lfp_env0: 0n, watch_lfp_env1: 0n,
                    watch_lisl_fp_gen: -1n, watch_lisl_fp_env0: 0n, watch_lisl_fp_env1: 0n});
   },
+  wchk_note_op_fn([module], sym, op, lf, rf, rt) {
+    if (!module.watch_chk_rec_active || sym < 0n) return;
+    const ids = module.watch_chk_op_by_sym, ops = module.watch_chk_op_recs;
+    if (sym >= BigInt(ids.length)) resize(ids, next(sym), -1n);
+    if (at(ids, sym) >= 0n) return;
+    ids[Number(sym)] = BigInt(ops.length);
+    ops.push({op: word(op), left_tid: word(lf), right_tid: word(rf), res_tid: word(rt)});
+  },
   watch_chk_note_call([module], sym, tok) {
     if (!module.watch_chk_rec_active || !module.watch_chk_rec_frames.length || sym < 0n) return;
     module.watch_chk_rec_calls.push({sym: word(sym), tok: word(tok)});
@@ -887,6 +895,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   };
   const resized = signature.emission?.fits ?? [];
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
+  const notes = new Set();
   const rootMarks = new Set();
   const contentsPaths = new Set();
   // The compiled code names a module variable by its address.
@@ -982,6 +991,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    const opCount = name === "wchk_note_op_fn" ? model[0].watch_chk_op_recs.length : undefined;
+    const oldIds = name === "wchk_note_op_fn" ? model[0].watch_chk_op_by_sym.length : undefined;
     const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
     const before = name === "life_set_contents" && {
       epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
@@ -1017,6 +1028,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       const {frame, class_frame} = roots[Number(args[0])];
       if (frame !== class_frame) rootMarks.add(frame === island ? "frame" : "class_frame");
     }
+    if (opCount !== undefined) {
+      const [sym] = args;
+      const {watch_chk_rec_active: active, watch_chk_op_recs: ops} = model[0];
+      notes.add(!active ? "inactive" : sym < 0n ? "negative" : ops.length === opCount ? "duplicate" :
+        sym < BigInt(oldIds) ? "vacant" : sym === BigInt(oldIds) ? "end" : "gap");
+    }
     if (before) {
       const {held_epoch, cls_self_dirty, dirty_groots, root_stamps} = model[0];
       if (!before.dirty && cls_self_dirty) contentsPaths.add("observer");
@@ -1030,6 +1047,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   // Keep the length writers' previous coverage and exercise their index check too.
   const lengthWriter = name === "cg_length_load" || name === "cg_length_store";
   if (lengthWriter) assert(counts.faults > 0, `${name} never tried an invalid type index`);
+  if (name === "wchk_note_op_fn") {
+    assert.deepEqual(notes, new Set(["inactive", "negative", "duplicate", "vacant", "end", "gap"]));
+    assert(counts.faults > 100 && counts.returns > 18000);
+  }
   if (name === "life_mark_root_read") {
     assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");
     assert(counts.returns > 15000 && counts.faults > 2000, "exercise both valid and out-of-range root indices");

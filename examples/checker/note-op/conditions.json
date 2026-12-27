@@ -1,0 +1,11 @@
+[
+  {"function": "wchk_note_op_fn", "requires":
+    ["||", ["||", ["!", ["field", "module", "watch_chk_rec_active"]], ["signed<", "op_sym", 0]],
+    ["&&", ["fits-i32", "op"],
+    ["&&", ["fits-i32", "lf"],
+    ["&&", ["fits-i32", "rf"],
+    ["&&", ["fits-i32", "rt"],
+    ["&&", ["fits-i32", ["len", ["field", "module", "watch_chk_op_recs"]]],
+    ["&&", ["signed>=", ["len", ["field", "module", "watch_chk_op_by_sym"]], 0],
+           ["<=", ["i64.add", "op_sym", 1], 4294967295]]]]]]]]}
+]

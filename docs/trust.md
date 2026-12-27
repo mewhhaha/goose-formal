@@ -1554,6 +1554,17 @@ proof, since its receipt would say nothing about these pools. The receipt names 
 the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
 else. `tests/FitCases.bend` lists wrong bodies that have to fault.
 
+[`wchk_note_op_fn`](../examples/checker/note-op) resizes a module variable.
+When recording is off or the symbol is negative, it leaves all three variables
+unchanged. Otherwise the symbol table length must fit signed 64 bits and the
+incremented symbol must fit unsigned 32 bits. The four operation fields and
+the old operation count must fit signed 32 bits. The proof extends the symbol
+table through the requested index with −1 entries if needed. A nonnegative
+entry keeps its old operation. A negative one gets the old operation count,
+and the function appends the four fields to a different module array.
+The [tests](../tests/note_op.py) redirect the resize and the count read to
+the wrong module array, among other changes.
+
 [`life_mark_root_read`](../examples/lifetimes/mark-root-read) requires a root index in bounds
 and both the roots and the read marks to have fewer than 2³² rows. Under these conditions
 the proof gives the entire projected record on return. A positive activity, a clear dirty

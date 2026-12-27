@@ -1258,6 +1258,9 @@ def compiler_runtime(name, folder):
     elif name == "life_set_contents":
         import set_contents
         set_contents.check(folder)
+    elif name == "wchk_note_op_fn":
+        import note_op
+        note_op.check(folder)
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
