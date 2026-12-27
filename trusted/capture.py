@@ -586,7 +586,7 @@ def frame_queries(functions, reading=False):
     The frame query calls itself from field loops and from one helper,
     whose body is inlined at its call. Each other query starts with fresh
     budgets, taken from the lengths of the caller's tables. The checked
-    function is the frame query or its helper.
+    function is the frame query, its helper or a guarded scan over both tables.
     """
     root, = [f for f in functions if "frame" in f]
     layout, plan = root.get("projected"), root["frame"]
@@ -608,10 +608,15 @@ def frame_queries(functions, reading=False):
     entry = functions[0]
     # While the query is read, its caller is not complete yet.
     if entry is not root and not reading:
-        require(entry["root"] == helper["root"] and entry["params"] == root["params"] and entry["slots"] == [0, 1] and entry["results"] == [5]
+        scan = entry.get("guarded_scan", {}).get("updating") is True
+        require((scan and entry["root"] != helper["root"]
+                 or not scan and entry["root"] == helper["root"] and "guarded_scan" not in entry)
+                and entry["params"] == root["params"] and entry["slots"] == [0, 1]
+                and entry["results"] == ([1] if scan else [5])
                 and entry.get("projected") == layout and entry.get("revision") == plan["keys"]
-                and entry.get("walk") == [0, plan["links"]] and not any(k in entry for k in (*recursive, "descent_query", "receiver_walk")),
-                "expected the helper of a frame query as its caller")
+                and entry.get("walk") == [0, plan["links"]]
+                and not any(k in entry for k in ("fold", "descent", "tail_query", "descent_query", "receiver_walk")),
+                "expected a helper or updating guarded scan as the caller of a frame query")
     nested = [f for f in functions[1:] if any(k in f for k in recursive)]
     for f in nested:
         fold = f.get("fold", {})
@@ -9967,6 +9972,8 @@ class Projection(KnownCalls, GeneralLoops):
         Carry the cursor and flags together. A pure step yields (again,
         state). The walk tests that bit before advancing, so break exits
         with the updated flags without charging a further loop test.
+        A step that can update the receiver must instead run exactly once.
+        ShortFold returns its state on either exhaustion of the list or break.
         """
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
@@ -10016,10 +10023,24 @@ class Projection(KnownCalls, GeneralLoops):
                 and get(link["left"])["kind"] == 18 and get(get(link["left"])["left"])["symbol"] == local["symbol"],
                 "expected the successor from the borrowed row")
 
+        updating = self.changes_receiver(fn, block)
+        if updating:
+            require(entry["index"] == 0 and entry["results"] == [1] and entry["slots"] == [0, 1]
+                    and entry["params"] == [entry["projected"]["id"], 5]
+                    and entry.get("revision") is not None and entry["revision"] != field,
+                    "expected an updating scan over a separate link table")
+
         def state(resume=None):
             tree = f"G.Name{{{slots[-1]}n}}"
             for slot in reversed(slots[:-1]):
                 tree = f"G.Pair{{G.Name{{{slot}n}}, {tree}}}"
+            if updating:
+                tree = f"G.Pair{{G.Name{{{owner}n}}, {tree}}}"
+                if resume is None:
+                    return tree
+                # ShortFold expects ((stop, packed state), successor).
+                stop = not resume
+                return f"G.Pair{{G.Pair{{G.Boolean{{{stop}{{}}}}, {tree}}}, G.Name{{{cursor}n}}}}"
             return tree if resume is None else f"G.Pair{{G.Boolean{{{resume}{{}}}}, {tree}}}"
 
         seen = set()
@@ -10038,7 +10059,7 @@ class Projection(KnownCalls, GeneralLoops):
                         and n["type_id"] == 0 and n["left"] == n["right"] == n["first"] == n["third"] == -1,
                         "expected a jump to the current scan")
                 jumps.append(n["id"])
-                return state("False" if n["kind"] == 34 else "True")
+                return state(n["kind"] == 35)
             if n["kind"] == 10:
                 require(not n["flags"] & (1 | (1 << 23)) and n["type_id"] == get(n["right"])["type_id"],
                         "expected an immutable scan binding")
@@ -10054,7 +10075,13 @@ class Projection(KnownCalls, GeneralLoops):
                 return f"G.Let{{{slot}n, {init}, {sequence(tail, scope, rest)}}}"
             require(n["kind"] == 27 and n["type_id"] == 0 and get(n["left"])["type_id"] == 1,
                     "expected a local scan guard")
-            test = self.term(n["left"], scope)
+            prefixes = []
+            guard = get(n["left"])
+            if updating and self.changes_receiver(fn, guard):
+                require(guard["next"] == -1, "unexpected continuation after a scan guard")
+                test = self.query_value(fn, guard, scope, prefixes)
+            else:
+                test = self.term(n["left"], scope)
             after = sequence(tail, scope.copy(), rest)
 
             def branch(id_, alternative=False):
@@ -10070,9 +10097,12 @@ class Projection(KnownCalls, GeneralLoops):
 
             yes = branch(n["right"])
             no = branch(n["third"], True) if n["third"] >= 0 else after
-            return f"G.If{{{test}, {yes}, {no}}}"
+            choice = f"G.If{{{test}, {yes}, {no}}}"
+            for prefix in reversed(prefixes):
+                choice = f"{prefix} {choice}}}"
+            return choice
 
-        actions = sequence(actions[2:], inner, state("True"))
+        actions = sequence(actions[2:], inner, state(True))
         step = f"G.Let{{{node}n, {borrow}, G.Let{{{cursor}n, {value}, {actions}}}}}"
         result, finish = self.local_assign(final, scope)
         require(result in {self.bindings[s]["slot"] for s in outer} and get(final["left"])["type_id"] == 1
@@ -10085,8 +10115,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
         packed = f"G.Name{{{tmp}n}}"
-        part = packed
-        bindings = []
+        part = f"G.Second{{{packed}}}" if updating else packed
+        bindings = [(owner, f"G.First{{{packed}}}")] if updating else []
         for j, slot in enumerate(slots):
             bindings.append((slot, part if j == len(slots) - 1 else f"G.First{{{part}}}"))
             part = f"G.Second{{{part}}}"
@@ -10095,6 +10125,23 @@ class Projection(KnownCalls, GeneralLoops):
             for slot, init in reversed(items):
                 tree = f"G.Let{{{slot}n, {init}, {tree}}}"
             return tree
+
+        entry["guarded_scan"] = {"loop": loop["id"], "slots": slots, "owner": saved, "state": tmp,
+                                 "result": result, "jumps": jumps}
+        if updating:
+            require(entry.get("walk") == [owner, field] and "walks" not in entry,
+                    "expected one shared link table for all scan queries")
+            entry["guarded_scan"]["updating"] = True
+            flag, record = self.temporary(fn, block), self.temporary(fn, final)
+            # Scope all the child queries to their own recursion before
+            # expanding the field loop. The scan itself has no Recur edge.
+            # Force each answer once before projecting its components.
+            step = f"G.Share{{{bind(bindings, step)}}}"
+            fold = f"G.ShortFold{{{tmp}n, {cursor}n, {flag}n, {record}n, {condition}, {step}}}"
+            walk = f"G.RankedTree{{{saved}n, {entry['revision']}n, {field}n, {fold}}}"
+            answer = bind(bindings, f"G.Pair{{{finish}, G.Name{{{owner}n}}}}")
+            init = [*starts, (tmp, state()), (flag, "G.Boolean{False{}}"), (tmp, f"G.Share{{G.Second{{{walk}}}}}")]
+            return result, f"G.Block{{{bind(init, answer)}}}"
 
         test = bind(bindings[:1], condition)
         move = bind(bindings, step)
@@ -10105,8 +10152,6 @@ class Projection(KnownCalls, GeneralLoops):
         step = f"G.Second{{{move}}}"
         found = bind([(tmp, step)], finish)
         walk = f"G.Walk{{{saved}n, {field}n, {tmp}n, {test}, {stop}, {found}, {step}, {finish}}}"
-        entry["guarded_scan"] = {"loop": loop["id"], "slots": slots, "owner": saved, "state": tmp,
-                                 "result": result, "jumps": jumps}
         return result, f"G.Block{{{bind(starts, bind([(tmp, state())], walk))}}}"
 
     def loop_seed(self, decl, *, deep=False):
@@ -10357,7 +10402,11 @@ class Projection(KnownCalls, GeneralLoops):
                                                  "name": None, "node": n["id"]}
                     slot, updated = self.guarded_scan(fn, branch, scope, saved)
                     prefixes.insert(before_guard, f"G.Let{{{saved}n, G.Name{{{owner}n}},")
-                    prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, G.Name{{{slot}n}}}},")
+                    if self.functions[fn["id"]]["guarded_scan"].get("updating"):
+                        keep = f"G.Pair{{G.Name{{{slot}n}}, G.Name{{{owner}n}}}}"
+                        self.save_result(fn, branch, slot, f"G.Share{{G.If{{{cond}, {updated}, {keep}}}}}", prefixes)
+                    else:
+                        prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, G.Name{{{slot}n}}}},")
                 elif action["kind"] == 36 and action["next"] == -1:
                     slot, previous, updated = self.update(action, scope, (fn, None))
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")

@@ -1944,8 +1944,9 @@ The 411-root compiler plan still needs full CI on the proposed merge.
 (`codegen_c_storage.goose:130`, root 713264, Wasm index 2802) joins
 `cc_self_run` and `cc_self_relative_image`. At that revision only
 `cc_stage_kind` (639234) decoded without a receipt. It now has a [full
-proof](#the-remaining-decoded-caller-in-159). The other 22 roots still have projection
-gaps. The whole-tree Python surveys of the base and checkpoint were
+proof](#the-remaining-decoded-caller-in-159). The other 22 roots had
+projection gaps at that checkpoint. The [flat scan checks](#two-guarded-loops-in-one-wasm-quote)
+revisit the eight callers in its group. The whole-tree Python surveys of the base and checkpoint were
 byte-identical, including diagnostics, at **418/2,803** projected roots.
 The previously reported recursive query binding gap for
 `cc_empty_global_owner_init` is outside this sample.
@@ -2158,12 +2159,16 @@ miss and negative image reply.
 
 ### Conditional execution of the other guarded loops
 
-After replaying the group, use the same module archive for two separate
-checks. Neither issues a compiler receipt.
+After replaying the group, use the same module archive for the following
+checks. The step and mutation checks need the `cc_image_type` member to
+bind the resolver and projection. These checks do not issue compiler receipts.
 
 ```sh
 python3 tests/guarded_dependencies.py "$dir/module.json"
 python3 tests/guarded_steps.py "$dir/module.json"
+python3 tests/guarded_flat.py "$dir/module.json"
+python3 tests/guarded_readers.py "$dir/module.json"
+python3 tests/guarded_bindings.py "$dir/module.json"
 ```
 
 The [dependency check](../tests/guarded_dependencies.py) matches 69
@@ -2198,6 +2203,112 @@ mode.
 
 The variable-prefix scan has no step check, because
 [its whole function](../examples/memo/prefix_frame/LAWS.bend) is proved.
+
+#### The flat loop in #159
+
+The [flat rule](../tests/guarded_steps/FlatScanRule.bend) specifies
+`cc_flat_relative_image`, including the size guard, cache hits at bit 6
+and publication on a miss. It uses the existing rules for the four child
+queries on the rows returned by each preceding call. Padding advances
+without looking up a type. Invalid fields break with `ok` cleared, so
+the outer predicate can still write the negative result.
+
+The [induction](../tests/guarded_steps/FlatScanRounds.bend) proves the
+loop part for any fuel using `W.rounds`. Its conclusion retains the
+owner, key, advanced cursor, relative flag, ok flag, saved alias and
+complete mutable state. A further backedge at zero fuel traps. Only
+the selected path needs [child execution premises](../tests/guarded_steps/FlatScanCalls.bend).
+These require the actual interpreter result and returned rows for each
+reached child, and the same table extent at each turn and the frame
+comparison. The [result proof](../tests/guarded_steps/FlatScanFinish.bend)
+executes the next 17 bytes at offset 1449. A normal loop exit puts
+`ok && relative` in local 3 and preserves the owner, key and returned rows.
+
+The [examples](../tests/guarded_steps/FlatScanExamples.bend) instantiate
+the loop and result theorem for an array miss in the actual linked
+`cc_image_type` body, followed by a scalar and a break. The result is
+false, and bit 3 set by the child survives in the final table. The three
+unselected bodies trap. A separate witness checks
+the four-call execution premises on a fixed trace with simple bodies.
+
+The [mutation check](../tests/guarded_flat.py) validates and re-encodes
+three edited Wasm bodies. BendTT rejects exiting on padding, returning
+from the function instead of breaking, and leaving the relative flag
+false. It rejects a replacement child returning the same positive image
+answer with unchanged rows, and a rule that discards the frame call's
+returned rows. The checker first accepts the original proofs with the
+same dependencies.
+
+### Receiver updates inside the flat scan
+
+Both source readers now project `cc_flat_relative_image` on Goosew
+`2ac9298` at `-O2` (root 713586, Wasm index 2806). Its 18 captured
+declarations include the nested frame query and the pure guarded scan
+in `cc_self_relative_image`. The new path applies only when the updating
+scan itself is the requested root.
+
+The IR reader uses `G.ShortFold` to run a step once and keep its last
+state even on a break. A step packs the current receiver, successor and
+flags. The link table bounds the visits, with no extra test on break.
+The existing query reader handles the short-circuit operands and reads
+each borrowed field from the latest receiver. The Goose extractor threads
+that receiver through both the next visit and the post-loop assignment.
+On the path that bypasses the scan, both readers retain updates by the
+outer size guard.
+
+The [reader test](../tests/guarded_readers.py) generates the two trees
+from the same checked input, validates the source and checks the quoted
+interpreter tree against BendTT. The [continuation laws](../tests/guarded_steps/FlatScanReaders.bend)
+select the reference branch from that tree and split its execution at
+the guard. They check the receiver, cursor and both flags for arbitrary
+successful answers and check that a fault cannot continue the scan.
+A separate witness executes the captured function on a memo hit.
+
+On two misses, the independent flat rule and the lowered model produce
+the same entire returned record. In the first, the image query writes a
+positive answer before a later field breaks. In the second, the image
+and fixed-storage queries both write negative answers and the guard
+itself breaks. Direct conversion of the entire captured function on
+these misses exceeds the kernel's fuel, so the continuation laws leave
+the guard answer as a parameter. The test checks the original proofs
+before dropping the updated receiver in each tree or leaving the
+relative flag stale in the lowered step.
+
+These are concrete cases. The loop theorem still needs proofs of the
+actual linked child bodies in this execution mode, and of the surrounding
+entry and writeback code. No new function receipt follows from this test.
+The separate [runtime test](../tests/guarded_layout.py) exercised 32 flat
+calls with full memory comparison and rejected four edits.
+
+### Two guarded loops in one Wasm quote
+
+The [binding test](../tests/guarded_bindings.py) reads the same archive
+and quotes the 14 linked bodies, including the resolver. The root
+returns a Boolean, while the frame query and its helper each return
+an integer. The pair still uses its own recursion budget. Both the
+caller and `cc_self_relative_image` walk the link table. Each requires
+a separate `W.looping` proof on its own code. The kernel checks the
+original instruction spans and call bindings, including the back edges
+of six more recursive queries.
+
+The [cached case](../tests/guarded_steps/FlatScanCached.bend) executes
+the full linked body, the captured expression and the lowered model on
+one struct whose key matches and whose memo bits 6 and 7 hold code 2.
+All three must return true without changing the tables. The proof
+splits the linked body at the initial bounds test. The next block
+receives the original locals plus the types header in local 5. The
+proof follows the memo hit to the function exit, then composes the
+two blocks under `W.enter_pair`. A separate mutation changes the
+comparison to code 3 and supplies its own encoding proof. With the
+original dependencies the cached return law passes. With that one
+instruction changed the kernel rejects the same law.
+
+Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
+on the raw `-O2` archive gave one Python projection, one Goose
+projection and one decoded target. All three are `cc_flat_relative_image`.
+The other seven still fail at least one source reader. The quote ends
+before the general execution claim, so there are **zero new receipts**
+in this group. The linked scan paths still need execution proofs.
 
 ## Specify the return value
 

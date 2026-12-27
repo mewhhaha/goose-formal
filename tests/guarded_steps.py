@@ -3,7 +3,8 @@
 Use python3 tests/guarded_steps.py path/to/module.json after current group replay.
 Calls outside a selected loop are not executed. The direct callees in the
 flat and tail loops are quantified code parameters with explicit execution
-premises. None of these checks gives the containing predicate a verifier verdict.
+premises. FlatScanExamples includes the induction over the flat loop.
+None of these checks gives the containing predicate a verifier verdict.
 """
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ import ./Encode.bend as E
 """
 FIXED, WIDTH = "cc_fixed_storage", "cc_region_width"
 IMAGE, SIZE, RECORD = "cc_image_type", "cc_size_class", "root_struct_type"
+FLAT_CHILDREN = {IMAGE: "image", FIXED: "fixed", WIDTH: "width", FRAME: "frame"}
 
 
 def columns(ir, table, names, rest="W.Unknown{}"):
@@ -144,6 +146,28 @@ def loop(binary, index, resolver, name, children, projection):
     same(whole.code.count("W.Loop{" + tree + ","), 1, "loop at decoded instruction boundary")
     body, calls = decode(data[offset:offset + reader.i], bodies)
     same(tree, body.code, "complete loop through end instruction")
+    if name == FLAT:
+        # The block around the loop consumes the exit before the 17-byte
+        # result expression. Its end also closes the surrounding guard.
+        end = offset + reader.i
+        same(data[end], 0x0b, "flat loop wrapper")
+        tail = layout.Reader(data[end + 1:])
+        result = wasm.sequence(tail, arity)
+        same(whole.code.count("W.Block{W.Loop{" + tree + ",\n    W.End{}},\n    " + result),
+             1, "result immediately after the loop block")
+        suffix = data[end + 1:end + 1 + tail.i]
+        projection += f"""def image_index() ->
+  {{T.cc_image_type_index() == {wasm.groups(index[IMAGE])} : W.Immediate}}:
+  {{==}}
+
+def result() -> W.Code:
+  {result}
+
+def result_bytes() ->
+  {{E.bytes(result()) == {wasm.byte_list(suffix)} : List<&2,Nat>}}:
+  {{==}}
+
+"""
     for i, value in bodies.items():
         tree = tree.replace(f"callee{i}()", value)
     params = ",".join(f"+{value}: W.Code" for value in children.values())
@@ -166,16 +190,17 @@ def generate(path, work):
     index, binary, resolver, views = inputs(path, work)
     for name, label, children in (
         (TAIL, "TailScan", {FIXED: "fixed", WIDTH: "width"}),
-        (FLAT, "FlatScan", {IMAGE: "image", FIXED: "fixed", WIDTH: "width", FRAME: "frame"}),
+        (FLAT, "FlatScan", FLAT_CHILDREN),
     ):
         (work / f"{label}Target.bend").write_text(loop(binary, index, resolver, name, children, views[name]))
+    return index, binary, resolver
 
 
 def check(path):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         generate(path, work)
-        for name in ("TailScanTarget", "FlatScanTarget", "TailScanStep", "FlatScanStep"):
+        for name in ("TailScanTarget", "FlatScanTarget", "TailScanStep", "FlatScanStep", "FlatScanExamples"):
             print(f"Checking {name}", flush=True)
             subprocess.run(["bend", f"{name}.bend", "--verdict"], cwd=work, check=True)
 

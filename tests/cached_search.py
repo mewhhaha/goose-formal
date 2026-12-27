@@ -66,8 +66,8 @@ REFUSED = [
     ("frame", [("width(p, id) == 90", "p.types[id].kind == 1")], "expected a cached query before the frame queries"),
 ]
 
-# Only the query and its helper can be read as the pair. The extractor has no
-# such rule, so these cases concern the capture alone.
+# Outside the pair, only a guarded scan that updates its receiver can
+# enter the frame query. These plain callers test the capture alone.
 CALLERS = [
     "fn outer(p: Program&, id: i64) -> i64 { return frame(p, id); }",
     "fn outer(p: Program&, id: i64) -> i64 { let a = frame(p, id); let b = component(p, a); return a + b; }",
@@ -114,7 +114,7 @@ def check(goosew):
             try:
                 capture.capture_root(ir, root)
             except ValueError as error:
-                assert "expected the helper of a frame query as its caller" in str(error), (caller, str(error))
+                assert "expected a helper or updating guarded scan as the caller of a frame query" in str(error), (caller, str(error))
             else:
                 raise AssertionError(f"accepted {caller}")
     # Both functions of the pair stay callees of any other function.

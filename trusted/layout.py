@@ -460,13 +460,28 @@ def aggregate_loops(data, index, *, require_array, loops=3):
     expect(sites == [1] * loops, "expected one recursive child in each aggregate loop")
 
 
-def scan_binding(functions):
+def scan_bindings(functions):
     """A guarded scan and its callers must agree on both table roles."""
     scans = [fn for fn in functions if "guarded_scan" in fn]
     if not scans:
-        return None
-    expect(len(scans) == 1, "expected a single guarded scan declaration")
-    root, scan = functions[0], scans[0]
+        return {}
+    root = functions[0]
+    result = {}
+    if root.get("guarded_scan", {}).get("updating") is True:
+        # The outer Boolean caller and the scan below its frame query
+        # each need their own loop theorem on different code.
+        expect(len(scans) == 2 and any("frame" in fn for fn in functions[1:])
+               and scans[1]["root"] != root["root"], "expected two distinct guarded scans")
+        result["entry_scan"] = scans.pop(0)
+    expect(len(scans) == 1 and "updating" not in scans[0]["guarded_scan"],
+           "expected a single guarded scan declaration")
+    result["scan"] = scans[0]
+    for scan in result.values():
+        check_scan(root, scan)
+    return result
+
+
+def check_scan(root, scan):
     # A scan can call a recursive size query, but its enclosing walk
     # cannot also use the aggregate recursion schedule.
     expect("fold" not in root and "descent" not in root, "recursive caller of a guarded scan")
@@ -480,22 +495,20 @@ def scan_binding(functions):
            and scan.get("revision") is not None and scan["revision"] == root.get("revision")
            and scan["revision"] != root["walk"][1] and not scan.get("fold") and not scan.get("descent"),
            "guarded scan receiver, key or traversal differs from caller")
-    return scan
 
 
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
-    scan = scan_binding(functions) if target.get("nested") else None
-    if scan:
+    scans = scan_bindings(functions) if target.get("nested") else {}
+    expect(scans.keys() == target.keys() & {"entry_scan", "scan"}, "unexpected guarded scan binding")
+    for key, scan in scans.items():
         matches = [entry for entry in [target, *target["callees"]]
-                   if entry["function_index"] == target.get("scan")]
+                   if entry["function_index"] == target[key]]
         expect(len(matches) == 1 and not matches[0].get("runtime")
                and all(matches[0][k] == v for k, v in describe(scan).items())
                and (matches[0] is target) == (scan is functions[0]),
                "saved scan differs from captured declaration")
-    else:
-        expect("scan" not in target, "unexpected guarded scan binding")
     expect(("cursor" in target) == (bool(target.get("nested")) and "receiver_walk" in functions[0]),
            "receiver walk differs from captured declaration")
     expect(("descent" in target) == ("descent_query" in functions[0]),
