@@ -296,10 +296,11 @@ def rebuilt(term, change=None, stop=None):
     built = {}
 
     def build(term):
-        if term.name == "#":
-            return term
         if term not in built:
             new = stop(term) if stop else None
+            if new is None and term.name == "#":
+                # The literal can match, but its integer payload isn't a term.
+                new = term
             if new is None:
                 # A list keeps the stack of the interpreter itself shallow.
                 args = tuple([build(a) for a in term.args])

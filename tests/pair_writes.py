@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -517,12 +517,17 @@ def check(folder):
         changes.extend([(store, "integer", 36), (store, "symbol", root), (store, "right", index["right"]),
                         (index, "type_id", 5), (index, "third", index["right"]), (index, "integer", 1),
                         (member, "symbol", other), (member, "type_id", 9)])
+    writable = []
     for local in [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in ir["types"]
                   and ir["types"][n["type_id"]]["kind"] == 7]:
         index = nodes[nodes[local["right"]]["left"]]
         member = nodes[index["left"]]
         changes.extend([(local, "flags", local["flags"] | 1), (index, "third", index["right"]),
-                        (member, "symbol", fields[0]), (ir["types"][local["type_id"]], "flags", 0)])
+                        (member, "symbol", fields[0])])
+        writable.append((ir["types"][local["type_id"]], "flags", 0))
+    # A writable borrow has its own reading, but cannot reuse a const declaration.
+    if writable:
+        reject_stale_source(folder, ir, root, body, writable)
     # A local of a branch must keep its type and end there. A `var` that never
     # changes is the same program, but only the rule for statements in any order reads it.
     names = [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in (5, 9)]
