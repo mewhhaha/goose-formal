@@ -21,8 +21,8 @@ def Count(a: R.ABI,ys: K.Rows()) -> Data:
 def Returned(body: W.Code,a: R.ABI,+xs: K.Rows(),ys: K.Rows(),ls: W.Locals,j: Nat,m: Nat,n: Nat,r: W.Flow) -> Type:
   {R.finish(Q.child(body,P.owner(a,xs),ys,I.key(xs,j),ls,m,n)) == r : W.Flow}
 
-# The table is supplied at the selected call, not when the four
-# bodies are linked. The same saved type index names its current row.
+# Each selected call receives the current table. The saved type
+# index names its row after any writes by earlier queries.
 def Answer(body: W.Code,+a: R.ABI,xs: K.Rows(),ls: W.Locals,j: Nat,m: Nat,n: Nat,
            -result: @+ys: K.Rows() -> W.Flow) -> Type:
   @+ys: K.Rows() -> @+same: Count(a,ys) -> Returned(body,a,xs,ys,ls,j,m,n,result(ys))
