@@ -21,14 +21,15 @@ USUAL = 3
 # Gigabytes of Bend and BendTT together. The job logs give the largest process
 # of each proof as `peak-kb`, and BendTT needs up to 2 more beside it.
 LARGE = {
+    "cg_sroa_has_padding": 11,
     "cg_branch": 10,
     "operation_reject_if": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
-        opt_kill_sym_only record_diagnostic warn_at
+        opt_kill_sym_only record_diagnostic warn_at cg_sp_call_fix
     """.split(), 8),
     **dict.fromkeys("""
-        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_live node_extra_index
+        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_same_path life_set_live node_extra_index
     """.split(), 6),
     **dict.fromkeys("""
         cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
