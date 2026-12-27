@@ -138,12 +138,32 @@ def transfer(s: W.Stack,ls: W.Locals,st: W.State,m: Nat,budget: Nat) -> W.Flow:
     case W.Stores{saved,base}: W.beside(saved,W.advance_step(W.Copy{},s,ls,base,m,budget))
     case _: W.Trap{}
 
+# The token copy writes [40,72). Keep the two words of the earlier
+# site at [24,40) and nothing else from the old projection. In particular
+# a failed copy cannot leave a previous token available to the tests.
+def kept(node: Nat,t: Nat,row: W.Slot) -> W.Slot:
+  W.Cell{24n,W.Long{node},W.Cell{32n,W.Long{t},row}}
+
+def retain(+node: Nat,+t: Nat,f: W.Flow) -> W.Flow:
+  match f:
+    case W.Fork{b,x,y}: W.Fork{b,retain(node,t,x),retain(node,t,y)}
+    case W.Run{ls,W.EmptyStack{},W.Stores{buffer,W.Copying{W.Saved{},72n,row}}}:
+      W.Run{ls,W.EmptyStack{},W.Stores{buffer,W.Copying{W.Saved{},72n,kept(node,t,row)}}}
+    case _: W.Trap{}
+
+def second(src: W.Slot,ls: W.Locals,+st: W.State,m: Nat,budget: Nat) -> W.Flow:
+  match st:
+    case W.Stores{_,W.Copying{W.Saved{},72n,W.Cell{24n,W.Long{node},W.Cell{32n,W.Long{t},W.Unknown{}}}}}:
+      dest : W.Stack = W.Push{W.Frame{40n},W.EmptyStack{}}
+      retain(node,t,transfer(W.Push{W.Small{32n},W.Push{src,dest}},ls,st,m,budget))
+    case _: W.Trap{}
+
 def step(i: W.Instr,s: W.Stack,ls: W.Locals,st: W.State,m: Nat,budget: Nat) -> W.Flow:
   match i s:
     case W.Copy{} W.Push{W.Small{16n},W.Push{src,W.Push{W.Frame{24n},W.EmptyStack{}}}}:
       transfer(W.Push{W.Small{16n},W.Push{src,W.Push{W.Frame{24n},W.EmptyStack{}}}},ls,st,m,budget)
     case W.Copy{} W.Push{W.Small{32n},W.Push{src,W.Push{W.Frame{40n},W.EmptyStack{}}}}:
-      transfer(W.Push{W.Small{32n},W.Push{src,W.Push{W.Frame{40n},W.EmptyStack{}}}},ls,st,m,budget)
+      second(src,ls,st,m,budget)
     case op stack: W.text_step(op,stack,ls,st,m,budget)
 
 def ran(+code: W.Code,f: W.Flow,+m: Nat) -> W.Flow:
@@ -202,8 +222,15 @@ def unused(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat) ->
 def token(+c: Context,+i: Nat) -> List<&2,Nat>:
   S.row_at(tokens(c),id(c,i))
 
+def decl(+c: Context,+i: Nat) -> Nat:
+  S.cell(S.row_at(frames(c),i),0n)
+
+def cells(+c: Context,+i: Nat) -> W.Slot:
+  W.frame_cells(40n,W.project(token_fields(),token(c,i)))
+
 def token_saved(+c: Context,+i: Nat) -> W.State:
-  saved(c,40n,W.project(token_fields(),token(c,i)))
+  W.text_state(S.Good{S.Buffer{Nil{},V.message(site(c))}},1n,
+    W.Copying{W.Saved{},72n,kept(decl(c,i),id(c,i),cells(c,i))})
 
 def at_token(+c: Context,+i: Nat,+ls: W.Locals) -> W.Locals:
   ptr = W.row_pointer(base(c),32n,token_fields(),tokens(c),id(c,i))
@@ -242,14 +269,20 @@ def back(f: W.Flow) -> W.Flow:
       W.Run{refresh(ls),W.EmptyStack{},W.Stores{buffer,W.Copying{sp,72n,W.Unknown{}}}}
     case _: W.Trap{}
 
-def inspect(f: W.Flow,+m: Nat) -> W.Flow:
+def place(f: W.Flow,+m: Nat) -> W.Flow:
   match f:
-    case W.Jump{0n,ls,st}: back(ran(T.same_place(),ran(T.read_token(),W.Run{ls,W.EmptyStack{},st},m),m))
-    case other: back(other)
+    case W.Jump{0n,ls,st}: ran(T.same_place(),ran(T.read_token(),W.Run{ls,W.EmptyStack{},st},m),m)
+    case other: other
+
+def inspect(f: W.Flow,+m: Nat) -> W.Flow:
+  back(place(f,m))
+
+def select(f: W.Flow,+m: Nat) -> W.Flow:
+  ran(T.unused(),ran(T.read_site(),f,m),m)
 
 def visit(f: W.Flow,+m: Nat) -> W.Flow:
   match f:
-    case W.Run{ls,W.EmptyStack{},st}: inspect(ran(T.unused(),ran(T.read_site(),W.Run{ls,W.EmptyStack{},st},m),m),m)
+    case W.Run{ls,W.EmptyStack{},st}: inspect(select(W.Run{ls,W.EmptyStack{},st},m),m)
     case W.Jump{1n,ls,st}: W.Jump{1n,ls,st}
     case _: W.Trap{}
 
@@ -284,17 +317,22 @@ def Quiet(+c: Context,n: Nat) -> Type:
 def Next(+c: Context,+i: Nat,+f: W.Flow) -> Type:
   &ls: W.Locals -> {f == active(c,i,ls) : W.Flow}
 
-def same(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,ok: Same(c,i)) ->
-  Next(c,i,inspect(W.Jump{0n,visited(c,i,ls),copied(c,i)},m)):
-  (valid,src,at) = ok
+def compared(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,
+             valid: {Nat.is_lt(id(c,i),S.rows(tokens(c))) == True{} : Bool}) ->
+  {place(W.Jump{0n,visited(c,i,ls),copied(c,i)},m) == checked(c,i,ls) : W.Flow}:
   +start : W.Flow = W.Run{visited(c,i,ls),W.EmptyStack{},copied(c,i)}
   +next = found(c,i,ls)
   +in_range = Nat.is_lt(id(c,i),S.rows(tokens(c)))
   %Equal.sym(W.Flow,ran(T.read_token(),start,m),Bool.pick(W.Flow,in_range,next,W.Trap{}),read_token(c,i,ls,m)) :
-    Next(c,i,back(ran(T.same_place(),_,m)))
+    {ran(T.same_place(),_,m) == checked(c,i,ls) : W.Flow}
   %Equal.sym(Bool,in_range,True{},valid) :
-    Next(c,i,back(ran(T.same_place(),Bool.pick(W.Flow,_,next,W.Trap{}),m)))
-  %Equal.sym(W.Flow,ran(T.same_place(),next,m),checked(c,i,ls),same_place(c,i,ls,m)) :
+    {ran(T.same_place(),Bool.pick(W.Flow,_,next,W.Trap{}),m) == checked(c,i,ls) : W.Flow}
+  same_place(c,i,ls,m)
+
+def same(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,ok: Same(c,i)) ->
+  Next(c,i,inspect(W.Jump{0n,visited(c,i,ls),copied(c,i)},m)):
+  (valid,src,at) = ok
+  %Equal.sym(W.Flow,place(W.Jump{0n,visited(c,i,ls),copied(c,i)},m),checked(c,i,ls),compared(c,i,ls,m,valid)) :
     Next(c,i,back(_))
   +emit : W.Flow = W.Jump{0n,at_token(c,i,ls),token_saved(c,i)}
   +continue : W.Flow = W.Jump{1n,at_token(c,i,ls),token_saved(c,i)}
@@ -312,6 +350,22 @@ def skip(+lo: Bool,+hi: Bool,+prev: Bool,+c: Context,+i: Nat,+ls: W.Locals,+m: N
     case False{} False{} True{}: (visited(c,i,ls),{==})
     case False{} False{} False{}: same(c,i,ls,m,ok)
 
+def selected(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,
+             below: {Nat.is_ge(i,S.rows(frames(c))) == False{} : Bool},
+             inside: {Nat.is_lt(i,S.rows(frames(c))) == True{} : Bool}) ->
+  {select(active(c,1n+i,ls),m) == filtered(c,i,ls) : W.Flow}:
+  +before = active(c,1n+i,ls)
+  +hit = loaded(c,i,ls)
+  +bound = S.rows(frames(c))
+  +taken = Bool.pick(W.Flow,Nat.is_lt(i,bound),hit,W.Trap{})
+  %Equal.sym(W.Flow,ran(T.read_site(),before,m),Bool.pick(W.Flow,Nat.is_ge(i,bound),W.Trap{},taken),read(c,i,ls,m)) :
+    {ran(T.unused(),_,m) == filtered(c,i,ls) : W.Flow}
+  %Equal.sym(Bool,Nat.is_ge(i,bound),False{},below) :
+    {ran(T.unused(),Bool.pick(W.Flow,_,W.Trap{},taken),m) == filtered(c,i,ls) : W.Flow}
+  %Equal.sym(Bool,Nat.is_lt(i,bound),True{},inside) :
+    {ran(T.unused(),Bool.pick(W.Flow,_,hit,W.Trap{}),m) == filtered(c,i,ls) : W.Flow}
+  unused(c,i,ls,m)
+
 def counted_down(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,
                  positive: {Cmp.is_le(Z.compare(1n+i,0n)) == False{} : Bool},
                  below: {Nat.is_ge(i,S.rows(frames(c))) == False{} : Bool},
@@ -324,16 +378,7 @@ def counted_down(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat,
   %Equal.sym(W.Flow,D.ran(T.countdown(),before,m),Bool.pick(W.Flow,done,end,before),counted(c,1n+i,ls,m)) :
     Next(c,i,visit(_,m))
   %Equal.sym(Bool,done,False{},positive) : Next(c,i,visit(Bool.pick(W.Flow,_,end,before),m))
-  +hit = loaded(c,i,ls)
-  +bound = S.rows(frames(c))
-  +taken = Bool.pick(W.Flow,Nat.is_lt(i,bound),hit,W.Trap{})
-  %Equal.sym(W.Flow,ran(T.read_site(),before,m),Bool.pick(W.Flow,Nat.is_ge(i,bound),W.Trap{},taken),read(c,i,ls,m)) :
-    Next(c,i,inspect(ran(T.unused(),_,m),m))
-  %Equal.sym(Bool,Nat.is_ge(i,bound),False{},below) :
-    Next(c,i,inspect(ran(T.unused(),Bool.pick(W.Flow,_,W.Trap{},taken),m),m))
-  %Equal.sym(Bool,Nat.is_lt(i,bound),True{},inside) :
-    Next(c,i,inspect(ran(T.unused(),Bool.pick(W.Flow,_,hit,W.Trap{}),m),m))
-  %Equal.sym(W.Flow,ran(T.unused(),hit,m),filtered(c,i,ls),unused(c,i,ls,m)) :
+  %Equal.sym(W.Flow,select(before,m),filtered(c,i,ls),selected(c,i,ls,m,below,inside)) :
     Next(c,i,inspect(_,m))
   skip(low(c,i),high(c,i),previous(c,i),c,i,ls,m,ok)
 
@@ -380,34 +425,44 @@ def looped(+n: Nat,+c: Context,+m: Nat) -> Goal(n,c,m):
     case 0n: +ls => ok => finished(c,ls,m)
     case 1n+ +i: +ls => ok => one(i,c,m,looped(i,c,m),ls,ok)
 
-def start(f: W.Flow,n: Nat,+m: Nat) -> W.Flow:
+def start(f: W.Flow) -> W.Flow:
   match f:
-    case W.Run{ls,W.EmptyStack{},st}: walk(1n+n,W.Run{refresh(ls),W.EmptyStack{},st},m)
+    case W.Run{ls,W.EmptyStack{},st}: W.Run{refresh(ls),W.EmptyStack{},st}
     case _: W.Trap{}
 
-def follow(f: W.Flow,n: Nat,+m: Nat) -> W.Flow:
+def follow(f: W.Flow,+m: Nat) -> W.Flow:
   match f:
-    case W.Run{ls,W.EmptyStack{},st}: start(D.ran(T.begin(),W.Run{ls,W.EmptyStack{},st},m),n,m)
+    case W.Run{ls,W.EmptyStack{},st}: start(D.ran(T.begin(),W.Run{ls,W.EmptyStack{},st},m))
     case _: W.Trap{}
+
+def opening(+c: Context,+q: Nat,+m: Nat) -> W.Flow:
+  follow(D.guarded(given(c),depth(c),q,m),m)
 
 def reached(+c: Context,+q: Nat,+m: Nat) -> W.Flow:
-  follow(D.guarded(given(c),depth(c),q,m),depth(c),m)
+  walk(1n+depth(c),opening(c,q,m),m)
 
-def entered(+c: Context,+q: Nat,+m: Nat,positive: {Cmp.is_le(Z.compare(depth(c),0n)) == False{} : Bool},ok: Quiet(c,depth(c))) ->
-  {send(c,reached(c,q,m)) == inputs(c) : W.Locals}:
+def opened(+c: Context,+q: Nat,+m: Nat,positive: {Cmp.is_le(Z.compare(depth(c),0n)) == False{} : Bool}) ->
+  {opening(c,q,m) == active(c,depth(c),initial(c,q)) : W.Flow}:
   +s = given(c)
   +d = depth(c)
   +done = Cmp.is_le(Z.compare(d,0n))
   +next = D.pending(s,d,q)
+  +goal = active(c,d,initial(c,q))
   %Equal.sym(W.Flow,D.guarded(s,d,q,m),Bool.pick(W.Flow,done,D.skipped(s,d,q),next),D.inspected(s,d,q,m)) :
-    {send(c,follow(_,d,m)) == inputs(c) : W.Locals}
+    {follow(_,m) == goal : W.Flow}
   %Equal.sym(Bool,done,False{},positive) :
-    {send(c,follow(Bool.pick(W.Flow,_,D.skipped(s,d,q),next),d,m)) == inputs(c) : W.Locals}
+    {follow(Bool.pick(W.Flow,_,D.skipped(s,d,q),next),m) == goal : W.Flow}
   %Equal.sym(W.Flow,D.ran(T.begin(),next,m),W.Run{initial(c,q),W.EmptyStack{},stored(c)},begins(c,q,m)) :
-    {send(c,start(_,d,m)) == inputs(c) : W.Locals}
+    {start(_) == goal : W.Flow}
   %Equal.sym(W.Locals,refresh(initial(c,q)),live(c,d,initial(c,q)),first(c,q)) :
-    {send(c,walk(1n+d,W.Run{_,W.EmptyStack{},stored(c)},m)) == inputs(c) : W.Locals}
-  looped(d,c,m)(initial(c,q),ok)
+    {W.Run{_,W.EmptyStack{},stored(c)} == goal : W.Flow}
+  {==}
+
+def entered(+c: Context,+q: Nat,+m: Nat,positive: {Cmp.is_le(Z.compare(depth(c),0n)) == False{} : Bool},ok: Quiet(c,depth(c))) ->
+  {send(c,reached(c,q,m)) == inputs(c) : W.Locals}:
+  %Equal.sym(W.Flow,opening(c,q,m),active(c,depth(c),initial(c,q)),opened(c,q,m,positive)) :
+    {send(c,walk(1n+depth(c),_,m)) == inputs(c) : W.Locals}
+  looped(depth(c),c,m)(initial(c,q),ok)
 
 # Run the same recording body on the locals actually handed over after
 # walking the active stack. No changes to the caller's message or level.

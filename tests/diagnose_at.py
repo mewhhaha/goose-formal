@@ -1,4 +1,4 @@
-"""Check no-note paths and the location call of diagnose_at in the pinned -O2 library."""
+"""Check no-note paths and an emitted note of diagnose_at in the pinned -O2 library."""
 from dataclasses import replace
 import json
 import os
@@ -21,6 +21,17 @@ from trusted.layout import Reader, checked_indices, layout
 APPENDER = 3070
 
 
+def declaration_parts(items):
+    """Stop the first test before its short-circuit RHS can read the node table."""
+    _, declaration, _, _ = record.heads(items, "W.Block")
+    inner = pm.sequence(items[declaration][1][0])
+    sign, *_ = record.heads(inner, "W.If32")
+    skip = next(i + 1 for i, (head, args) in enumerate(inner)
+                if head == "W.Step" and pm.show(args[0]).startswith("W.BrIf{"))
+    return {"intro": items[:declaration], "sign": inner[:sign], "available": inner[sign:skip],
+            "name": inner[skip:], "suffixes": items[declaration + 1:]}
+
+
 def note_parts(code):
     """Split the countdown loop at the two continues and their queries."""
     block, = record.heads(code, "W.Block")
@@ -35,7 +46,8 @@ def note_parts(code):
     return {"begin": code[:block], "countdown": body[:read], "read_site": body[read:first],
             "unused": pm.sequence(body[first][1][0]), "read_token": body[first + 1:second],
             "same_place": pm.sequence(body[second][1][0]), "emit_note": emit,
-            "describe": emit[:at - 3], "location_args": emit[at - 3:at], "displayed": emit[at + 1:]}
+            "describe": emit[:at - 3], "location_args": emit[at - 3:at], "displayed": emit[at + 1:],
+            **declaration_parts(emit[:at - 3])}
 
 
 def sections(body):
@@ -161,7 +173,8 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
     literal(zero, 0)
     same(count, shown)
     literal(bound, 8)
-    dec, frame, tok, missing, token, here, *_, display, advance = chain(body["first"])
+    (dec, frame, tok, missing, token, here, update, intro, named, is_type, declaration, unnamed,
+     connector, display, advance) = chain(body["first"])
     need(dec["kind"] == 36 and dec["integer"] == 27)
     same(nodes[dec["left"]], index)
     literal(nodes[dec["right"]], 1)
@@ -195,6 +208,42 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
         numeric = types[i]
         need((numeric["kind"], numeric["size"], numeric["flags"]) == (3, size, unsigned))
 
+    # When decl_node is negative, neither the right operand of && nor
+    # the body that looks up a declaration can execute.
+    need(update["kind"] == 36 and update["integer"] == 36)
+    same(nodes[update["left"]], prev)
+    same(nodes[update["right"]], tok)
+
+    def appended(node, expected):
+        array, text = call(node, "append", -1)
+        same(array, local)
+        need(text["kind"] == 14 and text["type_id"] == 12 and printer.text(text) == json.dumps(expected))
+        return text
+
+    def only(index):
+        block = nodes[index]
+        need(block["kind"] == 11)
+        statement, = chain(block["first"])
+        return statement
+
+    heading = appended(intro, "\n  note: while instantiating ")
+    for var in (named, is_type):
+        value = binding(var)
+        need(value["kind"] == 15 and value["type_id"] == 1 and printer.text(value) == "false")
+    need(declaration["kind"] == 27 and declaration["third"] == -1)
+    sign, _ = binary(nodes[declaration["left"]], 52, -1)
+    node, zero = binary(sign, 42)
+    decl_node = field(node, frame, site, 0, "decl_node", 0, 5)
+    literal(zero, 0)
+    need(unnamed["kind"] == 27 and unnamed["third"] == -1)
+    negated = nodes[unnamed["left"]]
+    need(negated["kind"] == 18 and negated["integer"] == 47 and negated["type_id"] == 1)
+    same(nodes[negated["left"]], named)
+    fallback = appended(only(unnamed["right"]), "declaration")
+    need(connector["kind"] == 27)
+    same(nodes[connector["left"]], is_type)
+    suffix = appended(only(connector["third"]), " called from ")
+
     # At the other end of the emission branch a by-reference call
     # updates the same local text, then the compiler increments shown.
     function = nodes[formatter]
@@ -218,6 +267,12 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
             (old, "symbol", shown["symbol"]), (first, "symbol", branch["id"]), (ty, "size", 24),
             (source_slot, "integer", 30), (start_slot, "integer", 12), (types[4], "flags", 1),
             (source, "symbol", start["symbol"]), (by_start, "integer", 38), (second, "kind", 34),
+            (nodes[update["left"]], "symbol", tok["symbol"]), (heading, "token", fallback["token"]),
+            (binding(named), "token", heading["token"]), (decl_node, "integer", 8),
+            (sign, "integer", 40), (nodes[declaration["left"]], "integer", 53),
+            (declaration, "third", declaration["right"]), (negated, "integer", 22),
+            (fallback, "token", suffix["token"]), (nodes[connector["left"]], "symbol", named["symbol"]),
+            (connector, "third", connector["right"]),
             (display, "symbol", length["symbol"]), (number, "symbol", shown["symbol"]),
             (owner, "symbol", params[1]["symbol"]), (out, "integer", 23),
             (nodes[out["left"]], "symbol", params[4]["symbol"]), (advance, "integer", 27),
@@ -336,19 +391,31 @@ def target(raw, module, index, callee, formatter):
     bind(formatter, ["i32", "i64", "i32"], groups=[[9, "i32"], [6, "i64"]], images=views)
     bind(callee, ["i32", "i32"] + ["i64"] * 5, groups=[[7, "i32"], [6, "i64"]])
     data = raw[entry["instruction_offset"]:entry["end_offset"]]
-    body = linked(Reader(data), bodies, local_text=True)
+    literals = wasm.Static(set(), set(), views=set())
+    body = linked(Reader(data), bodies, local_text=True, images=literals)
     code = quote(data, body, bodies, callee)
     images = [module.image(a, n) for a, n in sorted(views.views)]
-    return code, dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images)
+    notes = [module.image(a, n) for a, n in sorted(literals.views)]
+    assert len(notes) == 5
+    code += f"""
+def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
+  {image_slots(notes, "ls")}
+"""
+    return code, dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
+                      note_views=notes)
+
+
+def image_slots(images, ls):
+    for i, item in enumerate(images):
+        a, data = item["address"], wasm.byte_list(item["bytes"])
+        ls = f"W.ImageAt{{{a & 127}n,{a >> 7 & 127}n,{a >> 14}n,i{i},{data},{ls}}}"
+    return ls
 
 
 def location_target(formatter, images):
     """Supply the existing location proofs with this exact nested body and image."""
     assert len(images) == 2
-    ls = "W.BaseLocals{}"
-    for i, item in enumerate(images):
-        a, data = item["address"], wasm.byte_list(item["bytes"])
-        ls = f"W.ImageAt{{{a & 127}n,{a >> 7 & 127}n,{a >> 14}n,i{i},{data},{ls}}}"
+    ls = image_slots(images, "W.BaseLocals{}")
     return f"""import Base
 import ./Target.bend as T
 import ./Wasm.bend as W
@@ -367,7 +434,8 @@ def images(i0: Nat,i1: Nat) -> W.Locals:
 def prepare(work, code, formatter, images):
     for path in (*(ROOT / "src").glob("*.bend"), *(ROOT / "tests/record").glob("*.bend"),
                  ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend",
-                 ROOT / "tests/DiagnosticSites.bend", ROOT / "tests/DiagnosticLocation.bend"):
+                 ROOT / "tests/DiagnosticSites.bend", ROOT / "tests/DiagnosticLocation.bend",
+                 ROOT / "tests/DiagnosticNote.bend", ROOT / "tests/DiagnosticFirstNote.bend"):
         if path.name.startswith("Location"):
             # Scope the location proof's target to the actual linked child.
             (work / path.name).write_text(path.read_text().replace(
@@ -376,7 +444,7 @@ def prepare(work, code, formatter, images):
             shutil.copyfile(path, work / path.name)
     (work / "Target.bend").write_text(code)
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
-    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticLocation.bend as D\n")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticFirstNote.bend as D\n")
 
 
 def prove(work):
@@ -391,11 +459,11 @@ def prove(work):
 def check_images(module, images):
     for image in images:
         if module.image(image["address"], len(image["bytes"])) != image:
-            raise ValueError("changed location text in active data")
+            raise ValueError("changed diagnostic text in active data")
 
 
 def audit(work, raw, entry):
-    check_images(layout(raw), entry["static_views"])
+    check_images(layout(raw), entry["static_views"] + entry["note_views"])
     book = (work / "Proof.bendtt").read_text()
     reference.audit(work, book, target=True, contracts=False)
     kernel.audit_encoding(book, raw, entry)
@@ -409,6 +477,10 @@ def audit(work, raw, entry):
     assert {"DiagnosticSites_3a_" + name.replace("_", "__") for name in stack} <= terms.keys()
     location = ("split", "images", "projected", "handed", "called", "displayed", "continued")
     assert {"DiagnosticLocation_3a_" + name for name in location} <= terms.keys()
+    note = ("split", "opened", "tested", "missing", "appended", "described")
+    assert {"DiagnosticNote_3a_" + name for name in note} <= terms.keys()
+    emitted = ("selected", "described", "finished", "entered", "recorded")
+    assert {"DiagnosticFirstNote_3a_" + name for name in emitted} <= terms.keys()
     assert "LocationCases_3a_compiled" in terms
     return book
 
@@ -445,6 +517,15 @@ def edits(data, callee):
     yield edit("2f0100ad200152", 5, 2, "same_place")   # source
     yield edit("280200ac200252", 3, 0xad, "same_place")  # zero extend start
     yield edit("240b0c010b20092107", 3, 0, "same_place")
+    yield edit("20092107200f4118", 1, 7, "opened")      # stale prev_tok
+    yield edit("42ca8c8280d003", 1, 0xcb, "opened")     # heading address
+    yield edit("410041ff0171211602402010", 1, 1, "opened")  # is_type
+    yield edit("2010411010fd17410810fd17410810fd17290300420059", 1, 17, "tested")
+    yield edit("290300420059047f2010", 5, 0x55, "tested")
+    yield edit("530541000b450d00200041f602", 7, 1, "missing")
+    yield edit("42cbdc8180b001", 1, 0xcc, "appended")  # unnamed declaration
+    yield edit("2016450d00200f4118", 4, 1, "appended")
+    yield edit("42848d8280d001", 1, 0x85, "appended")  # connector address
     for at, wrong in ((1, 15), (3, 7), (5, 16)):
         yield edit("20002009200f10", at, wrong, "handed")
     yield edit("200642017c21060c00", 3, 2, "displayed")
@@ -459,7 +540,8 @@ def variants(data, calls, callee):
     arities = dict(calls)
 
     def cut(raw):
-        return sections(wasm.Body.read(Reader(raw), arities.get, [], local_text=True))
+        return sections(wasm.Body.read(Reader(raw), arities.get, [], images=wasm.Static(set(), set(), views=set()),
+                                      local_text=True))
 
     original = cut(data)
     for position, new, lemma in edits(data, callee):
@@ -468,23 +550,23 @@ def variants(data, calls, callee):
         if lemma is None:
             continue
         pieces = cut(bytes(changed))
-        key, = [k for k in original if k not in {"notes", "emit_note"} and pieces[k] != original[k]]
+        key, = [k for k in original if k not in {"notes", "emit_note", "describe"} and pieces[k] != original[k]]
         yield position, key, pieces[key], lemma
 
 
 def reject_location(book, raw, entry, formatter):
-    """The location proof binds both initialized messages and both linked bodies."""
+    """Check the active data for the caller and formatter and both location call targets."""
     module = layout(raw)
-    for image in entry["static_views"]:
+    for image in entry["static_views"] + entry["note_views"]:
         text = bytes(image["bytes"])
         different = b"!" + text[1:]
         data = module.data.replace(text, different)
         try:
-            check_images(replace(module, data=data), entry["static_views"])
+            check_images(replace(module, data=data), [image])
         except ValueError as error:
-            assert str(error) == "changed location text in active data"
+            assert str(error) == "changed diagnostic text in active data"
         else:
-            raise AssertionError(f"accepted edited location text {text!r}")
+            raise AssertionError(f"accepted edited diagnostic text {text!r}")
 
     for index in (formatter, APPENDER):
         child, = [f for f in entry["callees"] if f["function_index"] == index]
@@ -517,7 +599,9 @@ def reject_changes(work, book, raw, entry, callee):
     probe = work / "Probe.bendtt"
     for at, name, _, lemma in variants(data, entry["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
-        if name in {"location_args", "displayed"}:
+        if name in {"intro", "sign", "available", "suffixes"}:
+            law = "DiagnosticNote"
+        elif name in {"location_args", "displayed"}:
             law = "DiagnosticLocation"
         elif name in {"begin", "countdown", "read_site", "unused", "read_token", "same_place"}:
             law = "DiagnosticSites"
@@ -550,7 +634,7 @@ def check(folder):
         book = audit(work, raw, entry)
         reject_location(book, raw, entry, formatter)
         reject_changes(work, book, raw, entry, callee)
-    print("diagnose_at checked through recording on the no-note paths and across the location call")
+    print("diagnose_at checked through recording with skipped sites or one unnamed note")
 
 
 if __name__ == "__main__":
