@@ -939,14 +939,24 @@
         "Semantics.bend": "48598c09a47fa573fdcc5575329c2fd0c55eeb6161a2dfe7ed7148c4503b9ef6",
         "Goose.bend": "fbc4e94250cd2a3e649a9e73e02f23e1bb8dd85509bf41ccbbfebe7d3a53f78c"
       }
+    },
+    {
+      "declarations": 618,
+      "kernel_sha256": "f177c6e8cefe9d212056a184d6cb30b18570aa3d24eca860c81e36fb2fbf9087",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "72fbd4901d967e70cdfb35a8b7a2f31186d31744e10460fb67e9efeebc85235b",
+        "Semantics.bend": "6e6764063b2059a88799ac198f6b894e6cb0dee3d8e3a9d8552b5ea0ca957aa5",
+        "Goose.bend": "a02d7efc377587557f538200a2e1d802c672fe5708978cf9d91dbb46086372f0"
+      }
     }
   ],
   "wasm": [
     {
-      "declarations": 1802,
-      "kernel_sha256": "517f5256e14daedc4f6b5e8f0ce0cfa757d9a4a04403ccb5ecf044d97adab27c",
+      "declarations": 1804,
+      "kernel_sha256": "36afb9a72fc242c333978765d06d5d760fdeb1cdda14616d7000071d0300c11e",
       "files": {
-        "Wasm.bend": "3e545766353e492ea8041ad33cd6ae558753b6aff50b65756826833141b62ae3",
+        "Wasm.bend": "2f41fa21e7254f55e208f427ef3f785ddd316b6b0d1fe6485728cc563b88dc4c",
         "Encode.bend": "a4477f1d2361d95a04e4e0eb54eb8535272855f3233e111c93fd27e258860356"
       }
     }
@@ -2622,6 +2632,16 @@
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
         "Refine.bend": "d2b644d355501ddd479abfaee5c4316d3c9bcf6d47b44619c80592aac582e941"
+      }
+    },
+    {
+      "declarations": 461,
+      "kernel_sha256": "4cedb46ced1f062bf056e2beab5eb6f0b37e88040497300904adb4b504cd35a3",
+      "files": {
+        "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
+        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
+        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
+        "Refine.bend": "e1d4a6691ec5c5223ed1473b306909f9964d2484b8dfb2eb9da25e488a761cb0"
       }
     }
   ]

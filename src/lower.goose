@@ -759,6 +759,27 @@ fn writes_loan(ir: IR, f: Node) -> bool {
     return writes_parameter(ir, f, record.symbol);
 }
 
+// A table of borrowed byte views. Each row begins with its data address.
+// Both slices have a packed i32 pointer and i32 length.
+fn text_table(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let table = ir.types[ty];
+    if table.kind != 6 || table.flags != 0 || table.size != 8 || table.array_kind != 5 ||
+       table.count != -1 || table.storage != 0 || table.element < 0 { return false; }
+    let text = ir.types[table.element];
+    return text.kind == 6 && text.flags == 0 && text.size == 8 && text.array_kind == 5 &&
+           text.count == -1 && text.storage == 0 && text.element == U8;
+}
+
+fn text_query(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BYTES || ir.nodes[f.left].next >= 0 { return false; }
+    let table = ir.nodes[f.first];
+    if !text_table(ir, table.ty) || table.next < 0 { return false; }
+    let record = ir.nodes[table.next];
+    return record.next < 0 && projected(ir, record.ty) && ir.types[record.ty].flags == 4 &&
+           !writes_parameter(ir, f, table.symbol) && !writes_parameter(ir, f, record.symbol);
+}
+
 // A read-only slice of packed records. A parameter of this type is a
 // table on its own, without a record that holds it.
 fn row_slice(ir: IR, ty: i64) -> bool {
@@ -2212,6 +2233,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
+    } else if n.kind == N_INDEX && n.left >= 0 && text_table(ir, ir.nodes[n.left].ty) {
+        let base = ir.nodes[n.left];
+        if !text_query(ir, c.function) || base.kind != N_NAME || latest(c.bindings, base.symbol) != 0 ||
+           n.ty != ir.types[base.ty].element || n.right < 0 || ir.nodes[n.right].ty != I64 ||
+           n.third >= 0 || n.first >= 0 || n.symbol >= 0 || n.integer != 0 {
+            reject(ir, n, "expected a byte slice table and a signed index");
+        }
+        work.memory = true;
+        out.append("S.as_slice(S.apply(~S.index, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.append("))");
     } else if n.kind == N_INDEX && (scalar_element(n.ty) || n.ty == BOOL) {
         if n.left < 0 || n.right < 0 || n.third >= 0 || n.symbol >= 0 ||
            (row_type(ir, ir.nodes[n.left].ty) != n.ty && !(work.general && fixed_index(ir, n))) ||
@@ -2737,6 +2769,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         let slot, pos = table_member(c, base, work);
         out.append(str("S.member(v", slot, ", ", pos, "n)"));
+    } else if n.kind == N_SLICE && n.third < 0 && text_query(ir, c.function) {
+        if n.left < 0 || ir.nodes[n.left].kind != N_NAME || ir.nodes[n.left].ty != n.ty ||
+           n.ty != ir.types[ir.nodes[c.function.first].ty].element || n.right < 0 || ir.nodes[n.right].ty != I64 ||
+           n.first >= 0 || n.symbol >= 0 || n.integer != 0 {
+            reject(ir, n, "expected a signed offset into a borrowed byte view");
+        }
+        work.memory = true;
+        out.append("S.apply(~S.subview, "); expr(c, n.left, work, out);
+        out.append(", S.apply(~S.pair, "); expr(c, n.right, work, out);
+        out.append(", S.length("); expr(c, n.left, work, out); out.append(")))");
     } else if n.kind == N_SLICE && byte_slice(ir.types[n.ty]) && n.third >= 0 {
         let hi = ir.nodes[n.third];
         let base = ir.nodes[n.left];
@@ -15748,7 +15790,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
             id = ir.nodes[id].next;
             continue;
         }
-        if integer_slice(ir.types[ty]) || row_slice(ir, ty) || (word_loan(ir.types[ty]) && writes_loan(ir, f)) {
+        if integer_slice(ir.types[ty]) || row_slice(ir, ty) || (word_loan(ir.types[ty]) && writes_loan(ir, f)) ||
+           (id == f.first && text_query(ir, f)) {
             out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
             args.append(str("S.table(p", i, ")"));
             i += 1;

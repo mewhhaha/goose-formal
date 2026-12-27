@@ -951,6 +951,10 @@ def condition(expr, args):
     if op in ("negative", "positive") and kinds in (["i32"], ["i64"]):
         name = ("S.SignedLt" if op == "negative" else "S.SignedGt") + ("32" if kinds[0] == "i32" else "")
         return "bit", ("G.Binary", (name,), *terms, ("G.Integer", 0))
+    if op == "view" and len(kinds) == 2 and kinds[0] == "views":
+        require(kinds[1] in ("i32", "i64", "word"), "view expects an integer index")
+        key = ("G.Widen32", terms[1]) if kinds[1] == "i32" else terms[1]
+        return "bytes", ("G.AsSlice", ("G.Index", terms[0], key))
     kinds = ["word" if k in ("i32", "i64") else k for k in kinds]
     if op in BINARY:
         kind = "bit" if op in ("&&", "||") else "word"
@@ -961,7 +965,7 @@ def condition(expr, args):
         return "word", ("G.Endpoint", *terms)
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
-    if op == "len" and kinds in (["bytes"], ["table"]):
+    if op == "len" and kinds in (["bytes"], ["table"], ["views"]):
         return "i64", ("G.Length", *terms)
     if op == "byte" and len(kinds) == 2 and kinds[0] == "bytes":
         require(kinds[1] in ("i32", "i64", "word"), "byte expects an integer index")
@@ -1082,7 +1086,7 @@ def describe(expr):
         return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
-    if op == "byte":
+    if op in ("byte", "view"):
         return f"{operands[0]}[{operands[1]}]"
     if op == "if":
         return f"(if {operands[0]} then {operands[1]} else {operands[2]})"
@@ -1143,7 +1147,7 @@ def argument_types(fn, params, capture):
             kind = "cursor"
         table = rows.get(fn["params"][position])
         if table:
-            kind = "table"
+            kind = "views" if table.get("texts") else "table"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
                               or ("offset_ref" in fn and position == 1)
                               or ("word_cell" in fn and position == fn["word_cell"][0])):

@@ -519,7 +519,7 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Length{xs}:
       S.length(execute(xs, env, policy))
     case AsSlice{xs}:
-      S.argument(execute(xs, env, policy))
+      S.as_slice(execute(xs, env, policy))
     case Part{xs}:
       S.part(execute(xs, env, policy))
     case Index{x, y}:

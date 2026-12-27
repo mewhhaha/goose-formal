@@ -2977,12 +2977,30 @@ them as faults and the execution proof must establish that they are skipped.
 
 The [offset reader](../examples/read_bytes/BACKEND.bend) and
 [mutable reader](../examples/reader_bytes/BACKEND.bend) compile to
-functions returning an i64 and an i32 success flag. A returned view
-requires exactly one input buffer so the base address is unambiguous.
+functions returning an i64 and an i32 success flag. These readers have exactly one input buffer, which
+supplies the base address for their returned view.
 The interpreter tracks the original base and the displacement through
 `i32.wrap_i64`, `i32.add` and `i64.extend_i32_u`. It also tracks the
 length through `i64.sub` and `i64.shl`. Combining the two halves with
 `i64.or` requires the entire view to fit the backing buffer.
+
+The [daemon socket option](../examples/lists/daemon-sock/LAWS.bend)
+borrows a view from an argument of type `u8[:][:]`. The outer slice
+points to a table of eight-byte headers. Each header packs a byte
+address in the low word and a length in the high word. The first
+number in a model row is that address. The remaining numbers are the
+bytes it points to. An empty row represents an empty slice at address
+zero. Read-only arguments may share bytes if their contents agree.
+
+A negative option index returns an empty view without consulting
+the table. Otherwise the index must select a header. When the option
+includes the equals sign, the selected slice must have at least 14
+bytes. The result then starts 14 bytes into that slice and can be
+empty. Without the flag the result spans the whole selected slice.
+The [execution proof](../examples/lists/daemon-sock/BACKEND.bend)
+checks the optimized loads and the returned view. The [runtime
+test](../tests/daemon_sock.mjs) also compares the packed address and
+length and checks that memory stays unchanged.
 
 [Packing.bend](../src/Packing.bend) proves that the range check, the
 two unsigned comparisons and the subtraction give the expected view.

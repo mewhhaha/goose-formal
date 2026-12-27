@@ -3454,7 +3454,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                              or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
                              or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
-                                                        "slice_id", "integer_slices", "row_slices", "fold", "descent",
+                                                        "slice_id", "integer_slices", "row_slices", "text_slices", "fold", "descent",
                                                         "resized", "edit_append", "trace", "extension"))
                              or len(stores) == 1 and len(capture["functions"]) != 1
                              or ("walk" in root) != ("probe" in root)
@@ -3995,8 +3995,29 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid input slice")
         params = params[:len(fields)] + [12 if t == kind else t for t in params[len(fields):]]
     if ("slice_write" in signature and type(signature["slice_write"]) is not int
-            or any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices", "slice_write"))):
+            or any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices", "text_slices", "slice_write"))):
         raise ValueError("slice signature mismatch")
+    if "text_slices" in root:
+        # Only the outer descriptor is passed by value. Reconstruct the
+        # type of each packed header as well as that of the byte it views.
+        types = {t["id"]: t for t in capture["components"]}
+        if (ref or writer or not memory or len(capture["functions"]) != 1
+                or len(root["params"]) != 2 or root["slots"] != [0, 1] or root["results"] != [12]
+                or record_positions(root) != [1] or not read_only(root["projected"])
+                or len(root["text_slices"]) != 1 or len(params) != len(fields) + 1
+                or any(k in root for k in ("integer_slices", "row_slices", "stores", "slice_write", "slice_id"))):
+            raise ValueError("invalid input table of byte slices")
+        kind, inner = root["text_slices"][0]
+        if (kind != root["params"][0] or kind != params[-1] or kind in TYPES or inner in TYPES
+                or kind not in types or inner not in types or 6 not in types
+                or types[kind]["element"] != inner or types[inner]["element"] != 6
+                or any(tuple(types[i][k] for k in ("kind", "array_kind", "size", "flags", "count", "storage",
+                                                  "tail", "length_storage")) != (6, 5, 8, 0, -1, 0, -1, -1)
+                       for i in (kind, inner))
+                or tuple(types[6][k] for k in ("kind", "count", "flags")) != TYPES[6][2:] or types[6]["size"] != 1):
+            raise ValueError("invalid packed byte slice layout")
+    if any("text_slices" in fn for fn in capture["functions"][1:]):
+        raise ValueError("nested byte slice table in a callee")
     slices = slice_tables(root)
     if "row_slices" in root:
         if ref or writer or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
@@ -4386,7 +4407,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_RowArgument", nat(destination["stride"], 8191), name)
         elif t in slices:
             value = f"(Semantics_3a_table {name})"
-            columns = column_slots(slices[t]["columns"])
+            columns = (constructor("Wasm_3a_Listed", constructor("Wasm_3a_TextColumn"))
+                       if slices[t].get("texts") else column_slots(slices[t]["columns"]))
             slot = constructor("Wasm_3a_Rows", f"x{next_pointer}", nat(slices[t]["stride"], 8191), columns, name)
             next_pointer += 1
         elif t == 12:

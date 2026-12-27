@@ -922,7 +922,8 @@ class Target:
             elif table := capture.slice_input(i, t):
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
-                slot = f"W.Rows{{ptr{i}, {table['stride']}n, {column_slots(table['columns'])}, p{i}}}"
+                columns = "W.Listed{W.TextColumn{}}" if table.get("texts") else column_slots(table["columns"])
+                slot = f"W.Rows{{ptr{i}, {table['stride']}n, {columns}, p{i}}}"
             elif t == 12:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
@@ -1958,8 +1959,11 @@ def decode(ir, captured, source, indices, module):
         # Without a backing input, require an actual nonempty module
         # view in the decoded instructions. The execution proof checks
         # which view is returned, including its length and contents.
-        expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
-               "returned view needs one input buffer or static literals")
+        # A table of byte views carries an address and payload with
+        # each row. Comparing its return observes the payload and offset.
+        views = captured.text_slices and len(functions) == 1
+        expect(buffers == 1 or (buffers == 0 and returned_slice and (views or images and images.views)),
+               "returned view needs one input buffer, a table of byte slices or static literals")
     if images and images.views:
         meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
     emission = captured.emission

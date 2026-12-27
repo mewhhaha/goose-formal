@@ -248,6 +248,8 @@ type PushPart is Data:
 # read from it or from the header. A word that a push changes carries the
 # number of pushes that ran before the read in the current round.
 type ListPart is Data:
+  # A list of read-only byte views has a single packed descriptor per row.
+  TextColumn{}
   ListBefore{}
   ListSetUp{count: Nat}
   ListOpen{owed: Nat}
@@ -1022,8 +1024,14 @@ def column_value(width: Width, v: Nat) -> Slot:
     case Word{}:
       Long{v}
 
+def text_descriptor(+row: List<&2, Nat>) -> Slot:
+  +bytes = S.view_bytes(row)
+  Packed{S.cell(row,0n),S.count(bytes),bytes}
+
 def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
   match columns:
+    case Listed{TextColumn{}}:
+      Cell{0n,text_descriptor(row),Unknown{}}
     case Column{at, key, width, more}:
       Cell{at, column_value(width,S.cell(row,key)), project(more, row)}
     case _:

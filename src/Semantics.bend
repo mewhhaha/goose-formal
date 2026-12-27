@@ -3410,6 +3410,19 @@ def argument(v: Value) -> Value:
     case Good{View{i,n,xs}}: Good{View{i,n,xs}}
     case _: Fault{}
 
+# A row of an input byte-slice table contains its address followed by
+# the payload. Only the machine reads the address. The empty list is
+# also a representation of an empty view, at address zero.
+def view_bytes(row: List<&2,Nat>) -> List<&2,Nat>:
+  match row:
+    case addr <> bytes: bytes
+    case Nil{}: Nil{}
+
+def as_slice(v: Value) -> Value:
+  match v:
+    case Good{Row{row}}: view(view_bytes(row))
+    case other: argument(other)
+
 # The buffer that a writer with its own proof appends to. The question names
 # its bytes only once: after a list of calls each one holds all before it.
 def contents(v: Value) -> Value:

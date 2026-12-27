@@ -41,6 +41,7 @@ SLOW = {
     "cache_sp_bytes", "cc_place_type", "cc_ref_start", "cc_ref_temp", "cc_region_width", "cc_set",
     "cc_undef", "cc_variable_prefix_frame", "cg_frame_address", "cg_sp_call_newnode", "cg_wire_advance",
     "check_resolve_component", "format_token_location", "life_fpw_field_ord", "opt_has_len_min_raw",
+    "driver_daemon_sock",
     "life_prep_ev",
     "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
@@ -57,6 +58,7 @@ RUNTIME_SECONDS = {
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
     "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
+    "driver_daemon_sock": 90,
     "life_prep_ev": 90,
     "life_mod_map_get": 150,
     "cg_normalize": 170, "cache_sp_bytes": 160, "cc_stage_kind": 160, "check_bottom": 160,
