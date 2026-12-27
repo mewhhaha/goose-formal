@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,8 +66,8 @@ CHANGES = {
                 ("skip the groups growth one word early", "590d01", "550d01"),
                 ("clear instead of set", "200284210a", "200283210a")],
 }
-# A borrow is a snapshot in both models. That is only right while nothing
-# in the function can write the row, directly or through a call.
+# The name of a row is a snapshot in both models while nothing in the function can write
+# the row, directly or through a call.
 WRITES = "m.words[cell] = 0; m.last = 2;"
 HELD = "let key: const Key& = m.keys[cell]; "
 HELPERS = """
@@ -78,19 +78,7 @@ fn seta(m: Lists&, h: i64) { m.links[h].a = 3; }
 fn grow(m: Marks&, cell: i64) { while m.words.len <= cell { m.words.push(0); } m.words[cell] = 0; m.last = 2; }
 """
 REJECTED = {
-    "stale": (HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; }",
-              "a row is borrowed from a table that changes"),
-    "called": (HELD + "reset(m, cell); if key.global { m.last = cell; }",
-               "a row is borrowed from a table that changes"),
     "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "invalid table link"),
-    "inner": ("if cell > 0 { " + HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; } }",
-              "a row is borrowed from a table that changes"),
-    "earlier": ("if cell > 0 { m.keys[cell].root = 3; " + HELD + "if key.global { m.last = cell; } }",
-                "a row is borrowed from a table that changes"),
-    "beside": ("if cell > 0 { " + HELD + "if key.global { m.last = cell; } } else { m.keys[cell].root = 3; }",
-               "a row is borrowed from a table that changes"),
-    "nested": ("if cell > 0 { " + HELD + "reset(m, cell); if key.global { m.last = cell; } }",
-               "a row is borrowed from a table that changes"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected two list search steps"),
@@ -99,6 +87,15 @@ REJECTED = {
     "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
 }
+# Here the row can change while its name is in use, so each read goes to the table again.
+LIVE = {
+    "stale": HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; }",
+    "called": HELD + "reset(m, cell); if key.global { m.last = cell; }",
+    "inner": "if cell > 0 { " + HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; } }",
+    "earlier": "if cell > 0 { m.keys[cell].root = 3; " + HELD + "if key.global { m.last = cell; } }",
+    "beside": "if cell > 0 { " + HELD + "if key.global { m.last = cell; } } else { m.keys[cell].root = 3; }",
+    "nested": "if cell > 0 { " + HELD + "reset(m, cell); if key.global { m.last = cell; } }",
+}
 # A list search and a push leave existing rows alone. A store does not.
 SEARCH = """var at: i64 = m.heads[h] as i64;
     while at >= 0 { let r: const Link& = m.links[at]; if r.a == a && r.b == b { return; } at = r.next as i64; }
@@ -106,12 +103,11 @@ SEARCH = """var at: i64 = m.heads[h] as i64;
 LINK = "let k: const Link& = m.links[h]; "
 GROWN = " m.links.push(Link { a: a, b: b, next: a }); m.heads.resize(h, -1); m.heads[h] = "
 LISTS = {
-    "direct": (SEARCH + LINK + "m.links[h].a = 3;" + GROWN + "k.a;", "a row is borrowed from a table that changes"),
-    "callee": (SEARCH + LINK + "seta(m, h);" + GROWN + "k.a;", "a row is borrowed from a table that changes"),
-    "before": (LINK + "seta(m, h); " + SEARCH + GROWN + "k.a;", "a row is borrowed from a table that changes"),
-    "branch": (SEARCH + "if h > 0 { " + LINK + "m.links[h].a = 3; m.heads[h] = k.a; }" + GROWN + "a;",
-               "a row is borrowed from a table that changes"),
-    "fixed": (SEARCH + LINK + "m.links[h].a = 3; m.heads[h] = k.a;", "a row is borrowed from a table that changes"),
+    "direct": SEARCH + LINK + "m.links[h].a = 3;" + GROWN + "k.a;",
+    "callee": SEARCH + LINK + "seta(m, h);" + GROWN + "k.a;",
+    "before": LINK + "seta(m, h); " + SEARCH + GROWN + "k.a;",
+    "branch": SEARCH + "if h > 0 { " + LINK + "m.links[h].a = 3; m.heads[h] = k.a; }" + GROWN + "a;",
+    "fixed": SEARCH + LINK + "m.links[h].a = 3; m.heads[h] = k.a;",
 }
 
 
@@ -165,8 +161,8 @@ def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "unsupported.goose"
         path.write_text(source.read_text() + HELPERS + "".join(
-            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in (REJECTED | READ).items()) + "".join(
-            f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, (body, _) in LISTS.items())
+            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, body in ({k: v[0] for k, v in (REJECTED | READ).items()} | LIVE).items()) + "".join(
+            f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, body in LISTS.items())
             + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n"
             + f"fn wide(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + GROWN}a; m.big[h] = 3; }}\n")
         model = subprocess.check_output([ROOT / "gooxedo", "model", "--library", path, "wide"], text=True)
@@ -188,7 +184,13 @@ def unsupported(source):
     for name, (_, part) in READ.items():
         tree = capture.capture_root(ir, capture.select(raw, name)["id"]).modules()["Capture.bend"]
         assert part in tree, (name, tree)
-    for name, (_, expected) in (REJECTED | LISTS).items():
+    for table, column, cases in ((2, 2, LIVE), (0, 0, LISTS)):
+        for name in cases:
+            tree = capture.capture_root(ir, capture.select(raw, name)["id"]).modules()["Capture.bend"]
+            place = re.search(r"G\.Share\{G\.Let\{(\d+)n, G\.Name\{1n\}, G\.Second\{", tree)
+            read = f"G.Column{{G.Member{{0n, {table}n}}, G.Pair{{G.Name{{{place[1]}n}}, G.Integer{{{column}n}}}}}}"
+            assert read in tree and f"G.Member{{{place[1]}n, " not in tree, (name, tree)
+    for name, (_, expected) in REJECTED.items():
         root = capture.select(raw, name)
         try:
             capture.capture_root(ir, root["id"])
@@ -196,7 +198,7 @@ def unsupported(source):
             assert expected in str(error), (name, error)
         else:
             raise AssertionError(f"accepted {name}")
-    print("Rejected", len(REJECTED | LISTS), "unsupported updates")
+    print("Rejected", len(REJECTED), "unsupported updates, and read", len(LIVE | LISTS), "names of rows that can change")
 
 
 def quotes(folder):
@@ -515,12 +517,17 @@ def check(folder):
         changes.extend([(store, "integer", 36), (store, "symbol", root), (store, "right", index["right"]),
                         (index, "type_id", 5), (index, "third", index["right"]), (index, "integer", 1),
                         (member, "symbol", other), (member, "type_id", 9)])
+    writable = []
     for local in [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in ir["types"]
                   and ir["types"][n["type_id"]]["kind"] == 7]:
         index = nodes[nodes[local["right"]]["left"]]
         member = nodes[index["left"]]
         changes.extend([(local, "flags", local["flags"] | 1), (index, "third", index["right"]),
-                        (member, "symbol", fields[0]), (ir["types"][local["type_id"]], "flags", 0)])
+                        (member, "symbol", fields[0])])
+        writable.append((ir["types"][local["type_id"]], "flags", 0))
+    # A writable borrow has its own reading, but cannot reuse a const declaration.
+    if writable:
+        reject_stale_source(folder, ir, root, body, writable)
     # A local of a branch must keep its type and end there. A `var` that never
     # changes is the same program, but only the rule for statements in any order reads it.
     names = [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in (5, 9)]

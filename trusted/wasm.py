@@ -13,7 +13,7 @@ from . import procedure
 from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, offset_base, ordinal_shift, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
-from .known import ANSWERS, known_needs
+from .known import ANSWERS, before, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .loops import compiled_shape, local_width, source_shape, stores_words
@@ -1583,6 +1583,20 @@ def frame_peaks(bodies, main, least=0, recursive=None):
     return own, sizes
 
 
+def own_proof(ir, root, order):
+    """Read a function with all bodies, or else with the proofs of the functions before it in `order`.
+
+    Its own proof can read it in another way. The checks that compare the two refuse the pair then.
+    """
+    try:
+        return capture_root(ir, root, general=order[root])
+    except ValueError:
+        earlier = before(order, root)
+        if not earlier:
+            raise
+        return capture_root(ir, root, general=order[root], known=earlier)
+
+
 def known_body(entry, own, target, globals_):
     """The compiled side of a call whose function has its own proof, and what that proof assumes."""
     places, needs = "W.Complete{}", known_needs(entry, own.evidence, target.metadata)
@@ -1828,7 +1842,7 @@ def decode(ir, captured, source, indices, module):
                     located[j] = locate(ir, fn, Path(ir["sources"][fn["source"]]), indices, module)
                     if "known" in fn:
                         # Its own proof fixes what the call needs.
-                        own = capture_root(ir, fn["root"], general=dict((r, g) for r, g, _ in captured.known)[fn["root"]])
+                        own = own_proof(ir, fn["root"], dict(captured.order))
                         target = decode(ir, own, Path(ir["sources"][fn["source"]]), indices, module)
                         known[j] = known_body(fn, own, target, captured.globals)
                 if (captured.memory or captured.globals) and j not in located:

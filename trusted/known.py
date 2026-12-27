@@ -44,11 +44,11 @@ def before(known, root):
 
 # What the check of a compiled function records about its code. Anything else is an
 # assumption about memory that a call of the function doesn't state.
-BINDINGS = {"body_offset", "callees", "calls", "cursor", "descent", "emission_sites", "empty_channels", "end_offset",
-            "entered", "exports", "flags", "frame_limits", "function_index", "helper", "index_encoding", "instruction_offset",
-            "layered", "limited", "local_groups", "loops", "memory", "name", "nested", "nested_calls", "optimization",
+BINDINGS = {"body_offset", "callees", "calls", "cursor", "cursors", "descent", "emission_sites", "empty_channels",
+            "end_offset", "entered", "exports", "flags", "frame_limits", "function_index", "helper", "index_encoding", "instruction_offset",
+            "layered", "leaves", "limited", "local_groups", "loops", "memory", "name", "nested", "nested_calls", "optimization",
             "parameters", "procedure", "recursive", "reserved_row_bytes", "reserved_rows", "results", "scan", "scratch_bytes",
-            "spare_bytes", "variable_step"}
+            "spare_bytes", "variable_step", "wrappers"}
 
 
 def known_needs(entry, own, target):

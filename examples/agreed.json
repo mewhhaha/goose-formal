@@ -58,5 +58,6 @@
   {"function": "cg_temporary", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_frame", "cg_frame_address", "cg_relative_type", "cg_save", "cg_size"]},
   {"function": "cg_callback_expression", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cg_inline_argument", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
-  {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number", "cc_region_width"]}
+  {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number", "cc_region_width"]},
+  {"function": "cg_forward_result_channel", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image", "cg_region_value", "+cg_result_at", "cg_result_channels"]}
 ]

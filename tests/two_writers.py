@@ -107,8 +107,7 @@ fn lent(b: Book&, e: Ends&) { b.count = 1; peek(e, e); }
 fn held(b: Book&, e: Ends&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].next = e.last; e.last = r.next; b.count = i; }
 """
 WHY = {"fine": None, "alike": "records of different types", "beside": "records of different types",
-       "called": None, "bytes": "", "turns": "", "lent": "",
-       "held": "borrowed from a table that changes"}
+       "called": None, "bytes": "", "turns": "", "lent": "", "held": None}
 
 
 def reject(label, action):
