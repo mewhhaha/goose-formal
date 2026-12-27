@@ -168,7 +168,8 @@ def prove(data, work, companion=None):
     for name in ("split", "reached", "relative", "absolute", "correspondence", "prior_fits", "prior",
                  "past", "crosses", "unaligned", "scalar", "wrong_local", "displaced", "wrapping"):
         assert "DiagnosticOffset_3a_" + name.replace("_", "__") in terms, name
-    for name in ("added", "cleared", "first", "last", "adjacent", "missing", "newest", "split_load",
+    for name in ("added", "cleared", "zero_word", "zero_stride", "zero_outside", "first", "last", "stride",
+                 "adjacent", "missing", "newest", "split_load",
                  "split_store", "snapshot", "update_snapshot", "crosses", "truncated", "restored",
                  "exact", "skipped", "stalled", "excessive", "next_past", "inactive"):
         assert "WordSpans_3a_" + name.replace("_", "__") in terms, name

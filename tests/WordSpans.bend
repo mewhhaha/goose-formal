@@ -60,6 +60,14 @@ def nonzero() ->
 def record(ls: W.Slot) ->
   {clear(1560n,520n,W.Copying{W.Saved{},3120n,W.Cell{0n,ls,W.Unknown{}}}) == W.Trap{} : W.Flow}: {==}
 
+def scaled_zero(n: Nat, st: W.State) -> W.Flow:
+  apply(W.Mul32{},W.Push{W.Small{n},W.Push{W.Flag{False{}},W.EmptyStack{}}},st)
+
+def zero_word() ->
+  {scaled_zero(8n,live(one(W.AllZero{}))) == value(W.Scaled{0n,8n},live(one(W.AllZero{}))) : W.Flow}: {==}
+def zero_stride() -> {scaled_zero(4n,live(one(W.AllZero{}))) == W.Trap{} : W.Flow}: {==}
+def zero_outside() -> {scaled_zero(8n,start()) == W.Trap{} : W.Flow}: {==}
+
 def indexed(i: Nat,stride: Nat) -> W.Flow:
   plus(W.Frame{1560n},W.Scaled{i,stride},live(pair(W.AllZero{},W.AllZero{})))
 
