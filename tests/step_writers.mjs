@@ -908,6 +908,26 @@ const UPDATES = {
       {type_id, header, lifetime, elements, normal, escape, construction: state, open0,
        publication: -1n, entry, start: -1n}) - 1);
   },
+  opt_collect_name_owner([p, c], sym) {
+    if (sym < 0n || sym >= BigInt(p.symbols.length)) return;
+    const owner = at(p.symbols, sym).owner;
+    if (owner < 0n || owner === c.cur_fn || owner >= BigInt(c.fn_to_idx.length)) return;
+    const oi = at(c.fn_to_idx, owner).value;
+    if (oi >= 0n) UPDATES.opt_collect_dep_val([c], -1n - oi);
+  },
+  opt_collect_dep_val([c], val) {
+    if (val === c.last_dep) return;
+    c.last_dep = val;
+    if (!c.slots.length) {
+      c.dep_edges_vec.push(val);
+      c.dep_used = BigInt(c.dep_edges_vec.length);
+    } else if (c.dep_used === BigInt(c.dep_edges.length)) {
+      c.overflow = 1n;
+    } else {
+      at(c.dep_edges, c.dep_used).value = val;
+      c.dep_used++;
+    }
+  },
   opt_push_map([o], from, to) { put(o.maps, o.maps_len, {from, to}); o.maps_len = next(o.maps_len); },
   opt_push_node_map([o], from, to) { put(o.node_maps, o.node_maps_len, {from, to}); o.node_maps_len = next(o.node_maps_len); },
   cg_ws_res_first_fn([module], packed) {
@@ -1134,6 +1154,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const pathCases = new Set();
   const rootMarks = new Set();
   const contentsPaths = new Set();
+  const outcomes = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -1161,8 +1182,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         // Reserve exactly what the receipt asks for.
         const spare = (numbered.get(i) ?? 0) + field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
           stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
-        if (mode === "slice") {
-          // An address and a length in one word. Nothing of it changes.
+        if (mode === "slice" || mode === "mutable") {
+          // The address and length stay put, even if a row changes.
+          if (mode === "mutable") assert.equal(spare, 0);
           const rows = Array.from({length}, () => Object.fromEntries(columns.map(c => [c.name, value(c.type, c.name)])));
           const data = take(length * stride);
           state[field.name] = rows;
@@ -1271,6 +1293,17 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
       published: model[0].dirty_groots.length, stamps: model[0].root_stamps.length,
     };
+    if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
+      const c = model.at(-1), [arg] = args;
+      const owner = model[0].symbols?.[arg]?.owner;
+      const oi = c.fn_to_idx?.[owner]?.value;
+      const val = name === "opt_collect_dep_val" ? arg : owner !== c.cur_fn && oi >= 0n ? -1n - oi : undefined;
+      if (val === undefined) outcomes.add("skip");
+      else if (c.last_dep === val) outcomes.add("duplicate");
+      else if (!c.slots.length) outcomes.add("append");
+      else if (c.dep_used === BigInt(c.dep_edges.length)) outcomes.add("overflow");
+      else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -1336,6 +1369,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "life_mark_root_read") {
     assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");
     assert(counts.returns > 15000 && counts.faults > 2000, "exercise both valid and out-of-range root indices");
+  }
+  if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
+    assert.equal(outcomes.size, name === "opt_collect_dep_val" ? 4 : 5, [...outcomes].join(", "));
+    assert(counts.faults > 0);
   }
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   if (name === "life_set_contents") {

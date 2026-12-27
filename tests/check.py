@@ -1630,6 +1630,14 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
+    elif name == "opt_collect_dep_val":
+        import collect_dep_val
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_dep_val.check(folder, GOOSEW)
+    elif name == "opt_collect_name_owner":
+        import collect_name_owner
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_name_owner.check(folder, GOOSEW)
     elif name == "opt_collect_fact":
         import collect_fact
         collect_fact.check(folder, GOOSEW)

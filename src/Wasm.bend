@@ -2590,6 +2590,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Offset{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,B.low(32n,b))}, s}, state}
+    case Eq32{} Push{Full32{b}, Push{Offset{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(B.low(32n,a),b)}, s}, state}
+    case Ne32{} Push{Full32{b}, Push{Offset{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(B.low(32n,a),b)}, s}, state}
     case Eq32{} Push{Flag{+b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.pick(Bool,a,b,Bool.not(b))}, s}, state}
     case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:

@@ -2284,6 +2284,37 @@ with at most one visit for each row and one more. A run that needs
 more visits is a fault. A normal return requires the restored stack
 pointer and an empty operand stack.
 
+[`opt_collect_dep_val`](../examples/step_writers/opt_collect_dep_val.json)
+updates the dependency list in the same collector. The procedure runner
+projects `slots` for its length alone. A repeated value leaves the
+projection unchanged. For a new value the collector records `last_dep`.
+With no slots it appends to `dep_edges_vec` and reads the new length
+back into `dep_used`. Otherwise it sets `overflow` on a full slice or
+stores at `dep_used` and increments it. Only this last path requires a
+valid index and a safe increment.
+
+The packed slice `dep_edges` stays at its original address and length.
+Its `SliceAt` marker points to the current rows in the open record.
+The vector has a separate header and arena with space for one more i32.
+The record, both slices, vector rows, free space and arena metadata
+must be disjoint. The [runtime test](../tests/step_writers.mjs) compares
+all memory after calls on each of the four paths.
+
+The compiler inlines this update in
+[`opt_collect_name_owner`](../examples/step_writers/opt_collect_name_owner.json).
+The caller returns early for a missing symbol, the current owner, or a
+negative or out-of-range owner. A negative entry in the owner's
+`fn_to_idx` map also leaves the collector unchanged. For a nonnegative
+entry `oi` the writer receives `-1 - oi`. The condition checks the
+subtraction and i32 conversion on that path only. The map, symbol
+table and writable storage must be separate.
+
+The compiled comparison with `last_dep` has the i32 load above the
+wrapped i64 expression on the stack. For `i32.eq` and `i32.ne` the
+interpreter compares the loaded word with the low 32 bits of that
+expression in either operand order. The [tests](../tests/collect_name_owner.py)
+check both orders with nonzero high bits.
+
 ## Updating an existing byte
 
 [`life_mark_set`](../examples/lifetimes/mark) takes an exclusive
