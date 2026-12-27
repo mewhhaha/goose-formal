@@ -1606,9 +1606,12 @@ stores the length zero and then moves the cursor of the arena back to the start 
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
 side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
 
-`resize()` gives such an array any length. New elements hold a fill value, a plain number. An array of records can
-only become shorter: on the source side it faults when it would grow. A length below zero or above 32 bits faults.
-The plan part `Fitting` covers the code, from the load of the old length to the store of the new one. It changes one
+`resize()` gives such an array any length. New elements hold a plain number or a constant record.
+A missing fill value allows only shrinking or keeping the length. A length below zero or above 32 bits faults.
+For a record, both readers check each field in declaration order. They accept zero, signed minus one and
+literal flags, including defaults expanded from the declaration. They refuse a field read from a variable.
+The plan part `Fitting` begins with the draft stores or the load of the old length, and ends with the store
+of the new one. It changes one
 array, and every other field that the machine sees then is a number of the record. The code compares the two lengths
 and takes one of two ways.
 
@@ -1624,6 +1627,13 @@ Every local that a visit assigns is unknown at its start, except the counter, so
 has to store the fill value in the element at the counter, over the whole width of an element, add one to the counter
 and go back. The last visit has to leave the loop without a store. The loop may not assign its bound or its base. Then
 the new elements all hold that value, for any number of rounds.
+
+For a record fill the machine checks every store against the layout of the array and the live stack frame.
+The draft starts at the frame base and fills consecutive columns in order, without padding. Each loop visit
+copies exactly one whole draft to its own destination. It cannot change the draft, move the frame or replace
+the copy with a single store across several columns. The `coro_path_pop` proof checks the optimized code for
+a four-field draft with three default sentinels. Its guard only permits shortening. `tests/FitCases.bend`
+also checks a growing array, including the contents of two new rows and the old prefix.
 
 The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
 other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own

@@ -612,6 +612,9 @@ const UPDATES = {
     if (i < 0) i = m.abort_helpers.push({address, length}) - 1;
     return word64(m.abort_base + BigInt(i));
   },
+  coro_path_pop([c], saved) {
+    if (saved >= 0n && saved < BigInt(c.coro_path.length)) c.coro_path.length = Number(saved);
+  },
   life_bump_gval_cell([l], cell) {
     if (l.discovery || cell < 0n) return;
     l.gcell_any_val_epoch = next(l.gcell_any_val_epoch);
@@ -1096,6 +1099,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const abort = name === "cg_abort_helper";
   if (slots || saves || abort) counts.outside = 0;
   let secondOnly = 0;
+  const pathCases = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -1224,6 +1228,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         : model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
       search[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
     }
+    if (name === "coro_path_pop") {
+      const [saved] = args, n = BigInt(model[0].coro_path.length);
+      pathCases.add(saved < 0n ? "negative" : saved > n ? "longer" : saved === n ? "same" : saved ? "prefix" : "empty");
+    }
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -1270,6 +1278,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
+  if (name === "coro_path_pop") {
+    assert.equal(pathCases.size, 5);
+    assert.equal(counts.returns, 20000);
+  }
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);
 }
