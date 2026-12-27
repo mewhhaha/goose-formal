@@ -10,10 +10,12 @@ const [path, dir] = process.argv.slice(2);
 const {bodies, wasm_sha256, plans} = JSON.parse(readFileSync(0));
 const original = readFileSync(path);
 assert.equal(createHash("sha256").update(original).digest("hex"), wasm_sha256);
-const types = readFileSync(join(dir, "types.bin"));
-const nodes = readFileSync(join(dir, "nodes.bin"));
+const tables = {
+  types: readFileSync(join(dir, "types.bin")),
+  nodes: readFileSync(join(dir, "nodes.bin")),
+};
 
-function exercise(wasm, index, cases) {
+function exercise(wasm, index, cases, {types, nodes} = tables) {
   const bytes = expose(expose(expose(wasm, index), 11, 3, "a"), 1, 3, "s");
   const module = new WebAssembly.Module(bytes);
   const imports = {};
@@ -78,7 +80,7 @@ const exits = {
 for (const [name, body] of Object.entries(bodies)) {
   const suite = plans[name];
   exercise(original, body.function_index, suite);
-  function reject(which, from, to, failure) {
+  function reject(which, from, to, failure, test = suite[which], rows = tables) {
     const changed = Buffer.from(original);
     const instructions = changed.subarray(body.instruction_offset, body.end_offset);
     const at = instructions.indexOf(from);
@@ -86,10 +88,116 @@ for (const [name, body] of Object.entries(bodies)) {
     instructions.set(to, at);
     // Each edited copy must validate and run. A trap is not evidence of
     // a wrong decision or an omitted publication.
-    assert.throws(() => exercise(changed, body.function_index, {[which]: suite[which]}),
+    assert.throws(() => exercise(changed, body.function_index, {[which]: test}, rows),
       {name: "AssertionError", message: failure});
   }
   const hex = x => Buffer.from(x, "hex");
+  if (name === "cc_flat_relative_image") {
+    // Both branches reject on an empty table, even when the key is 0.
+    const empty = {types: Buffer.alloc(0), nodes: Buffer.alloc(0)};
+    const boundary = {key: "0", result: 0, initial: [], writes: []};
+    exercise(original, body.function_index, {boundary, negative: {...boundary, key: "-1"}}, empty);
+    reject("boundary", hex("88590b450d00410021020c01"), hex("88590b450d00410121020c01"),
+      /^wrong result boundary/, boundary, empty);
+    // Exercise every matching nonzero memo code at fresh memory addresses.
+    // FlatScanCached has no nodes. FlatScanColdSource has a struct
+    // and a leaf, with two fields in order 1, 0 under declaration 2.
+    const warm = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
+    warm.types.writeBigInt64LE(8n, 0);
+    const cold = {types: Buffer.alloc(360), nodes: Buffer.alloc(192)};
+    cold.types.writeBigInt64LE(8n, 0);
+    cold.types.writeBigInt64LE(2n, 24);
+    cold.types.writeBigInt64LE(1n, 32);
+    cold.types.writeBigInt64LE(4n, 180);
+    cold.types.writeUInt32LE(1, 180 + 160);
+    for (const field of [0, 64]) {
+      cold.nodes.writeUInt32LE(4, field + 16);
+      cold.nodes.writeUInt32LE(1, field + 48);
+    }
+    cold.nodes.writeInt32LE(-1, 32);
+    cold.nodes.writeUInt32LE(5, 128 + 16);
+    cold.nodes.writeUInt32LE(1, 128 + 24);
+    const hit = {key: "0", result: 1, initial: [[0, 0, 130, 0, 0]], writes: []};
+    const miss = {key: "0", result: 0, initial: [[0, 0, 2, 0, 0]], writes: [[0, 0, 66, 0, 0]]};
+    // With no node table the struct scan cannot succeed. All three
+    // matching codes must return before scanning and preserve unrelated
+    // flags, the cached frame and region width.
+    const rejected = {key: "0", result: 0, initial: [[0, 0, 0x8000006f, -39, 27]], writes: []};
+    const reserved = {...rejected, initial: [[0, 0, 0x800000ef, -39, 27]]};
+    exercise(original, body.function_index, {hit, rejected, reserved}, warm);
+    exercise(original, body.function_index, {miss}, cold);
+    // A cached class-one guard reaches the declaration in row 2.
+    // Test an empty list, then padding followed by a scalar at index 0.
+    // The complete surrounding record, high flags and width survive.
+    const emptyFields = {types: cold.types, nodes: Buffer.from(cold.nodes)};
+    emptyFields.nodes.writeInt32LE(-1, 128 + 24);
+    const plain = {types: Buffer.from(cold.types), nodes: Buffer.from(cold.nodes)};
+    plain.types.writeBigInt64LE(3n, 180);
+    plain.nodes.writeBigInt64LE(1n << 19n, 64 + 8);
+    const walked = {key: "0", result: 0, initial: [[0, 0, 0x80000026, -39, 27]],
+      writes: [[0, 0, 0x80000066, -39, 27]]};
+    exercise(original, body.function_index, {emptyFields: walked}, emptyFields);
+    exercise(original, body.function_index, {walked}, plain);
+    // Two references point to a four-byte scalar. The first visit
+    // writes image, fixed storage, region, tail and frame bits. The
+    // second must preserve all five results on the returned rows.
+    const refs = {types: Buffer.alloc(540), nodes: cold.nodes};
+    cold.types.copy(refs.types);
+    refs.types.writeBigInt64LE(7n, 180);
+    refs.types.writeBigInt64LE(2n, 180 + 8);
+    refs.types.writeBigInt64LE(1n, 180 + 104);
+    refs.types.writeBigInt64LE(3n, 360);
+    refs.types.writeBigInt64LE(4n, 360 + 56);
+    const regionBits = (1 << 20) | (2 << 12) | (1 << 2);
+    const frameBits = (1 << 24) | (1 << 21) | regionBits;
+    const through = {...hit, initial: miss.initial, writes: [[0, 0, 130, 0, 0], [2, 2, frameBits, 4, 0]]};
+    // A cached nonzero region skips the frame call.
+    const region = {...miss, initial: [...miss.initial, [2, 2, regionBits, -1, 1]]};
+    exercise(original, body.function_index, {through, region}, refs);
+    // Keep the writes of the first visit. The second reference now
+    // points to another scalar. Its cached frame width of five differs
+    // from four, so the break must clear ok after relative is set.
+    const distinct = {types: Buffer.concat([refs.types, refs.types.subarray(180)]),
+      nodes: Buffer.from(refs.nodes)};
+    distinct.types.writeBigInt64LE(4n, 540 + 8);
+    distinct.nodes.writeUInt32LE(3, 48);
+    const mismatch = {...miss, initial: [...miss.initial, [4, 4, frameBits, 5, 0]],
+      writes: [...miss.writes, [2, 2, frameBits, 4, 0]]};
+    exercise(original, body.function_index, {mismatch}, distinct);
+    reject("mismatch", hex("410041ff017121072008240b0c04"), hex("410141ff017121072008240b0c04"),
+      /^wrong result mismatch/, mismatch, distinct);
+    reject("through", hex("290300520b0541000b450d00"), hex("290300510b0541000b450d00"),
+      /^wrong result through/, through, refs);
+    reject("through", hex("410141ff017121060c01"), hex("410041ff017121060c01"),
+      /^wrong result through/, through, refs);
+    // With no cached size the recursive query writes class zero for
+    // both types. The flat setter must merge its bit into those rows.
+    const emptySize = {key: "0", result: 0, initial: [[0, 0, 0x80000024, -39, 27]],
+      writes: [[0, 0, 0x80000065, -39, 27], [1, 1, 1, 0, 0]]};
+    const largeSize = {...emptySize, initial: [[0, 0, 0x80000027, -39, 27]],
+      writes: [[0, 0, 0x80000067, -39, 27]]};
+    exercise(original, body.function_index, {emptySize, largeSize}, cold);
+    reject("emptySize", hex("420851047f20002001"), hex("420951047f20002001"),
+      /^wrong write emptySize/, emptySize, cold);
+    // The tag does not match. Ignore the old true code, reset the
+    // flags and publish false for this non-struct row.
+    const scalar = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
+    scalar.types.writeBigInt64LE(4n, 0);
+    const stale = {key: "0", result: 0, initial: [[0, 7, 0x800000af, -39, 27]],
+      writes: [[0, 0, 64, -39, 27]]};
+    exercise(original, body.function_index, {stale}, scalar);
+    reject("stale", hex("200ba747450d0041002103"), hex("200ba746450d0041002103"),
+      /^wrong result stale/, stale, scalar);
+    reject("hit", hex("200341024621020c01"), hex("200341034621020c01"), /^wrong result hit/, hit, warm);
+    // Reading the pair at bit 4 would select code 2 instead of 1.
+    reject("rejected", hex("4106764103712103"), hex("4104764103712103"),
+      /^wrong result rejected/, rejected, warm);
+    // Widen equality to an unsigned lower bound. Only code 3 changes.
+    reject("reserved", hex("200341024621020c01"), hex("200341024f21020c01"),
+      /^wrong result reserved/, reserved, warm);
+    reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
+    console.log(name, "28 Wasm calls on flat scan fixtures and ten rejected edits");
+  }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
     reject("active", hex("29030010"), hex("1a200110"), /^wrong result active/);

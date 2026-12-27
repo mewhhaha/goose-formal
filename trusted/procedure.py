@@ -9,7 +9,7 @@ that does not fit the code.
 """
 import re
 
-from .capture import by_value, joined_records, offset_base, output_bytes, projected_records, record_output, record_positions
+from .capture import by_value, joined_records, offset_base, output_bytes, projected_records, record_output, record_positions, vector_probe
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
@@ -243,7 +243,15 @@ class Trace:
                                   (*address[:2], False, "cursor") if address[3:] == ("pool",) else NOTHING)
             elif address and address[0] == "record":
                 field = address[1] + (displacement(op) or 0)
-                self.stack.append(("at", field, False) if field in self.tables else NOTHING)
+                # A packed slice contains its row address, not the address of another header.
+                if self.tables.get(field) == "retained":
+                    # This row survives a change of part. Neither rebind
+                    # it as a vector header nor postpone opening a part.
+                    self.stack.append(("at", field, False, "retained"))
+                elif self.tables.get(field) == "slice":
+                    self.stack.append(("at", field, False, "rows"))
+                else:
+                    self.stack.append(("at", field, False) if field in self.tables else NOTHING)
             else:
                 self.stack.append(address and address[:2] + (False,) if address and address[0] == "at" else NOTHING)
         elif kind in STORE:
@@ -746,7 +754,10 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
         code = offsets[emission["code"]] if "code" in emission else None
-        tables = {offsets[f["ordinal"]]: "code" if offsets[f["ordinal"]] == code else "rows"
+        retained = vector_probe(captured.evidence)
+        tables = {offsets[f["ordinal"]]: "code" if offsets[f["ordinal"]] == code else
+                  "retained" if retained and f["table"]["mode"] == "slice" else
+                  "slice" if f["table"]["mode"] == "mutable" else "rows"
                   for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
         for item in compiled_calls(emission, dict(bodies[compiled].calls)):

@@ -10,12 +10,12 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
+from .capture import (TEXT_LIMIT, array_pair, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, offset_base, ordinal_shift, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
-                      self_calls, value_positions)
+                      self_calls, value_positions, vector_probe)
 from .known import ANSWERS, before, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+                     initialized_output, output_imports, saves_page_mark, scan_bindings, skip_body, updating_scan)
 from .loops import compiled_shape, local_width, source_shape, stores_words
 from .obligations import offset_cases
 
@@ -369,7 +369,7 @@ def open_list(r):
 
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
              idle=None, loop=False, pushes=None,
-             runtime=False):
+             runtime=False, word_last=()):
     # idle collects the loops whose guard must fail on entry. Everything
     # after the exit branch of such a loop is quoted without a meaning.
     # pushes collects the branches of a push that a free row rules out: the
@@ -380,7 +380,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
 
     def nested(stop, depth=inner, loop=False):
         return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop, pushes=pushes,
-                        runtime=runtime)
+                        runtime=runtime, word_last=word_last)
 
     ops = []
     starts = []
@@ -458,6 +458,12 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                     # A successful execution must bypass this call site.
                     ops.append(f"W.Step{{W.DeadCall{{{groups(index)}}}")
                 else:
+                    # A zero or one just before this call supplies its last
+                    # argument. Keep the integer view for a numeric formal.
+                    # Small32 and False32/True32 encode the same immediate.
+                    if index in word_last and ops and ops[-1] in ("W.Step{W.False32{}", "W.Step{W.True32{}"):
+                        n = int(ops[-1] == "W.Step{W.True32{}")
+                        ops[-1] = f"W.Step{{W.Small32{{{n}n}}"
                     ops.append(f"W.Call{{{groups(index)}, {arity}n, callee{index}()")
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
@@ -685,14 +691,14 @@ class Body:
 
     @classmethod
     def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False,
-             runtime=False):
+             runtime=False, word_last=()):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
         idle = [] if loops else None
         code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle, pushes=[] if pushes else None,
-                        runtime=runtime)
+                        runtime=runtime, word_last=word_last)
         expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
@@ -802,6 +808,12 @@ class Target:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:
                             columns = f"W.Reserved{{{columns}}}"
+                        # The packed slice keeps its field offset across stores.
+                        # A length-only slice has no columns to load or replace.
+                        if table["mode"] == "mutable":
+                            columns = f"W.SliceAt{{{offset}n, {columns}}}"
+                        elif table["mode"] == "slice" and vector_probe(capture.evidence):
+                            columns = f"W.ReadOnly{{{columns}}}"
                         if capture.written_places[i]["ordinal"] in capture.emission.get("fits", ()):
                             columns = f"W.Elastic{{{columns}}}"
                     elif capture.rebuild:
@@ -847,7 +859,8 @@ class Target:
                 elif not writable:
                     cells = f"W.Cell{{{offset}n, {slot}, {cells}}}"
                 else:
-                    cells = f"W.Entry{{{offset}n, {field['ordinal']}n, {slot}, {cells}}}"
+                    key = root["resized"][index] if array_pair(root) else field["ordinal"]
+                    cells = f"W.Entry{{{offset}n, {key}n, {slot}, {cells}}}"
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
@@ -1020,11 +1033,18 @@ class Target:
                     definitions += f"\n\ndef growth_offset() -> Nat:\n  {field['offset']}n"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if any(f.get("writer", {}).get(k) for k in ("loop_bound", "scratch_loops"))}
-            candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
-                          if b["name"] in loops]
-            for k, index in enumerate(candidates):
+            decimal = {f["function"] for f in capture.evidence["functions"]
+                       if f.get("writer", {}).get("scratch_loops")}
+            candidates = [b for b in (self.metadata, *self.metadata["callees"]) if b["name"] in loops]
+            for k, candidate in enumerate(candidates):
+                index = candidate["function_index"]
                 label = "code" if index == main else f"callee{index}"
                 definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
+                # Direct calls use the bound in the audited input. A deferred
+                # writer is run in its own 64-byte region by W.called_texts.
+                if candidate["name"] in decimal:
+                    room = self.metadata["spare_bytes"] if index == main else 64
+                    definitions += f"\n\ndef writer_room{k}() -> Nat:\n  {room}n"
         # A query that calls itself up to a depth has its own arity.
         limited = self.metadata.get("limited", [])
         nested = self.metadata.get("nested", []) + limited
@@ -1084,13 +1104,15 @@ def direct():
                                        ("E.direct_child(code(),recursion())", "True", "False")):
                 recursion = recursion.replace(
                     law, f"E.site_as(code(),recursion(),{count}n,{inside}{{}},{loops}{{}})")
-        if "scan" in self.metadata:
-            index = self.metadata["scan"]
+        for key in ("entry_scan", "scan"):
+            if key not in self.metadata:
+                continue
+            index = self.metadata[key]
             label = "code" if index == main else f"callee{index}"
-            recursion += f"""law scan_loop:
+            recursion += f"""law {key}_loop:
   {{W.looping({label}()) == True{{}} : Bool}}
 
-def scan_loop():
+def {key}_loop():
   {{==}}
 
 """
@@ -1424,6 +1446,11 @@ def writer_space(ir, functions, index=0, rooms=None):
                     ty = ir["types"][arg["type_id"]]
                     if ty["kind"] == 6:
                         fixed, lengths = lengths_of([arg])
+                    elif suffixes and len(functions) == 1 and ty["id"] in (5, 9):
+                        # A direct decimal writer with its own digit loop.
+                        # The proof checks this smaller bound against every
+                        # write, including the sign of the minimum i64.
+                        fixed, lengths = 20, []
                     else:
                         # For format this is the width of its integer in
                         # bits. No decimal text is longer.
@@ -1720,7 +1747,8 @@ def decode(ir, captured, source, indices, module):
                and "result_abi" not in meta, "invalid cached search ABI")
     elif pair:
         fn, plan = functions[0], pair["frame"]
-        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
+        updating = fn.get("guarded_scan", {}).get("updating") is True
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == ([1] if updating else [5])
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, plan["links"]]
                and fn.get("revision") == plan["keys"] != plan["links"]
                and pair["root"] in indices and "result_abi" not in meta, "invalid ABI of a frame query's caller")
@@ -1870,9 +1898,12 @@ def decode(ir, captured, source, indices, module):
 
             literals = None if (captured.output or captured.trace is not None) and i != main else images
             appends = entry.get("name") == "$append"
+            word_last = {indices[f["root"]] for f in functions if "known" in f and f["root"] in indices
+                         and f["params"][-1:] in ([4], [8])}
             bodies[i] = Body.read(reader, call, calls, None if appends else literals,
                                   i == main and captured.results in ([6], [7], [8]),
-                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends)
+                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends,
+                                  word_last=word_last)
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
@@ -1993,7 +2024,8 @@ def decode(ir, captured, source, indices, module):
                    for i in bodies)
     # An inlined call on a root record can still save and restore the
     # forwarding list even after its last resolver call has disappeared.
-    saves_aliases = bool(joined_records(functions[0]) and functions[0]["emission"]["calls"] and
+    saves_aliases = bool(joined_records(functions[0]) and not array_pair(functions[0])
+                         and functions[0]["emission"]["calls"] and
                          any("W.ReadAliases{}" in b.code or "W.RestoreAliases{}" in b.code for b in bodies.values()))
     if saves_aliases:
         module.check_globals(12, (11,))
@@ -2121,14 +2153,16 @@ def decode(ir, captured, source, indices, module):
             # Every query has a field loop. All count the same link table.
             expect(all(bodies[i].code.count("W.Loop{") == (3 if count == 3 else 1)
                        for i, count in nested.items()), "expected the field loops of each nested query")
-        if scan := scan_binding(functions):
+        for key, scan in scan_bindings(functions).items():
             # Require an actual scan body, with its own loop and the
             # recursive fold call. The resolver's loops are not its own.
             index = indices.get(scan["root"])
             expect(index in bodies and index not in nested and bodies[index].code.count("W.Loop{") == 1
                    and any(count == 1 and bodies[index].code.count(f"callee{i}()") == 1
                            for i, count in nested.items()), "unbound guarded scan or recursive fold")
-            meta["scan"] = index
+            if key == "entry_scan":
+                updating_scan(bodies[index].instructions, query)
+            meta[key] = index
     rounds = [indices[f["root"]] for f in functions[1:]
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:

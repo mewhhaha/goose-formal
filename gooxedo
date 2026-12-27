@@ -19,6 +19,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_drafts
+import proof_format
 import proof_paths
 import proof_loops
 import proof_recursion
@@ -274,7 +275,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "UnsignedQuery.bend", "ScalarCall.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend", "Paged.bend", "FlagField.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
-                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "RowEdit.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
+                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "RowEdit.bend", "ProbePath.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CountedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
@@ -302,7 +303,13 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
                      "TypeChains.bend", "TypeSyncChains.bend", "TypeSyncSource.bend", "TypeSyncShape.bend", "TypeFind.bend",
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
-                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMagnitude.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "InlineDigits.bend", "InlineRun.bend", "InlineTail.bend", "InlineStart.bend", "InlineBytes.bend",
+                     "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
+                     "InlineLiteral.bend", "InlineView.bend", "InlineText.bend", "InlineLoad.bend",
+                     "StorageTypeText.bend", "StorageRoute.bend", "StorageTypeFlow.bend", "StorageTypeFinish.bend",
+                     "ArrayArgsText.bend", "ArrayArgsFrame.bend", "ArrayArgsPrefix.bend",
+                     "ArrayArgsLoad.bend", "ArrayArgsFields.bend", "ArrayArgsRoute.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
@@ -889,6 +896,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
     split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
+    formatted = None
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -915,7 +923,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
-        backend = proof_search.backend(captured, quoted) if generate and not split else None
+        backend = None
+        if generate and not split:
+            if not supplied_laws and not contracts and post is None:
+                formatted = proof_format.tagged(captured, quoted) or proof_format.formatted(captured, quoted)
+            backend = formatted[1] if formatted else proof_search.backend(captured, quoted)
         # A manual source proof can leave a report or stepwise resize to
         # the same execution search as an automatic proof.
         derived = (not generate and (captured.report is not None or proof_paths.fits_table(captured.emission))
@@ -977,6 +989,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
 
         if backend is not None:
             modules["BACKEND.bend"] = backend
+    elif formatted:
+        proof = formatted[0]
     elif not generate:
         proof = (proofs / "PROOF.bend").read_text()
     else:
@@ -1274,10 +1288,14 @@ def state_scope(receipt, captured):
                 + ("The result pairs the returned number with the" if captured.results else "The result is the")
                 + " complete projected receiver. Earlier stores are visible to later loads.")
         elif captured.resized:
+            if joined:
+                owner = ("The two exclusive 24-byte array headers, payloads and pools are pairwise disjoint. "
+                         "The result contains both final arrays as fields 1 and 2, in parameter order. ")
+            else:
+                owner = ("The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
+                         "pairwise disjoint. The result is the receiver projected onto every enlarged array. ")
             receipt["assumptions"].append(
-                "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
-                "pairwise disjoint. The result is the receiver projected onto every enlarged array. "
-                "Each array owns its pool, whose cursor is the end of its last element. "
+                owner + "Each array owns its pool, whose cursor is the end of its last element. "
                 "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
             if captured.lists is not None:
@@ -1466,10 +1484,14 @@ def state_scope(receipt, captured):
                 receipt["assumptions"].append(
                     "Each immutable byte slice occupies valid linear memory at its packed address, with "
                     "address + length <= 2^32, and is disjoint from all writable regions.")
+            reservation = f"{capacity} writable bytes"
+            if "capacity" in receipt["checks"]:
+                kind = "signed" if captured.parameters[1] == 5 else "unsigned"
+                reservation = f"enough writable bytes for the {kind} decimal text of p1"
             receipt["assumptions"].append(
                 "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
-                f"{capacity} writable bytes before the control block. "
+                f"{reservation} before the control block. "
                 "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
             if captured.emission:
                 receipt["assumptions"].append(
@@ -1602,9 +1624,10 @@ def state_scope(receipt, captured):
 
 
 def audit_growth_scope(receipt, captured):
-    # This profile first appeared with an inclusive guard and an owner.
-    # Older direct-array receipts retain their original replay rules.
-    if captured.writer and captured.writer.get("growth_field"):
+    # Reconstruct the conditions on an inclusive owner push or a writer
+    # with a proved output length. Older receipts retain their replay rules.
+    owner = captured.writer and captured.writer.get("growth_field")
+    if owner or "capacity" in receipt["checks"]:
         rebuilt = receipt.copy()
         state_scope(rebuilt, captured)
         for key in ("assumptions", "excluded"):

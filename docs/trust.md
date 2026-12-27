@@ -315,13 +315,23 @@ members of the exclusive receiver. The [receipt evidence](../trusted/capture.py)
 lists every inlined helper, and the [syntax check](../trusted/syntax.py)
 reads its source as well. The compiler inlines the same helper at -O2.
 
+The [direct helper](../examples/lifetimes/paged-set/LAWS.bend) also has its
+own proof at -O2. Two exclusive array references can be passed independently.
+Each argument points to its own 24-byte header. The headers, payloads and
+pools must be pairwise disjoint, with space for the new page. The source
+and machine proofs collect the final directory and pool as fields 1 and 2
+in parameter order. In the machine model the entries are adjacent. The
+[layout check](../trusted/reach.py) tracks both pointers through the actual
+code and rejects a load or store crossing either header, since their real
+addresses can be far apart or in either order.
+
 The directory is stored into but not enlarged, so its header and rows
 are compared at the end as well. The [interpreter](../src/Wasm.bend) can
 also read an element through the header of its array and then sees every
-earlier store and enlargement. These two bodies read their page number
+earlier store and enlargement. All three bodies read their page number
 before any store.
 
-Both laws state the whole record after the store. The stored key reads
+The laws state the whole projected result after the store. The stored key reads
 back its value, and every other key reads as it did before. The entry
 condition asks that the key is not negative, its page has a directory
 entry, the value fits i32, the pool has fewer than 2^31 slots and an
@@ -1212,6 +1222,42 @@ The captured evidence marks such a function with `steps`. The kernel derives
 the pushed, popped and revised tables and the written fields from the
 captured statements again, and compares them.
 
+One form of update combines a store to an exclusive `i32[:]` with a
+push to a separate `i32[>..]&`. It takes one record and an i32, returns
+no scalar, calls no other procedures and needs at most one new row. Any
+other observed table must be an i32 slice used only for its length.
+The [kernel](../trusted/kernel.py) checks the receiver of the element
+assignment and requires exactly one reserved row for the vector.
+The [dependency writer](../examples/step_writers/opt_collect_dep_val.json)
+cannot read a `const` slice of i32 beside these updates.
+
+Its [caller](../examples/step_writers/opt_collect_name_owner.json)
+can read one such slice. The two records in this case have different
+types. Only a single call can write the second one. The caller has no
+assignments of its own. Both readers check the fields used by the
+callee against its body, because its projection also contains fields
+used only by the caller. The map must be absent from the fields the
+callee uses. As with other read-only slices, its rows must be disjoint
+from the writable rows and remain constant for the entire call.
+
+[`opt_collect_name`](../examples/known/opt_collect_name.json) has a second
+read-only slice, `nodes`. The two calls write the same record. The
+first can change the dependency storage and the second can update
+`facts`, `entries` and `slots`. Both can set `overflow`. The only table
+the two calls share is `slots`, and the dependency writer reads just
+its length. The reader checks this in the writer's body. It also checks
+the fields lent to each call, and that neither wrapper stores directly.
+The probe must leave both read-only slices out of its inputs and results.
+
+The first call and its dependency writer are inlined. The second uses
+[the fact collector's own proof](#calls-that-use-the-called-functions-own-proof).
+The caller checks all three entry conditions. The
+[probe induction](../src/ProbePath.bend) shows that the condition for
+the node's symbol agrees with that for the argument passed to the probe
+after the dependency update. It uses equality of the slot and entry
+tables, `used`, the symbol and the call increment, without requiring the
+rest of the record to stay unchanged.
+
 A local variable without `var` can also hold a copy of a row, as in
 [`opt_snap_discard`](../examples/step_writers/opt_snap_discard.json). It keeps
 the old values when the row changes later. Both readers refuse a second
@@ -1682,6 +1728,17 @@ other array. The layout audit writes the mark from the checked source. A caller 
 proof, since its receipt would say nothing about these pools. The receipt names each array that gets another length. It assumes that such an array owns its pool, that the cursor of
 the pool stands behind its last row, and that the rest of the reservation holds the new rows and overlaps nothing
 else. `tests/FitCases.bend` lists wrong bodies that have to fault.
+
+[`wchk_note_op_fn`](../examples/checker/note-op) resizes a module variable.
+When recording is off or the symbol is negative, it leaves all three variables
+unchanged. Otherwise the symbol table length must fit signed 64 bits and the
+incremented symbol must fit unsigned 32 bits. The four operation fields and
+the old operation count must fit signed 32 bits. The proof extends the symbol
+table through the requested index with −1 entries if needed. A nonnegative
+entry keeps its old operation. A negative one gets the old operation count,
+and the function appends the four fields to a different module array.
+The [tests](../tests/note_op.py) redirect the resize and the count read to
+the wrong module array, among other changes.
 
 [`life_mark_root_read`](../examples/lifetimes/mark-root-read) requires a root index in bounds
 and both the roots and the read marks to have fewer than 2³² rows. Under these conditions
@@ -2274,7 +2331,7 @@ function that is left after linking becomes a trap.
 `cc_root_component_size` is also proved as a function of its own. It then
 stands twice in the program: as the checked function, and as the body behind
 each call in the query. The capture reads it twice, with other slots for the
-second copy, and only accepts a caller that is the query's helper.
+second copy. The integer caller must itself be the query's helper.
 `Wasm.enter_pair` builds the query and its helper as above, below the code of
 the caller. The receipt lists the query's Wasm index and its number of own
 calls under `entered`. The kernel compares both with the capture and
@@ -2287,8 +2344,58 @@ that calls itself. So the [check of calls](proof-gate.md) doesn't count the
 helper as a callee of these two, and their condition files have no rule for
 it. The checked function's call of the query does need a rule. Nothing
 compares the helper's own condition with the calls inside the recursion. The
-proof that the whole program returns covers them. For any other function that
-calls the pair, both are callees. The capture refuses such a function for now.
+proof that the whole program returns covers them. For another function that
+calls the pair, both are callees.
+
+The [flat field scan](contracts.md#two-guarded-loops-in-one-wasm-quote)
+is a Boolean caller outside this pair. Its `entry_scan` identifies the root,
+while `scan` identifies the distinct Boolean scan below the frame query.
+Each must have its own loop theorem and agree with the captured record,
+the revised table and the read-only link table. The frame query and helper
+still return integers and must differ from both scans.
+
+`Wasm.enter_scan` substitutes the linked query at the one direct frame
+call in the caller's loop. Padding can jump to the header before the
+final backedge. The decoder and replay check the signed cursor test,
+assignment and branch labels against instruction boundaries.
+`Wasm.budgeted` gives the caller one more copy of the loop body than
+there are link rows. Both backedges consume a visit. An extra backedge
+traps. Calls retain their original linked bodies, so the self-relative
+scan inside the frame query runs under `Wasm.bounded` with its own
+visit count. The binding proof checks the copied code and the empty
+inner scan against the quoted instructions. A separate induction over
+the copies checks the signed cursor test each time and passes the
+actual local stack and revised table along a backedge. The linked
+loop proof covers the node and type loads, bounds checks, skips,
+breaks and all four reference call sites. The child proofs use the
+same original row and visit counts and the same mutable receiver
+flag as the caller. The frame search starts in the callee state,
+with the root-component search as its helper. A separate equality
+ties both bodies and both indices to the quote. Each continuation
+uses the table returned by the preceding call. The loop theorem
+needs the initial locals and row count and has no premise about a
+child result.
+
+The entry proof covers arbitrary tables and keys through the signed
+bounds check. It closes both rejecting paths and identifies the state
+entering the memo read. The memo proof covers all three matching
+nonzero codes for in-range keys. It checks the tag, bits 6 and 7,
+and the complete unchanged record. A miss preserves the receiver
+and key through the start of the size guard.
+The source proofs follow a false guard to the final write, including
+the rows returned by the recursive size query. One complete linked
+Wasm miss proof covers a break before the reference queries.
+
+The source proof compares the captured code with the lowered model
+under exact evaluation on all inputs. It also compares the captured
+code with the plain rule for every wrapping modulus. These comparisons
+include faults. A separate proof relates both exact readers to every
+successful reply of the checked rule, which tests the frame graph
+before the call. The binding test regenerates
+the frame example's nested contracts for the flat capture and checks
+their compiled definitions. Each selected reference query uses the
+rows returned by its predecessor. The source proofs leave general
+linked Wasm execution on a miss open.
 
 ### Callers of a recursive query
 

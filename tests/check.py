@@ -1296,6 +1296,9 @@ def compiler_runtime(name, folder):
     elif name == "life_set_contents":
         import set_contents
         set_contents.check(folder)
+    elif name == "wchk_note_op_fn":
+        import note_op
+        note_op.check(folder)
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
@@ -1418,7 +1421,7 @@ def compiler_runtime(name, folder):
     elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
         import array_push
         array_push.check(folder)
-    elif name in ("life_par_sr_set", "life_par_ss_set"):
+    elif name in ("life_paged_set", "life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
     elif name == "life_par_set_wl_r2s":
@@ -1630,6 +1633,18 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
+    elif name == "opt_collect_dep_val":
+        import collect_dep_val
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_dep_val.check(folder, GOOSEW)
+    elif name == "opt_collect_name_owner":
+        import collect_name_owner
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_name_owner.check(folder, GOOSEW)
+    elif name == "opt_collect_name":
+        import collect_name
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_name.check(folder)
     elif name == "opt_collect_fact":
         import collect_fact
         collect_fact.check(folder, GOOSEW)
@@ -1670,6 +1685,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_mark_publications":
         import procedures
         procedures.beside(folder)
+    elif name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type", "ci_array_args"):
+        import inline_digits
+        inline_digits.check_writer(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:

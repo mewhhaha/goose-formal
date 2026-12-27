@@ -26,6 +26,8 @@ def checked_rows(folder):
     rows = json.loads((folder / "CheckedRows.json").read_bytes())
     ir = {k: {n["id"]: n for n in rows[k]} for k in capture.TABLES}
     ir["pointer_bytes"] = rows["pointer_bytes"]
+    if "module_record" in rows:
+        ir["module_record"] = rows["module_record"]
     evidence = json.loads((folder / "capture.json").read_bytes())
     root = evidence["root"]
     original = capture.capture_root(ir, root, general=evidence.get("general", False))
@@ -82,7 +84,8 @@ def reject_stale_source(folder, ir, root, original, changes):
         node[key] = wrong
         try:
             other = capture.capture_root(ir, root)
-            assert other.reading == "=" and other.modules()["Capture.bend"] != saved
+            expected = "$=" if "module_record" in ir else "="
+            assert other.reading == expected and other.modules()["Capture.bend"] != saved
             try:
                 syntax.check_syntax(other.evidence, other.checked_rows, data)
             except ValueError as exc:
@@ -308,7 +311,9 @@ def quoting(folder, record, target, callee=None):
                                  record["wasm"].get("streams"),
                                  longest=wasm.longest_text(evidence, "streams" in record["wasm"] or "report" in record["wasm"]),
                                  variables=variables, copies=bool(copies))
-        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
+        words = {f["function"] for f in evidence.get("functions", []) if "known" in f and f["params"][-1:] in ([4], [8])}
+        last = {e["function_index"] for e in record["wasm"].get("callees", []) if e.get("name") in words}
+        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
 

@@ -1004,6 +1004,9 @@ def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: Lis
     case Editing{sp,fields}:
       match columns:
         case SliceAt{key,cols}: Existing{index,RowData{stride,SliceAt{key,cols}},0n}
+        # Disjoint immutable slice rows keep their data when a later
+        # part edits another field. Never renew a mutable slice this way.
+        case ReadOnly{cols}: kept_apart(row_pointer(base,stride,cols,rows,index))
         case cols: row_pointer(base,stride,cols,rows,index)
     case _: row_pointer(base,stride,columns,rows,index)
 
@@ -1883,12 +1886,40 @@ def copy_row(dst: Slot, +width: Nat, stride: Nat, data: Slot, ls: Locals, s: Sta
     case _:
       Trap{}
 
+# An immutable row at frame zero may share the scratch area with byte
+# stores. Walk back to its snapshot, rejecting any intervening write
+# that touches one of the eight bytes being loaded. A snapshot is not a
+# byte, so fetch cannot mistake a projected field for a known byte.
+def saved_word(+at: Nat, bytes: Locals) -> Slot:
+  match bytes:
+    case SetAt{+pos,value,rest}:
+      match value:
+        case Small{_}:
+          clear = Bool.or(Nat.is_le(Nat.add(at,8n),pos),Nat.is_lt(pos,at))
+          Bool.pick(Slot,clear,saved_word(at,rest),Unknown{})
+        case RowData{stride,fields}:
+          ok = Bool.and(Nat.is_eq(pos,0n),room(at,8n,stride))
+          Bool.pick(Slot,ok,field(fields,at),Unknown{})
+        case _: Unknown{}
+    case _: Unknown{}
+
+def saved_load(value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match value:
+    case Long{x}: Run{ls,Push{Long{x},s},state}
+    case _: Trap{}
+
 def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Revising{sp,xs,top,+data}:
       load_field(field(data,at),wide,ls,s,Revising{sp,xs,top,data})
     case Copying{sp, top, +data}:
       load_field(field(data, at), wide, ls, s, Copying{sp, top, data})
+    case Writing{sp,xs,ys,n,pos,cap,Area{+top,+mem,Unknown{}}}:
+      +at = at
+      st : State = Writing{sp,xs,ys,n,pos,cap,Area{top,mem,Unknown{}}}
+      # Reject an absent snapshot directly. The literal writer can then
+      # try an ordinary eight-byte load from its own scratch space.
+      Bool.pick(Flow,Bool.and(wide,room(at,8n,top)),saved_load(saved_word(at,mem),ls,s,st),Trap{})
     case _:
       Trap{}
 
@@ -1989,6 +2020,17 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
         case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
+    # Only a complete immutable row can be copied to the base of a
+    # byte writer's frame. Discard older scratch contents, including
+    # earlier row projections and any bytes the new copy overwrites.
+    case Record{ptr,0n,RowData{+stride,fields}} Writing{sp,xs,ys,n,pos,cap,Area{+top,old,Unknown{}}} +width:
+      match dst:
+        case Frame{0n}:
+          ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
+          mem : Locals = SetAt{0n,RowData{stride,fields},BaseLocals{}}
+          st : State = Writing{sp,xs,ys,n,pos,cap,Area{top,mem,Unknown{}}}
+          Fork{ok,Run{ls,s,st},Trap{}}
+        case _: Trap{}
     case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
     case Frame{+at} Writing{sp,prefix,suffix,+n,+pos,+cap,Area{+top,+mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
@@ -2593,6 +2635,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Offset{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,B.low(32n,b))}, s}, state}
+    case Eq32{} Push{Full32{b}, Push{Offset{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(B.low(32n,a),b)}, s}, state}
+    case Ne32{} Push{Full32{b}, Push{Offset{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(B.low(32n,a),b)}, s}, state}
     case Eq32{} Push{Flag{+b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.pick(Bool,a,b,Bool.not(b))}, s}, state}
     case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:
@@ -5690,6 +5736,21 @@ def enter_pair(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediat
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
   +linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(query,[target],ids,depth,visits))
   revision_result(limited(relink(layered(code,[target],ids,depth,visits),target,linked,visits),start,m,visits),key,record)
+
+# The caller has two backedges. Give its loop one block copy
+# per visit. Keep all call bodies intact so their own signed walks
+# still run under bounded, each with a fresh link-table budget.
+def enter_scan(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediate,query: Code,other: Code,
+               +ids: List<&2,Immediate>,table: List<&2,List<&2,Nat>>,key: Nat,record: S.Value,
+               links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  +linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(query,[target],ids,depth,visits))
+  caller = assisted(layered(code,[target],ids,depth,visits),target,linked)
+  revision_result(limited(budgeted(caller,visits,0n,[]),start,m,visits),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
@@ -10850,6 +10911,7 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Inline{Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     # A slice of rows that the procedure only reads.
     case Cell{off,Rows{p,w,Column{at,k,kind,columns},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    case Cell{off,Rows{p,w,ReadOnly{Column{at,k,kind,columns}},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()
     case _ _: S.Fault{}

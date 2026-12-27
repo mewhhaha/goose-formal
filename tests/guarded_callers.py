@@ -1,6 +1,6 @@
 """Revisit the original #159 callers on a pinned compiler archive.
 
-Use python3 tests/guarded_callers.py PATH [--replay].
+Use python3 tests/guarded_callers.py PATH [--replay] [--first-stop NAME].
 PATH is module.json or a directory containing Checked.json, Stats.json
 and Module.wasm. A raw directory supplies no evidence of completed proofs.
 Only --replay runs the full current replay, including --check-group.
@@ -93,7 +93,7 @@ def evidence(folder, entry, row, model, projected, target, archive):
         row["wasm_receipt"] = True
 
 
-def survey(path, replay=False):
+def survey(path, replay=False, *, first_stop=None):
     if not path.is_dir() and (not path.is_file() or path.name != "module.json"):
         raise ValueError("expected module.json or a compiler archive directory")
     folder = path if path.is_dir() else path.parent
@@ -142,7 +142,8 @@ def survey(path, replay=False):
             modulecheck.same(digest(sources[i]), archive["sources_sha256"][file], file)
     declarations = modulecheck.declarations(ir, Path(ir["sources"][0]).parent)
     rows = {}
-    for former, group in SAMPLE.items():
+    groups = SAMPLE if first_stop is None else {first_stop: SAMPLE[first_stop]}
+    for former, group in groups.items():
         for name in group.split():
             if name in rows:
                 raise ValueError(f"duplicate caller {name}")
@@ -188,5 +189,6 @@ if __name__ == "__main__":
     parser.add_argument("path", type=Path)
     parser.add_argument("--replay", action="store_true",
                         help="first replay module.json with --require-current --check-group")
+    parser.add_argument("--first-stop", choices=SAMPLE, help="limit the survey to one historical caller group")
     args = parser.parse_args()
-    print(json.dumps(survey(args.path, args.replay), indent=2))
+    print(json.dumps(survey(args.path, args.replay, first_stop=args.first_stop), indent=2))

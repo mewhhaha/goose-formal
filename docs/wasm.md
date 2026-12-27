@@ -617,11 +617,22 @@ Wasm truncations. The four functions have no entry preconditions.
 ### Decimal writers
 
 The optimized `cc_u64` and `cc_number` bodies append exactly the decimal
-text of every 64-bit input. As for other writers, the buffer must have
-free space after its last byte and no active alias list. The proof
-assumes 20 free bytes for `cc_u64` and 64 for `cc_number`. The second
-number is a rough bound, since no text is longer than 20 bytes. Growing
-the buffer remains open. [Three callers](#appends-through-an-output-field)
+text of every 64-bit input. With an empty alias list, a direct call
+needs room after the last byte for the actual text, including a minus
+sign when present. The `capacity` theorem checks the emitted body with
+that many bytes plus any extra space, including zero extra bytes.
+The receipt checker reconstructs the theorem from the two parameter
+types. Callers that use a fixed reservation can still rely on the
+execution theorem for 20 bytes.
+
+A signed value needs at most 19 magnitude digits and a sign. [DecimalMagnitude](../src/DecimalMagnitude.bend)
+proves that even the magnitude of the minimum i64 is below `10^19`.
+The [engine checks](../tests/decimal_writer.mjs) also exercise every
+length from one to twenty with exactly that much space. With a byte
+missing the compiled code calls `abort`. The output can grow up to
+the region boundary. Extending an exhausted region is outside the
+theorem. Deferred calls retain their
+64-byte reservation. [Three callers](#appends-through-an-output-field)
 of `cc_number` are proved so far. The
 [source proofs](../examples/emission/decimal) and the compiled proofs
 end at the same bytes, so the two agree. For `cc_number` this includes
@@ -678,6 +689,81 @@ empty prefix and after 17 earlier bytes.
 ```sh
 python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
 ```
+
+### Inlined signed decimal fields
+
+`cache_append_int_field` appends the tag, an equals sign, the signed
+decimal value and a newline. This includes zero and the most negative
+`i64`. The output must have room for the tag and 66 further bytes.
+The compiled function needs 48 bytes of stack space, including its
+helpers. The prefix of the buffer and the input tag stay unchanged.
+
+`cc_thread_emit_image` writes five numbers between six literals.
+It prints the type twice, the packet once and the value twice.
+`cc_stage_caught` reads `stage_marks` from its record twice and writes
+the count in the two generated C loops. The two writers require 405
+and 542 free output bytes, respectively, and 160 and 64 stack bytes.
+Each number uses its own 32-byte slot. The literal bytes must keep
+their original values throughout the call.
+
+[`cc_storage_type`](../examples/emission/storage-type) first checks the
+type ID against the signed length of the type table. Negative and past
+IDs, other type kinds and negative storage lengths all produce `g_t`
+followed by the signed ID. A relative cell with storage length zero
+produces `GVarRelative`. A positive length selects `uint`, the length
+in bits and `_t`. Only this last case requires the multiplication by
+eight to fit in signed 64 bits. Both copies of the inlined lookup use
+the same input table. The two number sites use different halves of
+the 64-byte frame. The writer needs 70 free output bytes.
+
+[`ci_array_args`](../examples/emission/array-args) appends three signed
+decimal fields separated by commas. The first is the array kind, with
+the slice override. The second is the count in the saved type row.
+The last is the result of `cc_prefix`, which uses the original stored
+array kind even for slices. The initial `p.types[id]` access must be
+in bounds. The same index and table reach both `cc_array_kind` and
+`cc_prefix`, so that first access establishes the entry conditions
+of both helpers. An invalid subscript traps before the first append.
+The writer needs 194 free bytes and 280 stack bytes.
+Its input table, output and frame must occupy separate memory.
+
+The [frame proof](../src/ArrayArgsFrame.bend) keeps the 180-byte copy
+at the base of the frame while the first number is written. Reloading
+the count requires the eight bytes at offset 16 to be intact. A byte
+store in this interval invalidates the load. The [machine tests](../tests/writer_row.bend)
+check overlap, incomplete copies, misalignment and frame bounds.
+
+[The proof search](../proof_format.py) finds the loop at instruction
+boundaries. It quotes the code that computes the magnitude, writes the
+digits backwards, stores an optional minus sign and calls the append
+helper. [The loop proof](../src/InlineDigits.bend) uses induction on the
+remaining turns. Each step stores one remainder and divides by ten.
+[The copy proof](../src/InlineFormat.bend) reads the actual bytes from
+the frame and appends them to the previous contents. It also establishes
+which locals still hold their old values. For repeated fields,
+[the composition proof](../src/InlineText.bend) carries the output,
+scratch memory and remaining inputs from each append to the next.
+The proof of the whole writer checks that the reassembled code is the
+body of the selected function.
+
+The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
+including the scratch bytes, on 702 tagged writes, 234 calls to each of
+the thread and stage writers and 478 type names. The type cases also
+check how the machine wraps products outside the source condition.
+The [array test](../tests/array_args.mjs)
+checks 320 calls, including the copied row and all three scratch slots,
+and checks that four invalid indices fail before writing memory.
+The compiler tests also re-encode changes
+to the quotient, remainder, digit position, sign, input and frame slot.
+Each must fail at the link between the quoted code and the writer.
+
+Run `python3 tests/inline_digits.py` to check the individual fragments
+in `cache_append_int_field`, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
+`cc_thread_emit_image`. The 13 sites use the same proof with different
+local numbers and source lines. This test keeps the byte encodings in
+sync with deliberate changes to the quotient, remainder and position.
+The kernel must reject each change at the loop itself. A fragment proof
+leaves the surrounding instructions and their preconditions to its caller.
 
 ### Appends through an output field
 
@@ -2284,6 +2370,52 @@ with at most one visit for each row and one more. A run that needs
 more visits is a fault. A normal return requires the restored stack
 pointer and an empty operand stack.
 
+[`opt_collect_dep_val`](../examples/step_writers/opt_collect_dep_val.json)
+updates the dependency list in the same collector. The procedure runner
+projects `slots` for its length alone. A repeated value leaves the
+projection unchanged. For a new value the collector records `last_dep`.
+With no slots it appends to `dep_edges_vec` and reads the new length
+back into `dep_used`. Otherwise it sets `overflow` on a full slice or
+stores at `dep_used` and increments it. Only this last path requires a
+valid index and a safe increment.
+
+The packed slice `dep_edges` stays at its original address and length.
+Its `SliceAt` marker points to the current rows in the open record.
+The vector has a separate header and arena with space for one more i32.
+The record, both slices, vector rows, free space and arena metadata
+must be disjoint. The [runtime test](../tests/step_writers.mjs) compares
+all memory after calls on each of the four paths.
+
+The compiler inlines this update in
+[`opt_collect_name_owner`](../examples/step_writers/opt_collect_name_owner.json).
+The caller returns early for a missing symbol, the current owner, or a
+negative or out-of-range owner. A negative entry in the owner's
+`fn_to_idx` map also leaves the collector unchanged. For a nonnegative
+entry `oi` the writer receives `-1 - oi`. The condition checks the
+subtraction and i32 conversion on that path only. The map, symbol
+table and writable storage must be separate.
+
+The compiled comparison with `last_dep` has the i32 load above the
+wrapped i64 expression on the stack. For `i32.eq` and `i32.ne` the
+interpreter compares the loaded word with the low 32 bits of that
+expression in either operand order. The [tests](../tests/collect_name_owner.py)
+check both orders with nonzero high bits.
+
+[`opt_collect_name`](../examples/known/opt_collect_name.json) keeps a
+reference to `nodes[node]` while the inlined dependency code can change
+the record. Its packed read-only slices are disjoint from all written
+storage. The interpreter marks their row pointers `ReadOnly` when it
+opens the record for editing. A change of part preserves those pointers
+and discards old pointers to mutable rows. The
+[tests](../tests/collect_name.py) check both outcomes.
+
+The caller can visit the dependency code, the fact collector, both
+or neither. It passes the symbol, both written flags and a zero call
+increment to `opt_collect_fact` only for a linear move with a
+nonnegative symbol outside a dependency-only pass. The
+[call check](trust.md#calls-that-use-the-called-functions-own-proof)
+needs the separate proof of that body in the same archive.
+
 ## Updating an existing byte
 
 [`life_mark_set`](../examples/lifetimes/mark) takes an exclusive
@@ -3071,6 +3203,40 @@ argument assumes descending parent links and a valid start, using
 the full parent path as a bound even for a successful early return.
 These are statements about finite interpreter runs. The Wasm binary
 has no budget counter.
+
+### Looking for an unconditional push
+
+`opt_for_unconditional_push_sym` keeps the block's statement index in
+local 14 and tests a separate candidate in local 15. When the statement
+is an expression statement, the candidate becomes its left child. The
+kind, symbol, builtin bit, builtin number and first argument tests must
+all refer to the candidate. A failed test advances from the statement.
+
+Run `python3 tests/push_cursor.py path/to/module.json` on an `-O2`
+compiler archive. [The step proofs](../tests/push_cursor) use the checked
+loop body and slices of the linked Wasm. They compare the block check,
+initial index, conditional assignment, short-circuit guard and next link
+for arbitrary node and symbol rows, including bad indices. One prefix
+executes the assignment and all guard tests together. The successful
+guard passes the candidate's first argument to the inlined receiver walk.
+The backedge proof still works after `W.forgotten` erases every local
+assigned earlier in that loop body, including in the inlined receiver
+walk and array fill.
+
+The quoted machine treats the recursive call as a fault. The source
+projection stops at the local `i64[16]` used by
+`opt_for_body_clean_for_push`. There is no whole-function receipt or
+proof of that recursive call.
+
+A witness separates three indices. Statement 1 contains expression 2
+and points to statement 3, while expression 2 points to 0. The Wasm
+backedge normally reuses local 15 for a table header. Moving the header
+to local 16 preserves the result. With that change in place, loading the
+next link via local 15 now reads a valid row and produces the wrong
+answer. [The engine test](../tests/push_cursor.mjs) also runs the complete
+caller, including cases where one candidate fails and a later one wins.
+It checks that unreachable invalid indices are skipped and that reaching
+an invalid index aborts.
 
 ### Searching an updated table
 

@@ -402,6 +402,14 @@ class Layout {
     if (f.list) this.loose.push(CHANNEL)
     this.args = []
     let locals = evaluate(f.inputs, env)
+    // Two independently placed array headers can form one logical
+    // resize record. Each address is a parameter in its own right.
+    if (/^W\.run_resizes\(/.test(f.call)) {
+      const headers = new Map()
+      for (let l = locals; l.prev; l = l.prev) if (l.$ === 'SetAt' && l.value.$ === 'Mutable')
+        headers.set(l.value.offset, l.value.address)
+      if (headers.size > 1) this.arrayHeaders = headers
+    }
     this.apart = apart(locals)
     if (this.apart.size) {
       // The interpreter alone lets an address run into the next record, and
@@ -529,6 +537,16 @@ class Layout {
       case 'Record': case 'Mutable': {
         const own = this.apart.get(slot), ordinals = new Map()
         for (let c = slot.initial; c?.value; c = c.rest) ordinals.set(c.ordinal, Number(c.offset))
+        if (this.arrayHeaders && slot.$ === 'Mutable') {
+          // The first argument holds the entries of all headers. Keep
+          // their logical ordinals when interpreting the single result.
+          if (slot.offset === 0n) {
+            const home = offset => this.arrayHeaders.get(offset) ?? assert.fail(`${this.f.name}: missing header at ${offset}`)
+            assert.equal(ordinals.size, this.arrayHeaders.size)
+            this.records.push({ base: slot.address, writable: true, arrayHeaders: true, ordinals, fields: this.fields(slot, home) })
+          }
+          return slot.address
+        }
         this.records.push({ base: slot.address, writable: slot.$ === 'Mutable', closed: slot.fields?.$ === 'ReadOnly', ordinals, fields: this.fields(own?.slot ?? slot), place: own?.place })
         return slot.address
       }
@@ -615,6 +633,7 @@ class Answer {
 
   /** Where the record holds the field with each ordinal. */
   offsets(record) {
+    if (record.arrayHeaders) return record.ordinals
     const known = this.f.records.find(r => this.layout.addresses[r.pointer] === record.base)
     return known ? new Map(known.fields.map(x => [BigInt(x.ordinal), x.offset])) : record.ordinals
   }

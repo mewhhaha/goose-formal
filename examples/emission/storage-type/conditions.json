@@ -1,0 +1,12 @@
+[
+  {"function": "cc_storage_type", "requires":
+    ["if",
+      ["&&",
+        ["&&", ["signed>=", "type_id", 0], ["signed<", "type_id", ["len", ["field", "p", "types"]]]],
+        ["&&",
+          ["==", ["cell", ["field", "p", "types"], "type_id", "kind"], 7],
+          ["signed>=", ["cell", ["field", "p", "types"], "type_id", "length_storage"], 0]]],
+      ["if", ["==", ["cell", ["field", "p", "types"], "type_id", "length_storage"], 0], true,
+        ["mul-safe", ["cell", ["field", "p", "types"], "type_id", "length_storage"], 8]],
+      true]}
+]

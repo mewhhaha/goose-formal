@@ -257,6 +257,124 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def slice_and_vector(entry, *, lent=None, nested=False, probe=()):
+    """One exclusive i32 slice and one growing vector. Other slices only supply lengths."""
+    effect = entry.get("emission") or {}
+    records = projected_records(entry)
+    if (not effect.get("steps") or len(records) != 1 or entry["results"]
+            or entry["params"] != [records[0]["id"], 4] or effect["calls"] or effect["pops"]
+            or len(effect["revises"]) != 1 or len(effect["pushes"]) != 1
+            or effect.keys() & {"fits", "clears", "code", "appends"}
+            or effect["rows"] != [[effect["pushes"][0], 1]]):
+        return False
+    fixed, vector = effect["revises"][0], effect["pushes"][0]
+    tables = {f["ordinal"]: f["table"] for f in records[0]["observed"] if "table" in f}
+    if lent is not None:
+        # A caller's projection can include a const map that the callee never sees.
+        maps = [k for k, t in tables.items() if t["mode"] == "slice" and t["row"] == 4]
+        if len(maps) != 1 or maps[0] in lent or not {fixed, vector} <= set(lent):
+            return False
+        del tables[maps[0]]
+        if nested:
+            # The outer caller reads one other slice, of records, and passes
+            # three disjoint mutable tables to the separately proved probe.
+            other = [k for k, t in tables.items() if t["mode"] == "slice" and t["row"] != 4]
+            if len(other) != 1 or other[0] in lent:
+                return False
+            del tables[other[0]]
+            for k in probe:
+                if k not in tables or tables[k]["mode"] != "mutable" or k in (fixed, vector):
+                    return False
+                del tables[k]
+    return (fixed != vector and {fixed, vector} <= tables.keys()
+            and all(t["row"] == 4 and t["mode"] == ("dynamic" if k == vector else "mutable")
+                    and (k in (fixed, vector) or not t["columns"]) for k, t in tables.items()))
+
+
+def vector_caller(functions, nodes, *, pending=False):
+    """Check a dependency writer, its wrapper and an optional caller of a probe."""
+    nested = len(functions) == (3 if pending else 4)
+    if not nested and len(functions) != 2:
+        return False
+    if any(fn.get("index") != index for index, fn in enumerate(functions)):
+        return False
+    root, leaf = functions[1:3] if nested else functions
+    probe = functions[3].get("emission", {}).get("revises", ()) if nested and not pending else ()
+    records = projected_records(root)
+    effect = root.get("emission") or {}
+    if (len(records) != 2 or effect.get("written") != 1 or not effect.get("steps")
+            or root["params"] != [records[0]["id"], records[1]["id"], 5] or root["results"]
+            or leaf.get("projected") != records[1] or len(effect["calls"]) != 1):
+        return False
+    call, = effect["calls"]
+    if (call.get("kind") != "whole" or call.get("function") != leaf["index"]
+            or not slice_and_vector(leaf, lent=call.get("fields", ()), nested=nested, probe=probe)
+            or effect != {**leaf["emission"], "written": 1, "calls": [call]}):
+        return False
+
+    def body(fn):
+        pending, seen = [nodes[fn["root"]]["right"]], set()
+        while pending:
+            i = pending.pop()
+            if i in seen or i not in nodes:
+                continue
+            seen.add(i)
+            n = nodes[i]
+            yield n
+            pending.extend(n[k] for k in ("left", "right", "first", "third", "next"))
+
+    # No store in the caller, even to a field already in the callee's
+    # effects. Apart from the one call, only i64 queries are permitted.
+    def actions(fn):
+        return sorted(n["symbol"] if n["kind"] == 20 else -1 for n in body(fn)
+                      if n["kind"] == 36 or n["kind"] == 20 and n["type_id"] != 5)
+
+    def members(fn):
+        symbols = {n["symbol"] for n in body(fn) if n["kind"] == 21}
+        return {i for i, m in enumerate(records[1]["fields"]) if m in symbols}
+
+    if actions(root) != [nodes[leaf["root"]]["symbol"]] or call["fields"] != sorted(members(leaf)):
+        return False
+    if not nested or pending:
+        return True
+
+    outer, _, _, known = functions
+    output = outer.get("emission", {})
+    record = records[1]["id"]
+    args = known.get("known", {})
+    changed = known.get("emission", {})
+    writes = changed.get("stores", [])
+    shared = set(probe) & members(leaf)
+    if (len(probe) != 3 or len(shared) != 1 or not writes or known["params"] != [record, 5, 8, 4]
+            or known["results"] or known.get("projected") != records[1]
+            or outer["params"] != [*root["params"], 1] or outer["results"]
+            or outer.get("projected") != root["projected"] or args.get("written") != record
+            or args.get("keys") != [[record, sorted(probe + writes)]] or args.get("changes") != sorted(probe + writes)
+            or changed != {"allocates": False, "procedure": True, "steps": True, "calls": [], "pushes": [],
+                           "pops": [], "stores": writes, "revises": probe, "clears": [], "rows": []}):
+        return False
+    # The only table used on both sides is the i32 slot slice. The
+    # dependency writer uses it for its length, never as an indexed row.
+    slot, = shared
+    table = next(f["table"] for f in records[1]["observed"] if f["ordinal"] == slot)
+    reads = {n["id"] for n in body(leaf) if n["kind"] == 21 and n["symbol"] == records[1]["fields"][slot]}
+    lengths = {n["first"] for n in body(leaf) if n["kind"] == 20 and n["type_id"] == 5}
+    if table["row"] != 4 or members(root) & set(probe) or not reads <= lengths:
+        return False
+    calls = [{"kind": "whole", "function": 1, "fields": sorted(members(root) | members(leaf))},
+             {"kind": "whole", "function": 3, "fields": sorted(probe + writes)}]
+    return (actions(outer) == sorted(nodes[f["root"]]["symbol"] for f in (root, known))
+            and output == {**effect, "calls": calls, "revises": sorted(effect["revises"] + probe),
+                           "stores": sorted(set(effect["stores"] + writes))})
+
+
+def vector_probe(evidence):
+    """The mixed procedure that keeps a disjoint immutable row across its calls."""
+    functions = evidence["functions"]
+    return bool(evidence.get("known") and len(functions) == 4 and
+                vector_caller(functions, {n["id"]: n for n in evidence["nodes"]}))
+
+
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
@@ -421,14 +539,23 @@ def publishes(function):
     return "receiver" in function and len(function["results"]) == 1
 
 
+def array_pair(function):
+    """Two exclusive array arguments share one result record when both are updated."""
+    return "resized" in function and len(projected_records(function)) == 2
+
+
 def joined_records(function):
-    """The written records of a procedure that writes several, in parameter order. Else an empty list."""
+    """The written records whose fields the machine joins, in parameter order."""
+    if array_pair(function):
+        return [0, 1]
     return (function.get("emission") or {}).get("joined", [])
 
 
 def ordinal_shift(function, index):
     """Effects of a later written record are listed behind the fields of the ones before it."""
     records = projected_records(function)
+    if array_pair(function):
+        return function["resized"][index]
     return sum(len(records[i]["fields"]) for i in joined_records(function) if i < index)
 
 
@@ -586,7 +713,7 @@ def frame_queries(functions, reading=False):
     The frame query calls itself from field loops and from one helper,
     whose body is inlined at its call. Each other query starts with fresh
     budgets, taken from the lengths of the caller's tables. The checked
-    function is the frame query or its helper.
+    function is the frame query, its helper or a guarded scan over both tables.
     """
     root, = [f for f in functions if "frame" in f]
     layout, plan = root.get("projected"), root["frame"]
@@ -608,10 +735,15 @@ def frame_queries(functions, reading=False):
     entry = functions[0]
     # While the query is read, its caller is not complete yet.
     if entry is not root and not reading:
-        require(entry["root"] == helper["root"] and entry["params"] == root["params"] and entry["slots"] == [0, 1] and entry["results"] == [5]
+        scan = entry.get("guarded_scan", {}).get("updating") is True
+        require((scan and entry["root"] != helper["root"]
+                 or not scan and entry["root"] == helper["root"] and "guarded_scan" not in entry)
+                and entry["params"] == root["params"] and entry["slots"] == [0, 1]
+                and entry["results"] == ([1] if scan else [5])
                 and entry.get("projected") == layout and entry.get("revision") == plan["keys"]
-                and entry.get("walk") == [0, plan["links"]] and not any(k in entry for k in (*recursive, "descent_query", "receiver_walk")),
-                "expected the helper of a frame query as its caller")
+                and entry.get("walk") == [0, plan["links"]]
+                and not any(k in entry for k in ("fold", "descent", "tail_query", "descent_query", "receiver_walk")),
+                "expected a helper or updating guarded scan as the caller of a frame query")
     nested = [f for f in functions[1:] if any(k in f for k in recursive)]
     for f in nested:
         fold = f.get("fold", {})
@@ -1064,7 +1196,8 @@ class Capture:
                         if "entered" in target:
                             query, helper = target["entered"]["index"], target["helper"]
                             other = "code" if helper == target["function_index"] else f"callee{helper}"
-                            return (f"W.enter_pair({args}, {prefix}target{query}(), {prefix}helper(), "
+                            runner = "enter_scan" if "entry_scan" in target else "enter_pair"
+                            return (f"W.{runner}({args}, {prefix}target{query}(), {prefix}helper(), "
                                     f"{prefix}callee{query}(), {prefix}{other}(), {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if "tail_query" in self.evidence["functions"][0]:
@@ -3494,6 +3627,9 @@ class Projection(KnownCalls, GeneralLoops):
             entry["link"] = "chain"
             entry["traversal"] = True
             tree = self.chain_body(fn, statements, scope, entry)
+        elif (not entry["index"] and not results and len(references) == 2 and positions == [0, 1]
+              and all(self.exclusive_array(r["id"]) for r in references)):
+            tree = self.update_pair(fn, entry, params, scope)
         elif cells or (projected and not results and not entry["index"] and len(params) == 3
                      and len(references) == 2 and params[-1]["type_id"] == 5
                      and [v["kind"] for v in statements] == [10, 20, 27, 36, 36]):
@@ -4580,11 +4716,20 @@ class Projection(KnownCalls, GeneralLoops):
             for key in ("clears", "fits"):
                 if not effect[key]:
                     del effect[key]
+            callee = (root is not entry and root.get("emission", {}).get("written") == 1
+                      and slice_and_vector(entry, lent=self.used_fields(fn["id"], entry), nested=len(self.functions) == 3))
+            # A wrapper can be captured before the caller reaches the probe.
+            # Recheck the whole projection when the root finishes.
+            caller = ((root is entry or len(self.functions) == 3)
+                      and vector_caller(list(self.functions.values()), self.projection, pending=root is not entry))
+            if callee or caller:
+                return tree
             # The rows of a slice can lie in a table of the same kind, so none of these may change.
             moved = {tables[k]["row"] for k in {*changed, *([effect["code"]] if "code" in effect else [])}}
             require(not any(t["mode"] == "slice" and t["row"] in moved for t in tables.values()),
                     "a slice is read beside a table that changes")
-            require(all(t["mode"] in ("dynamic", "slice") or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
+            require((root is entry and slice_and_vector(entry) or all(
+                        t["mode"] in ("dynamic", "slice") or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items()))
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -7554,6 +7699,25 @@ class Projection(KnownCalls, GeneralLoops):
         self.components[ref["id"]] = ref
         return key, table
 
+    def update_pair(self, fn, entry, params, scope):
+        """Bind two exclusive headers as fields 1 and 2, as in an inlined array update."""
+        require(all(p["right"] == -1 for p in params) and all(1 <= t <= 9 for t in entry["params"][2:])
+                and entry["slots"][:2] == [0, 1], "expected two array parameters followed by scalars")
+        self.editable.add(0)
+        # Inputs remain independent one-field records. The array body
+        # can access these arguments only through its two views.
+        tables = [record["observed"][0]["table"] for record in projected_records(entry)]
+        for i, p in enumerate(params[:2]):
+            self.views[p["symbol"]] = 0, i + 1, tables[i], p["type_id"]
+        body = self.array_actions(fn, [row(self.nodes, fn["right"])], scope - self.views.keys(), 0)
+        self.views.clear()
+        require(self.edits.get(0) == {1, 2} and any(t.get("grow") for t in tables)
+                and len(self.functions) == 1 and not self.inlined, "expected updates to both arrays and a resize")
+        for table in tables:
+            table["grow"] = True
+        entry["resized"] = [1, 2]
+        return "G.Let{0n, G.Fields{1n, G.Member{0n, 0n}, G.Fields{2n, G.Member{1n, 0n}, G.EmptyFields{}}}, " + body + "}"
+
     def inline_arrays(self, call, scope, slot):
         """Run a void helper on distinct arrays embedded in the edited record.
 
@@ -10021,6 +10185,8 @@ class Projection(KnownCalls, GeneralLoops):
         Carry the cursor and flags together. A pure step yields (again,
         state). The walk tests that bit before advancing, so break exits
         with the updated flags without charging a further loop test.
+        A step that can update the receiver must instead run exactly once.
+        ShortFold returns its state on either exhaustion of the list or break.
         """
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
@@ -10070,10 +10236,24 @@ class Projection(KnownCalls, GeneralLoops):
                 and get(link["left"])["kind"] == 18 and get(get(link["left"])["left"])["symbol"] == local["symbol"],
                 "expected the successor from the borrowed row")
 
+        updating = self.changes_receiver(fn, block)
+        if updating:
+            require(entry["index"] == 0 and entry["results"] == [1] and entry["slots"] == [0, 1]
+                    and entry["params"] == [entry["projected"]["id"], 5]
+                    and entry.get("revision") is not None and entry["revision"] != field,
+                    "expected an updating scan over a separate link table")
+
         def state(resume=None):
             tree = f"G.Name{{{slots[-1]}n}}"
             for slot in reversed(slots[:-1]):
                 tree = f"G.Pair{{G.Name{{{slot}n}}, {tree}}}"
+            if updating:
+                tree = f"G.Pair{{G.Name{{{owner}n}}, {tree}}}"
+                if resume is None:
+                    return tree
+                # ShortFold expects ((stop, packed state), successor).
+                stop = not resume
+                return f"G.Pair{{G.Pair{{G.Boolean{{{stop}{{}}}}, {tree}}}, G.Name{{{cursor}n}}}}"
             return tree if resume is None else f"G.Pair{{G.Boolean{{{resume}{{}}}}, {tree}}}"
 
         seen = set()
@@ -10092,7 +10272,7 @@ class Projection(KnownCalls, GeneralLoops):
                         and n["type_id"] == 0 and n["left"] == n["right"] == n["first"] == n["third"] == -1,
                         "expected a jump to the current scan")
                 jumps.append(n["id"])
-                return state("False" if n["kind"] == 34 else "True")
+                return state(n["kind"] == 35)
             if n["kind"] == 10:
                 require(not n["flags"] & (1 | (1 << 23)) and n["type_id"] == get(n["right"])["type_id"],
                         "expected an immutable scan binding")
@@ -10108,7 +10288,13 @@ class Projection(KnownCalls, GeneralLoops):
                 return f"G.Let{{{slot}n, {init}, {sequence(tail, scope, rest)}}}"
             require(n["kind"] == 27 and n["type_id"] == 0 and get(n["left"])["type_id"] == 1,
                     "expected a local scan guard")
-            test = self.term(n["left"], scope)
+            prefixes = []
+            guard = get(n["left"])
+            if updating and self.changes_receiver(fn, guard):
+                require(guard["next"] == -1, "unexpected continuation after a scan guard")
+                test = self.query_value(fn, guard, scope, prefixes)
+            else:
+                test = self.term(n["left"], scope)
             after = sequence(tail, scope.copy(), rest)
 
             def branch(id_, alternative=False):
@@ -10124,9 +10310,12 @@ class Projection(KnownCalls, GeneralLoops):
 
             yes = branch(n["right"])
             no = branch(n["third"], True) if n["third"] >= 0 else after
-            return f"G.If{{{test}, {yes}, {no}}}"
+            choice = f"G.If{{{test}, {yes}, {no}}}"
+            for prefix in reversed(prefixes):
+                choice = f"{prefix} {choice}}}"
+            return choice
 
-        actions = sequence(actions[2:], inner, state("True"))
+        actions = sequence(actions[2:], inner, state(True))
         step = f"G.Let{{{node}n, {borrow}, G.Let{{{cursor}n, {value}, {actions}}}}}"
         result, finish = self.local_assign(final, scope)
         require(result in {self.bindings[s]["slot"] for s in outer} and get(final["left"])["type_id"] == 1
@@ -10139,8 +10328,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
         packed = f"G.Name{{{tmp}n}}"
-        part = packed
-        bindings = []
+        part = f"G.Second{{{packed}}}" if updating else packed
+        bindings = [(owner, f"G.First{{{packed}}}")] if updating else []
         for j, slot in enumerate(slots):
             bindings.append((slot, part if j == len(slots) - 1 else f"G.First{{{part}}}"))
             part = f"G.Second{{{part}}}"
@@ -10149,6 +10338,23 @@ class Projection(KnownCalls, GeneralLoops):
             for slot, init in reversed(items):
                 tree = f"G.Let{{{slot}n, {init}, {tree}}}"
             return tree
+
+        entry["guarded_scan"] = {"loop": loop["id"], "slots": slots, "owner": saved, "state": tmp,
+                                 "result": result, "jumps": jumps}
+        if updating:
+            require(entry.get("walk") == [owner, field] and "walks" not in entry,
+                    "expected one shared link table for all scan queries")
+            entry["guarded_scan"]["updating"] = True
+            flag, record = self.temporary(fn, block), self.temporary(fn, final)
+            # Scope all the child queries to their own recursion before
+            # expanding the field loop. The scan itself has no Recur edge.
+            # Force each answer once before projecting its components.
+            step = f"G.Share{{{bind(bindings, step)}}}"
+            fold = f"G.ShortFold{{{tmp}n, {cursor}n, {flag}n, {record}n, {condition}, {step}}}"
+            walk = f"G.RankedTree{{{saved}n, {entry['revision']}n, {field}n, {fold}}}"
+            answer = bind(bindings, f"G.Pair{{{finish}, G.Name{{{owner}n}}}}")
+            init = [*starts, (tmp, state()), (flag, "G.Boolean{False{}}"), (tmp, f"G.Share{{G.Second{{{walk}}}}}")]
+            return result, f"G.Block{{{bind(init, answer)}}}"
 
         test = bind(bindings[:1], condition)
         move = bind(bindings, step)
@@ -10159,8 +10365,6 @@ class Projection(KnownCalls, GeneralLoops):
         step = f"G.Second{{{move}}}"
         found = bind([(tmp, step)], finish)
         walk = f"G.Walk{{{saved}n, {field}n, {tmp}n, {test}, {stop}, {found}, {step}, {finish}}}"
-        entry["guarded_scan"] = {"loop": loop["id"], "slots": slots, "owner": saved, "state": tmp,
-                                 "result": result, "jumps": jumps}
         return result, f"G.Block{{{bind(starts, bind([(tmp, state())], walk))}}}"
 
     def loop_seed(self, decl, *, deep=False):
@@ -10411,7 +10615,11 @@ class Projection(KnownCalls, GeneralLoops):
                                                  "name": None, "node": n["id"]}
                     slot, updated = self.guarded_scan(fn, branch, scope, saved)
                     prefixes.insert(before_guard, f"G.Let{{{saved}n, G.Name{{{owner}n}},")
-                    prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, G.Name{{{slot}n}}}},")
+                    if self.functions[fn["id"]]["guarded_scan"].get("updating"):
+                        keep = f"G.Pair{{G.Name{{{slot}n}}, G.Name{{{owner}n}}}}"
+                        self.save_result(fn, branch, slot, f"G.Share{{G.If{{{cond}, {updated}, {keep}}}}}", prefixes)
+                    else:
+                        prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, G.Name{{{slot}n}}}},")
                 elif action["kind"] == 36 and action["next"] == -1:
                     slot, previous, updated = self.update(action, scope, (fn, None))
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
@@ -13609,7 +13817,9 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     # A helper is captured before its caller's written records are known.
     looping = any(own_loops(project.functions[i]) for i in project.loop_writers)
     require(looping or not project.copied_row, "expected a loop beside a copied row")
-    require("stores" in fn or looping or not project.element_store, "expected an element store beside another written record")
+    require("stores" in fn or looping or not project.element_store or slice_and_vector(fn)
+            or vector_caller(list(project.functions.values()), project.projection),
+            "expected an element store beside another written record")
     require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:

@@ -22,7 +22,8 @@ SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.
 PARTIAL = ROOT / "examples/known/partial.goose"
 # The compiler functions that are proved this way. tests/wasm_functions.py
 # runs them in the engine, together with the callees' real code.
-COMPILER = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
+# The collector also has a dedicated full-memory test in step_writers.mjs.
+COMPILER = {"opt_collect_name", "cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
 
 
 def command(*args):
@@ -315,6 +316,38 @@ def refusals(work):
     refused("two functions with one name", "number of functions named pick", lambda: modulecheck.unique_names(ir, ["pick"]))
 
 
+def projections(archive, members):
+    """A parallel survey without callee proofs cannot decide a caller's projection."""
+    from tools import manifest
+
+    index = json.loads(archive.read_bytes())
+    ir = json.loads((archive.parent / "Checked.json").read_bytes())
+    roots = {name: key for name, (_, key) in members.items()}
+    callers = {roots[item["function"]] for item in json.loads(PLAN.read_bytes()) if "known" in item}
+    # Give every caller a first failure in the preliminary survey. A
+    # separate failure outside these callers must remain in all counts.
+    found = dict.fromkeys(modulecheck.declarations(ir), (None, None))
+    for key in callers:
+        found[key] = "would expand the callee", roots["weight"]
+    other = roots["mark"]
+    found[other] = "different failure", other
+    report = manifest.summarize(archive.parent, index, None, None, found)
+    assert report["first_failure"] == {"different failure": 1}
+    assert report["blocked_declarations"] == {other: [other]}
+    assert report["totals"]["projected"] == len(found) - 1
+    for row in report["functions"]:
+        if row["root"] in callers:
+            assert row["failure"] is row["blocker"] is None
+    # Still check the current syntax and require every named proof.
+    known = {roots["weight"]: False}
+    sources = {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])}
+    root = roots["heavier"]
+    failure, at = manifest.diagnose(ir, root, dict.fromkeys(sources, b""), known)
+    assert failure.startswith("source check:") and at == root, (failure, at)
+    assert manifest.diagnose(ir, root, sources, {**known, other: False}) == (
+        "projection uses different callee proofs", root)
+
+
 def uncounted(archive):
     """Without the callee's proof in the archive, a caller doesn't count as proved."""
     index = json.loads(archive.read_text())
@@ -410,6 +443,7 @@ def check(work):
     beside_partial(work)
     partials()
     archive, members = prove()
+    projections(archive, members)
     with ThreadPoolExecutor(1) as pool:
         replayed = pool.submit(replay, archive)
         found = pairs(members), receipts(members, work)

@@ -5,8 +5,7 @@ import ir;
 // its arguments, even if a parameter is unused in the body.
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
-// An array parameter of an inlined helper, with the ordinal of the field
-// that it borrows.
+// An array parameter and its field in the record of updates.
 struct ArrayView { symbol: i64, ty: i64, field: i64 }
 struct IndexedFold {
     loop_id: i64, condition: i64, child: i64, action: i64, advance: i64,
@@ -65,6 +64,7 @@ root struct Work {
     // The code behind branches of a function that places rows.
     tails: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
+    pair_first: bool = false, pair_second: bool = false, pair_growth: bool = false,
     // The fields of the byte arrays read as one view.
     byte_reads: i64[>..], walks: i64 = 0,
     // Field writers that get the whole record from this one.
@@ -3682,6 +3682,23 @@ fn exclusive_array(ir: IR, ty: i64) -> bool {
     return ty >= 0 && ir.types[ty].kind == 7 && ir.types[ty].flags == 0 && row_type(ir, ty) == I32;
 }
 
+// A pair of exclusive array headers followed by scalar arguments. Both
+// updates use slot zero, after packing the headers as fields 1 and 2.
+fn array_pair(ir: IR, f: Node) -> bool {
+    if f.left >= 0 || f.first < 0 || ir.steps { return false; }
+    var id = f.first;
+    for _ in 2 {
+        if id < 0 || !exclusive_array(ir, ir.nodes[id].ty) || ir.nodes[id].right >= 0 { return false; }
+        id = ir.nodes[id].next;
+    }
+    while id >= 0 {
+        let p = ir.nodes[id];
+        if p.right >= 0 || p.ty < BOOL || p.ty > U64 { return false; }
+        id = p.next;
+    }
+    return true;
+}
+
 // A void helper whose leading parameters are exclusive i32 arrays. Its
 // body is part of the caller, so no array reference reaches the model.
 fn array_call(ir: IR, n: Node) -> bool {
@@ -3698,7 +3715,7 @@ fn table_update(ir: IR, id: i64) -> bool {
 
 // An i32 array stored inline in the borrowed record. Its header and
 // elements have no other live reference during the update.
-fn owned_array(c: Context, header: Node, work: Work&) -> i64, i64 {
+fn owned_array(c: Context, header: Node, work: Work&, grow: bool = false) -> i64, i64 {
     let ir = c.ir;
     let base = if header.kind == N_UNARY && header.integer == 23 && header.left >= 0 { ir.nodes[header.left] } else { header };
     let view = base.kind == N_NAME && exclusive_array(ir, base.ty);
@@ -3708,6 +3725,11 @@ fn owned_array(c: Context, header: Node, work: Work&) -> i64, i64 {
     }
     let slot, key = table_member(c, header, work);
     if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    if view {
+        if key == 1 { work.pair_first = true; }
+        if key == 2 { work.pair_second = true; }
+        if grow { work.pair_growth = true; }
+    }
     return slot, key;
 }
 
@@ -3752,7 +3774,7 @@ fn resize_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
        ir.nodes[fill.left].ty != I64 || ir.nodes[fill.left].coerced >= 0 {
         reject(ir, fill, "expected a fill value of minus one");
     }
-    let slot, key = owned_array(c, header, work);
+    let slot, key = owned_array(c, header, work, true);
     out.append(str("S.update(S.apply(~S.resize, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
     expr(c, header.next, work, out);
     out.append(str(", S.apply(~S.row_cell, S.boundary(False{}, 32n), S.Good{S.PendingRow{Nil{}}}))), v",
@@ -8472,28 +8494,30 @@ fn emit_tail(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out: 
 // The first local is the signed cursor. Each remaining loop-carried
 // local is a Boolean. A break clears the resume bit, preserving every
 // assignment before it. Continue and fallthrough retain a live cursor.
-fn field_state(bs: const Binding[:], size: i64, again: bool, out: u8[>..]&) {
+fn field_state(bs: const Binding[:], size: i64, again: bool, carry: bool, out: u8[>..]&) {
     out.append(if again { "S.apply(~S.pair, S.bit(True{}), " } else { "S.apply(~S.pair, S.bit(False{}), " });
+    if carry { out.append(str("S.apply(~S.pair, v", latest(bs, bs[0].symbol), ", ")); }
     for i in 2..size {
         if i+1 < size { out.append("S.apply(~S.pair, "); }
         out.append(str("v", latest(bs, bs[i].symbol)));
         if i+1 < size { out.append(", "); }
     }
     for i in 2..size { out.push(')'); }
+    if carry { out.push(')'); }
 }
 
 // Compile a path using SSA versions of the scan locals. A branch with a
 // following statement may exit only through an explicit control transfer.
 // Read-only row borrows stay scoped to their branch, after any skip test.
 recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64, id: i64,
-                        work: Work&, out: u8[>..]&) {
-    if id < 0 { field_state(bs, size, true, out); return; }
+                        carry: bool, work: Work&, out: u8[>..]&) {
+    if id < 0 { field_state(bs, size, true, carry, out); return; }
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "unexpected scan conversion"); }
     if n.kind == N_BREAK || n.kind == N_CONTINUE {
         if n.symbol != scan || n.ty != 0 || n.next >= 0 || n.left >= 0 || n.right >= 0 ||
            n.first >= 0 || n.third >= 0 { reject(ir, n, "expected a transfer to the current scan"); }
-        field_state(bs, size, n.kind == N_CONTINUE, out);
+        field_state(bs, size, n.kind == N_CONTINUE, carry, out);
         return;
     }
     if n.kind == N_IF {
@@ -8503,16 +8527,27 @@ recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64
             reject(ir, n, "expected a terminal scan branch");
         }
         if n.next >= 0 {
-            let exit = ir.nodes[yes.first];
+            var exit = ir.nodes[yes.first];
+            if carry && exit.kind == N_ASSIGN && exit.next >= 0 { exit = ir.nodes[exit.next]; }
             if exit.kind != N_CONTINUE && exit.kind != N_BREAK { reject(ir, n, "expected a scan exit"); }
         }
-        out.append("S.choose(");
-        expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        let saved = bs.len;
+        if carry && updating_query(ir, f, n.left) {
+            // Both the exiting and continuing paths see this answer's receiver.
+            out.append("S.chain(");
+            emit_query(Context { ir, bs, f, -1 }, n.left, work, out);
+            let answer = open_answer(bs, ir.nodes[f.first], out);
+            out.append(str("S.choose(S.first(v", answer, ")"));
+        } else {
+            out.append("S.choose(");
+            expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        }
         out.append(", ");
-        field_path(ir, f, bs, size, scan, yes.first, work, out);
+        field_path(ir, f, bs, size, scan, yes.first, carry, work, out);
         out.append(", ");
-        field_path(ir, f, bs, size, scan, if n.third >= 0 { n.third } else { n.next }, work, out);
+        field_path(ir, f, bs, size, scan, if n.third >= 0 { n.third } else { n.next }, carry, work, out);
         out.push(')');
+        while bs.len > saved { bs.pop(); out.push(')'); }
         return;
     }
     var local = Binding { -1, -1 };
@@ -8528,18 +8563,18 @@ recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64
     } else { reject(ir, n, "expected a read-only field scan"); }
     out.append(str(", +v", bs.len, " => "));
     bs.push(local);
-    field_path(ir, f, bs, size, scan, n.next, work, out);
+    field_path(ir, f, bs, size, scan, n.next, carry, work, out);
     bs.pop();
     out.push(')');
 }
 
-fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out: u8[>..]&) -> Binding {
+fn field_scan(c: Context, branch: Node, test: i64, start: i64, carry: bool, work: Work&, out: u8[>..]&) -> Binding {
     let ir = c.ir;
     let f = c.function;
     let owner = ir.nodes[f.first];
     if owner.next < 0 || ir.nodes[owner.next].ty != I64 || ir.nodes[owner.next].next >= 0 ||
        branch.ty != 0 || branch.coerced >= 0 || work.shared.len != 0 || work.guarded_scan ||
-       work.fold >= 0 || c.cell >= 0 || latest(c.bindings, ir.nodes[owner.next].symbol) != 1 {
+       work.fold >= 0 || (carry && work.ordinal != 0) || c.cell >= 0 || latest(c.bindings, ir.nodes[owner.next].symbol) != 1 {
         reject(ir, branch, "expected one guarded scan in a receiver query");
     }
     work.guarded_scan = true;
@@ -8590,7 +8625,7 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
         out.append(str("+v", i, ": S.Value"));
     }
     out.append(") -> S.Value:\n  ");
-    field_path(ir, f, bs, size, item, body.first, work, out);
+    field_path(ir, f, bs, size, item, body.first, carry, work, out);
     let local = Context { ir, bs, f, -1 };
     for part in 2 {
         if part == 0 {
@@ -8609,20 +8644,25 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
             out.append(if part == 0 { "\n  " } else { "\n      " });
         }
         if part == 0 {
+            if carry { out.append("S.apply(~S.pair, "); }
             expr(local, finish.right, work, out);
+            if carry { out.append(", v0)"); }
         } else {
             out.append("S.choose(");
             expr(local, scan.left, work, out);
-            out.append(str(",\n        S.bind(move", k, "(v0, v1"));
+            out.append(str(",\n        ", if carry { "S.chain(" } else { "S.bind(" }, "move", k, "(v0, v1"));
             for i in 2..size { out.append(str(", v", i)); }
+            let updated = if carry { "S.first(S.second(next)), v1, S.second(S.second(next))" }
+                          else { "v0, v1, S.second(next)" };
             out.append(str("), +next => S.choose(S.first(next),\n",
-                "          walk", k, "(fuel, v0, v1, S.second(next)), done", k, "(v0, v1, S.second(next)))),\n",
+                "          walk", k, "(fuel, ", updated, "), done", k, "(", updated, "))),\n",
                 "        done", k, "(v0, v1, state))"));
         }
     }
     out.append("\n\n");
     out.append(prefix);
-    out.append(str("S.bind(S.choose(S.first(v", test, "), "));
+    out.append(if carry { "S.chain(" } else { "S.bind(" });
+    out.append(str("S.choose(S.first(v", test, "), "));
     var setup: Binding[>..] = [];
     setup.append(c.bindings);
     var init = branch.first;
@@ -8642,7 +8682,8 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
     for i in 3..size { out.push(')'); }
     out.append(")");
     for i in 2..size { out.push(')'); }
-    out.append(str(", v", result, "), +v", c.bindings.len, " => "));
+    if carry { out.append(str(", S.apply(~S.pair, v", result, ", v", slot, "))")); }
+    else { out.append(str(", v", result, "), +v", c.bindings.len, " => ")); }
     return c.bindings[result];
 }
 
@@ -11584,7 +11625,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         return;
     }
     var bindings: Binding[>..] = [];
-    let output_slot = edit_slot(ir, f);
+    let pair = work.ordinal == 0 && array_pair(ir, f);
+    let output_slot = if pair { 0 } else { edit_slot(ir, f) };
     work.revising = returns_receiver(ir, f);
     var cell = if output_slot >= 0 { output_slot } else if word_cell(ir, f) >= 0 { word_cell(ir, f) }
                    else if stateful(ir, f) { 0 } else { -1 };
@@ -11613,6 +11655,18 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if pair {
+        for i in 2 { work.views.push(ArrayView { bindings[i].symbol, bindings[i].ty, i + 1 }); }
+        var todo: i64[>..] = [f.right];
+        out.append("  S.bind(S.put(1n, S.member(v0, 0n), S.put(2n, S.member(v1, 0n), S.blank())), +v0 => ");
+        array_actions(ir, f, 0, &bindings, &todo, work, out);
+        if !work.pair_first || !work.pair_second || !work.pair_growth {
+            reject(ir, f, "expected updates to both arrays and a resize");
+        }
+        work.views.clear();
+        out.append(")\n\n");
+        return;
+    }
     if places_rows(ir, f) {
         work.memory = true;
         out.append("  ");
@@ -14505,7 +14559,9 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
             let action = ir.nodes[n.right].first;
             if test >= 0 && !nested && field < 0 && choice_loop(ir, n.right) {
-                let changed = field_scan(c, ir.nodes[n.right], test, start, work, out);
+                let carry = updating_query(ir, f, n.right);
+                let changed = field_scan(c, ir.nodes[n.right], test, start, carry, work, out);
+                if carry { save_query(bindings, ir.nodes[f.first], out); close += 2; }
                 bindings.push(changed);
             } else if action >= 0 && ir.nodes[action].kind == N_ASSIGN && ir.nodes[action].next < 0 {
                 if field >= 0 && ir.nodes[action].left >= 0 && ir.nodes[ir.nodes[action].left].kind == N_MEMBER {

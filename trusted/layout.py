@@ -460,13 +460,77 @@ def aggregate_loops(data, index, *, require_array, loops=3):
     expect(sites == [1] * loops, "expected one recursive child in each aggregate loop")
 
 
-def scan_binding(functions):
+def updating_scan(data, frame):
+    """Check the caller loop before W.enter_scan budgets its visits.
+
+    Count jumps by target label. A jump to a block inside the loop is
+    neither a continue nor an exit. Only the frame call in this loop can
+    be replaced by the two-argument linked query.
+    """
+    from .linkage import direct_calls
+    starts = []
+    direct_calls(data, 0, len(data), starts)
+    depth, loop = 0, None
+    sites = []
+    for k, i in enumerate(starts):
+        op = data[i]
+        if op in (2, 3, 4):  # block, loop, if
+            depth += 1
+            if op == 3:
+                # Pin the signed cursor test and its exit label.
+                expect(loop is None and not sites and data[i + 1] == 0x40
+                       and k + 5 < len(starts) and data[starts[k + 1]] == 0x20
+                       and data[starts[k + 2]:starts[k + 5]] == b"\x41\x00\x48\x0d\x01",
+                       "expected one signed field loop in an updating scan")
+                cursor = Reader(data[starts[k + 1] + 1:]).u32()
+                loop = depth
+        elif op == 11:
+            if not depth:
+                break
+            if loop == depth:
+                expect(data[starts[k - 1]:i] == b"\x0c\x00", "missing final scan backedge")
+                loop = None
+            depth -= 1
+        elif op == 16 and Reader(data[i + 1:]).u32() == frame:
+            expect(loop is not None, "frame call outside the updating scan")
+            sites.append("frame")
+        elif loop is not None:
+            expect(op not in (14, 15), "unexpected control transfer in an updating scan")
+            if op in (33, 34) and Reader(data[i + 1:]).u32() == cursor:  # local.set, local.tee
+                sites.append(("cursor", op, depth - loop))
+            if op in (12, 13):  # br, br_if
+                label = Reader(data[i + 1:]).u32()
+                if label >= depth - loop:
+                    sites.append((op, depth - loop, label))
+    # A single unconditional cursor assignment must precede the padding
+    # continue, the query, both breaks and the final backedge.
+    expect(sites == [(13, 0, 1), ("cursor", 33, 0), (12, 1, 1), "frame",
+                     (12, 3, 4), (12, 2, 3), (12, 0, 0)],
+           "unexpected updating scan branches, cursor or frame call")
+
+
+def scan_bindings(functions):
     """A guarded scan and its callers must agree on both table roles."""
     scans = [fn for fn in functions if "guarded_scan" in fn]
     if not scans:
-        return None
-    expect(len(scans) == 1, "expected a single guarded scan declaration")
-    root, scan = functions[0], scans[0]
+        return {}
+    root = functions[0]
+    result = {}
+    if root.get("guarded_scan", {}).get("updating") is True:
+        # The outer Boolean caller and the scan below its frame query
+        # each need their own loop theorem on different code.
+        expect(len(scans) == 2 and any("frame" in fn for fn in functions[1:])
+               and scans[1]["root"] != root["root"], "expected two distinct guarded scans")
+        result["entry_scan"] = scans.pop(0)
+    expect(len(scans) == 1 and "updating" not in scans[0]["guarded_scan"],
+           "expected a single guarded scan declaration")
+    result["scan"] = scans[0]
+    for scan in result.values():
+        check_scan(root, scan)
+    return result
+
+
+def check_scan(root, scan):
     # A scan can call a recursive size query, but its enclosing walk
     # cannot also use the aggregate recursion schedule.
     expect("fold" not in root and "descent" not in root, "recursive caller of a guarded scan")
@@ -480,22 +544,20 @@ def scan_binding(functions):
            and scan.get("revision") is not None and scan["revision"] == root.get("revision")
            and scan["revision"] != root["walk"][1] and not scan.get("fold") and not scan.get("descent"),
            "guarded scan receiver, key or traversal differs from caller")
-    return scan
 
 
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
-    scan = scan_binding(functions) if target.get("nested") else None
-    if scan:
+    scans = scan_bindings(functions) if target.get("nested") else {}
+    expect(scans.keys() == target.keys() & {"entry_scan", "scan"}, "unexpected guarded scan binding")
+    for key, scan in scans.items():
         matches = [entry for entry in [target, *target["callees"]]
-                   if entry["function_index"] == target.get("scan")]
+                   if entry["function_index"] == target[key]]
         expect(len(matches) == 1 and not matches[0].get("runtime")
                and all(matches[0][k] == v for k, v in describe(scan).items())
                and (matches[0] is target) == (scan is functions[0]),
                "saved scan differs from captured declaration")
-    else:
-        expect("scan" not in target, "unexpected guarded scan binding")
     expect(("cursor" in target) == (bool(target.get("nested")) and "receiver_walk" in functions[0]),
            "receiver walk differs from captured declaration")
     expect(("descent" in target) == ("descent_query" in functions[0]),
