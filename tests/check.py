@@ -1748,6 +1748,10 @@ def compiler_runtime(name, folder):
         import path_lookup
         path_lookup.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "cc_queue_type":
+        import queue_type
+        queue_type.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
         lifetime_scan.check(folder)

@@ -1259,6 +1259,14 @@ preserves a disjoint projected i32 and cannot change a lookup at or
 beyond the new base. It checks both loads in the node example, the
 symbol loads, and the behavior of overlapping and failed transfers.
 
+The [entry condition for `cc_queue_type`](../examples/loops/cc_queue_type.json)
+requires the input node to exist. It requires a symbol row only for a
+call with a nonnegative symbol index. Builtin 10 follows `first`, then
+the type's `element` links while the kind is 7. The condition rules out
+cycles and missing rows along that path. Builtins 11 through 13 follow
+`left` and then `first`, without reading the type table. Negative node
+links permit the early return of −1 on either path.
+
 For [life_alt_type](../examples/lifetimes/alt-type), `Lifetimes.roots`
 uses a header embedded at byte 64 of a 5048-byte root frame. Its type
 ID is at byte 12 of a 63-byte row. `Program.nodes` uses a header pointer
