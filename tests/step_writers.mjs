@@ -633,6 +633,22 @@ const UPDATES = {
     if (BigInt(l.root_read_act.length) <= root) resize(l.root_read_act, BigInt(l.roots.length), 0n);
     l.root_read_act[Number(root)] = l.cls_act;
   },
+  life_set_contents([l], root, contents) {
+    const row = at(l.roots, root);
+    if (row.contents !== contents) {
+      l.held_epoch = next(l.held_epoch);
+      if (l.discovery && l.cls_act > 0n && root < BigInt(l.root_read_act.length) && at(l.root_read_act, root) === l.cls_act)
+        l.cls_self_dirty = true;
+    }
+    row.contents = word(contents);
+    if (!l.discovery && row.frame === 0n && row.class_frame < 0n && !(row.flags & 2n) && row.live_contents !== row.contents) {
+      row.flags |= 2n;
+      l.dirty_groots.push(word(root));
+    }
+    if (BigInt(l.root_stamps.length) <= root) resize(l.root_stamps, root + 1n, 0n);
+    l.contents_stamp = next(l.contents_stamp);
+    l.root_stamps[Number(root)] = l.contents_stamp;
+  },
   // The marks lie in blocks of 1024, which are added when they are needed.
   life_par_vis_mark([st], node) {
     const chunk = node >> 10n;
@@ -992,6 +1008,11 @@ const COMMON = {
     arguments: [-1n, 0n, 1n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], cls_self_dirty: [0n, 0n, 0n, 1n],
     frame: [0n, 1n, -1n], class_frame: [0n, 1n, -1n], island: [0n, 1n, -1n],
   },
+  life_set_contents: {
+    arguments: [-1n, 0n, 0n, 1n, 2n, 3n], contents: [-1n, 0n, 1n], live_contents: [0n, 1n, 2n],
+    cls_act: [1n, 1n, 0n], root_read_act: [1n, 1n, 2n], cls_self_dirty: [0n, 0n, 1n],
+    frame: [0n, 0n, 1n], class_frame: [-1n, -1n, 1n], flags: [0n, 1n, 2n, 4n],
+  },
   life_par_vis_mark: {
     arguments: [0n, 0n, 1n, 2n, 3n, 1023n, 1024n, 3072n, 5121n], vis_keys: [-1n, -1n, 0n, 1n, 2n], vis_gen: [0n, 1n, 2n], vis_cur: [0n, 1n, 2n],
   },
@@ -1112,6 +1133,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   let secondOnly = 0;
   const pathCases = new Set();
   const rootMarks = new Set();
+  const contentsPaths = new Set();
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
@@ -1245,6 +1267,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       pathCases.add(saved < 0n ? "negative" : saved > n ? "longer" : saved === n ? "same" : saved ? "prefix" : "empty");
     }
     const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
+    const before = name === "life_set_contents" && {
+      epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
+      published: model[0].dirty_groots.length, stamps: model[0].root_stamps.length,
+    };
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -1274,6 +1300,13 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       const {roots, island} = model[0];
       const {frame, class_frame} = roots[Number(args[0])];
       if (frame !== class_frame) rootMarks.add(frame === island ? "frame" : "class_frame");
+    }
+    if (before) {
+      const {held_epoch, cls_self_dirty, dirty_groots, root_stamps} = model[0];
+      if (!before.dirty && cls_self_dirty) contentsPaths.add("observer");
+      if (held_epoch === before.epoch) contentsPaths.add("unchanged");
+      if (dirty_groots.length > before.published)
+        contentsPaths.add(root_stamps.length > before.stamps ? "push and resize" : "push");
     }
     if (stack) assert.equal(instance.exports.s.value, frame);
     if (saves === 2 && outside && word(firstSlot) === firstSlot && model[0].record_events && model[1].cg_dynamic_heap) secondOnly++;
@@ -1305,5 +1338,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.returns > 15000 && counts.faults > 2000, "exercise both valid and out-of-range root indices");
   }
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
+  if (name === "life_set_contents") {
+    assert.deepEqual(contentsPaths, new Set(["observer", "unchanged", "push and resize", "push"]));
+    assert(counts.returns > 6000 && counts.faults > 6000, "exercise both valid and out-of-range root indices");
+  }
   console.log(name, "matched", counts);
 }

@@ -30,7 +30,7 @@ LARGE = {
         opt_kill_sym_only record_diagnostic warn_at cg_sp_call_fix
     """.split(), 8),
     **dict.fromkeys("""
-        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_same_path life_set_live node_extra_index
+        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_same_path life_set_contents life_set_live node_extra_index
     """.split(), 6),
     **dict.fromkeys("""
         cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body

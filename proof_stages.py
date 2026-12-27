@@ -378,14 +378,36 @@ class Sections(Named):
     per turn can take hundreds of lemmas just to discharge the forks.
     """
 
+    def __init__(self, book, types, sharing=None):
+        super().__init__(book, types)
+        self.sharing = sharing
+
+    def place(self, at, fuel, walk, frame, code):
+        if self.sharing and at not in self.places:
+            # A push leaves nested local updates, repeated by every
+            # following resize. Name their shared parts in the statement
+            # of the lemma, keeping the evaluator's inputs transparent.
+            short = self.sharing.abbreviate
+            walk = Term(walk.name, (short(walk.args[0]), *walk.args[1:]))
+            frame = (*frame[:2], short(frame[2]), *frame[3:])
+        return super().place(at, fuel, walk, frame, code)
+
     def leap(self, fuel, walk, frame):
         def starts(run):
             if run.args[2].name != ".Wasm_3a_Walk":
                 raise Unsupported("a procedure section waits for a walk")
             state, _, plan, _ = run.args[2].args
+            if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
+                    or plan.name != ".Wasm_3a_Keep"):
+                return False
+            if self.sharing:
+                # With a push and a resize, each earlier branch reaches
+                # its own final stores. Group them into the preceding
+                # lemma unless the next instruction starts a new resize.
+                return (plan.args[1] != Term(".Wasm_3a_Arrived")
+                        or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
             # A single instruction often just closes a block.
-            return (state.name == ".Wasm_3a_Active" and state.args[0].name == ".Wasm_3a_Run"
-                    and plan.name == ".Wasm_3a_Keep" and plan.args[0] != Term("#", (1,)))
+            return plan.args[0] != Term("#", (1,))
 
         value = self.turn(walk, frame)
         for stride in range(1, fuel + 1):
@@ -402,6 +424,9 @@ class Sections(Named):
     def prove(self, fuel, walk, frame):
         if self.count == 0:
             self.initial = fuel
+        if self.sharing:
+            self.sharing.count(walk.args[0])
+            self.sharing.count(frame[2])
         proof, value = super().prove(fuel, walk, frame)
         # A later section has already proved its result. Only the name
         # needs to appear in each arm that leads to it.
@@ -409,6 +434,13 @@ class Sections(Named):
 
     def reached(self, value):
         return value if value in self.results.values() else super().reached(value)
+
+    def expand(self, result):
+        """Recover the symbolic result without running the procedure a second time."""
+        values = {}
+        for value, name in self.results.items():
+            values[name] = replaced(value, values)
+        return values[result]
 
     def fuel(self, count):
         # The initial fuel also occurs in the final, unabbreviated join.

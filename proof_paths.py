@@ -366,6 +366,14 @@ class Search:
             "Semantics_3a_answer__bytes": "List<&2,Nat>",
             "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
         }.get(term.name)
+        if self.share_records:
+            result = {
+                ".Wasm_3a_SetAt": "W.Locals",
+                ".Wasm_3a_Fork": "W.Flow",
+                ".Wasm_3a_Run": "W.Flow",
+                ".Wasm_3a_Entry": "W.Slot",
+                ".Wasm_3a_Cell": "W.Slot",
+            }.get(term.name, result)
         if result is None:
             return compact
         text = compact.pretty()
@@ -1453,7 +1461,13 @@ def execution(book, capture, wasm, target, *, compact=False):
     code = book.invoke("Target_3a_code", ())
     if proof_callees.applies(capture, wasm):
         return called(book, capture, wasm, target, machine, names, vs)
-    if stepwise(capture):
+    # The unjoined target's result is precisely the value at the end of
+    # the staged walk. A joined procedure still needs split_records.
+    reuse = (compact and capture.emission.get("pushes")
+             and not joined_sizes(capture.evidence["functions"][0]))
+    if reuse:
+        run = opened(book, capture, vs)
+    elif stepwise(capture):
         compiled, run = started(book, capture, wasm, vs, sections=compact)
     elif edits_table(capture) and capture.resized:
         compiled = book.invoke("Wasm_3a_run__resizes", (code, locals_, modulus))
@@ -1474,14 +1488,18 @@ def execution(book, capture, wasm, target, *, compact=False):
     source_value = book.quote(source_value)
     if stepwise(capture) and proof_answers.applies(source_value):
         return answered(book, capture, wasm, machine, vs, source_value)
-    term = machine.obligation("Target.execution", book.quote(compiled), source_value)
+    stages = Sections(book, machine.params, machine if reuse else None) if compact else None
+    if reuse:
+        def term(result):
+            return machine.obligation("Target.execution", stages.expand(result), source_value)
+    else:
+        term = machine.obligation("Target.execution", book.quote(compiled), source_value)
     if stepwise(capture):
         sides = None
         if "W.Between{" in target:
             # Both arms of a condition go on with the same code, so the kernel follows each program in a lemma of its own.
             sides = [machine.render(full_width(side)) for side in (book.quote(compiled), source_value)]
         try:
-            stages = Sections(book, machine.params) if compact else None
             helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run, stages=stages, sides=sides)
         except Unsupported:
             # A test in a called function decides which code runs next. The
@@ -2088,12 +2106,15 @@ def backend(bend, run, source, modules, capture, wasm):
     """Propose the target agreement alone, beside a manual proof of the source laws."""
     book = inspect(bend, run, source, modules, None)
     sizing = fits_table(capture.emission)
+    sections = sizing and not wasm["procedure"]["depth"] and not clears_many(capture)
     if sizing:
         # Use the same sequential reduction as in agreement(). The target
         # equality still covers faults outside the source entry condition.
         book.sequential = True
-        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
-    sections = sizing and not wasm["procedure"]["depth"] and not clears_many(capture)
+        # A push on one arm followed by a resize on both can require the
+        # larger untrusted search budget normally used by propose's retry.
+        scale = 30 if sections and capture.emission.get("pushes") else 10
+        book.fuel, book.nodes = scale * book.fuel, 10 * book.nodes
     return bounded(lambda: execution(book, capture, wasm, modules.get("Target.bend"), compact=sections))
 
 

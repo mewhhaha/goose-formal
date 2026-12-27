@@ -1,0 +1,14 @@
+[
+  {"function": "life_set_contents", "requires":
+    ["&&", ["<", "root", ["len", ["field", "l", "roots"]]],
+    ["&&", ["fits-i32", "root"],
+    ["&&", ["fits-i32", "contents"],
+    ["&&", ["signed>=", "root", 0],
+    ["&&", ["signed>=", ["len", ["field", "l", "root_read_act"]], 0],
+    ["&&", ["add-safe", ["field", "l", "held_epoch"], 1],
+    ["&&", ["add-safe", ["field", "l", "contents_stamp"], 1],
+    ["&&", ["signed>=", ["len", ["field", "l", "root_stamps"]], 0],
+           ["<=", ["i64.add", "root", 1], 4294967295]]]]]]]]]},
+  {"function": "life_mark_dirty_groot", "requires":
+    ["&&", ["<", "root", ["len", ["field", "l", "roots"]]], ["fits-i32", "root"]]}
+]
