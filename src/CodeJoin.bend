@@ -205,6 +205,7 @@ def arms_in(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Entry{_,_,_,_}: reject_in(t,m,limit,budget)
     case W.Written{_,_,_}: reject_in(t,m,limit,budget)
     case W.Dest{_,_}: reject_in(t,m,limit,budget)
+    case W.ScratchWords{_}: reject_in(t,m,limit,budget)
     case W.Frame{_}: reject_in(t,m,limit,budget)
     case W.Ceiling{}: reject_in(t,m,limit,budget)
     case W.PageEnd{}: reject_in(t,m,limit,budget)
