@@ -11049,7 +11049,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
     case _ _: broken()
 
 # Inside a block other parts may open, so the operands below it keep
-# only their numbers. A block leaves nothing of its own on the stack.
+# only their numbers and the written record's address. A block leaves nothing of its own on the stack.
 def numbers(s: Stack) -> Stack:
   opened_stack(s)
 
