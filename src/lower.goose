@@ -58,7 +58,7 @@ root struct Work {
     // The local that holds the written record as it was at first, if there are several loops.
     first_version: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
-    root: i64 = -1, given_first: i64 = -1,
+    root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -2236,14 +2236,20 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("1n])");
     } else if n.kind == N_INTEGER && n.ty == U32 && n.integer > 8191 {
         if n.integer > 4294967295 { reject(ir, n, "u32 literal out of range"); }
+        // The first round of a called loop can widen its initial u32 to
+        // a unary natural before the caller even knows the input length.
+        // Keep these groups symbolic until that length is known.
+        let initial = work.general && work.root >= 0 && c.bindings.len == 1 && c.bindings[0].ty >= 0 &&
+                      byte_slice(ir.types[c.bindings[0].ty]) && general_loop(ir, c.function);
+        if initial { work.initial_groups = true; }
         var rest = n.integer;
-        out.append("S.literal32([");
+        out.append(if initial { "S.literal32(initial_groups(Nat.sub(S.visits(v0),1n),[" } else { "S.literal32([" });
         while rest > 0 {
             out.append(str(rest & 127, "n"));
             rest = rest >> 7;
             if rest != 0 { out.append(", "); }
         }
-        out.append("])");
+        out.append(if initial { "]))" } else { "])" });
     } else if n.kind == N_INTEGER && (n.ty == I64 || n.ty == U64) &&
               (n.integer > 8191 || (compact && n.integer >= 64)) {
         var value = n.integer;
@@ -14840,6 +14846,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     var procedure = false;
     var trace = -1;
     var imports_rows = false;
+    var initial_groups = false;
     var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -14910,6 +14917,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         cleared_bytes.append(work.cleared_bytes);
         passes.append(work.passes);
         if work.row_push { imports_rows = true; }
+        if work.initial_groups { initial_groups = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
@@ -14937,6 +14945,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     facts.stored_bytes = stored_bytes;
     facts.cleared_bytes.append(cleared_bytes);
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
+    if initial_groups {
+        out.append("def initial_groups(n: Nat, groups: List<&2,Nat>) -> List<&2,Nat>:\n  match n:\n    case 0n: groups\n    case 1n+k: groups\n\n");
+    }
     for index in order {
         let item = defs[index];
         out.append(bodies[item.start..item.end]);

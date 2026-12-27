@@ -329,6 +329,31 @@ def leb(value):
     return groups
 
 
+def fnv1a32(expr, args):
+    """Fold a byte parameter with 32-bit XOR and wrapping multiplication."""
+    require(len(expr) == 2 and type(expr[1]) is str and args.get(expr[1], (None,))[0] == "bytes",
+            "fnv1a32 expects a byte slice parameter")
+    # Keep both constants in seven-bit groups, just like captured u32
+    # literals. Each round keeps the input view, hash and next index.
+    data = 1 + max(args[key][1] for key in args if isinstance(key, str))
+    acc, at, item = data + 1, data + 2, data + 3
+    source, previous, pos = ("G.Name", data), ("G.Name", acc), ("G.Name", at)
+    test = ("G.Binary", ("S.Lt",), pos, ("G.Length", source))
+    byte = ("G.WidenUnsigned", 8, 32, ("G.Name", item))
+    mixed = ("G.Binary", ("S.BitXor", 32), previous, byte)
+    product = ("G.Binary", ("S.Multiply", 32), mixed, ("G.Literal32", leb(16777619)))
+    step = ("G.Compute", ("S.Plus",), ("False",), pos, ("G.Integer", 1))
+    finished = ("G.Return", ("G.WidenUnsigned", 32, 64, previous))
+
+    def frame(index, body):
+        return "G.Let", data, source, ("G.Let", acc, previous, ("G.Let", at, index, body))
+
+    more = ("G.Let", item, ("G.Index", source, pos), ("G.Let", acc, product, frame(step, ("G.Recur",))))
+    walk = ("G.Across", data, ("G.If", test, more, finished))
+    begin = ("G.Let", acc, ("G.Literal32", leb(2166136261)), frame(("G.Integer", 0), walk))
+    return "i64", ("G.Let", data, ("G.Name", args[expr[1]][1]), ("G.Block", begin))
+
+
 def fits_word(expr):
     """Whether an unsigned expression has at most 64 bits by its form. A sum with `+` may have more."""
     if type(expr) is list and expr[0] == "u64.shr":
@@ -493,6 +518,8 @@ def condition(expr, args):
                 and (not isinstance(expr[1], list) or expr[1][:1] != literal)
                 and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
+    if op == "fnv1a32":
+        return fnv1a32(expr, args)
     if op == "answer":
         return known_answer(expr, args)
     if op == "after":
@@ -994,7 +1021,7 @@ def describe(expr):
         end = f"; then {describe(last[0])}" if last else ""
         return f"while({moves}; {test}; at most {tab}: {check}{end})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
-    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
+    if op in ("fnv1a32", "u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
               "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed", "unsigned", "u64.cast", "i64.cast",
               "counted-prefix", "guarded-rows", "search-via", "via"):

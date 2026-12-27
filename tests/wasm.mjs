@@ -218,6 +218,44 @@ function hash32(data) {
   return hash;
 }
 
+// The two interning tables hold one-based row numbers. Exercise the
+// inlined hash and equality loops, including wraparound and collisions.
+function byteSlots(signature) {
+  const keys = [Buffer.alloc(0), Buffer.from([0]), Buffer.from([128, 255]), Buffer.from("signature"),
+    Buffer.from(Array.from({length: 33}, (_, i) => 255 - i))];
+  let cases = 0, wrapped = false;
+  for (const key of keys) {
+    for (const [size, collisions, hit] of [[1, 0, false], [4, 0, true], [8, 2, false], [8, 3, true], [32, 2, true]]) {
+      const {p, bytes, rows, readOnly} = programTables([], [], []);
+      const first = Number(hash32(key) & BigInt(size - 1));
+      const slots = Array.from({length: size}, () => ({value: 0}));
+      const entries = [], payload = [0x55];
+      for (let j = 0; j < collisions + Number(hit); j++) {
+        const part = [...key];
+        if (j < collisions) {
+          if (j === 0 || !part.length) part.push(1);
+          else part[j === 1 ? part.length - 1 : 0] ^= 1;
+        }
+        entries.push({start: payload.length, count: part.length});
+        payload.push(...part, 0x66);
+        slots[(first + j) % size].value = entries.length;
+      }
+      const offset = signature ? 0 : 8;
+      rows(signature ? 154 : 166, 1201, 16 + offset, entries, [["start", offset], ["count", 8 + offset]]);
+      rows(signature ? 158 : 174, 1241, 1, payload.map(value => ({value})), [["value", 0, 8]]);
+      rows(signature ? 162 : 170, 1281, 8, slots, [["value", 0]]);
+      bytes.set(key, 8001);
+      const packed = BigInt(key.length) << 32n | 8001n;
+      const expected = (first + collisions) % size;
+      readOnly(() => assert.equal(call(p, packed), BigInt(expected)));
+      wrapped ||= expected < first;
+      cases++;
+    }
+  }
+  assert(wrapped);
+  console.log(name, cases, "byte table probes");
+}
+
 function identifierKeys() {
   const {p, bytes, readOnly} = programTables([], [], []);
   const base = bytes.length - 16385;
@@ -1136,6 +1174,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name === "cg_signature_slot" || name === "cg_data_slot") {
+  byteSlots(name === "cg_signature_slot");
 } else if (name in loopFunctions) {
   loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {

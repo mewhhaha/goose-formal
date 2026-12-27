@@ -3132,6 +3132,45 @@ def witness(plan, capture, condition):
     raise Unsupported("no simple input meets the condition")
 
 
+def loop_literal(plan, literal, root, name, machine=False):
+    """Keep the groups of a large loop initializer symbolic during conversion.
+
+    The first round may return the initial u32 widened to a word. Comparing
+    runs then expands its unary value even when the input length is unknown.
+    Use the model's length-dependent identity on the same groups here. Prove
+    equality of the *trees* (or instruction lists) before evaluating them.
+    """
+    if not literal:
+        return root, ""
+    size, groups = literal.args
+    value = plan.normal(root)
+    constructor, kind = (".Wasm_3a_Literal32", "W.Code") if machine else (".Goose_3a_Literal32", "G.Expr")
+    old = Term(constructor, (groups,))
+    if old not in terms(value):
+        return root, ""
+    opened = replace(value, old, Term(constructor, (literal,)))
+    shown = Rounds({}, "", "")
+    if root.name == "Requires_3a_entry":
+        shown.names[root] = "Requires.entry()"
+    if machine:
+        # Keep the original calls by name instead of copying each callee's body.
+        for fn in plan.book.raw:
+            if re.fullmatch(r"Target_3a_callee[0-9]+", fn):
+                shown.names[plan.normal(Term(fn))] = shown.show(Term(fn))
+    body = shown.show(replace(opened, literal, Term(literal.name, (var("n"), groups))))
+    # Give the search the same local abbreviation as the emitted proof.
+    alias = Term(name, (size,))
+    plan.book.specialized[alias] = plan.book.unquote(opened)
+    return alias, f"""def {name}(+n: Nat) -> {kind}:
+  {body}
+
+def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
+  match n:
+    case 0n: {{==}}
+    case 1n+k: {{==}}
+"""
+
+
 def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False, target_text=""):
     plan = Plan(book, types)
     Rounds.stepped, Rounds.pieces, Rounds.more = bool(capture.emission), None, {}
@@ -3143,13 +3182,21 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     values = tuple(map(var, params))
     exact = Term(".Semantics_3a_Exact")
     inputs = Term("Capture_3a_inputs", values)
-    source = lambda policy: Term("Goose_3a_eval", (Term("Capture_3a_tree"), inputs, policy))
     model = Term("Model_3a_run", values)
+    literal, show = None, Rounds({}, "", "").show
+    if "Model_3a_initial__groups" in book.raw:
+        found = [t for t in terms(plan.normal(model)) if t.name == "Model_3a_initial__groups"]
+        if len(found) > 1:
+            raise Unsupported("several initial literals in called loops")
+        literal = next(iter(found), None)
+    tree, opening = loop_literal(plan, literal, Term("Capture_3a_tree"), "initial_tree")
+    source = lambda policy: Term("Goose_3a_eval", (tree, inputs, policy))
     present = Term("present", (model,))
     condition = contracts.scope["entry"]["requires"] if contracts and contracts.entry else None
-    total = present
+    total, premise = present, ""
     if condition:
-        allowed = Term("flag", (Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact)),))
+        requirement, premise = loop_literal(plan, literal, Term("Requires_3a_entry"), "initial_entry")
+        allowed = Term("flag", (Term("Goose_3a_eval", (requirement, inputs, exact)),))
         total = Term(UNLESS, (present, Term("Bool.not", (allowed,))))
     result = "Maybe<&2,Bool>" if capture.predicate else "S.Value"
     answer = Term("Semantics_3a_predicate", (source(exact),)) if capture.predicate else source(exact)
@@ -3192,11 +3239,26 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     alias = "" if supplied_laws else f"def Safety.total({given}):\n  L.defined({given})\n\n"
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     entry = f"G.eval(Requires.entry(),C.inputs({names}),S.Exact{{}})"
+    assumption, translate = "ok", ""
+    if premise:
+        measure = show(literal.args[0])
+        current = f"G.eval({show(requirement)},C.inputs({names}),S.Exact{{}})"
+        premise += f"""
+def initial_allowed({formal}, ok: {{{entry} == S.bit(True{{}}) : S.Value}}) ->
+  {{{current} == S.bit(True{{}}) : S.Value}}:
+  %initial_entry_same({measure}) : {{G.eval(_,C.inputs({names}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}
+  ok
+"""
+        entry, assumption = current, f"initial_allowed({names},ok)"
+    if opening:
+        current = value.replace("C.tree()", "_")
+        translate = (f"%Equal.sym(G.Expr,C.tree(),{show(tree)},initial_tree_same({show(literal.args[0])})) :\n"
+                     f"    {{M.run({names}) == {current} : {result}}}\n  ")
     if held:
         repeat += "  +ok = ok\n"
     if callee:
         checked.append(f"def Safety.calls({given}):\n{repeat}  calls({', '.join([names, *held])})\n")
-    defined = (f"given(M.run({names}),flag({entry}),allows({entry},ok),answers({', '.join([names, *held])}))" if condition else
+    defined = (f"given(M.run({names}),flag({entry}),allows({entry},{assumption}),answers({', '.join([names, *held])}))" if condition else
                f"answered(M.run({names}),answers({names}))")
     laws = f"def {law}({given}):\n{repeat}  {defined}\n\n{alias}"
     if partial:
@@ -3213,9 +3275,10 @@ import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
 """ + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
-        + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []), same, *checked, answers, f"""
+        + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),
+        *([opening] if opening else []), *([premise] if premise else []), same, *checked, answers, f"""
 {"" if partial else laws}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
-  same({names})
+  {translate}same({names})
 """ + (f"\ndef L.defined({names}):\n{repeat}  translation({names})\n" if partial else ""), *([witness(plan, capture, condition)] if condition else [])])
     if "Unfold." in script:
         script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Unfolding.bend as Unfold\n")
@@ -3239,6 +3302,9 @@ import ./LAWS.bend as L
     else:
         machine = Term("Wasm_3a_looped" + ("__calling" if callee else "__answer" if capture.results and capture.receiver is not None else ""), (
             Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
+    code, execution = loop_literal(plan, literal, Term("Target_3a_code"), "initial_code", True)
+    if execution:
+        machine = replace(machine, Term("Target_3a_code"), code)
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""
     Rounds.pieces, Rounds.inputs = {} if plan.long or plan.several else None, inputs_
@@ -3256,6 +3322,20 @@ import ./LAWS.bend as L
     here = ", ".join(inputs_)
     parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("Unfolding", "Unfold"), ("TextPart", "Part"), ("TextPartCode", "PartCode"), *proof_digits.MODULES)
                     if f"{name}." in runs)
+    rewrites = ""
+    if opening or execution:
+        measure = show(literal.args[0])
+        parts += "import ./Model.bend as M\n"
+        runs = opening + execution + runs
+        if execution:
+            lhs = show(replace(machine, code, var("_")))
+            rhs = show(replace(modulo, tree, Term("Capture_3a_tree")))
+            rewrites += (f"%Equal.sym(W.Code,T.code(),{show(code)},initial_code_same({measure})) :\n"
+                         f"    {{{lhs} == {rhs} : S.Value}}\n  ")
+        if opening:
+            rhs = show(replace(modulo, tree, var("_")))
+            rewrites += (f"%Equal.sym(G.Expr,C.tree(),{show(tree)},initial_tree_same({measure})) :\n"
+                         f"    {{{show(machine)} == {rhs} : S.Value}}\n  ")
     return script, IMPORTS + parts + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
@@ -3268,5 +3348,5 @@ import ./Trailing.bend as Trailing
 {runs}
 
 def T.execution({here}):
-{"".join(f"  +{p} = {p}{chr(10)}" for p in inputs_)}  runs({here})
+{"".join(f"  +{p} = {p}{chr(10)}" for p in inputs_)}  {rewrites}runs({here})
 """
