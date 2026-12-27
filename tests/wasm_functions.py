@@ -258,7 +258,11 @@ def prepare(selfhost, folder, source=ROOT / "src"):
     budgets.write_text(table_budgets.SOURCE)
     small, count = [], 0
     for i, program in enumerate([budgets, *sorted((ROOT / "examples").rglob("*.goose"))]):
-        work = group(f"{program.stem}-{i}")
+        # stamp_four calls stamp_both twice, each time entering stamp twice.
+        # Eager forks multiply the paths through those four bodies. Use the
+        # compiler suite's branch selector, still running the real callees.
+        nested = program == ROOT / "examples/known/partial.goose"
+        work = group(f"{program.stem}-{i}", "FastWasm" if nested else "Wasm")
         names = dict.fromkeys(re.findall(r"(?m)^(?:\w+ )*fn (\w+)\(", program.read_text()))
         requests = {name: {"function": name} for name in names}
         if (planned := program.with_name("plan.json")).exists():

@@ -10737,6 +10737,12 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
 def procedure_result(stack: Stack, fields: Slot, keys: List<&2,Nat>) -> S.Value:
   match stack:
     case EmptyStack{}: procedure_fields(fields,keys)
+    # A table in a field describes its rows. Returning its header address
+    # or its packed pointer and length as an integer exposes the address,
+    # which the row contents alone cannot determine.
+    case Push{Header{_,_},EmptyStack{}}: S.Fault{}
+    case Push{Inline{_},EmptyStack{}}: S.Fault{}
+    case Push{Rows{_,_,_,_},EmptyStack{}}: S.Fault{}
     case Push{v,EmptyStack{}}: S.apply(~S.pair,scalar(v),procedure_fields(fields,keys))
     case _: S.Fault{}
 

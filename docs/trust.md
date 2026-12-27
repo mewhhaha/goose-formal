@@ -1136,6 +1136,11 @@ open part, so a wrong plan makes the execution law false. It also faults
 - when a call needs more scratch bytes than the receipt states. Any body
   that uses the scratch pointer counts for at least 48.
 
+A record field describes a table by its rows. The runner refuses a
+procedure that returns the table header address or the packed pointer
+and length as its numeric result. Two tables with identical rows can
+have different addresses. Extracting the length alone is supported.
+
 The free bytes, the free rows of each table and the scratch bytes are
 assumptions, and the receipt lists them. The kernel checks that they
 concern only the fields that can grow. It derives the popped tables and
