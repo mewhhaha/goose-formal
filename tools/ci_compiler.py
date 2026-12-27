@@ -32,6 +32,7 @@ VERY_SLOW = {
     "cg_mark_regions", "cg_sp_load64",
 }
 SLOW = {
+    "coro_path_pop",
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
@@ -63,6 +64,7 @@ RUNTIME_SECONDS = {
     "cg_wire_advance": 110, "check_literal_scalar": 110, "check_literal_tree": 110, "check_root_head": 110,
     "format_token_location": 110, "life_isl_enc_cls_ord": 110, "opt_index_key_into": 110,
     "validation_contains_binding": 110, "cg_result_types": 100, "cg_save": 100, "cg_set": 100, "life_find": 100,
+    "coro_path_pop": 90,
     "cc_emit_local_field_store": 90, "cc_fixed": 90, "check_add_root": 90, "opt_collect_fact": 90,
     "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "cache_sip_round": 80, "cache_sp_i64": 80,
     "cc_channels_address": 80, "cc_fixed_storage": 80, "cc_region_width": 80, "cc_split_match": 80,
