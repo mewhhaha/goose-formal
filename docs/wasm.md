@@ -1738,15 +1738,20 @@ write and once to read. A loop may only change locals there. `run_joined_looped`
 such a body with a limit for each loop. The walk of `reach.py` takes the page
 resolver as a function that gives back its argument, if the receipt assumes that
 no page is mapped. A loop that changes a record is refused beside several
-written records. The readers follow code appended to a buffer, but the audit
-refuses such a proof.
+written records.
+
+One byte buffer of the written records is open for more bytes, and it may lie
+in any of them. The receipt numbers it like every other field, behind the
+fields of the records before its own.
 
 A called function can be inlined or stay a call. In a real call the machine
 passes on the address of the record, also when it is a later one of the joined
-records. A function that is known by its own proof can only read the first one.
+records. A function that is known by its own proof can only read the first one, or
+write the text of any of them.
 [Small functions](../examples/two_writers/pairs.goose) let an array of either record
-grow, exchange numbers between two arrays, return a number, and call a
-function that is too large to be inlined. The
+grow, exchange numbers between two arrays, return a number, call a
+function that is too large to be inlined, and write a text that belongs to the
+second record. The
 [tests](../tests/two_writers.py) change the compiled code and the places of the
 records.
 

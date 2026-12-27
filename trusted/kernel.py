@@ -2903,7 +2903,8 @@ def audit_procedure(capture, root, emission, groups, target):
             not isinstance(joined, list) or len(joined) < 2 or any(type(i) is not int for i in joined)
             or joined != sorted(set(joined)) or joined[0] != written or not set(joined) <= set(range(len(records)))
             or any(read_only(records[i]) for i in joined) or "steps" not in emission
-            or not isinstance(emission["calls"], list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in emission["calls"])
+            or not isinstance(emission["calls"], list)
+            or any(c.get("kind") not in (("whole", "bytes", "constant") if "code" in emission else ("whole",)) for c in emission["calls"])
             or any("same" in fn for fn in fns)):
         raise ValueError("invalid joined records of a procedure")
     if (type(written) is not int or not 0 <= written < len(groups) or read_only(records[written])
