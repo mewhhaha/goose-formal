@@ -55,20 +55,36 @@ the entry of the [recording proof](record-diagnostic.md). Theorem
 `recorded` then runs that body. It gives the same duplicate check, line,
 column, appended message and row as its source rule.
 
-The bounds and memory assumptions of that proof still apply. The 72-byte
-frame must fit alongside the callee's 128 bytes. The local channel must
-be free, disjoint from all inputs and outputs, and large enough for the
-message. Its length must fit in a u32. The alias list must be empty and
-tables contiguous. As in the recording proof, the result describes the
-message and table changes. The test checks the epilogue instructions and
-their saved values separately.
+[DiagnosticSites](../tests/DiagnosticSites.bend) covers a second path.
+At positive depth, `Quiet` requires each active frame to exist and each
+countdown value before the decrement to be positive as a signed word.
+Every call token in that prefix must either be skipped by the signed
+bounds or previous-token test, or refer to a token with the diagnostic's
+source and start. The initial previous token is −1. There is no bound of
+eight on the number of skipped sites. Only emitted notes count toward
+that limit.
 
-This is a proof in stages for one path. The source check reads only the
-statements and condition needed on that path. The entire body, including
-the skipped code, is re-encoded against the module. Positive depth,
-the caller's transition from `diagnose`, and the physical placement of
-the fresh channel remain outside the theorem. No compiler proof count
-changes.
+The induction in `looped` follows both continues in the optimized body.
+It reads the stack in reverse, copies 16 bytes at offset 24 and, for an
+in-range token, copies 32 bytes at offset 40. The second test reads the
+u16 source and sign extends the i32 start. Each continue discards the
+old row projections and preserves the message and saved channels.
+`entered` and `recorded` then give the same call and recording result
+as for nonpositive depth.
+
+The bounds and memory assumptions of the recording proof still apply.
+The 72-byte frame must fit alongside the callee's 128 bytes. The local
+channel must be free, disjoint from all inputs and outputs, and large
+enough for the message. Its length must fit in a u32. The alias list must
+be empty and tables contiguous, with fields fitting their declared widths.
+The result describes the message and table changes. The test checks the
+epilogue instructions and their saved values separately.
+
+The source check reads only the statements and conditions needed on
+these paths. The entire body, including note construction, is re-encoded
+against the module. Emitting a note, the caller's transition from
+`diagnose`, and the physical placement of the fresh channel remain
+outside the theorem. No compiler proof count changes.
 
 Run the separate check with `FOLDER` set to the directory containing
 `Module.wasm`, `Checked.json` and `Stats.json` from the pinned `-O2` build.
@@ -83,8 +99,9 @@ bytes, checks for stale evidence and rechecks the affected execution
 lemmas with different instructions. [The runtime control](../tests/diagnose_at.mjs)
 calls the original optimized bodies, both directly and through `diagnose`.
 It covers a repeated diagnostic with no remaining row capacity, empty
-and binary messages, negative depth and positive depth, including repeated
-sites and the eight-note limit.
+and binary messages, negative depth, skipped sites and an inactive frame
+beyond the depth. Cases that emit notes exercise repeated sites and the
+eight-note limit as runtime controls.
 
 ## The unsigned load
 

@@ -1,4 +1,4 @@
-"""Check the depth <= 0 path of diagnose_at in the pinned -O2 library."""
+"""Check the no-note paths of diagnose_at in the pinned -O2 library."""
 import json
 import os
 import re
@@ -18,6 +18,20 @@ from trusted import bend, kernel, reference, wasm
 from trusted.layout import Reader, checked_indices, layout
 
 
+def note_parts(code):
+    """Split the countdown loop at the two continues and their queries."""
+    block, = record.heads(code, "W.Block")
+    loop, = pm.sequence(code[block][1][0])
+    body = pm.sequence(loop[1][0])
+    first, second, *_ = record.heads(body, "W.Block")
+    bounds = [i + 1 for i, (head, args) in enumerate(body[:first])
+              if head == "W.Step" and pm.show(args[0]).startswith("W.BrIf{")]
+    _, read = bounds
+    return {"begin": code[:block], "countdown": body[:read], "read_site": body[read:first],
+            "unused": pm.sequence(body[first][1][0]), "read_token": body[first + 1:second],
+            "same_place": pm.sequence(body[second][1][0]), "emit_note": body[second + 1:]}
+
+
 def sections(body):
     """Split at the two blocks, the signed branch and the recording call."""
     top = pm.sequence(pm.parse(body.code))
@@ -30,6 +44,7 @@ def sections(body):
     send, = [i for i, (tag, args) in enumerate(inner) if tag == "W.Call" and args[1] == "7n"]
     pieces = {"alloc": top[:at], "init": inner[:test], "guard": guard[:end], "notes": guard[end:],
               "args": inner[test + 1:send], "drop_channel": inner[send + 1:], "restore": top[at + 1:]}
+    pieces.update(note_parts(pieces["notes"]))
     return {name: pm.body(items, "W.End{}").replace("Target.", "") for name, items in pieces.items()}
 
 
@@ -81,14 +96,116 @@ def linkage():
 """
 
 
+def need(ok):
+    if not ok:
+        raise ValueError("changed diagnose_at source")
+
+
+def note_source(printer, branch, params, same, call, cell, literal):
+    """Match initialization, both guards and the two copies leading to continues."""
+    nodes, types, chain = printer.nodes, printer.types, printer.chain
+
+    def binding(node):
+        need(node["kind"] == 10 and printer.symbols[node["symbol"]]["node"] == node["id"])
+        value = nodes[node["right"]]
+        need(node["type_id"] == value["type_id"])
+        return value
+
+    def binary(node, op, aux=5):
+        need(node["kind"] == 19 and node["integer"] == op and node["aux"] == aux and node["type_id"] == 1)
+        return nodes[node["left"]], nodes[node["right"]]
+
+    def array(node, name, offset, ty):
+        need(node["kind"] == 18 and node["integer"] == 23 and node["aux"] == node["type_id"])
+        table = nodes[node["left"]]
+        cell(table, name, offset, ty)
+        need(types[table["type_id"]]["element"] == node["type_id"])
+        return types[node["type_id"]]["element"]
+
+    def row(expr, index, name, offset, ty):
+        need(expr["kind"] == 22 and not expr["flags"] & record.FROM_BACK)
+        same(nodes[expr["right"]], index)
+        elem = array(nodes[expr["left"]], name, offset, ty)
+        need(elem == expr["type_id"])
+        return types[elem]
+
+    def field(expr, owner, ty, ordinal, name, offset, kind):
+        slot = chain(ty["first"])[ordinal]
+        need(expr["kind"] == 21 and expr["symbol"] == slot["id"] and printer.text(slot) == name
+             and slot["integer"] == offset and expr["type_id"] == slot["type_id"] == kind)
+        same(nodes[expr["left"]], owner)
+        return slot
+
+    def guard(node):
+        body = nodes[node["right"]]
+        need(node["kind"] == 27 and node["third"] == -1 and body["kind"] == 11)
+        skip, = chain(body["first"])
+        need(skip["kind"] == 35 and skip["symbol"] == loop["id"])
+        return nodes[node["left"]], skip
+
+    shown, prev, index, loop = chain(nodes[branch["right"]]["first"])
+    literal(binding(shown), 0)
+    sentinel = binding(prev)
+    need(sentinel["kind"] == 18 and sentinel["integer"] == 22 and sentinel["type_id"] == 5)
+    literal(nodes[sentinel["left"]], 1)
+    cell(binding(index), "instantiation_depth", 221, "i64")
+
+    body = nodes[loop["right"]]
+    need(loop["kind"] == 28 and body["kind"] == 11 and loop["third"] == -1)
+    positive, below = binary(nodes[loop["left"]], 52, -1)  # &&
+    counter, zero = binary(positive, 40)
+    count, bound = binary(below, 39)
+    same(counter, index)
+    literal(zero, 0)
+    same(count, shown)
+    literal(bound, 8)
+    dec, frame, tok, missing, token, here, *_ = chain(body["first"])
+    need(dec["kind"] == 36 and dec["integer"] == 27)
+    same(nodes[dec["left"]], index)
+    literal(nodes[dec["right"]], 1)
+
+    site = row(binding(frame), index, "instantiation_stack", 217, "&[..]InstantiationSite#16")
+    call_token = field(binding(tok), frame, site, 1, "call_token", 8, 5)
+    cond, first = guard(missing)
+    invalid, repeated = binary(cond, 53, -1)  # ||
+    low, high = binary(invalid, 53, -1)
+    a, z = binary(low, 39)
+    b, length = binary(high, 42)
+    c, old = binary(repeated, 37)
+    for arg in (a, b, c):
+        same(arg, tok)
+    literal(z, 0)
+    same(old, prev)
+    table, = call(length, "len", -1, 5)
+    element = array(table, "tokens", 12, "&[..]Token#32")
+    ty = row(binding(token), tok, "tokens", 12, "&[..]Token#32")
+    need(ty["id"] == element)
+
+    cond, second = guard(here)
+    by_source, by_start = binary(cond, 52, -1)
+    file, source = binary(by_source, 37)
+    pos, start = binary(by_start, 37)
+    same(source, params[1])
+    same(start, params[2])
+    source_slot = field(file, token, ty, 6, "source", 28, 7)
+    start_slot = field(pos, token, ty, 1, "start", 8, 4)
+    for i, size, unsigned in ((7, 2, 1), (4, 4, 0)):
+        numeric = types[i]
+        need((numeric["kind"], numeric["size"], numeric["flags"]) == (3, size, unsigned))
+
+    return [(binding(shown), "integer", 1), (sentinel, "integer", 23),
+            (counter, "symbol", shown["symbol"]), (positive, "integer", 42),
+            (bound, "integer", 7), (dec, "integer", 26), (nodes[dec["right"]], "integer", 2),
+            (site, "size", 8), (call_token, "integer", 0), (low, "integer", 41), (high, "integer", 40),
+            (old, "symbol", shown["symbol"]), (first, "symbol", branch["id"]), (ty, "size", 24),
+            (source_slot, "integer", 30), (start_slot, "integer", 12), (types[4], "flags", 1),
+            (source, "symbol", start["symbol"]), (by_start, "integer", 38), (second, "kind", 34)]
+
+
 def source(printer, root, callee):
-    """Match the checked statements on this path and return mutations to reject."""
+    """Match the checked statements on these paths and return mutations to reject."""
     nodes, types = printer.nodes, printer.types
     chain = printer.chain
-
-    def need(ok):
-        if not ok:
-            raise ValueError("changed diagnose_at source")
 
     fn = nodes[root]
     params = chain(fn["first"])
@@ -109,10 +226,10 @@ def source(printer, root, callee):
     def same(node, binding):
         need(node["kind"] == 17 and node["symbol"] == binding["symbol"] and node["type_id"] == binding["type_id"])
 
-    def call(node, name, declared):
+    def call(node, name, declared, result=0):
         ident = nodes[node["left"]]
         sym = printer.symbols[node["symbol"]]
-        need(node["kind"] == 20 and node["type_id"] == 0 and ident["kind"] == 17
+        need(node["kind"] == 20 and node["type_id"] == result and ident["kind"] == 17
              and ident["symbol"] == node["symbol"] and printer.text(ident) == name and sym["node"] == declared
              and printer.tokens[sym["name_token"]]["text"] == name)
         return chain(node["first"])
@@ -141,7 +258,8 @@ def source(printer, root, callee):
     for arg, param in zip([owner, a, b, c, msg], [*params[:4], local]):
         same(arg, param)
     literal(level, 1)
-    return [(local, "next", branch["id"]), (array, "element", 5), (empty, "first", view["id"]),
+    changes = note_source(printer, branch, params, same, call, cell, literal)
+    return changes + [(local, "next", branch["id"]), (array, "element", 5), (empty, "first", view["id"]),
             (dest, "symbol", params[0]["symbol"]), (view, "symbol", params[1]["symbol"]),
             (append, "symbol", send["symbol"]), (branch, "third", branch["right"]),
             (test, "aux", 9), (test, "integer", 42), (nodes[test["right"]], "integer", 1),
@@ -197,10 +315,11 @@ def target(raw, module, index, callee):
 
 def prepare(work, code):
     for path in (*(ROOT / "src").glob("*.bend"), *(ROOT / "tests/record").glob("*.bend"),
-                 ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend"):
+                 ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend",
+                 ROOT / "tests/DiagnosticSites.bend"):
         shutil.copyfile(path, work / path.name)
     (work / "Target.bend").write_text(code)
-    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticMessage.bend as D\n")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticSites.bend as D\n")
 
 
 def prove(work):
@@ -221,6 +340,9 @@ def audit(work, raw, entry):
     assert {"Record_3a_" + name for name in record.THEOREMS} <= terms.keys()
     laws = ("split", "frames", "copied", "tested", "entered", "recorded", "exits", "saved")
     assert {"DiagnosticMessage_3a_" + name for name in laws} <= terms.keys()
+    stack = ("split", "begins", "limit", "counted", "read", "unused", "read_token", "same_place",
+             "counted_down", "finished", "looped", "entered", "recorded")
+    assert {"DiagnosticSites_3a_" + name.replace("_", "__") for name in stack} <= terms.keys()
     return book
 
 
@@ -242,9 +364,22 @@ def edits(data, callee):
     yield edit(call, 1, 0, "operands")                   # severity
     yield edit("201224030b200e", 1, 14, "exits")
     yield edit("200d24000b", 1, 17, "exits")
-    # Stale evidence is rejected for these as well, even in skipped code.
+    yield edit("42002106427f2107", 5, 0, "begins")       # previous token
+    yield edit("20064208590d01", 3, 7, "limit")         # note limit
+    yield edit("20084200570d01", 6, 0, "counted")       # loop exit
+    yield edit("200842017d2108", 4, 0x7c, "read")        # increment instead
+    yield edit("41d9016a410410fd17", 1, 0xd5, "read")  # stack field
+    yield edit("4110fc0a000020104110", 1, 8, "read")   # site copy
+    yield edit("2009420053047f", 4, 0x54, "unused")    # unsigned negative test
+    yield edit("422088590b047f", 3, 0x55, "unused")    # strict upper test
+    yield edit("240b0c010b20112115", 3, 0, "unused")   # wrong continue
+    yield edit("2009210b200aa7200ba74105746a4120", 11, 4, "read_token")
+    yield edit("4120fc0a000002402011", 1, 16, "read_token")
+    yield edit("2f0100ad200152", 5, 2, "same_place")   # source
+    yield edit("280200ac200252", 3, 0xad, "same_place")  # zero extend start
+    yield edit("240b0c010b20092107", 3, 0, "same_place")
+    # Stale evidence is rejected even when the changed child cannot be linked.
     yield edit(call, 3, (callee + 1) & 127 | 128, None)
-    yield edit("20064208590d01", 3, 7, None)            # positive-depth limit
 
 
 def variants(data, calls, callee):
@@ -261,7 +396,7 @@ def variants(data, calls, callee):
         if lemma is None:
             continue
         pieces = cut(bytes(changed))
-        key, = [k for k in original if pieces[k] != original[k]]
+        key, = [k for k in original if k != "notes" and pieces[k] != original[k]]
         yield position, key, pieces[key], lemma
 
 
@@ -284,7 +419,10 @@ def reject_changes(work, book, raw, entry, callee):
     probe = work / "Probe.bendtt"
     for at, name, _, lemma in variants(data, entry["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
-        goal, alt = "DiagnosticMessage_3a_" + lemma, f"Target_3a_variant{at}"
+        law = "DiagnosticSites" if name in {"begin", "countdown", "read_site", "unused",
+                                              "read_token", "same_place"} else "DiagnosticMessage"
+        goal = law + "_3a_" + lemma.replace("_", "__")
+        alt = f"Target_3a_variant{at}"
         seen = reached(proof, [goal])
         assert piece in seen and alt not in seen
         terms = {k: v for k, v in proof.items() if k in seen}
@@ -309,7 +447,7 @@ def check(folder):
         prove(work)
         book = audit(work, raw, entry)
         reject_changes(work, book, raw, entry, callee)
-    print("diagnose_at checked through record_diagnostic at signed depth <= 0")
+    print("diagnose_at checked through record_diagnostic on the no-note paths")
 
 
 if __name__ == "__main__":

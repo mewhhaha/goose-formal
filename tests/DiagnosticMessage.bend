@@ -136,21 +136,29 @@ def follow(f: W.Flow,+m: Nat) -> W.Flow:
 def start(+s: V.Site,+d: Nat,+q: Nat) -> W.Locals:
   W.SetAt{4n,view(q,V.message(s)),input(s,d)}
 
-def reached(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) -> W.Flow:
+def guarded(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) -> W.Flow:
   initial : W.Flow = W.Run{start(s,d,q),W.EmptyStack{},before(W.Plain{W.Saved{}})}
-  follow(ran(T.guard(),ran(T.init(),ran(T.alloc(),initial,m),m),m),m)
+  ran(T.guard(),ran(T.init(),ran(T.alloc(),initial,m),m),m)
 
-def passed(+s: V.Site,+d: Nat,+q: Nat,+m: Nat,ok: {Cmp.is_le(Z.compare(d,0n)) == True{} : Bool}) ->
-  {reached(s,d,q,m) == sent(s,d,q) : W.Flow}:
+def inspected(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) ->
+  {guarded(s,d,q,m) == Bool.pick(W.Flow,Cmp.is_le(Z.compare(d,0n)),skipped(s,d,q),pending(s,d,q)) : W.Flow}:
   +ls = start(s,d,q)
   +initial : W.Flow = W.Run{ls,W.EmptyStack{},before(W.Plain{W.Saved{}})}
   +next : W.Flow = W.Run{frame(ls),W.EmptyStack{},before(base())}
+  +chosen = Bool.pick(W.Flow,Cmp.is_le(Z.compare(d,0n)),skipped(s,d,q),pending(s,d,q))
   %Equal.sym(W.Flow,ran(T.alloc(),initial,m),next,allocated(ls,m)) :
-    {follow(ran(T.guard(),ran(T.init(),_,m),m),m) == sent(s,d,q) : W.Flow}
+    {ran(T.guard(),ran(T.init(),_,m),m) == chosen : W.Flow}
   %Equal.sym(W.Flow,ran(T.init(),next,m),pending(s,d,q),copied(q,V.message(s),input(s,d),m)) :
-    {follow(ran(T.guard(),_,m),m) == sent(s,d,q) : W.Flow}
-  %Equal.sym(W.Flow,ran(T.guard(),pending(s,d,q),m),
-    Bool.pick(W.Flow,Cmp.is_le(Z.compare(d,0n)),skipped(s,d,q),pending(s,d,q)),tested(s,d,q,m)) :
+    {ran(T.guard(),_,m) == chosen : W.Flow}
+  tested(s,d,q,m)
+
+def reached(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) -> W.Flow:
+  follow(guarded(s,d,q,m),m)
+
+def passed(+s: V.Site,+d: Nat,+q: Nat,+m: Nat,ok: {Cmp.is_le(Z.compare(d,0n)) == True{} : Bool}) ->
+  {reached(s,d,q,m) == sent(s,d,q) : W.Flow}:
+  %Equal.sym(W.Flow,guarded(s,d,q,m),
+    Bool.pick(W.Flow,Cmp.is_le(Z.compare(d,0n)),skipped(s,d,q),pending(s,d,q)),inspected(s,d,q,m)) :
     {follow(_,m) == sent(s,d,q) : W.Flow}
   %Equal.sym(Bool,Cmp.is_le(Z.compare(d,0n)),True{},ok) :
     {follow(Bool.pick(W.Flow,_,skipped(s,d,q),pending(s,d,q)),m) == sent(s,d,q) : W.Flow}
