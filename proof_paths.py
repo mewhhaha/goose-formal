@@ -1026,6 +1026,11 @@ class Search:
                 return t, value, f"Literal.counted({value.pretty()}, {t.pretty()}, {{==}})"
         return self.literal_number(data, parts)
 
+    def joins_questions(self, data, number, value):
+        """Whether two questions to a callee become the same one with the literal for the number."""
+        questions = {t for x in data for t in terms(x) if t.name == "Semantics_3a_recall"}
+        return len({self.simplify(replace(q, number, value)) for q in questions}) < len(questions)
+
     def literal_number(self, data, parts=(), only=("Nat.cmp", "Signed_3a_compare")):
         """A number that the path has found equal to a literal, or arithmetic with it."""
         if not self.sizes:
@@ -1034,6 +1039,8 @@ class Search:
             if test.name not in only or outcome != "EQ" or test.args[1].name != "#":
                 continue
             number, value = test.args
+            if test.name != "Nat.cmp" and not self.joins_questions(data, number, value):
+                continue
             for t in (*parts, *({number: None} if any(number in set(terms(x)) for x in data) else ())):
                 if number not in set(terms(t)):
                     continue
