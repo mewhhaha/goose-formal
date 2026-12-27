@@ -17,7 +17,7 @@ from pathlib import Path
 import proof_search
 from proof_export import exported
 from proof_paths import _reduction_lock, replace, terms
-from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, rebuilt
 from proof_terms import variables as all_variables
 
 ALIASES = {
@@ -65,6 +65,12 @@ SHARED = {
 }
 
 
+# Terms share their parts, so each part is looked at once.
+UNBOUND = {}
+# Source trees and environments. They get a name only in a proof whose goals repeat them many times.
+HEAVY = {**dict.fromkeys((".Goose_3a_Let", ".Goose_3a_If", ".Goose_3a_Block", ".Goose_3a_Step"), "G.Expr"), ".Goose_3a_Bind": "G.Env"}
+
+
 def var(name):
     return Term("$" + name)
 
@@ -72,6 +78,19 @@ def var(name):
 def variables(term):
     """Every variable in a term, also in a continuation that waits for a value."""
     return {name[1:] for name in all_variables(term)}
+
+
+def unbound(term):
+    """The variables of a term without those that its own functions bind."""
+    if term.name == "#":
+        return frozenset()
+    if term not in UNBOUND:
+        if term.name == FUNCTION:
+            UNBOUND[term] = unbound(term.args[1]) - {term.args[0].name[1:]}
+        else:
+            own = {term.name[1:]} if term.name.startswith("$") else ()
+            UNBOUND[term] = frozenset(own).union(*[unbound(a) for a in term.args])
+    return UNBOUND[term]
 
 
 def head(term):
@@ -86,6 +105,11 @@ class Text:
     """Print terms, with a definition for each large part that recurs."""
 
     aliases = ALIASES
+    # Whether every source tree with a text of this length gets a name.
+    light = False
+    LONG = 600
+    # The variables that stand for a part that a step replaces, with their types.
+    holes = {}
 
     def __init__(self, params, prefix, local="", types=(), framed=None):
         self.types = types
@@ -97,6 +121,8 @@ class Text:
         self.uses = {}
         self.names = {}
         self.definitions = []
+        # The variables of the goal that stand for tests, with their types.
+        self.tests = {}
 
     def count(self, term):
         if not term.args or term.name == "#":
@@ -139,7 +165,7 @@ class Text:
             if budget != Term("#", (48,)):
                 raise Unsupported("a nested call inside a partial run")
             return call("W.limited", *map(self.show, (code, flow, m, limit)))
-        args = ", ".join(map(self.show, term.args))
+        args = ", ".join([self.show(a) for a in term.args])
         if name in self.types:
             return self.name(name)
         if name.startswith("."):
@@ -149,18 +175,30 @@ class Text:
     def nameable(self, term):
         return True
 
+    def lighten(self):
+        """Name every long source tree from now on, and write what holds one again."""
+        self.light = True
+        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG}
+
     def show(self, term):
         if term in self.names:
             return self.names[term]
         text = self.plain(term)
         kind = SHARED.get(head(term))
-        if kind and self.uses.get(term, 0) > 1 and len(text) > 60 and self.nameable(term):
-            free = variables(term)
-            if free <= set(self.params):
-                args = [p for p in self.params if p in free]
+        often = self.uses.get(term, 0) > 1 and len(text) > 60
+        if self.light and len(text) >= self.LONG:
+            kind, often = kind or HEAVY.get(term.name), True
+        if kind and often and self.nameable(term):
+            free = unbound(term) if self.light else variables(term)
+            params = {**self.params, **self.holes, **self.tests} if self.light else self.params
+            if self.light:
+                # What a continuation waits for is a value.
+                params |= {p: "S.Value" for p in sorted(free - params.keys()) if re.fullmatch(r"h\d+", p)}
+            if free <= set(params):
+                args = [p for p in params if p in free]
                 fn = f"{self.prefix}_part{len(self.definitions)}"
                 self.definitions.append(
-                    f"def {fn}({', '.join(f'+{p}: {self.params[p]}' for p in args)}) -> {kind}:\n  {text}")
+                    f"def {fn}({', '.join(f'+{p}: {params[p]}' for p in args)}) -> {kind}:\n  {text}")
                 text = call(fn, *args)
         self.names[term] = text
         return text
@@ -215,6 +253,9 @@ def rests(middle, show):
 class Search:
     """Split the tests that block an equality until both sides agree."""
 
+    # A longer goal names its source trees.
+    HEAVIEST = 300_000
+
     def __init__(self, plan, params, prefix, kind="S.Value", local=""):
         self.plan = plan
         self.book = plan.book
@@ -251,8 +292,14 @@ class Search:
             self.reduced[term] = joined(self.book.quote(self.book.unquote(term)))
         return self.reduced[term]
 
-    def goal(self, left, right):
-        return f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
+    def goal(self, left, right, **tests):
+        """The statement of an equality. `tests` has the types of the variables in the place of tests."""
+        self.text.tests = tests
+        text = f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
+        if len(text) > self.HEAVIEST and not self.text.light:
+            self.text.lighten()
+            return self.goal(left, right, **tests)
+        return text
 
     def chain(self, term):
         """Follow a blocked term to the open test inside it."""
@@ -554,14 +601,14 @@ class Search:
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
-        goal = self.goal(replace(left, test, open_), replace(right, test, open_))
+        goal = self.goal(replace(left, test, open_), replace(right, test, open_), test=kind)
         body = "  match test:\n"
         key = f"seen{self.tests.setdefault(test, len(self.tests))}"
         used = False
         for case in cases:
             value = Term(case)
             # The routes are in the condition already, so name only its rows.
-            shown = "the next rows are allowed" if test.name in PATHS else test.pretty()
+            shown = "the next rows are allowed" if test.name in PATHS else test.brief()
             self.path.append(f"{shown} = {case[1:]};")
             before = self.seen
             name = f"{key}_{case[1:]}"
@@ -587,7 +634,7 @@ class Search:
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
-        goal = self.goal(replace(left, reply, open_), replace(right, reply, open_))
+        goal = self.goal(replace(left, reply, open_), replace(right, reply, open_), test=f"Maybe<&2,{self.plan.answer}>")
         answer = f"a{self.fresh}"
         self.fresh += 1
         some = lambda pattern, value: (f"Some{{{pattern}}}", Term(".Some", (value,)))
@@ -1122,7 +1169,7 @@ class Plan:
             found = {n: Term("#", (0,)) for v in self.inputs[missing:] for n in variables(v)}
         if not all(same(a, b, found) for a, b in list(zip(self.inputs, values))[:missing]):
             raise Unsupported("a nested call passes other values: "
-                              + ", ".join(v.pretty()[:200] for v in values))
+                              + ", ".join(v.brief()[:200] for v in values))
         return tuple(found[n] for n in self.names)
 
     def reply_value(self, walk, stage, args):
@@ -1251,7 +1298,7 @@ class Plan:
     def machine_arguments(self, run):
         found = {}
         if not same(self.started(self.nested_locals), run.args[1], found):
-            raise Unsupported("a nested call starts from other locals: " + run.args[1].pretty()[:600])
+            raise Unsupported("a nested call starts from other locals: " + run.args[1].brief()[:600])
         for pointer in self.pointers:
             if found.setdefault(pointer, var(pointer)) != var(pointer):
                 raise Unsupported("a nested call passes another record")
@@ -1286,20 +1333,12 @@ def ordered(term):
 
 def joined(term):
     """A 64-bit union has two names, which are equal by computation."""
-    if not term.args or term.name == "#":
-        return term
-    args = tuple(map(joined, term.args))
-    if term.name == "Bits_3a_word__or" and args[0] == Term("#", (64,)):
-        return Term("Bits_3a_disjoin", args)
-    return term if args == term.args else Term(term.name, args)
+    return rebuilt(term, lambda t: Term("Bits_3a_disjoin", t.args)
+                   if t.name == "Bits_3a_word__or" and t.args[0] == Term("#", (64,)) else t)
 
 
 def substitute(term, values):
-    if term.name.startswith("$"):
-        return values.get(term.name[1:], term)
-    if not term.args or term.name == "#":
-        return term
-    return Term(term.name, tuple(substitute(a, values) for a in term.args))
+    return rebuilt(term, lambda t: values.get(t.name[1:], t) if t.name.startswith("$") else t)
 
 
 def binders(params):

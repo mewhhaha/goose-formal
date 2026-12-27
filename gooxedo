@@ -462,9 +462,21 @@ def callees_first(tables, roots):
 
 
 def known_parts(tables, captured):
-    """The part of the extractor's selector that names the callees with their own proof."""
+    """The part of the extractor's selector that names the callees with their own proof.
+
+    The extractor reads each of them with the proofs of all that stand before
+    it. So one that reads the body of another has to stand before that one.
+    """
     order = dict(captured.order)
-    return [f":{capture_callee(tables, root, general, before(order, root)).reading}{root}" for root, general in order.items()]
+    readings = {root: capture_callee(tables, root, general, before(order, root)) for root, general in order.items()}
+    uses = {root: {k for k, _ in own.order} for root, own in readings.items()}
+    reads = {root: {k for k in callees_first(tables, [root])[:-1] if k in order and k not in uses[root]} for root in order}
+    parts, left = [], list(order)
+    while left:
+        root = next((r for r in left if not uses[r] & {*left} and not any(r in reads[k] for k in left)), left[0])
+        left.remove(root)
+        parts.append(f":{readings[root].reading}{root}")
+    return parts
 
 
 def read_plan(plan, source):

@@ -53,6 +53,7 @@ fault on every wrong plan. Prefer an existing part:
 | `Dropping{field}` | pop from one table |
 | `Scalars` | read and write scalar fields |
 | `Cells` | read and write scalar fields and existing rows of all tables |
+| `Borrowing` | the same as `Cells`, and use the address of a row from an earlier part |
 | `Holding` | copy one row to the frame, or build one there, which then keeps it |
 
 For a new part or store rule, add these cases to `tests/ProcedureCases.bend`:
