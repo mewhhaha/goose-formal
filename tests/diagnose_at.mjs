@@ -40,7 +40,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (located) file.writeBigInt64LE(3n, 8);  // path is text[0..3]
   setup(2, 8, file, 1);
   const tokens = Buffer.alloc(3 * 32);
-  for (const [i, source, start, end] of [[0, 0, 5, 7], [1, 255, 13, 14], [2, 254, 15, 16]]) {
+  for (const [i, source, start, end] of [[0, 0, 5, 7], [1, 255, 13, 14], [2, 0xffff, -0x80000000, -7]]) {
     tokens.writeUInt16LE(source, 32 * i + 28);
     tokens.writeInt32LE(start, 32 * i + 8);
     tokens.writeInt32LE(end, 32 * i + 12);
@@ -62,7 +62,10 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   message.copy(bytes, argument);
   const note = "\n  note: while instantiating declaration called from " + (located ? "abc:2:4" : "<source>");
   const full = Buffer.concat([message, Buffer.from(note.repeat(notes))]);
-  const position = token === undefined || token === 0n ? [0n, 5n, 7n, 2n, 2n] : [0n, 0n, 0n, 1n, 1n];
+  // Row 2 reaches the recorder with an unsigned u16 and two signed
+  // i32 fields. Its source is outside the file table, so no scan runs.
+  const position = token === undefined || token === 0n ? [0n, 5n, 7n, 2n, 2n]
+    : token === 2n ? [65535n, -2147483648n, -7n, 1n, 1n] : [0n, 0n, 0n, 1n, 1n];
   const row = [...position, BigInt(initial.length), BigInt(full.length), 1n];
   const expected = Buffer.from(bytes);
   const next = initial.length + full.length;
@@ -89,7 +92,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
 const binary = Buffer.from([0, 255, 73, 21, 0]);
 for (const depth of [0n, -1n, -(1n << 63n)]) {
   for (const message of [binary, Buffer.alloc(0), Buffer.alloc(4097, 0x7f)]) {
-    for (const token of [undefined, 0n, -1n, 3n]) run(depth, message, token);
+    for (const token of [undefined, 0n, 2n, -1n, 3n]) run(depth, message, token);
   }
 }
 // A positive depth need not emit a note. Leave an observable site

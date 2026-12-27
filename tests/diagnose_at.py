@@ -11,6 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import diagnostic_call as caller
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -87,7 +88,7 @@ def linked(reader, bodies, **options):
     return wasm.Body.read(reader, link, calls, **options)
 
 
-def quote(data, body, bodies, callee):
+def quote(data, body, bodies, callee, index):
     calls = body.calls
     links_text = ", ".join(f"E.Link{{{wasm.groups(i)},{n}n,callee{i}()}}" for i, n in calls)
     declarations = {i: h.declaration(i) for i, (_, h) in bodies.items()}
@@ -98,7 +99,10 @@ def quote(data, body, bodies, callee):
 
 {record.sections(declarations[callee], callee)}
 {body.declaration(None)}
-{steps(body, data, calls, callee)}
+{steps(bodies[index][1], data, bodies[index][1].calls, callee)}
+def direct() -> W.Code:
+  callee{index}()
+
 def target() -> W.Immediate:
   {wasm.groups(callee)}
 
@@ -367,14 +371,18 @@ def roots(folder, module):
                 continue
             raise AssertionError(f"accepted source mutation at {node['id']}.{key}")
     print("diagnose_at rejected", len(changes), "changed source operands")
-    return indices[main], indices[callee], indices[root("diagnose")], indices[formatter]
+    outer = root("diagnose")
+    parent = caller.Source(ir, outer)
+    assert ir["symbols"][parent.callee]["node"] == main
+    offset = ir["nodes"][parent.table]["integer"]
+    return indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset)
 
 
-def target(raw, module, index, callee, formatter):
+def target(raw, module, index, callee, formatter, outer):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
-    _, abi, entry = module.body(index)
-    assert abi == (b"\x7f" + b"\x7e" * 4, b"") and entry["local_groups"] == [[8, "i64"], [17, "i32"]]
+    reader, abi, entry = module.body(outer)
+    assert abi == (b"\x7f\x7e\x7e", b"") and entry["local_groups"] == [[4, "i32"], [2, "i64"]]
     bodies, children = {}, []
 
     def bind(i, params, result=b"", groups=None, **options):
@@ -390,10 +398,11 @@ def target(raw, module, index, callee, formatter):
     views = wasm.Static(set(), set(), views=set())
     bind(formatter, ["i32", "i64", "i32"], groups=[[9, "i32"], [6, "i64"]], images=views)
     bind(callee, ["i32", "i32"] + ["i64"] * 5, groups=[[7, "i32"], [6, "i64"]])
-    data = raw[entry["instruction_offset"]:entry["end_offset"]]
     literals = wasm.Static(set(), set(), views=set())
-    body = linked(Reader(data), bodies, local_text=True, images=literals)
-    code = quote(data, body, bodies, callee)
+    bind(index, ["i32"] + ["i64"] * 4, groups=[[8, "i64"], [17, "i32"]], local_text=True, images=literals)
+    body = linked(reader, bodies)
+    assert body.calls.count([index, 5]) == 2
+    code = quote(bodies[index][1].instructions, body, bodies, callee, index)
     images = [module.image(a, n) for a, n in sorted(views.views)]
     notes = [module.image(a, n) for a, n in sorted(literals.views)]
     assert len(notes) == 5
@@ -431,11 +440,28 @@ def images(i0: Nat,i1: Nat) -> W.Locals:
 """
 
 
-def prepare(work, code, formatter, images):
+def caller_target(code, source, index):
+    return f"""import Base
+import ./Bits.bend as B
+import ./Signed.bend as Z
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+import ./Target.bend as A
+
+def code() -> W.Code:
+  A.code()
+
+def invoke(tail: W.Code) -> W.Code:
+  W.Call{{{wasm.groups(index)},5n,A.direct(),tail}}
+{caller.sections(code, linked=True)}{source}"""
+
+
+def prepare(work, code, formatter, images, outer):
     for path in (*(ROOT / "src").glob("*.bend"), *(ROOT / "tests/record").glob("*.bend"),
                  ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend",
                  ROOT / "tests/DiagnosticSites.bend", ROOT / "tests/DiagnosticLocation.bend",
-                 ROOT / "tests/DiagnosticNote.bend", ROOT / "tests/DiagnosticFirstNote.bend"):
+                 ROOT / "tests/DiagnosticNote.bend", ROOT / "tests/DiagnosticFirstNote.bend",
+                 ROOT / "tests/DiagnosticBridge.bend"):
         if path.name.startswith("Location"):
             # Scope the location proof's target to the actual linked child.
             (work / path.name).write_text(path.read_text().replace(
@@ -443,8 +469,12 @@ def prepare(work, code, formatter, images):
         else:
             shutil.copyfile(path, work / path.name)
     (work / "Target.bend").write_text(code)
+    (work / "CallerTarget.bend").write_text(outer)
+    (work / "DiagnosticCall.bend").write_text((ROOT / "tests/DiagnosticCall.bend").read_text().replace(
+        "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
-    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticFirstNote.bend as D\n")
+    (work / "Verify.bend").write_text(
+        "import Base\nimport ./DiagnosticFirstNote.bend as D\nimport ./DiagnosticBridge.bend as B\n")
 
 
 def prove(work):
@@ -482,6 +512,8 @@ def audit(work, raw, entry):
     emitted = ("selected", "described", "finished", "entered", "recorded")
     assert {"DiagnosticFirstNote_3a_" + name for name in emitted} <= terms.keys()
     assert "LocationCases_3a_compiled" in terms
+    assert {"DiagnosticCall_3a_" + name for name in ("split", "passed", "after")} <= terms.keys()
+    assert {"DiagnosticBridge_3a_" + name for name in ("frames", "both", "entered", "recorded")} <= terms.keys()
     return book
 
 
@@ -580,24 +612,56 @@ def reject_location(book, raw, entry, formatter):
             raise AssertionError(f"accepted edited callee {index}")
 
 
-def reject_changes(work, book, raw, entry, callee):
+def reject_changes(work, book, raw, root, index, callee):
+    outer, stop = root["instruction_offset"], root["end_offset"]
+    for name, changes, _ in caller.changes(raw[outer:stop], index):
+        changed = bytearray(raw)
+        for pos, byte in changes:
+            changed[outer + pos] = byte
+        try:
+            kernel.audit_encoding(book, changed, root)
+        except ValueError as error:
+            assert str(error) == "Wasm instructions differ from the BendTT encoding theorem"
+        else:
+            raise AssertionError(f"accepted edited diagnose: {name}")
+
+    entry, = [f for f in root["callees"] if f["function_index"] == index]
     start, end = entry["instruction_offset"], entry["end_offset"]
     data = raw[start:end]
     for at, new, _ in edits(data, callee):
         changed = bytearray(raw)
         changed[start + at] = new
         try:
-            kernel.audit_encoding(book, changed, entry)
+            kernel.audit_encoding(book, changed, entry, index)
         except ValueError as error:
             assert str(error) == "Wasm instructions differ from the BendTT encoding theorem"
         else:
             raise AssertionError(f"accepted edited diagnose_at at offset {at}")
 
     # Keep the checked execution lemma and all of its dependencies.
-    # Substitute only the independently requoted instruction sequence.
+    # Substitute only the changed handoff or the requoted instructions.
     proof = reference.declarations(book)
     probe = work / "Probe.bendtt"
-    for at, name, _, lemma in variants(data, entry["calls"], callee):
+
+    def reject(goal, piece, replacement, label, alt=None):
+        seen = reached(proof, [goal])
+        assert piece in seen and alt not in seen and proof[piece] != replacement
+        terms = {k: v for k, v in proof.items() if k in seen}
+        terms[piece] = replacement
+        probe.write_text("\n\n".join(terms.values()) + "\n")
+        result = subprocess.run([kernel.kernel_path(), probe], capture_output=True, text=True)
+        assert result.returncode == 1 and result.stdout.startswith(
+            f"SOME PROOFS FAIL\nIn {goal}:\nexpected: "), (label, result.stdout[:200], result.stderr[:200])
+
+    # The five locals must agree even with the original caller bytes.
+    # Place end in the slot for start and leave the theorem unchanged.
+    receiver = "DiagnosticBridge_3a_receive"
+    slot = f"(.Wasm_3a_SetAt, ({kernel.nat(3)},"
+    assert proof[receiver].count(slot) == 1
+    wrong = proof[receiver].replace(slot, f"(.Wasm_3a_SetAt, ({kernel.nat(2)},")
+    reject("DiagnosticBridge_3a_both", receiver, wrong, "wrong argument slot")
+
+    for at, name, _, lemma in variants(data, root["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
         if name in {"intro", "sign", "available", "suffixes"}:
             law = "DiagnosticNote"
@@ -609,31 +673,24 @@ def reject_changes(work, book, raw, entry, callee):
             law = "DiagnosticMessage"
         goal = law + "_3a_" + lemma.replace("_", "__")
         alt = f"Target_3a_variant{at}"
-        seen = reached(proof, [goal])
-        assert piece in seen and alt not in seen
-        terms = {k: v for k, v in proof.items() if k in seen}
-        terms[piece] = proof[alt].replace(alt, piece)
-        assert terms[piece] != proof[piece]
-        probe.write_text("\n\n".join(terms.values()) + "\n")
-        result = subprocess.run([kernel.kernel_path(), probe], capture_output=True, text=True)
-        assert result.returncode == 1 and result.stdout.startswith(
-            f"SOME PROOFS FAIL\nIn {goal}:\nexpected: "), (at, result.stdout[:200], result.stderr[:200])
+        reject(goal, piece, proof[alt].replace(alt, piece), at, alt)
 
 
 def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     module = layout(raw)
-    index, callee, caller, formatter = roots(folder, module)
-    code, entry = target(raw, module, index, callee, formatter)
-    subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(caller)],
+    index, callee, outer, formatter, origin = roots(folder, module)
+    code, entry = target(raw, module, index, callee, formatter, outer)
+    subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
-        prepare(work, code, formatter, entry["static_views"])
+        prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index))
         prove(work)
         book = audit(work, raw, entry)
         reject_location(book, raw, entry, formatter)
-        reject_changes(work, book, raw, entry, callee)
+        reject_changes(work, book, raw, entry, index, callee)
+    print("diagnose checked through recording at nonpositive depth")
     print("diagnose_at checked through recording with skipped sites or one unnamed note")
 
 
