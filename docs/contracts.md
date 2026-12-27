@@ -2436,8 +2436,16 @@ class-two result skips the scan without clearing unrelated flags.
 An empty field list and a padding field followed by a scalar both
 reach the setter. Empty tables exercise both early returns with keys
 `-1` and `0`. Changing the early result to true
-fails at the zero boundary. Together with its other flat cases the
-test exercises 54 calls and rejects 11 edits.
+fails at the zero boundary.
+
+Two references to one four-byte scalar exercise the complete frame
+path. The second visit preserves the first visit's image, fixed storage,
+region, tail and frame results. A nonzero cached region skips the
+frame call. In another case the first field sets `relative`, then the
+second points to a different scalar whose cached frame width is five.
+This break must clear `ok` and preserve the earlier writes. Reversing
+the width comparison or leaving either flag stale fails a runtime
+check. The flat tests exercise 60 calls and reject 14 edits.
 
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose

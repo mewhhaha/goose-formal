@@ -138,6 +138,38 @@ for (const [name, body] of Object.entries(bodies)) {
       writes: [[0, 0, 0x80000066, -39, 27]]};
     exercise(original, body.function_index, {emptyFields: walked}, emptyFields);
     exercise(original, body.function_index, {walked}, plain);
+    // Two references point to a four-byte scalar. The first visit
+    // writes image, fixed storage, region, tail and frame bits. The
+    // second must preserve all five results on the returned rows.
+    const refs = {types: Buffer.alloc(540), nodes: cold.nodes};
+    cold.types.copy(refs.types);
+    refs.types.writeBigInt64LE(7n, 180);
+    refs.types.writeBigInt64LE(2n, 180 + 8);
+    refs.types.writeBigInt64LE(1n, 180 + 104);
+    refs.types.writeBigInt64LE(3n, 360);
+    refs.types.writeBigInt64LE(4n, 360 + 56);
+    const regionBits = (1 << 20) | (2 << 12) | (1 << 2);
+    const frameBits = (1 << 24) | (1 << 21) | regionBits;
+    const through = {...hit, initial: miss.initial, writes: [[0, 0, 130, 0, 0], [2, 2, frameBits, 4, 0]]};
+    // A cached nonzero region skips the frame call.
+    const region = {...miss, initial: [...miss.initial, [2, 2, regionBits, -1, 1]]};
+    exercise(original, body.function_index, {through, region}, refs);
+    // Keep the writes of the first visit. The second reference now
+    // points to another scalar. Its cached frame width of five differs
+    // from four, so the break must clear ok after relative is set.
+    const distinct = {types: Buffer.concat([refs.types, refs.types.subarray(180)]),
+      nodes: Buffer.from(refs.nodes)};
+    distinct.types.writeBigInt64LE(4n, 540 + 8);
+    distinct.nodes.writeUInt32LE(3, 48);
+    const mismatch = {...miss, initial: [...miss.initial, [4, 4, frameBits, 5, 0]],
+      writes: [...miss.writes, [2, 2, frameBits, 4, 0]]};
+    exercise(original, body.function_index, {mismatch}, distinct);
+    reject("mismatch", hex("410041ff017121072008240b0c04"), hex("410141ff017121072008240b0c04"),
+      /^wrong result mismatch/, mismatch, distinct);
+    reject("through", hex("290300520b0541000b450d00"), hex("290300510b0541000b450d00"),
+      /^wrong result through/, through, refs);
+    reject("through", hex("410141ff017121060c01"), hex("410041ff017121060c01"),
+      /^wrong result through/, through, refs);
     // With no cached size the recursive query writes class zero for
     // both types. The flat setter must merge its bit into those rows.
     const emptySize = {key: "0", result: 0, initial: [[0, 0, 0x80000024, -39, 27]],
@@ -164,7 +196,7 @@ for (const [name, body] of Object.entries(bodies)) {
     reject("reserved", hex("200341024621020c01"), hex("200341024f21020c01"),
       /^wrong result reserved/, reserved, warm);
     reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
-    console.log(name, "22 Wasm calls on the linked proof fixtures and seven rejected edits");
+    console.log(name, "28 Wasm calls on flat scan fixtures and ten rejected edits");
   }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
