@@ -3321,14 +3321,32 @@ def audit_report(capture, target):
         nodes = {n["id"]: n for n in capture["nodes"]}
         body = nodes[nodes[root["root"]]["right"]]
         local, *writes, last = siblings(body["first"], nodes)
+        appends, seen = [], set()
+
+        def trace(items):
+            for write in items:
+                if write["id"] in seen:
+                    raise ValueError("a repeated local text update")
+                seen.add(write["id"])
+                if write["kind"] == 27 and nodes[write["left"]]["type_id"] == 1 and write["right"] != -1:
+                    for side in (write["right"], write["third"]):
+                        if side != -1:
+                            if nodes[side]["kind"] != 11:
+                                raise ValueError("invalid local text arm")
+                            trace(siblings(nodes[side]["first"], nodes))
+                elif write["kind"] == 20 and nodes[write["first"]]["symbol"] == local["symbol"]:
+                    appends.append(write["id"])
+                else:
+                    raise ValueError("invalid local text update")
+
+        trace(writes)
         slot = capture["symbols"][str(local["symbol"])]
         ty = next((t for t in capture["components"] if t["id"] == local["type_id"]), {})
         if (report is None or root["results"] or local["kind"] != 10 or slot["node"] != local["id"]
                 or slot["owner"] != root["root"] or slot["type"] != "u8[>..]"
-                or root["local_text"] != {"node": local["id"], "slot": slot["slot"], "appends": [w["id"] for w in writes]}
+                or root["local_text"] != {"node": local["id"], "slot": slot["slot"], "appends": appends}
                 or [ty.get(k) for k in ("kind", "element", "array_kind", "storage", "size", "count", "flags")]
-                   != [5, 6, 3, 0, 24, -1, 0]
-                or any(w["kind"] != 20 or nodes[w["first"]]["symbol"] != local["symbol"] for w in writes)):
+                   != [5, 6, 3, 0, 24, -1, 0]):
             raise ValueError("invalid local text in an error report")
     if "report" in root:
         # The record is only read, and the proof ends at the call of the

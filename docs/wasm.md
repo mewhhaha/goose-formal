@@ -2263,13 +2263,26 @@ needs such a proof: its guard `left > MAX - right` excludes the overflow of
 
 A caller can build one local `u8[>..]` from an empty initializer and a
 sequence of borrowed byte slices. The readers keep the local out of scope
-while reading those slices. Only the final report can borrow the whole text
-as a slice or use its length as the token. In
+while reading those slices. An `if` can test the current length and append
+more slices in either arm. Each guard binds the prefix once, so nested
+guards and statements after a branch see the text produced on that path.
+Only the final report can borrow the whole text as a slice. It can also
+use the length as the token. In
 [`diag_tok_err`](../examples/reports/diag_tok_err) the message consists of
 the prefix, the bytes of `token_text(p, name_tok)` and the suffix. A missing
 name contributes no bytes. For a present name, the
 [entry condition](../examples/reports/diag_tok_err/entry.json) requires
 ordered offsets within the source text.
+
+[`validation_extern_diagnostic`](../examples/reports/validation_extern_diagnostic)
+appends the function name and adds a parameter name only when the
+parameter index is nonnegative. It then appends the reason and reports
+the function's token. The
+[entry condition](../examples/reports/validation_extern_diagnostic/entry.json)
+checks the function node on every path and the parameter node only on
+the selected path. In each lookup, a missing token contributes an empty
+name. A present token needs a valid span. The borrowed `u8[:]` reason can
+view the record's data because the only writes build the private text.
 
 [`W.run_text_report`](../src/Wasm.bend) keeps the 24-byte header in a
 private frame. The usual minimum scratch reservation is 48 bytes. The
@@ -2283,9 +2296,9 @@ instructions and the failure paths. They cannot fail under the caller
 conditions. Even an empty `memory.copy` checks its source address. The
 decoder and the independent kernel audit both check empty literal addresses
 against the initial memory size. A packed message from before the last
-append cannot stand for the final text. The trace takes the message while the channel is live. If
-the reporter returns, the epilogue must restore the channel and frame
-without reading memory again.
+append cannot stand for the final text. The trace takes the message while
+the channel is live. If the reporter returns, the epilogue must restore
+the channel and frame without reading memory again.
 
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.

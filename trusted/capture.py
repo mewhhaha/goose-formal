@@ -441,7 +441,8 @@ WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Fit|Push
 def slices_unchanged(function, bodies):
     """Whether slices and stored references still show what they did on entry.
 
-    A slice can view a table of a record beside it, so no body may write.
+    A slice can view a table of a record beside it. Only writes to a
+    private local text passed directly to a final report are allowed.
     An i64 reference can point into a slice of integers or records. A
     store through it is a plain binding in the captured terms, so the two
     cannot stand together at all.
@@ -451,6 +452,11 @@ def slices_unchanged(function, bodies):
         return False
     if tables and any(function.get(key) is not None for key in ("word_cell", "offset_ref", "reference")):
         return False
+    # The private message cannot alias the record or a borrowed byte
+    # slice. Account for each append exactly once, including both arms.
+    # An additional write in any helper must still be rejected.
+    if not tables and "slice_id" in function and "local_text" in function and "report" in function:
+        return WRITES.findall(bodies) == ["Append"] * len(function["local_text"]["appends"])
     slices = tables or "slice_id" in function
     return not slices or not projected_records(function) or not WRITES.search(bodies)
 
@@ -1785,6 +1791,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.types = ir["types"]
         self.symbols = ir["symbols"]
         self.bindings = {}
+        self.text_guard = None
         self.local_rows = {}
         self.row_results = {}
         self.local_lists = {}
@@ -3264,8 +3271,39 @@ class Projection(KnownCalls, GeneralLoops):
         self.check_type(6)
         # No appended expression can read or alias the unfinished message.
         slot = self.bind(fn, local, 10, set(scope), {"name": "u8[>..]"}, mutable=True)
-        value = "G.EmptyBytes{}"
-        for write in writes:
+        appends, seen = [], set()
+
+        def apply(value, items):
+            for write in items:
+                require(write["id"] not in seen, "a repeated local text update")
+                seen.add(write["id"])
+                if write["kind"] == 27:
+                    # Bind the prefix once. Only the selected branch appends.
+                    test = row(self.nodes, write["left"])
+                    require(self.record(write)["text"] == "if" and write["type_id"] == 0
+                            and test["type_id"] == 1 and test["next"] == -1
+                            and all(write[k] == -1 for k in ("symbol", "first", "coerced_type", "captures")),
+                            "expected a local text guard")
+                    self.text_guard = (scope, local)
+                    guard = self.term(test["id"], scope)
+                    self.text_guard = None
+                    yes = arm(write["right"])
+                    no = arm(write["third"]) if write["third"] != -1 else current
+                    value = f"G.Let{{{slot}n, {value}, G.If{{{guard}, {yes}, {no}}}}}"
+                else:
+                    appends.append(write["id"])
+                    value = f"G.Append{{{value}, G.Part{{{piece(write)}}}}}"
+            return value
+
+        def arm(i):
+            block = row(self.nodes, i)
+            self.record(block)
+            require(block["kind"] == 11 and block["type_id"] == 0
+                    and all(block[k] == -1 for k in ("left", "right", "third", "next", "coerced_type", "captures")),
+                    "expected a block of local text updates")
+            return apply(current, chain(self.nodes, block["first"]))
+
+        def piece(write):
             arg = self.text_builtin(write, local, "append")
             require(arg["kind"] in (14, 17, 20, 23) and arg["coerced_type"] == arg["captures"] == -1
                     and byte_view(row(self.types, arg["type_id"])), "expected an appended byte slice")
@@ -3285,10 +3323,13 @@ class Projection(KnownCalls, GeneralLoops):
                 piece = self.call(arg, scope, results=[result["type_id"]])
             else:
                 piece = self.term(arg["id"], scope)
-            value = f"G.Append{{{value}, G.Part{{{piece}}}}}"
+            return piece
+
+        current = f"G.Name{{{slot}n}}"
+        value = apply("G.EmptyBytes{}", writes)
         prefixes.append(f"G.Let{{{slot}n, {value},")
         entry = self.functions[fn["id"]]
-        entry["local_text"] = {"node": local["id"], "slot": slot, "appends": [w["id"] for w in writes]}
+        entry["local_text"] = {"node": local["id"], "slot": slot, "appends": appends}
         self.record(report)
         return self.reported(fn, report, [], [], scope, f"G.Return{{{NO_REPORT}}}", local)
 
@@ -10602,15 +10643,16 @@ class Projection(KnownCalls, GeneralLoops):
                 pending.append((callee, row(self.nodes, callee["right"])))
         return False
 
-    def ranged(self, statements):
+    def ranged(self, statements, path=frozenset()):
         """Find a loop over a range, also inside the branches of a statement."""
         for n in statements:
+            require(n["id"] not in path, "cyclic statement arm")
             if n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46:
                 return True
-            if n["kind"] in (11, 33) and self.ranged(chain(self.nodes, n["first"])):
+            if n["kind"] in (11, 33) and self.ranged(chain(self.nodes, n["first"]), path | {n["id"]}):
                 return True
             if n["kind"] == 27 and self.ranged(
-                    [row(self.nodes, side) for side in (n["right"], n["third"]) if side != -1]):
+                    [row(self.nodes, side) for side in (n["right"], n["third"]) if side != -1], path | {n["id"]}):
                 return True
         return False
 
@@ -13378,6 +13420,11 @@ class Projection(KnownCalls, GeneralLoops):
         if i in self.lifted:
             return f"G.Name{{{self.lifted[i]}n}}"
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
+        if k == 20 and self.text_guard is not None and scope is self.text_guard[0] and n["first"] != -1:
+            local = self.text_guard[1]
+            if row(self.nodes, n["first"])["symbol"] == local["symbol"]:
+                self.text_builtin(n, local, "len")
+                return f"G.Length{{G.AsSlice{{G.Name{{{bindings[local['symbol']]['slot']}n}}}}}}"
         if k == 18 and n["integer"] == 23 and (cell := self.scalar_name(row(self.nodes, n["left"]), scope)) is not None:
             require(ty == row(self.types, row(self.nodes, n["left"])["type_id"])["element"] and n["coerced_type"] == n["captures"] == -1,
                     "wrong type behind a reference")

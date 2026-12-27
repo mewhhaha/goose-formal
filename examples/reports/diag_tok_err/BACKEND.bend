@@ -3,50 +3,21 @@ import ./LAWS.bend as L
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Target.bend as Target
+import ./TextReport.bend as R
 import ./Token.bend as T
 import ./TokenMachine.bend as M
 import ./Wasm.bend as W
-
-def same(n: Nat) -> {Nat.is_eq(n,n) == True{} : Bool}:
-  match n:
-    case 0n: {==}
-    case 1n+i: same(i)
-
-def args(token: Nat, message: S.Value) -> S.Value:
-  S.apply(~S.pair,S.apply(~S.pair,S.word(token),message),S.bit(True{}))
-
-def trace(+record: Nat, token: Nat, message: S.Value) -> S.Value:
-  caller : S.Value = S.Good{S.Pair{S.Word{134n},S.Word{record}}}
-  W.report_trace(S.apply(~S.pair,caller,args(token,message)),134n,record)
-
-# Compare the actual record pointer and the function index with the
-# expected ones, before projecting the message out of the call trace.
-def delivered(+record: Nat, +token: Nat, +message: S.Value) ->
-  {trace(record,token,message) == args(token,message) : S.Value}:
-  match message:
-    case S.Fault{}: {==}
-    case S.Good{+v}:
-      +result = args(token,S.Good{v})
-      %Equal.sym(Bool,Nat.is_eq(record,record),True{},same(record)) :
-        {S.within(_,result) == result : S.Value}
-      {==}
-
-def done(+record: Nat, +token: Nat, +out: S.Value) ->
-  {trace(record,token,S.argument(out)) == S.bind(out,+v => args(token,S.argument(v))) : S.Value}:
-  match out:
-    case S.Fault{}: {==}
-    case S.Good{v}: delivered(record,token,S.argument(S.Good{v}))
 
 def text(left: List<&2,Nat>, middle: S.Value, right: List<&2,Nat>) -> S.Value:
   first = S.apply(~S.splice,S.buffer(Nil{}),S.part(S.view(left)))
   S.apply(~S.splice,S.apply(~S.splice,first,S.part(middle)),S.part(S.view(right)))
 
 def sent(record: Nat, token: Nat, left: List<&2,Nat>, middle: S.Value, right: List<&2,Nat>) -> S.Value:
-  trace(record,token,S.argument(text(left,middle,right)))
+  R.trace(134n,record,token,S.argument(text(left,middle,right)))
 
 def stopped(+token: Nat, +earlier: S.Value, +later: S.Value) ->
   {S.Fault{} == S.bind(S.apply(~S.splice,S.apply(~S.splice,earlier,S.Fault{}),later),
-    +v => args(token,S.argument(v))) : S.Value}:
+    +v => R.args(token,S.argument(v))) : S.Value}:
   match earlier:
     case S.Fault{}: {==}
     case S.Good{a}: {==}
@@ -67,13 +38,13 @@ def follow(+neg: Bool, +past: Bool, +order: Cmp, +bad: Bool, +fits: Bool, +piece
   {lookup(neg,past,order,bad,fits,sent(record,token,left,S.view(Nil{}),right),sent(record,token,left,piece,right)) ==
    L.message(token,left,lookup(neg,past,order,bad,fits,S.view(Nil{}),piece),right) : S.Value}:
   match neg past order bad fits:
-    case True{} _ _ _ _: done(record,token,text(left,S.view(Nil{}),right))
-    case False{} True{} _ _ _: done(record,token,text(left,S.view(Nil{}),right))
+    case True{} _ _ _ _: R.done(134n,record,token,text(left,S.view(Nil{}),right))
+    case False{} True{} _ _ _: R.done(134n,record,token,text(left,S.view(Nil{}),right))
     case False{} False{} EQ{} _ _: fault(token,left,right)
     case False{} False{} GT{} _ _: fault(token,left,right)
     case False{} False{} LT{} True{} _: fault(token,left,right)
     case False{} False{} LT{} False{} False{}: fault(token,left,right)
-    case False{} False{} LT{} False{} True{}: done(record,token,text(left,piece,right))
+    case False{} False{} LT{} False{} True{}: R.done(134n,record,token,text(left,piece,right))
 
 def Target.execution(data,rows,token,left,i,right,ptr3,ptr5,record,data0,header0,data1,header1,m):
   +data = data
