@@ -16,6 +16,29 @@ import ci_regression as ci
 from ci_regression import check
 
 
+class PartialProofs(unittest.TestCase):
+    def test_parts(self):
+        requests = [r for name in ("agreed.json", "reported.json")
+                    for r in json.loads((check.ROOT / "examples" / name).read_text())]
+        parts = check.agreed_parts(requests)
+        self.assertEqual(len(parts), check.AGREED_PARTS)
+        self.assertEqual(sum(ci.GROUPS[f"regression-agreed-{i + 1}"] == (getattr(check, f"agreed_{i + 1}"),)
+                             for i in range(len(parts))), len(parts))
+        self.assertCountEqual([name for part in parts for name in part], [r["function"] for r in requests])
+        self.assertTrue(all(parts))
+        # One more request at the end moves no other function.
+        more = check.agreed_parts([*requests, {"function": "one_more"}])
+        self.assertEqual([part - {"one_more"} for part in more], parts)
+
+    def test_callers_stay_with_their_callees(self):
+        requests = [{"function": name} for name in "abcdef"]
+        requests[1]["known"] = ["+e"]
+        requests[5]["known"] = ["b", "elsewhere"]
+        parts = check.agreed_parts(requests)
+        self.assertIn({"b", "e", "f"}, [part & {"b", "e", "f"} for part in parts])
+        self.assertCountEqual([name for part in parts for name in part], "abcdef")
+
+
 class ExampleRuntime(unittest.TestCase):
     names = ["first", "second", "third"]
 
