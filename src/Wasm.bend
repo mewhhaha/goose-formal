@@ -2044,18 +2044,33 @@ def frame_cells(+base: Nat, cells: Slot) -> Slot:
     case Cell{at,value,rest}: Cell{Nat.add(base,at),value,frame_cells(base,rest)}
     case _: Unknown{}
 
-# Keep only the last complete immutable row. Even when two copies
-# overlap, no byte of the old one can satisfy a load from the new one.
-# The scratch area is disjoint from all input tables.
+def is_dword(value: Slot) -> Bool:
+  match value:
+    case Full32{_}: True{}
+    case _: False{}
+
+# Retain a known i32 only when all four bytes precede the destination.
+# A full row copy overwrites even its unprojected columns and padding.
+# Do not carry addresses, wider fields or a suffix of the old image.
+def row_prefix(old: Slot, +base: Nat, fresh: Slot) -> Slot:
+  match old:
+    case Cell{+at,+value,rest}:
+      +tail = row_prefix(rest,base,fresh)
+      keep = Bool.and(Nat.is_le(4n+at,base),is_dword(value))
+      Bool.pick(Slot,keep,Cell{at,value,tail},tail)
+    case _: fresh
+
+# Scratch is disjoint from all immutable input tables.
 def copy_row(dst: Slot, +width: Nat, stride: Nat, data: Slot, ls: Locals, s: Stack,
-             sp: Slot, +top: Nat) -> Flow:
+             sp: Slot, +top: Nat, old: Slot) -> Flow:
   match dst:
     case Frame{0n}:
       ok = Bool.and(Nat.is_eq(width, stride), Nat.is_le(width, top))
       Fork{ok, Run{ls, s, Copying{sp, top, data}}, Trap{}}
     case Frame{+base}:
       ok = Bool.and(Nat.is_eq(width, stride), room(base, width, top))
-      Fork{ok, Run{ls, s, Copying{sp, top, frame_cells(base,data)}}, Trap{}}
+      cells = row_prefix(old,base,frame_cells(base,data))
+      Fork{ok, Run{ls, s, Copying{sp, top, cells}}, Trap{}}
     case _:
       Trap{}
 
@@ -2215,7 +2230,7 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
           Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
         case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
-      copy_row(dst, width, stride, data, ls, s, sp, top)
+      copy_row(dst, width, stride, data, ls, s, sp, top, old)
     # Only a complete immutable row can be copied to the base of a
     # byte writer's frame. Discard older scratch contents, including
     # earlier row projections and any bytes the new copy overwrites.
@@ -9114,6 +9129,10 @@ def mixed_step(+i: Instr, +stack: Stack, +ls: Locals, record: State, others: Sta
       stage_cell(Nat.add(off,at),4n,v,sp,top,data,record,ls,s)
     case Copy{} Push{Small{size},Push{Frame{0n},Push{Owned{0n,Existing{i,RowData{stride,cols},0n}},s}}} Copying{sp,top,data}:
       copy_staged(cols,size,stride,i,data,record,Copying{sp,top,Unknown{}},ls,s)
+    # Staging uses the head cell to compute its next write offset. Keep
+    # its old replacement rule even for a copy from an immutable row.
+    case Copy{} Push{Small{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},s}}} Copying{sp,top,old}:
+      scratch_result(copy_row(Frame{at},n,stride,data,ls,s,sp,top,Unknown{}),record)
     case i Push{Owned{0n,+a},+s} others:
       +record = record
       +others = others
