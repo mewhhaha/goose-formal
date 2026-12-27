@@ -747,7 +747,7 @@ def copy_helpers(folder):
 
 
 # The size of the proof scripts from which Bend and BendTT run one after the other.
-LARGE_PROOF = 4_000_000
+LARGE_PROOF = 3_000_000
 
 
 def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):

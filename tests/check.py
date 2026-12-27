@@ -74,8 +74,8 @@ def checked_folder(receipt, source, name):
     return receipt.parent
 
 
-def batch(source, plan, only=None, options=(), jobs=None):
-    cmd = [CLI, "batch", source, plan, "--wasm", "-O2", *options]
+def batch(source, plan, only=None, options=(), jobs=None, *, optimization=2):
+    cmd = [CLI, "batch", source, plan, "--wasm", f"-O{optimization}", *options]
     requests = json.loads(plan.read_text())
     if only is not None:
         # Keep paths relative to the original plan. Select each root in plan order.

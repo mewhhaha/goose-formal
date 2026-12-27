@@ -454,28 +454,43 @@ def check_live(folder):
     # Leave out one store at a time. The body keeps its length and its
     # types, and the comparison with the model has to notice every store.
     data, target = (folder / "Module.wasm").read_bytes(), receipt["wasm"]
-    start, end = target["instruction_offset"], target["end_offset"]
-    stores = [m.start() for m in re.finditer(rb"(?:\x37\x03|\x36\x02|\x3a\x00)[\x00\x04]", data[start:end])]
+    # At -O0 the two dirty-list updates live in separate functions.
+    # Count their stores with the root's, leaving runtime helpers alone.
+    dirty = {"life_mark_dirty_gcell", "life_mark_dirty_groot"}
+    helpers = [fn for fn in target["callees"] if fn["name"] in dirty]
+    assert {fn["name"] for fn in helpers} == (dirty if target["optimization"] == 0 else set())
+    store = re.compile(rb"(?:\x37\x03|\x36\x02|\x3a\x00)[\x00\x04]")
+
+    def positions(fn):
+        return [m.start() for m in store.finditer(data, fn["instruction_offset"], fn["end_offset"])]
+
+    stores = positions(target)
     # A loop that lengthens a table has three stores in a row. No state of
     # the theorem or of the test enters it.
-    grown = {at + k for at in stores if data[start + at + 7:start + at + 9] == b"\x36\x02" for k in (0, 7, 14)
-             if data[start + at] == 0x37}
+    grown = {at + k for at in stores if data[at] == 0x37 and data[at + 7:at + 9] == b"\x36\x02" for k in (0, 7, 14)}
     kept = [at for at in stores if at not in grown]
+    for helper in helpers:
+        writes = positions(helper)
+        assert len(writes) == 4, helper["name"]
+        kept.extend(writes)
     assert len(grown) == 18 and len(kept) == 32, (len(grown), len(kept))
 
-    def unnoticed(at):
+    def omit(at):
         with tempfile.TemporaryDirectory() as work:
-            case = Path(work) / "proof"
-            shutil.copytree(folder, case)
+            case = Path(work)
+            shutil.copyfile(folder / "receipt.json", case / "receipt.json")
             altered = bytearray(data)
-            altered[start + at:start + at + 3] = b"\x1a\x1a\x01"
+            altered[at:at + 3] = b"\x1a\x1a\x01"
             (case / "Module.wasm").write_bytes(altered)
             run = subprocess.run(["node", ROOT / "tests/wasm.mjs", case], capture_output=True, text=True)
-            return run.returncode == 0 or " set to " not in run.stderr
+            mismatch = re.search(r"cell \d+ set to ([01])(?:, stale (\w+))?", run.stderr)
+            assert run.returncode and mismatch, f"undetected or invalid store omission at {at}: {run.stderr}"
+            return mismatch.groups() if mismatch[2] else None
 
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
-        missed = [at for at, bad in zip(kept, pool.map(unnoticed, kept)) if bad]
-    assert not missed, f"stores that no call notices: {missed}"
+        stale = [item for item in pool.map(omit, kept) if item]
+    expected = [(bit, field) for bit in "01" for field in ("live_words", "live_holder_words", "local_holder_words")]
+    assert sorted(stale) == sorted(expected), stale
     print("Rejected", len(kept), "bodies that leave out one store, among them six that keep an old summary")
 
 def check(folder):

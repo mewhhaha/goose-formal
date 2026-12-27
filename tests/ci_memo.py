@@ -211,6 +211,23 @@ class Memo(unittest.TestCase):
                       GOOXEDO_PROOF=str(folder / "Proof.bendtt"))
             self.assertEqual(self.runs, runs)
 
+    def test_set_live_defers_the_kernel(self):
+        # Exercise the actual script size and keep the kernel verdict.
+        # The recording adapter alone would accept the rejection.
+        cli = runpy.run_path(str(ROOT / "gooxedo"))
+        memory = cli["memory"]
+        kernel = self.temp / "bendtt"
+        source = ROOT / "examples/lifetimes/set-live"
+        folder = self.folder(PROOF=(source / "PROOF.bend").read_text(),
+                             BACKEND=(source / "BACKEND.bend").read_text(),
+                             Verify="import Base\n# reject\n")
+        with patch.dict(os.environ, self.env, clear=True), patch.object(memory, "run", wraps=memory.run) as run:
+            with self.assertRaisesRegex(ValueError, "BendTT rejected"):
+                cli["elaborate"](folder, "bend", kernel, folder / "Proof.bendtt",
+                                 False, folder, None, "life_set_live (root 243422)")
+        self.assertEqual(Path(run.call_args.kwargs["env"]["BENDTT"]), ROOT / "trusted/record_later.py")
+        self.assertEqual(self.count.read_text().split(), ["bend", "kernel"])
+
     def test_kernel_rejection(self):
         book = self.root / "changed.bendtt"
         for text, runs in (("reject", []), ("reject crash", ["kernel"])):
