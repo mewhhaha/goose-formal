@@ -42,6 +42,7 @@ LARGE = {
     "life_walk_set_has": 5,
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
+    "opt_add_bits": 4,
     "parse_next": 4,
     "wchk_add_mdep": 4,
 }

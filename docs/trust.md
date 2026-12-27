@@ -2752,6 +2752,21 @@ writes out the constant.
 This profile excludes writes to caller storage, table growth, records
 built by the function, and loops with no supported bound.
 
+A read-only `while` loop with only 64-bit integer arguments can use
+a fixed bound when its test reads a local that the body assigns. It
+gets 64 body visits and one final test. A further visit faults. The
+first argument delays expansion of the loop, without changing that
+bound. The Wasm statement uses the same 65 visits.
+
+For [opt_add_bits](../examples/loops/carry-addition/LAWS.bend), the
+[carry proof](../src/CarryRounds.bend) shows why the loop finishes.
+With each update, the carry gains another low zero bit. The
+[sum proof](../src/CarrySum.bend) shows that the exclusive bits and
+the shifted carry preserve the sum modulo the word width. Together
+these give totality and the wrapped sum for every pair of inputs.
+The [controls](../tests/word_loops.py) change the bound in both
+directions, the carry, the step and the exit.
+
 A counted walk can return an input row by value. In `check_binding_at`
 and `check_interval_at`, each round follows a link and increments a
 counter. After the loop, the function indexes the table once more and

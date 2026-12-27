@@ -11156,7 +11156,26 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
         }
         if ranged { bs.pop(); }
         let base = if found >= 0 { ir.nodes[found].left } else { doubling_table(ir, n) };
-        if base < 0 { reject(ir, n, "expected a loop that moves through a table"); }
+        if base < 0 {
+            // A word loop gets 64 visits and a final test. Continuing
+            // after those visits faults, even if the body would stop later.
+            if n.kind != N_WHILE || work.written >= 0 || f.first < 0 ||
+               moving_index(ir, n.left, bs, places, true) < 0 {
+                reject(ir, n, "expected a loop that moves through a table or a word loop with a changing test");
+            }
+            var arg = f.first;
+            while arg >= 0 {
+                if ir.nodes[arg].ty != I64 && ir.nodes[arg].ty != U64 {
+                    reject(ir, n, "expected only word parameters for a loop without a table");
+                }
+                arg = ir.nodes[arg].next;
+            }
+            let delay = latest(bs, ir.nodes[f.first].symbol);
+            if delay < 0 { reject(ir, n, "unbound loop parameter"); }
+            out.append(str("S.allowed(63n, v", delay, ")"));
+            limit = save_text(start, work, out);
+            return LoopHead { seeds, steps, test, load, limit, names };
+        }
         let bound = bounding_slice(Context { ir, bs, f, read_cell(f, work) }, ir.nodes[base], work);
         if fixed_local(ir, bound) {
             // Reserve one final test after the last possible indexed visit.

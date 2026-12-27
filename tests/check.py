@@ -1418,6 +1418,10 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
+    elif name == "opt_add_bits":
+        import word_loops
+        word_loops.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
@@ -4592,6 +4596,8 @@ def writer_checks(work):
     local_lists.fixture(GOOSEW)
     import fixed_rows
     fixed_rows.fixture(GOOSEW)
+    import word_loops
+    word_loops.readers(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

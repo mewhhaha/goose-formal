@@ -402,8 +402,7 @@ class GeneralLoops:
 
     @staticmethod
     def fixed_budget(n):
-        # The optimized initializer and an index loop each get the full
-        # array length and one final visit for the failing test.
+        # Count the final test as well as every allowed body visit.
         return ["sum", ["literal", n], ["literal", 1]]
 
     def open_fixed(self, fn, n, value, scope, place):
@@ -674,19 +673,30 @@ class GeneralLoops:
                 # A doubling loop only reads the length. Use the same
                 # visits budget as an indexed loop. Exhaustion faults.
                 base = self.doubling_table(n, body)
-                require(base is not None, "expected a loop that moves through a table")
+                if base is None:
+                    # For a changing word in the condition, allow one
+                    # round per bit and one final test. This is a fuel
+                    # limit, not a claim that the loop terminates.
+                    params = entry["params"]
+                    require(n["kind"] == 28 and place.written is None and params
+                            and all(t in (5, 9) for t in params)
+                            and any(t["kind"] == 17 and t["symbol"] in targets & scope
+                                    for t in self.below(self.node(n["left"]))),
+                            "expected a loop that moves through a table or a word loop with a changing test")
             else:
                 # In `roots[alts[i].root]` the loop goes through `alts`.
                 while inner_index := moved(self.below(self.node(index["right"]))):
                     index = inner_index
                 base = self.node(index["left"])
-            table = self.loop_table(base, scope)
-            # The rows of this table also bound the lists that the loop goes through.
-            for m in self.below(self.node(n["left"])) if test is not None else ():
-                if m["kind"] == 17 and m["symbol"] in self.local_lists:
-                    self.local_lists[m["symbol"]]["limit"] = table
+            if base is not None:
+                table = self.loop_table(base, scope)
+                # The rows of this table also bound the lists that the loop goes through.
+                for m in self.below(self.node(n["left"])) if test is not None else ():
+                    if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                        self.local_lists[m["symbol"]]["limit"] = table
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
+            require(table is not None, "expected a table to bound the local list")
         limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"], (None, None))[1])
         if limit[0] == "rows" and "G.LimitedRows{%dn, " % limit[1] in wrapper:
             # The compiled loop counts its rounds from the rows at the start of the function.
@@ -932,6 +942,8 @@ class GeneralLoops:
         """The input that bounds the rounds, and the term that expands them.
 
         The slot `start` holds the written record as it was at first."""
+        if table is None:
+            return self.fixed_budget(64), f"G.Limited{{63n, {entry['slots'][0] + 1}n, "
         _, layout, slot = table
         if layout is not None and layout.get("mode") == "fixed":
             # Limited expands the body before descending and seals the

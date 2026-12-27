@@ -1178,6 +1178,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   codegenQuery(name, call, programTables);
 } else if (name === "cg_hoist_array_types_disjoint") {
   arrayDisjoint(call, programTables, signature.globals[0].address);
+} else if (name === "opt_add_bits") {
+  let trials = 0;
+  function add(x, y) {
+    assert.equal(BigInt.asUintN(64, call(x, y)), BigInt.asUintN(64, x + y));
+    trials++;
+  }
+  // Cover every carry chain length, including all 64 updates before
+  // the final test, in both operand orders.
+  for (let bits = 0n; bits <= 64n; bits++) {
+    const mask = (1n << bits) - 1n;
+    add(mask, 0n);
+    add(mask, 1n);
+    add(1n, mask);
+    add(mask, mask);
+  }
+  let seed = 0x7143ee57n;
+  const word = () => (seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1442695040888963407n));
+  for (let i = 0; i < 20000; i++) add(word(), word());
+  console.log(name, trials, "wrapped sums");
 } else if (name === "opt_key_unsigned_raw") {
   const types = [];
   for (const kind of [3, 2, 4, -1, 3n + (1n << 32n)]) {
