@@ -2445,10 +2445,14 @@ inner scan against the quoted instructions. A separate induction over
 the copies checks the signed cursor test each time and passes the
 actual local stack and revised table along a backedge. The linked
 loop proof covers the node and type loads, bounds checks, skips,
-breaks and all four reference call sites. At each reached reference
-it assumes the four linked bodies answer their rules on tables of
-the original length. Each selected continuation uses the returned
-table. Paths with no reached reference need no query premise.
+breaks and all four reference call sites. The child proofs use the
+same original row and visit counts and the same mutable receiver
+flag as the caller. The frame search starts in the callee state,
+with the root-component search as its helper. A separate equality
+ties both bodies and both indices to the quote. Each continuation
+uses the table returned by the preceding call. The loop theorem
+needs the initial locals and row count and has no premise about a
+child result.
 
 The entry proof covers arbitrary tables and keys through the signed
 bounds check. It closes both rejecting paths and identifies the state

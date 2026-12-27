@@ -5,8 +5,8 @@ quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
 Check the exact source translation and wrapping evaluation for every
 input, plus agreement with every successful checked reply. Check signed
-loop exits and restarts, including reference fields given the linked
-query contracts. General Wasm execution on misses remains open.
+loop exits and restarts, including the four linked query proofs on
+reference fields. General Wasm execution on misses remains open.
 """
 from copy import deepcopy
 import gc
@@ -267,9 +267,10 @@ def verify(work, quote, guards=None):
 
 def executable(quote):
     # Keep every code definition, including the split continuation
-    # helpers, and the ABI and link parameters. Check the encoding and
-    # structural laws separately so Bend can release their byte lists.
-    types = (" -> W.Code:", " -> W.Locals:", " -> W.Immediate:", " -> List<&2,W.Immediate>:")
+    # helpers, ABI, receiver mutability and link parameters.
+    # Check the encoding and structural laws separately so Bend
+    # can release their byte lists.
+    types = (" -> Bool:", " -> W.Code:", " -> W.Locals:", " -> W.Immediate:", " -> List<&2,W.Immediate>:")
     parts = (part.strip() for part in quote.split("\n\n"))
     return "\n\n".join(part for part in parts
                        if part.startswith("import ") or part.partition("\n")[0].endswith(types)) + "\n"
@@ -291,7 +292,7 @@ def shared(encoded, execution):
     # original and edited bodies, capture and model as the byte proofs.
     pending = [name for name in execution if name.startswith(("Target_3a_", "Capture_3a_", "Model_3a_"))]
     seen = set(pending)
-    for root in ("Target_3a_code", "Capture_3a_tree", "Model_3a_run"):
+    for root in ("Target_3a_code", "Target_3a_image__mutable", "Capture_3a_tree", "Model_3a_run"):
         if root not in seen:
             raise ValueError(f"missing executable declaration {root}")
     for name in pending:
@@ -329,6 +330,7 @@ def execute(work, code, source):
                  "RawIndex", "RawInvoke", "RawKind", "RawLink", "RawMove", "RawPending", "RawPrefix",
                  "RawQuery", "RawRegion", "RawReport", "RawRoute", "RawSimple", "RawSplit",
                  "RawSupply", "RawSwitch", "RawTable", "RawTurn", "RawVisit",
+                 "RawKit", "RawMachine",
                  "Accepted", "Hits", "SourceCases", "Arguments", "Image", "Fixed", "Width", "Frame",
                  "Arm", "ArmAdmission", "ArmBridge", "ArmChecked", "ArmChildren", "ArmComplete",
                  "ArmContract", "ArmCount", "ArmMode", "ArmPlain", "ArmRegion", "ArmSelected",
@@ -353,6 +355,7 @@ def execute(work, code, source):
     cold = run("FlatScanCold.bend")
     execution = run("FlatScanEntryChecks.bend")
     fields = run("FlatScanSource.bend", nested)
+    machine = run("FlatScanRawServed.bend")
     encoded = reference.declarations((work / "Bindings.bendtt").read_text())
     name, edit = "Target_3a_code__first", "Target_3a_calleebad__first"
     wrong = {**execution, name: execution[edit].replace(edit, name)}
@@ -364,6 +367,26 @@ def execute(work, code, source):
     wrong = execution.copy()
     del wrong["Model_3a_run"]
     reject("missing executable declaration Model_3a_run", shared, encoded, wrong)
+    # The outer query owns the revised receiver. Dropping the
+    # mutable flag would change the initial image-search state.
+    name = "Target_3a_image__mutable"
+    same(machine[name].count(".True"), 1, "flat image receiver")
+    wrong = {**machine, name: machine[name].replace(".True", ".False")}
+    reject("recompiled declaration differs at " + name, shared, encoded, wrong)
+    # The frame query and helper have the same type. Check the two
+    # call targets against their individual named indices.
+    theorem = "FlatScanRawKit_3a_identify"
+    probe(work, machine, "original", {}, theorem, check_encoding=False)
+    probe(work, machine, "wrong frame helper", {"Target_3a_helper": "Target_3a_target2816"},
+          theorem, check_encoding=False)
+    # The helper is a callee here. Marking it as the checked
+    # function would put a back-reference in the wrong body.
+    name, edit = "BINDINGS_3a_helper__checked", "BINDINGS_3a_changed"
+    same(machine[name].count(".False"), 1, "flat helper mode")
+    changed = machine[name].replace(name, edit).replace(".False", ".True")
+    theorem = "FrameLinked_3a_helped"
+    probe(work, machine, "original", {}, theorem, check_encoding=False)
+    probe(work, {**machine, edit: changed}, "wrong helper mode", {name: edit}, theorem, check_encoding=False)
     controls(work, execution, cold, fields)
 
 
