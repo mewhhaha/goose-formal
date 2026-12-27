@@ -1,6 +1,7 @@
 """Exercise the loop of check_copy_roots, whose visits change the receiver."""
 import json
 from pathlib import Path
+import re
 import sys
 
 from branch_walks import check_examples
@@ -167,7 +168,7 @@ def check_sources(folder):
     second = nodes[first["next"]]
     step = nodes[second["next"]]
     call = nodes[step["next"]]
-    change(loop, ("kind", 27), ("right", nodes[loop["right"]]["first"]), ("left", both["right"]))
+    change(loop, ("kind", 27), ("right", nodes[loop["right"]]["first"]))
     change(both, ("integer", 51), ("left", both["right"]))
     change(limit, ("integer", 41), ("left", limit["right"]))
     change(stop, ("integer", 37), ("type_id", 5))
@@ -176,13 +177,13 @@ def check_sources(folder):
     change(step, ("integer", 37), ("left", nodes[step["right"]]["left"]))
     change(call, ("kind", 21), ("symbol", first["symbol"]))
     reject_ir(ir, root, changes)
-    # The procedure rule can also read a loop without the call to check_add_root.
-    reject_stale_source(folder, ir, root, original, [(step, "next", -1)])
+    # The procedure rule can also read a loop without the call to check_add_root, or without its test of the sign.
+    reject_stale_source(folder, ir, root, original, [(step, "next", -1), (loop, "left", both["right"])])
     check_cursor(ir, root, loop, nodes[nodes[both["left"]]["left"]])
 
 
 def check_cursor(ir, root, loop, cursor):
-    """Move the loop before a second update, which must not read the cursor."""
+    """Move the loop before a second update, which then reads the last cursor."""
     nodes = ir["nodes"]
     last, = (n for n in nodes.values() if n["kind"] == 33 and n["first"] == loop["id"])
     before, = (n for n in nodes.values() if n["next"] == last["id"])
@@ -196,13 +197,12 @@ def check_cursor(ir, root, loop, cursor):
     block["first"] = ends
     capture.capture_root(ir, root)
     row["symbol"], row["token"], row["integer"] = (cursor[k] for k in ("symbol", "token", "integer"))
-    try:
-        capture.capture_root(ir, root)
-    except ValueError as exc:
-        assert "expected a module constant" in str(exc), exc
-    else:
-        raise AssertionError("accepted a read of the cursor after the loop")
-    print("Rejected a read of the cursor after the loop")
+    # The loop hands its last cursor on, and the call behind the loop reads that one.
+    tree = capture.capture_root(ir, root).modules()["Capture.bend"]
+    handed = r"G\.Let\{(\d+n), G\.Second\{G\.Name\{\d+n\}\}, G\.Let\{0n, G\.Share\{G\.Call\{[^()]*G\.Name\{\1\}, body\d+\(\)"
+    if len(re.findall(handed, tree)) != 1:
+        raise AssertionError("the call after the loop doesn't read the loop's last cursor")
+    print("Read the last cursor after the loop")
 
 
 def check(folder):
