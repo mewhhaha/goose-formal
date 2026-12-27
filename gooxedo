@@ -308,6 +308,8 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
                      "InlineLiteral.bend", "InlineView.bend", "InlineText.bend", "InlineLoad.bend",
                      "StorageTypeText.bend", "StorageRoute.bend", "StorageTypeFlow.bend", "StorageTypeFinish.bend",
+                     "ArrayArgsText.bend", "ArrayArgsFrame.bend", "ArrayArgsPrefix.bend",
+                     "ArrayArgsLoad.bend", "ArrayArgsFields.bend", "ArrayArgsRoute.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",

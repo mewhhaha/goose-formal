@@ -1,6 +1,6 @@
 """Check the signed format sites in the pinned optimized selfhost.
 
-The compiler suite checks the complete cache, storage type, stage and thread image writers.
+The compiler suite checks the complete cache, storage type, stage, array argument and thread image writers.
 Running this file also checks the extracted sites in all five functions independently.
 """
 import gc
@@ -34,8 +34,20 @@ def check_writer(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     target = record["wasm"]
     name = record["function"]
-    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
     module = (folder / "Module.wasm").read_bytes()
+    if name == "ci_array_args":
+        assert target["scratch_bytes"] == 280 and target["spare_bytes"] == 194
+        assert target["static_views"] == [{"address": 90122, "bytes": [44]}]
+        subprocess.run(["node", ROOT / "tests/array_args.mjs", str(target["function_index"])],
+                       input=module, check=True)
+        reject_wasm(folder, record, [
+            ("row copy width", "41b401fc0a0000", "41b001fc0a0000"),
+            ("slice kind", "2004420651450d", "2004420751450d"),
+            ("slice override", "42052103200c240b", "42042103200c240b"),
+        ], goal="BACKEND.select")
+        reject_wasm(folder, record, repeated_edits(module, target, name), goal="BACKEND.linked")
+        return
+    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
     subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"]), name],
                    input=module, check=True)
     if name == "cc_storage_type":
@@ -80,7 +92,18 @@ def storage_inputs(folder, record):
 
 def repeated_edits(module, target, name):
     """Use the distinct frame setups to change one copy of the loop at a time."""
-    if name == "cc_thread_emit_image":
+    if name == "ci_array_args":
+        edits = [
+            (0, "kind quotient", "420a80", "420a82"),
+            (1, "saved count offset", "41106a410810fd17", "41186a410810fd17"),
+            (1, "count remainder", "420a82", "420a80"),
+            (2, "second comma pointer", "200a2009200b4138", "200a200a200b4138"),
+            (2, "prefix argument", "20002002108c16", "20002003108c16"),
+            (2, "prefix sign", "412d3a", "412b3a"),
+            (2, "reuse the count slot", "200841f4016a", "200841d4016a"),
+        ]
+        prefix, count = 36, 3
+    elif name == "cc_thread_emit_image":
         assert target["scratch_bytes"] == 160 and target["spare_bytes"] == 405
         edits = [
             (0, "first quotient", "420a80", "420a82"),
@@ -109,7 +132,7 @@ def repeated_edits(module, target, name):
             (1, "reuse the first frame", "200241206a", "200241006a"),
         ]
         prefix, count = 32, 2
-    assert len(target["static_views"]) == (4 if name == "cc_storage_type" else 6)
+    assert len(target["static_views"]) == {"cc_storage_type": 4, "ci_array_args": 1}.get(name, 6)
     body = module[target["instruction_offset"]:target["end_offset"]]
     append, = [c["function_index"] for c in target["callees"] if c.get("name") == "$append"]
     sites = proof_format.sites(body, append)

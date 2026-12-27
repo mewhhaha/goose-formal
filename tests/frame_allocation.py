@@ -165,12 +165,17 @@ def same_body() -> {{J.emit(J.prefix(prefix()),rest()) == code() : W.Code}}:
             shutil.copy(ROOT / "src" / f"{name}.bend", folder)
         (folder / "Target.bend").write_text(target)
         shutil.copy(ROOT / "tests/frame_allocation.bend", folder)
+        shutil.copy(ROOT / "tests/writer_row.bend", folder)
+        # Other frame tests also load frame_allocation.bend on its own.
+        (folder / "Verify.bend").write_text(
+            "import Base\nimport ./frame_allocation.bend as A\nimport ./writer_row.bend as R\n"
+        )
         soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
         print("frame_allocation phase=bend start", f"module_sha256={kernel.digest(raw)}",
               f"target_sha256={kernel.digest((folder / 'Target.bend').read_bytes())}",
               f"bend_sha256={bend_digest(folder)}", f"stack_soft={soft} stack_hard={hard}", flush=True)
         try:
-            subprocess.run(["bend", "frame_allocation.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
+            subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
         except subprocess.CalledProcessError as error:
             print(f"frame_allocation phase=bend returncode={error.returncode}", flush=True)
             raise
