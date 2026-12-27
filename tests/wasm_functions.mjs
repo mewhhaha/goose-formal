@@ -615,7 +615,7 @@ class Answer {
     const all = pairs(value), states = all.filter(x => STATES.includes(x.$))
     this.results = all.filter(x => !STATES.includes(x.$))
     // These return the address of the record that they fill.
-    if (/^W\.run_(built|drafted)\(/.test(f.call) && f.results.length) this.results.push({ $: 'Word', value: layout.addresses.dest })
+    if (/^W\.(?:run_(?:built|drafted)|looped_built)\(/.test(f.call) && f.results.length) this.results.push({ $: 'Word', value: layout.addresses.dest })
     if (/^W\.slice_groups\(/.test(f.call)) this.rows(layout.tables[0], items(this.results.shift().buffer).map(b => [b]))
     if (/^W\.grow_(record|through)\(/.test(f.call)) this.grown(...states.map(s => items(s.rows).map(items)))
     else this.apply(states)

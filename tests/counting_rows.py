@@ -1,9 +1,13 @@
 """A counted walk followed by a whole-row return."""
 import json
+import sys
 
 from built_records import result_scope
 from changes import checked_rows, reject_wasm
-from trusted import capture, kernel
+from closed_terms import ClosedBook
+from proof_terms import wrap
+from step_entries import outcome, rows
+from trusted import capture, contracts, kernel
 
 
 def changes(width):
@@ -79,15 +83,68 @@ def controls(folder):
     print("Rejected", len(bad), "changes to checked IR and", len(edits), "to the projection")
 
 
+def cases(book, size):
+    limit = sys.getrecursionlimit()
+    fuel, nodes = book.fuel, book.nodes
+    low, high = -(1 << 63), (1 << 63) - 1
+    fault = wrap("Semantics_3a_Fault")
+    entries = [
+        # Links, first, signed index, permission (None for fault), selected row.
+        ((), 0, 0, False, None), ((-1,), -1, 0, False, None),
+        ((-1,), 1, 0, False, None), ((-1,), 1, 1, False, None),
+        ((-1,), 0, low, True, 0), ((-1,), 0, -1, True, 0),
+        ((-1,), 0, 0, True, 0), ((-1,), 0, 1, False, None),
+        ((1,), 0, 1, False, None), ((0,), 0, 1, True, 0),
+        ((0,), 0, 2, None, None), ((0,), 0, high, None, None),
+        # A bad outgoing link matters only when followed.
+        ((1, -1, 9), 0, 1, True, 1), ((1, -1, 9), 0, 2, False, None),
+        ((1, 9, -1), 0, 1, True, 1), ((1, 9, -1), 0, 2, False, None),
+        ((2, -1, 1), 0, 2, True, 1), ((2, 0, 1), 2, 3, True, 2),
+        ((2, 0, 1), 2, 4, None, None)]
+    try:
+        sys.setrecursionlimit(max(limit, 20_000))
+        for links, first, index, admitted, chosen in entries:
+            table = []
+            for j, link in enumerate(links):
+                extra = [13 + j, -27 - j] if size == 41 else []
+                row = [low + j, high - j, link, *extra, j & 1]
+                table.append([x % (1 << 64) for x in row])
+            args = rows(*(rows(*row) for row in table)), first % (1 << 64), index % (1 << 64)
+            condition = fault if admitted is None else wrap(
+                "Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap(str(admitted))))
+            value = fault
+            if chosen is not None:
+                fields = wrap("Semantics_3a_EmptyRecord")
+                row = table[chosen]
+                for key, number in reversed(list(enumerate(row))):
+                    if key == len(row) - 1:
+                        atom = wrap("Semantics_3a_Bit", wrap(str(bool(number))))
+                    else:
+                        atom = wrap("Semantics_3a_Word", number)
+                    fields = wrap("Semantics_3a_Field", key, atom, fields)
+                value = wrap("Semantics_3a_Good", fields)
+            for name, expected in (("Requires_3a_entry", condition), ("Capture_3a_tree", value)):
+                book.fuel, book.nodes = fuel, nodes
+                got = outcome(book, args, name)
+                want = book.quote(expected)
+                assert got == want, (links, first, index, name, got.pretty(), want.pretty())
+    finally:
+        sys.setrecursionlimit(limit)
+    print("Checked", len(entries), "counted walks including failed final reads and exhausted cycles")
+
+
 def budgets(folder, receipt):
     book = (folder / "Proof.bendtt").read_text()
-    entry, = json.loads((folder / "capture.json").read_bytes())["functions"]
+    data = json.loads((folder / "capture.json").read_bytes())
+    entry, = data["functions"]
+    rules = contracts.read_contracts(folder / "contracts.json", data)
 
     def audit(function):
-        kernel.exact_checks(book, receipt["signature"], receipt["wasm"], None, None,
-                            limits=capture.query_loops([function]), partial=True)
+        kernel.exact_checks(book, receipt["signature"], receipt["wasm"], rules, None,
+                            limits=capture.query_loops([function]))
 
     audit(entry)
+    cases(ClosedBook(book), receipt["signature"]["built"]["bytes"])
     # A well-formed alternate limit must fail the saved execution statement.
     for limit in (["literal", 10], ["sum", ["literal", 1], entry["loops"][0]["limit"]]):
         try:
@@ -100,7 +157,8 @@ def budgets(folder, receipt):
 
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
-    assert receipt["partial"] and receipt["general"] and "total" not in receipt["checks"]
+    assert receipt["general"] and "partial" not in receipt
+    assert {"satisfiable", "total"} <= set(receipt["checks"])
     controls(folder)
     size, name = (25, "TypeBinding") if receipt["function"] == "check_binding_at" else (41, "CheckInterval")
     result_scope(folder, receipt, size, name)

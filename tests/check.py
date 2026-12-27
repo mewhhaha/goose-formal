@@ -1757,7 +1757,10 @@ def compiler_runtime(name, folder):
         walk_set.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
     else:
-        if name == "coro_path_pop":
+        if name in ("check_binding_at", "check_interval_at"):
+            import counting_rows
+            counting_rows.check(folder)
+        elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)
         elif name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
@@ -4708,9 +4711,6 @@ def agreed(work, index):
             elif name == "life_list_rehash":
                 import list_rehash
                 list_rehash.check(folder)
-            elif name in ("check_binding_at", "check_interval_at"):
-                import counting_rows
-                counting_rows.check(folder)
             elif name == "lin_fresh_remove":
                 import fresh_remove
                 fresh_remove.check(folder)

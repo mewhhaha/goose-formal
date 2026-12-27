@@ -2862,17 +2862,16 @@ these give totality and the wrapped sum for every pair of inputs.
 The [controls](../tests/word_loops.py) change the bound in both
 directions, the carry, the step and the exit.
 
-A counted walk can return an input row by value. In `check_binding_at`
-and `check_interval_at`, each round follows a link and increments a
-counter. After the loop, the function indexes the table once more and
-returns all columns of that row. Both proofs use one more round than
-there are input rows, including the final test. The requested index
-can exceed that bound, the links can cycle, or the final subscript can
-be invalid. These are [partial proofs](../examples/agreed.json), with
-agreement only where the bounded source gives an answer. The
-[tests](../tests/counting_rows.py) change the limit, step, exit and
-final copy, and [run both bodies](../tests/counting_rows.mjs) with
-cyclic and terminating chains.
+A counted walk can return an input row by value. `check_binding_at`
+and `check_interval_at` start at `list.first`. Their [entry conditions](../examples/loops)
+check every row used to read `next`, each counter increment and the
+row copied after the loop. A nonpositive index returns the first row
+if it exists. The input table supplies one round per row plus the final
+test. A cycle is allowed when the requested index is reached in time.
+A missing row or an exhausted budget gives no permission to call the
+function. The [tests](../tests/counting_rows.py) check both admitted and
+rejected inputs and change the limit, step, exit and final copy. They
+[run both bodies](../tests/counting_rows.mjs) on cyclic and terminating chains.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
 meaning with native runs, including programs that have to fault and loops

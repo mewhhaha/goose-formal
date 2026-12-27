@@ -1,0 +1,9 @@
+[
+  {"function": "check_interval_at", "requires":
+    ["while", ["item", "at"], ["field", "c", "interval_work"],
+      [["field", "list", "first"], 0],
+      ["&&", ["signed>=", "item", 0], ["signed<", "at", "index"]],
+      [["cell", ["field", "c", "interval_work"], "item", "next"], ["i64.add", "at", 1]],
+      ["&&", ["<", "item", ["len", ["field", "c", "interval_work"]]], ["add-safe", "at", 1]],
+      ["<", "item", ["len", ["field", "c", "interval_work"]]]]}
+]
