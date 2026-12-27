@@ -126,6 +126,18 @@ for (const [name, body] of Object.entries(bodies)) {
     const reserved = {...rejected, initial: [[0, 0, 0x800000ef, -39, 27]]};
     exercise(original, body.function_index, {hit, rejected, reserved}, warm);
     exercise(original, body.function_index, {miss}, cold);
+    // A cached class-one guard reaches the declaration in row 2.
+    // Test an empty list, then padding followed by a scalar at index 0.
+    // The complete surrounding record, high flags and width survive.
+    const emptyFields = {types: cold.types, nodes: Buffer.from(cold.nodes)};
+    emptyFields.nodes.writeInt32LE(-1, 128 + 24);
+    const plain = {types: Buffer.from(cold.types), nodes: Buffer.from(cold.nodes)};
+    plain.types.writeBigInt64LE(3n, 180);
+    plain.nodes.writeBigInt64LE(1n << 19n, 64 + 8);
+    const walked = {key: "0", result: 0, initial: [[0, 0, 0x80000026, -39, 27]],
+      writes: [[0, 0, 0x80000066, -39, 27]]};
+    exercise(original, body.function_index, {emptyFields: walked}, emptyFields);
+    exercise(original, body.function_index, {walked}, plain);
     // With no cached size the recursive query writes class zero for
     // both types. The flat setter must merge its bit into those rows.
     const emptySize = {key: "0", result: 0, initial: [[0, 0, 0x80000024, -39, 27]],
@@ -152,7 +164,7 @@ for (const [name, body] of Object.entries(bodies)) {
     reject("reserved", hex("200341024621020c01"), hex("200341024f21020c01"),
       /^wrong result reserved/, reserved, warm);
     reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
-    console.log(name, "18 Wasm calls on the linked proof fixtures and seven rejected edits");
+    console.log(name, "22 Wasm calls on the linked proof fixtures and seven rejected edits");
   }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
