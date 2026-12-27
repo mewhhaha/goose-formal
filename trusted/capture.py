@@ -123,8 +123,13 @@ def packed_bytes(table):
     return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
-def integer_slice(t):
-    return (t["kind"] == 6 and t["element"] in SCALAR_ROWS and t["flags"] == 4
+def slice_loan(t):
+    """The one mutable slice layout accepted beside an exclusive record."""
+    return t["element"] == 5 and integer_slice(t, writable=True)
+
+
+def integer_slice(t, *, writable=False):
+    return (t["kind"] == 6 and t["element"] in SCALAR_ROWS and t["flags"] == (0 if writable else 4)
             and t["array_kind"] == 5 and t["count"] == -1 and t["size"] == 8
             and t["storage"] == 0 and t["tail"] == t["length_storage"] == -1)
 
@@ -146,7 +151,8 @@ def parameter_name(fn, ty):
     if ty == fn.get("row_argument", {}).get("id"):
         return fn["row_argument"]["name"]
     if ty in dict(fn.get("integer_slices", [])):
-        return "const " + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
+        qualifier = "" if "slice_write" in fn else "const "
+        return qualifier + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
     for item in fn.get("row_slices", []):
         if item["id"] == ty:
             return item["name"]
@@ -226,6 +232,8 @@ def _declaration(ir, root, name, params, module):
             if ty in TYPES:
                 return TYPES[ty][0]
             ref = row(ir["types"], ty)
+            if slice_loan(ref):
+                return "i64[:]"
             if integer_slice(ref):
                 return "const " + TYPES[ref["element"]][0] + "[:]"
             if ref["kind"] == 6 and row_slice(ref, ir["types"]):
@@ -439,10 +447,11 @@ WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Fit|Push
 
 
 def slices_unchanged(function, bodies):
-    """Whether slices and stored references still show what they did on entry.
+    """Whether writes preserve the promised views of slices and stored references.
 
-    A slice can view a table of a record beside it. Only writes to a
-    private local text passed directly to a final report are allowed.
+    A shared slice may view a table in a record beside it. Keep such
+    tables immutable, including when a local text is built for a report.
+    A writable slice requires a separate exclusive borrow.
     An i64 reference can point into a slice of integers or records. A
     store through it is a plain binding in the captured terms, so the two
     cannot stand together at all.
@@ -457,6 +466,20 @@ def slices_unchanged(function, bodies):
     # An additional write in any helper must still be rejected.
     if not tables and "slice_id" in function and "local_text" in function and "report" in function:
         return WRITES.findall(bodies) == ["Append"] * len(function["local_text"]["appends"])
+    if "slice_write" in function:
+        # The two exclusive borrows are disjoint. Only the leading
+        # record and the word table bound to slot one may change.
+        params = function["params"]
+        writes = WRITES.findall(bodies)
+        return (function.get("projected") is not None and not read_only(function["projected"])
+                and type(function["slice_write"]) is int and function["slice_write"] == 1
+                and len(params) >= 2 and params[2:] == [5] * (len(params) - 2)
+                and function["slots"] == list(range(len(params))) and not function["results"]
+                and record_positions(function) == [0] and function.get("integer_slices") == [[params[1], 5]]
+                and not ({"row_slices", "slice_id", "writer", "stores", "loops", "known"} & function.keys())
+                and all("table" not in f for f in function["projected"]["observed"])
+                and set(writes) == {"Update", "Revise"} and bodies.count("G.Update{0n,") == writes.count("Update")
+                and bodies.count("G.Revise{G.Name{1n},") == writes.count("Revise"))
     slices = tables or "slice_id" in function
     return not slices or not projected_records(function) or not WRITES.search(bodies)
 
@@ -1253,6 +1276,8 @@ class Capture:
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
         if self.stores == [0]:
             return f"W.run_mixed({args}, " + ("0n)" if bound is None else f"1n+S.rows(p{bound}))")
+        if self.slice_write is not None:
+            return f"W.run_loan({args})"
         if self.stores:
             return f"W.run_stores({args})"
         if self.resized:
@@ -1623,6 +1648,10 @@ class Capture:
             if table["mode"] == "dynamic":
                 names.append(f"header{i}")
         return names + [f"inner{i}" for i in stored_references(self.records)]
+
+    @property
+    def slice_write(self):
+        return self.evidence["functions"][0].get("slice_write")
 
     @property
     def integer_slices(self):
@@ -2783,7 +2812,8 @@ class Projection(KnownCalls, GeneralLoops):
                     "expected table storage")
         if base["kind"] == 17 and (base["symbol"] in self.local_lists or base["symbol"] in self.fixed_lists):
             return self.local_list(base, scope)
-        if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
+        if base["kind"] == 17 and (integer_slice(row(self.types, base["type_id"]))
+                                   or slice_loan(row(self.types, base["type_id"]))):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
         if base["kind"] == 17 and base["type_id"] in self.row_slices:
             return self.term(base["id"], scope), self.row_slices[base["type_id"]]["table"]
@@ -3663,11 +3693,11 @@ class Projection(KnownCalls, GeneralLoops):
                     desc = {"name": "u8[:]"}
             elif not (ref or writer) and i not in positions and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
-                if integer_slice(t):
+                if integer_slice(t) or slice_loan(t):
                     self.table_layout(t["id"])
                     self.memory = True
                     integer_slices[t["id"]] = t["element"]
-                    desc = {"name": "const " + TYPES[t["element"]][0] + "[:]"}
+                    desc = {"name": ("const " if t["flags"] else "") + TYPES[t["element"]][0] + "[:]"}
                 elif row_slice(t, self.types):
                     desc = row_slices[t["id"]] = self.row_slice(t)
                 elif mutable_bytes(t):
@@ -3696,6 +3726,14 @@ class Projection(KnownCalls, GeneralLoops):
             entry["word_cell"] = word_cell
         if integer_slices:
             entry["integer_slices"] = [[k, v] for k, v in integer_slices.items()]
+            if any(slice_loan(row(self.types, k)) for k in integer_slices):
+                require(not entry["index"] and len(params) >= 2 and len(references) == 1
+                        and row(self.types, references[0]["id"])["flags"] == 0
+                        and references[0]["id"] == params[0]["type_id"] and not results
+                        and slice_loan(row(self.types, params[1]["type_id"]))
+                        and all(p["type_id"] == 5 for p in params[2:]),
+                        "expected an exclusive leading record and a single mutable word slice")
+                entry["slice_write"] = 1
         if row_slices:
             entry["row_slices"] = list(row_slices.values())
         if slice_id is not None:
@@ -3820,6 +3858,16 @@ class Projection(KnownCalls, GeneralLoops):
         elif (projected and not results and not entry["index"] and len(references) == 1
               and (plan := self.is_row_slot(statements, params[0]))):
             tree = self.row_slot(fn, statements, plan, scope, entry)
+        elif "slice_write" in entry:
+            # Give the table its own slot, including on an arm with no
+            # store. A later read sees the exact table that arm returned.
+            owned = entry["slots"][:2]
+            self.editable.update(owned)
+            result = f"G.Pair{{G.Name{{{owned[0]}n}}, G.Name{{{owned[1]}n}}}}"
+            tree = self.store_actions(fn, statements, scope, set(owned), result, result)
+            require(len(self.functions) == 1 and not self.guard_reads
+                    and self.edits.get(owned[1]) == {"slice"} and self.edits.get(owned[0]) == {None},
+                    "expected updates to a plain record and its companion slice")
         elif projected and not results and (self.mixed_writes(fn, statements, references) or
                                             len(self.edit_owners(fn, statements, references, record_slots(entry))) > 1):
             stores = [0] if len(references) == 1 else self.edit_owners(fn, statements, references, record_slots(entry))
@@ -7649,6 +7697,21 @@ class Projection(KnownCalls, GeneralLoops):
             return self.edit_row(n, token, field, scope, slot)
         if field["kind"] == 22:
             header = row(self.nodes, field["left"])
+            if header["kind"] == 17 and slice_loan(row(self.types, header["type_id"])):
+                entry = next(iter(self.functions.values()))
+                require(entry.get("slice_write") == 1 and header["symbol"] in scope
+                        and header["type_id"] == entry["params"][1] and header["coerced_type"] == -1
+                        and row(self.nodes, field["right"])["type_id"] == 5
+                        and self.bindings[header["symbol"]]["slot"] == entry["slots"][1] == slot
+                        and token["text"] == "=" and n["symbol"] == -1
+                        and field["type_id"] == row(self.nodes, n["right"])["type_id"] == 5,
+                        "expected an assignment to an exclusive i64 slice")
+                base, _ = self.row_index(field, scope, scalar=True, store=True)
+                require(base == f"G.Name{{{slot}n}}", "wrong slice base")
+                idx = self.row_key(field, scope)
+                rhs = self.term(n["right"], scope)
+                self.edits.setdefault(slot, set()).add("slice")
+                return f"G.Revise{{{base}, G.Pair{{{idx}, G.Pair{{G.Integer{{0n}}, {rhs}}}}}}}"
             name = row(self.nodes, header["left"]) if header["kind"] == 18 else header
             borrowed = name["kind"] == 17 and name["symbol"] in self.views
             if borrowed or row(self.types, header["type_id"])["kind"] == 5 and header["kind"] == 21:
@@ -13439,7 +13502,7 @@ class Projection(KnownCalls, GeneralLoops):
                     "invalid i64 reference read")
             return f"G.Name{{{bindings[base['symbol']]['slot']}n}}"
         if k == 17 and sym in scope and (bindings[sym]["type"] == "u8[:]" or integer_slice(row(self.types, ty))
-                                         or ty in self.row_slices):
+                                         or slice_loan(row(self.types, ty)) or ty in self.row_slices):
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"

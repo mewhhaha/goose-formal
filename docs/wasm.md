@@ -2422,6 +2422,25 @@ unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
 
+## An exclusive record and an i64 slice
+
+The [event writer](../examples/lists/prep-event/BACKEND.bend) passes
+the record address and a packed slice. The low 32 bits of the slice
+give its base address and the high 32 bits give its length in words.
+`W.run_loan` keeps independent state for each argument. The record
+pointer selects its projected fields. The slice pointer selects one
+table with eight bytes per element. A return must restore the stack
+and supply both values, including the complete table on an overflow
+path. An unsigned bounds failure on the store is a fault, even when
+the signed source comparison allowed the store to be attempted.
+
+Call `checkWritableSlice(receipt, memory, record, slice)` from
+[receiver.mjs](../tools/receiver.mjs) with the actual Wasm arguments
+before calling a verified function. It checks that both ranges fit
+and that no live row overlaps any byte of the record. An empty slice
+uses no bytes. The caller must also establish exclusive access and
+meet the function's entry condition.
+
 ## Updating several slices of one record
 
 `run_mixed` runs a function that writes scalar fields and rows of several

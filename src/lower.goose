@@ -515,7 +515,7 @@ fn mixed_record(ir: IR, f: Node) -> bool {
 fn edit_slot(ir: IR, f: Node) -> i64 {
     if f.left >= 0 || writer(ir, f) || reports(ir, f) { return -1; }
     if link_mode(ir, f) != 0 { return 0; }
-    if mixed_record(ir, f) { return SEVERAL; }
+    if mixed_record(ir, f) || writes_loan(ir, f) { return SEVERAL; }
     var id = f.first;
     var slot: i64 = 0;
     var result: i64 = -1;
@@ -736,6 +736,27 @@ fn scalar_element(ty: i64) -> bool {
 fn integer_slice(t: Ty) -> bool {
     t.kind == 6 && t.flags == 4 && t.array_kind == 5 && t.storage == 0 &&
     t.count == -1 && (scalar_element(t.element) || t.element == BOOL)
+}
+
+// An exclusive i64[:] remains a separate table throughout a record
+// update. Its contents can change, but its length and address cannot.
+fn word_loan(t: Ty) -> bool {
+    t.kind == 6 && t.flags == 0 && t.element == I64 && t.array_kind == 5 &&
+    t.count == -1 && t.size == 8 && t.storage == 0
+}
+
+fn writes_loan(ir: IR, f: Node) -> bool {
+    if f.first < 0 { return false; }
+    let record = ir.nodes[f.first];
+    if record.next < 0 || !projected(ir, record.ty) || ir.types[record.ty].flags != 0 { return false; }
+    let loan = ir.nodes[record.next];
+    if !word_loan(ir.types[loan.ty]) || !writes_parameter(ir, f, loan.symbol) { return false; }
+    var id = loan.next;
+    while id >= 0 {
+        if ir.nodes[id].ty != I64 { return false; }
+        id = ir.nodes[id].next;
+    }
+    return writes_parameter(ir, f, record.symbol);
 }
 
 // A read-only slice of packed records. A parameter of this type is a
@@ -2199,7 +2220,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         let base = ir.nodes[n.left];
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
-        if base.kind == N_NAME && integer_slice(ir.types[base.ty]) {
+        if base.kind == N_NAME && (integer_slice(ir.types[base.ty]) ||
+           (word_loan(ir.types[base.ty]) && writes_loan(ir, c.function) && latest(c.bindings, base.symbol) == 1)) {
             out.append("S.apply(~S.column, "); expr(c, n.left, work, out);
             out.append(", S.apply(~S.pair, ");
         } else {
@@ -2826,7 +2848,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 check_buffer(c, ir.nodes[n.first]);
                 out.append(str("S.length(v", c.cell, ")"));
             } else if input >= 0 && (byte_slice(ir.types[input]) ||
-                       (ir.nodes[n.first].kind == N_NAME && integer_slice(ir.types[input]))) {
+                       (ir.nodes[n.first].kind == N_NAME && (integer_slice(ir.types[input]) || word_loan(ir.types[input])))) {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
@@ -4920,6 +4942,24 @@ fn collect_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX && ir.nodes[n.left].left >= 0 {
+        let index = ir.nodes[n.left];
+        let base = ir.nodes[index.left];
+        if base.kind == N_NAME && base.ty >= 0 && word_loan(ir.types[base.ty]) {
+            if !writes_loan(ir, c.function) || c.cell != 1 || latest(c.bindings, base.symbol) != 1 ||
+               base.ty != c.bindings[1].ty || base.coerced >= 0 || n.integer != 36 || n.symbol >= 0 ||
+               index.ty != I64 || index.coerced >= 0 || index.third >= 0 || index.right < 0 ||
+               ir.nodes[index.right].ty != I64 || n.right < 0 || ir.nodes[n.right].ty != I64 {
+                reject(ir, n, "expected an assignment to an exclusive i64 slice");
+            }
+            out.append("S.apply(~S.revise, v1, S.apply(~S.pair, ");
+            expr(c, index.right, work, out);
+            out.append(", S.apply(~S.pair, S.word(0n), ");
+            expr(c, n.right, work, out);
+            out.append(")))");
+            return;
+        }
+    }
     // A loop of the statement rule changes rows in the way of that rule.
     let stepped = if ir.steps && work.written >= 0 { work.written } else { -1 };
     if push_builtin(ir, n) && n.first >= 0 && new_row(c, ir.nodes[n.first].next) >= 0 {
@@ -5284,7 +5324,10 @@ fn stored_records(ir: IR, f: Node) -> u8[>..] {
     var id = f.first;
     var slot: i64 = 0;
     while id >= 0 {
-        if projected(ir, ir.nodes[id].ty) && ir.types[ir.nodes[id].ty].flags == 0 && writes_parameter(ir, f, ir.nodes[id].symbol) { slots.push(slot); }
+        let t = ir.types[ir.nodes[id].ty];
+        if (projected(ir, ir.nodes[id].ty) || word_loan(t)) && t.flags == 0 && writes_parameter(ir, f, ir.nodes[id].symbol) {
+            slots.push(slot);
+        }
         id = ir.nodes[id].next;
         slot++;
     }
@@ -5326,6 +5369,8 @@ recursive fn action_record(c: Context, id: i64) -> i64 {
         while base >= 0 {
             let b = ir.nodes[base];
             if b.kind == N_NAME && projected(ir, b.ty) { return record_local(c, b); }
+            if b.kind == N_NAME && b.ty >= 0 && word_loan(ir.types[b.ty]) && writes_loan(ir, c.function) &&
+               ir.nodes[ir.nodes[c.function.first].next].symbol == b.symbol { return 1; }
             if b.kind != N_MEMBER && b.kind != N_INDEX && !(b.kind == N_UNARY && b.integer == 23) { break; }
             base = b.left;
         }
@@ -15708,7 +15753,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
             id = ir.nodes[id].next;
             continue;
         }
-        if integer_slice(ir.types[ty]) || row_slice(ir, ty) {
+        if integer_slice(ir.types[ty]) || row_slice(ir, ty) || (word_loan(ir.types[ty]) && writes_loan(ir, f)) {
             out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
             args.append(str("S.table(p", i, ")"));
             i += 1;

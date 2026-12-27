@@ -3298,12 +3298,12 @@ def column_slots(columns, legacy=False):
     return slots
 
 
-def check_integer_slice(capture, kind, element):
+def check_integer_slice(capture, kind, element, *, writable=False):
     """Compare a slice of scalars with its archived type and that of its element."""
     types = {t["id"]: t for t in capture["components"]}
     a, e = types[kind], types[element]
-    if (element not in SCALAR_ROWS or a["element"] != element
-            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+    if (element not in SCALAR_ROWS or a["element"] != element or writable and element != 5
+            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 0 if writable else 4, -1)
             or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
             or e["size"] != element_bytes(element)
             or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
@@ -3994,7 +3994,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         if ref or writer or not memory or kind in TYPES or kind not in params[len(fields):]:
             raise ValueError("invalid input slice")
         params = params[:len(fields)] + [12 if t == kind else t for t in params[len(fields):]]
-    if any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices")):
+    if ("slice_write" in signature and type(signature["slice_write"]) is not int
+            or any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices", "slice_write"))):
         raise ValueError("slice signature mismatch")
     slices = slice_tables(root)
     if "row_slices" in root:
@@ -4014,9 +4015,16 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("record slice differs from its declaration in a callee")
         if any(kind not in fn["params"] for kind, _ in fn.get("integer_slices", [])):
             raise ValueError("invalid integer slice in a callee")
+    if "slice_write" in root:
+        if (len(capture["functions"]) != 1 or not projected or read_only(projected)
+                or len(root["params"]) < 2
+                or type(root["slice_write"]) is not int or root["slice_write"] != 1
+                or root["params"][0] != projected["id"] or root["params"][2:] != [5] * (len(root["params"]) - 2)
+                or root.get("integer_slices") != [[root["params"][1], 5]]):
+            raise ValueError("invalid exclusive word slice")
     for fn in capture["functions"]:
         for kind, element in fn.get("integer_slices", []):
-            check_integer_slice(capture, kind, element)
+            check_integer_slice(capture, kind, element, writable=fn is root and "slice_write" in root)
     known = audit_known(capture)
     answers = len(params)
     params = params + [ANSWERS] * len(known)
@@ -4899,6 +4907,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
             run = "rebuilt" if signature["results"] else "index"
             runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
+        elif "slice_write" in signature:
+            runner = f"(Wasm_3a_run__loan +Target_3a_code +{slots} x{m})"
         elif signature.get("stores") == [0]:
             visits = ZERO if walk is None else constructor("Succ", f"(Semantics_3a_rows x{walk})")
             runner = f"(Wasm_3a_run__mixed +Target_3a_code +{slots} x{m} {visits})"

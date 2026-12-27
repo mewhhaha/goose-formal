@@ -78,7 +78,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ClassPath.bend", "ClassSearch.bend", "ClassMachine.bend",
                      "Diverges.bend", "DeclSource.bend", "DeclCalls.bend", "DeclSafety.bend", "DeclMachine.bend",
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
-                     "ScanPatch.bend",
+                     "ScanPatch.bend", "LoanEvent.bend",
                      "ScanMachine.bend",
                      "ScanFlags.bend", "ScanRegion.bend",
                      "ScanEdge.bend",
@@ -680,6 +680,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
                           **({"row_argument": captured.row_argument} if captured.row_argument else {}),
+                          **({"slice_write": captured.slice_write} if captured.slice_write is not None else {}),
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
                           **({"row_slices": captured.row_slices} if captured.row_slices else {}),
@@ -1384,6 +1385,10 @@ def state_scope(receipt, captured):
                 "Every record is only read. The buffer header, its bytes, its reservation and the allocator "
                 "metadata are disjoint from all records, from the headers and contents of their tables and "
                 f"from all static data. The result is the final contents of p{captured.output_input}.")
+        elif captured.slice_write is not None:
+            receipt["assumptions"].append(
+                "The exclusive record and the exclusive i64 slice are disjoint. The result pairs the final "
+                "projection of the record with every row of the final slice. Its length stays unchanged.")
         elif captured.stores:
             names = ", ".join(str(declared(captured.record_positions[i])) for i in captured.stores)
             receipt["assumptions"].append(
@@ -1478,7 +1483,12 @@ def state_scope(receipt, captured):
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
             if "steps" in (captured.emission or {}):
                 receipt["assumptions"].append("These static bytes are disjoint from all writable memory.")
-        if captured.integer_slices:
+        if captured.slice_write is not None:
+            receipt["assumptions"].append(
+                "The exclusive i64 slice is in linear memory with base + 8 * length <= 2^32. "
+                "Its bytes are writable and disjoint from the entire exclusive record. "
+                "Each row holds one in-range i64 bit pattern in column zero.")
+        elif captured.integer_slices:
             receipt["assumptions"].append(
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
@@ -1668,11 +1678,16 @@ def audit_growth_scope(receipt, captured):
 
 
 def audit_result_scope(receipt, captured):
-    if captured.built and receipt.get("wasm") is not None:
-        rebuilt = receipt.copy()
-        state_scope(rebuilt, captured)
-        for key in ("assumptions", "excluded"):
-            compare(rebuilt[key], receipt.get(key), f"record result {key}")
+    if captured.slice_write is not None:
+        label = "writable slice"
+    elif captured.built and receipt.get("wasm") is not None:
+        label = "record result"
+    else:
+        return
+    rebuilt = receipt.copy()
+    state_scope(rebuilt, captured)
+    for key in ("assumptions", "excluded"):
+        compare(rebuilt[key], receipt.get(key), f"{label} {key}")
 
 
 def automatic_claims(claims, checks, post):

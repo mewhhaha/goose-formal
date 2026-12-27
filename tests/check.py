@@ -1724,6 +1724,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "life_prep_ev":
+        import prep_event
+        prep_event.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "life_mod_map_get":
         import module_map
         module_map.check(folder)
@@ -4617,6 +4621,8 @@ def writer_checks(work):
     fixed_rows.fixture(GOOSEW)
     import word_loops
     word_loops.readers(GOOSEW)
+    import prep_event
+    prep_event.readers(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

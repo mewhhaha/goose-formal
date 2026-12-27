@@ -41,6 +41,7 @@ LARGE = {
     """.split(), 5),
     "life_class_slot": 4,
     "life_target_activation": 4,
+    "life_prep_ev": 4,
     "life_mod_map_get": 4,
     "life_walk_set_has": 5,
     "lin_in_trusted": 5,

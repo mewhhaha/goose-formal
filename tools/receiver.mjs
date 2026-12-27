@@ -228,3 +228,22 @@ export function checkStores({signature, wasm}, memory, pointers, options = {}) {
   for (const [i, {data, length}] of slices.entries()) region(`slice ${i}`, data, length, true);
   return tables;
 }
+
+// The two addresses come from separate exclusive borrows. Use the same
+// packed word for this check and for the call, including an empty slice.
+export function checkWritableSlice({signature, wasm}, memory, record, slice, options = {}) {
+  const {projected, parameters, integer_slices: slices} = signature;
+  check(signature.slice_write === 1 && projected && !projected.others && !projected.frame_offsets &&
+        projected.observed.every(field => !field.table) && !signature.results.length &&
+        slices?.length === 1 && slices[0][1] === 5 && parameters[projected.observed.length] === slices[0][0] &&
+        parameters.slice(projected.observed.length + 1).every(type => type === 5),
+        "expected a record and writable i64 slice");
+  check(typeof slice === "bigint" && (slice === BigInt.asIntN(64, slice) || slice === BigInt.asUintN(64, slice)),
+        "expected a packed i64 slice argument");
+  const {region} = storage(signature, wasm, memory, options);
+  const data = Number(BigInt.asUintN(32, slice));
+  const length = Number(BigInt.asUintN(64, slice) >> 32n);
+  region("record", record, projected.bytes);
+  region("writable slice", data, 8 * length);
+  return {data, length};
+}

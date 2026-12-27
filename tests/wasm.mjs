@@ -18,6 +18,7 @@ import { loopFunctions, loopFunction } from "./loop_functions.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { stepWriters, stepWriter } from "./step_writers.mjs";
 import { freshRemove } from "./fresh_remove.mjs";
+import { prepEvent } from "./prep_event.mjs";
 import { readRehash } from "./read_rehash.mjs";
 import { listRehash } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
@@ -1788,6 +1789,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   recordWriter(name, call, instance, signature, wasm);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
+} else if (name === "life_prep_ev") {
+  prepEvent(call, instance.exports.memory, {signature, wasm});
 } else if (name === "lin_fresh_remove") {
   freshRemove(call, instance.exports.memory);
 } else if (name === "life_list_rehash") {
