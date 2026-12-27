@@ -1,0 +1,14 @@
+[
+  {
+    "function": "cg_heap_type_can_grow",
+    "params": "Program&,i64,i64",
+    "requires": ["&&", ["visits", ["field", "p", "types"], "id", "depth", 11, [
+      [["&&", ["==", "kind", 5], ["&&", ["!=", "array_kind", 3], ["!=", "array_kind", 4]]], ["element", ["field", "p", "types"]]],
+      [["||", ["==", "kind", 6], ["==", "kind", 7]], ["element", ["field", "p", "types"]]],
+      [["||", ["==", "kind", 8], ["||", ["==", "kind", 9], ["==", "kind", 13]]], ["first", ["field", "p", "nodes"]]]
+    ], [["field", "p", "nodes"], [
+      [true, ["next", ["field", "p", "nodes"]]],
+      [true, ["type_id", ["field", "p", "types"]]]
+    ]]], ["signed>=", "depth", 0]]
+  }
+]

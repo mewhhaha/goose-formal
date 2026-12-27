@@ -265,26 +265,29 @@ def route_list(routes, table, nodes, args, op):
     return found
 
 
-def tours(table, start, routes, second, args):
+def tours(table, start, routes, second, args, last=None, depth=None):
     """Bind the rows of two tables that a recursive query can visit, such as types and their fields."""
-    require(isinstance(second, list) and len(second) == 2, "ends expects a second table and its routes")
+    op = "ends" if last is None else "visits"
+    require(isinstance(second, list) and len(second) == 2, f"{op} expects a second table and its routes")
     other, more = second
     (domain, nodes), (kind, rows) = condition(table, args), condition(other, args)
     require(domain == kind == "table" and nodes[0] == rows[0] == "G.Member" and nodes[1] == rows[1] and nodes[2] != rows[2],
-            "ends expects two observed tables of the same record")
-    require(type(start) is str and start in args and args[start][0] == "i64", "ends expects i64 parameters")
+            f"{op} expects two observed tables of the same record")
+    require(type(start) is str and start in args and args[start][0] == "i64", f"{op} expects i64 parameters")
     hops = []
     for origin, given in ((table, routes), (other, more)):
-        require(isinstance(given, list), "ends expects a list of routes")
+        require(isinstance(given, list), f"{op} expects a list of routes")
         # A route that stops only asks for its rows, and the path goes no further.
         stops = [isinstance(route, list) and route[-1:] == ["stop"] for route in given]
-        found = route_list([route[:-1] if stop else route for route, stop in zip(given, stops)], origin, nodes, args, "ends")
+        found = route_list([route[:-1] if stop else route for route, stop in zip(given, stops)], origin, nodes, args, op)
         hops += [(origin, route, None if stop else at) for (route, at), stop in zip(found, stops)]
     require(any(origin == table and at == other for origin, _, at in hops), "expected a route into the second table")
     bit = lambda b: ("True" if b else "False",)
     found = ("Nil",)
     for origin, route, at in reversed(hops):
         found = ("Con", ("S.Hop", bit(origin == other), bit(at == other), (*route, bit(at in (table, other)))), found)
+    if last is not None:
+        return "bit", ("G.VisitsTwo", *nodes[1:], rows[2], found, last, args[start][1], depth)
     return "bit", ("G.Tours", *nodes[1:], rows[2], found, args[start][1])
 
 
@@ -292,8 +295,8 @@ def visits(expr, args):
     """Bind the rows that a recursive query can visit, and the links it follows."""
     op, bounded = expr[0], expr[0] == "visits"
     if bounded:
-        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
-        _, table, start, depth, last, routes = expr
+        require(len(expr) in (6, 7), "visits expects a table, a start index, a depth, a last depth and routes")
+        _, table, start, depth, last, routes, *second = expr
         require(start != depth, "visits expects a depth other than the start index")
         require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
     else:
@@ -307,6 +310,8 @@ def visits(expr, args):
     entry = bounded and type(depth) is int and depth == 0
     for name in (start, depth) if bounded and not entry else (start,):
         require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+    if bounded and second:
+        return tours(table, start, routes, second[0], args, last, ("None",) if entry else ("Some", args[depth][1]))
     found = ("Nil",)
     for route, at in reversed(route_list(routes, table, nodes, args, op)):
         found = ("Con", (*route, ("True" if at == table else "False",)), found)
@@ -968,11 +973,12 @@ def describe(expr):
                 step if step == "stop" else " ".join([step[0], *step[2:], "in", describe(step[1])]) for step in steps)
                 for test, *steps in routes)
 
-        if op == "ends" and len(expr) == 5:
-            table, start, routes, (other, more) = expr[1:]
-            return f"{op}({describe(table)}[{start}], {paths(routes)}; from {describe(other)}: {paths(more)})"
-        table, start, *limit, routes = expr[1:]
+        second = len(expr) == (5 if op == "ends" else 7)
+        table, start, *limit, routes = expr[1:-1] if second else expr[1:]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
+        if second:
+            other, more = expr[-1]
+            return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)}; from {describe(other)}: {paths(more)})"
         return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)})"
     if op in ("answer", "after"):
         name, *given = expr[1]

@@ -6468,14 +6468,23 @@ fn deep_walk(work: Work&, walk: i64, fuel: const u8[:], params: i64, locals: i64
     out.push(')');
 }
 
+// A guarded assignment can replace the initial cursor before the walk.
+fn deep_loop(ir: IR, decl: Node) -> i64 {
+    if decl.kind != N_VARIABLE || (decl.flags & F_VAR) == 0 || decl.next < 0 { return -1; }
+    let next = ir.nodes[decl.next];
+    if next.kind == N_WHILE { return decl.next; }
+    if next.kind == N_IF && next.next >= 0 && ir.nodes[next.next].kind == N_WHILE { return next.next; }
+    return -1;
+}
+
 // A walk over linked rows whose tests can call the query itself. The
 // body binds locals, tests returning guards and follows a link. The
 // statements after the walk belong to its last visit. Their code follows
 // in the same section, which the caller closes.
-fn emit_deep_walk(c: Context, decl: Node, work: Work&, out: u8[>..]&) {
+fn emit_deep_walk(c: Context, decl: Node, loop_id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let f = c.function;
-    let test = ir.nodes[decl.next];
+    let test = ir.nodes[loop_id];
     if (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 || (decl.ty != I32 && decl.ty != I64) ||
        ir.nodes[decl.right].ty != decl.ty || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.third >= 0 ||
        test.right < 0 || ir.nodes[test.right].kind != N_BLOCK || c.cell >= 0 || work.child_walks >= 16 {
@@ -6494,9 +6503,41 @@ fn emit_deep_walk(c: Context, decl: Node, work: Work&, out: u8[>..]&) {
     bs.push(Binding { decl.symbol, decl.ty });
     let active = Context { ir, bs, f, -1 };
     let edges = work.edges;
+    if decl.next != loop_id { out.append("S.bind("); }
     out.append("S.bind(");
     expr(c, decl.right, work, out);
     out.append(str(", +v", pos, " => "));
+    if decl.next != loop_id {
+        var choices = 0;
+        var at = decl.next;
+        while at >= 0 {
+            let choice = ir.nodes[at];
+            if choices >= ir.nodes.len || choice.kind != N_IF || (choices > 0 && choice.next >= 0) ||
+               choice.ty != 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL ||
+               choice.first >= 0 || choice.coerced >= 0 || choice.captures >= 0 || choice.right < 0 {
+                reject(ir, choice, "expected a guard on the initial cursor");
+            }
+            let arm = ir.nodes[choice.right];
+            if arm.kind != N_BLOCK || arm.ty != 0 || arm.first < 0 || arm.left >= 0 || arm.right >= 0 || arm.third >= 0 || arm.next >= 0 {
+                reject(ir, arm, "expected the block of a cursor guard");
+            }
+            let change = ir.nodes[arm.first];
+            if change.first >= 0 || change.third >= 0 || change.next >= 0 || change.integer != 36 {
+                reject(ir, change, "expected one cursor assignment");
+            }
+            out.append("S.choose(");
+            expr(active, choice.left, work, out);
+            out.append(", ");
+            let assigned = local_assignment(active, change, -1, work, out);
+            if assigned.symbol != decl.symbol { reject(ir, change, "expected the initial cursor"); }
+            out.append(", ");
+            choices++;
+            at = choice.third;
+        }
+        out.append(str("v", pos));
+        for _ in choices { out.push(')'); }
+        out.append(str("), +v", pos, " => "));
+    }
 
     var code: u8[>..] = [];
     code.append("    case 1n+ +n ");
@@ -9898,12 +9939,12 @@ fn emit_groups(ir: IR, f: Node, index: i64, out: u8[>..]&) {
 
 // Only tests, returns, bindings that never change, and loops with a
 // cursor of their own.
-fn plain_statements(ir: IR, first: i64) -> bool {
+fn plain_statements(ir: IR, first: i64, guarded: bool = false) -> bool {
     var id = first;
     while id >= 0 {
         let n = ir.nodes[id];
         if n.kind == N_VARIABLE && (n.flags & F_VAR) != 0 {
-            if n.next < 0 || ir.nodes[n.next].kind != N_WHILE { return false; }
+            if n.next < 0 || (ir.nodes[n.next].kind != N_WHILE && (!guarded || deep_loop(ir, n) < 0)) { return false; }
         } else if n.kind != N_IF && n.kind != N_RETURN && n.kind != N_WHILE && n.kind != N_VARIABLE { return false; }
         id = n.next;
     }
@@ -9958,8 +9999,19 @@ fn last_depth(ir: IR, f: Node) -> i64 {
     if node < 0 || ir.nodes[node].next < 0 { return -1; }
     let depth = ir.nodes[ir.nodes[node].next];
     if ir.nodes[node].ty != I64 || depth.ty != I64 || depth.next >= 0 || ir.nodes[id].kind != N_IF { return -1; }
-    if !plain_statements(ir, id) { return -1; }
-    // A query that ends with a loop over children counts its calls by the rows.
+    if !plain_statements(ir, id, true) { return -1; }
+    // A row-range guard can precede a separate depth cutoff. Count
+    // calls by depth and visits to siblings by their own loop budget.
+    let second = ir.nodes[ir.nodes[f.right].first].next;
+    if second >= 0 && ir.nodes[second].kind == N_IF && ir.nodes[second].third < 0 && ir.nodes[second].left >= 0 {
+        let test = ir.nodes[ir.nodes[second].left];
+        if test.kind == N_BINARY && (test.integer == 42 || test.integer == 40) && test.aux == I64 && test.left >= 0 && test.right >= 0 &&
+           counter(ir.nodes[test.left], depth.symbol) && ir.nodes[test.right].kind == N_INTEGER && ir.nodes[test.right].ty == I64 {
+            let stop = ir.nodes[test.right].integer;
+            if test.integer == 42 && stop > 0 && stop <= 254 { return stop - 1; }
+            if test.integer == 40 && stop >= 0 && stop < 254 { return stop; }
+        }
+    }
     while id >= 0 { if ir.nodes[id].kind == N_WHILE { return -1; } id = ir.nodes[id].next; }
     let either = ir.nodes[ir.nodes[ir.nodes[f.right].first].left];
     if either.kind != N_BINARY || either.integer != 53 { return -1; }
@@ -14202,6 +14254,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     // p.types[id] above an early return would fault on a rejected id.
     while id >= 0 {
         let n = ir.nodes[id];
+        let child = if work.deep { deep_loop(ir, n) } else { -1 };
         let setters = work.revising && n.kind == N_IF && setter_arm(ir, n.right) &&
                       (n.third < 0 || setter_arm(ir, n.third));
         // A tail query's branch evaluates its own condition.
@@ -14426,7 +14479,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else if !nested && n.kind == N_WHILE && cell >= 0 && word_cell(ir, f) >= 0 {
             emit_cursor_loop(c, n, start, close, work, out);
             return;
-        } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 || word_cell(ir, f) >= 0 ||
+        } else if child < 0 && n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 || word_cell(ir, f) >= 0 ||
                   (n.next >= 0 && (ir.nodes[n.next].kind != N_FOR || repeats(ir, ir.nodes[n.next]) > 0) &&
                    ir.nodes[n.next].kind != N_WHILE &&
                    ir.nodes[n.next].kind != N_LOOP && !counted(ir, n))) {
@@ -14444,13 +14497,13 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 out.append(str(", +v", bindings.len, " => "));
             }
             bindings.push(Binding { n.symbol, n.ty });
-        } else if work.deep && (n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE || id == work.marked_loop) {
-            if n.kind == N_FOR { emit_marked_rows(c, n, work, out); } else { emit_deep_walk(c, n, work, out); }
+        } else if work.deep && (child >= 0 || id == work.marked_loop) {
+            if n.kind == N_FOR { emit_marked_rows(c, n, work, out); } else { emit_deep_walk(c, n, child, work, out); }
             if opened >= marks.len { reject(ir, n, "expected fewer walks in a row"); }
             marks[opened] = close;
             opened += 1;
             bindings.push(Binding { if n.kind == N_FOR { ir.nodes[n.first].symbol } else { n.symbol }, I64 });
-            id = if n.kind == N_FOR { n.next } else { ir.nodes[n.next].next };
+            id = if n.kind == N_FOR { n.next } else { ir.nodes[child].next };
             if id < 0 {
                 id = rest;
                 rest = -1;

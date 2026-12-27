@@ -1,0 +1,14 @@
+[
+  {
+    "function": "life_has_generics",
+    "params": "const Program&,i64,i64",
+    "requires": ["&&", ["visits", ["field", "p", "types"], "ty", "depth", 16, [
+      [["||", ["==", "kind", 7], ["||", ["==", "kind", 5], ["==", "kind", 6]]], ["element", ["field", "p", "types"]]],
+      [["||", ["==", "kind", 8], ["==", "kind", 9]], ["declaration", ["field", "p", "nodes"]], ["first", ["field", "p", "nodes"]]],
+      [["==", "kind", 13], ["first", ["field", "p", "nodes"]]]
+    ], [["field", "p", "nodes"], [
+      [true, ["next", ["field", "p", "nodes"]]],
+      [true, ["type_id", ["field", "p", "types"]]]
+    ]]], ["signed>=", "depth", 0]]
+  }
+]

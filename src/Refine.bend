@@ -765,6 +765,8 @@ def execute_simulation(e, env, m):
       refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
     case G.Tours{record, field, other, hops, start}:
       refl(S.tours(G.lookup(env,record),field,other,hops,G.lookup(env,start)))
+    case G.VisitsTwo{record, field, other, hops, last, start, depth}:
+      refl(S.visits_two(G.lookup(env,record),field,other,hops,last,G.lookup(env,start),G.level(env,depth)))
     case G.ValidRuns{record, field, first, count, target}:
       +x = G.lookup(env,record)
       refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))

@@ -806,16 +806,16 @@ def equal_test(+x: Nat,+y: Nat,+c: Nat,ok: {True{} == Cmp.is_eq(Nat.cmp(x,y)) : 
   {==}
 
 # The same facts about a path through two tables.
-def tour_over(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value) ->
-  {True{} == S.toured(n,1n,0n,todo,hops,full,r,S.Ended{}) : Bool}:
+def tour_over(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+open: Bool) ->
+  {True{} == S.toured(n,1n,0n,todo,hops,full,r,S.Ended{},open) : Bool}:
   match n todo:
     case 0n Nil{}: {==}
     case 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
     case 1n+_ Nil{}: {==}
     case 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
 
-def tour_lost(n: Nat,stage: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value) ->
-  {False{} == S.toured(n,stage,f,todo,hops,full,r,S.Missing{}) : Bool}:
+def tour_lost(n: Nat,stage: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+open: Bool) ->
+  {False{} == S.toured(n,stage,f,todo,hops,full,r,S.Missing{},open) : Bool}:
   match n stage f todo:
     case 0n 0n 0n Nil{}: {==}
     case 0n 0n 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
@@ -843,24 +843,24 @@ def tour_lost(n: Nat,stage: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop
     case 1n+_ 2n+_ 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
 
 # The j-th hop, from a place that has the budgets 1n+m and g left.
-def ahead(+m: Nat,stage: Nat,+g: Nat,j: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>) -> Bool:
+def ahead(+m: Nat,stage: Nat,+g: Nat,j: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,+open: Bool) -> Bool:
   match stage j todo:
     case 0n 0n S.Hop{second,into,S.Route{gate,steps,returns}} <> _:
       +next = S.depart(Bool.and(second,S.follows(gate,i,row)),steps,r,returns,S.Found{i,row})
-      Bool.pick(Bool,into,S.toured(1n+m,0n,g,hops,hops,full,r,next),S.toured(m,1n,0n,hops,hops,full,r,next))
+      Bool.pick(Bool,into,S.toured(1n+m,0n,g,hops,hops,full,r,next,open),S.toured(m,1n,0n,hops,hops,full,r,next,open))
     case 1n 0n S.Hop{second,into,S.Route{gate,steps,returns}} <> _:
       +next = S.depart(Bool.and(Bool.not(second),S.follows(gate,i,row)),steps,r,returns,S.Found{i,row})
-      Bool.pick(Bool,into,S.toured(1n+m,0n,full,hops,hops,full,r,next),S.toured(m,1n,0n,hops,hops,full,r,next))
-    case +s 1n+j _ <> more: ahead(m,s,g,j,more,hops,full,r,i,row)
+      Bool.pick(Bool,into,S.toured(1n+m,0n,full,hops,hops,full,r,next,open),S.toured(m,1n,0n,hops,hops,full,r,next,open))
+    case +s 1n+j _ <> more: ahead(m,s,g,j,more,hops,full,r,i,row,open)
     case _ _ _: True{}
 
-def hopping(+m: Nat,+stage: Nat,+g: Nat,+j: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place) -> Bool:
+def hopping(+m: Nat,+stage: Nat,+g: Nat,+j: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+open: Bool) -> Bool:
   match at:
-    case S.Found{+i,+row}: ahead(m,stage,g,j,hops,hops,full,r,i,row)
+    case S.Found{+i,+row}: ahead(m,stage,g,j,hops,hops,full,r,i,row,open)
     case _: True{}
 
-def tour_standing(stage: Nat,+m: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
-                  ok: Yes(S.toured(1n+m,stage,f,todo,hops,full,r,at))) -> Yes(present(at)):
+def tour_standing(stage: Nat,+m: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+open: Bool,
+                  ok: Yes(S.toured(1n+m,stage,f,todo,hops,full,r,at,open))) -> Yes(present(at)):
   match stage f todo at:
     case _ _ _ S.Ended{}: {==}
     case _ _ _ S.Found{_,_}: {==}
@@ -878,7 +878,7 @@ def tour_standing(stage: Nat,+m: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,
     case 2n+_ 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
 
 def tour_spent(todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
-               ok: Yes(S.toured(0n,1n,0n,todo,hops,full,r,at))) -> Yes(gone(at)):
+               ok: Yes(S.toured(0n,1n,0n,todo,hops,full,r,at,False{}))) -> Yes(gone(at)):
   match todo at:
     case _ S.Ended{}: {==}
     case Nil{} S.Found{_,_}: ok
@@ -886,45 +886,45 @@ def tour_spent(todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value
     case Nil{} S.Missing{}: ok
     case S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
 
-def outward(j: Nat,+m: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,
-            +ok: Yes(S.toured(1n+m,1n,0n,todo,hops,full,r,S.Found{i,row}))) -> Yes(ahead(m,1n,0n,j,todo,hops,full,r,i,row)):
+def outward(j: Nat,+m: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,+open: Bool,
+            +ok: Yes(S.toured(1n+m,1n,0n,todo,hops,full,r,S.Found{i,row},open))) -> Yes(ahead(m,1n,0n,j,todo,hops,full,r,i,row,open)):
   match j todo:
     case 0n Nil{}: {==}
     case 1n+_ Nil{}: {==}
     case 0n S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
-      left_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
-        S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row}),ok)
+      left_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row,open),
+        S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row},open),ok)
     case 1n+j S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
-      outward(j,m,more,hops,full,r,i,row,
-        right_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
-          S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row}),ok))
+      outward(j,m,more,hops,full,r,i,row,open,
+        right_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row,open),
+          S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row},open),ok))
 
-def sideways(j: Nat,+m: Nat,+g: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,
-             +ok: Yes(S.toured(1n+m,0n,1n+g,todo,hops,full,r,S.Found{i,row}))) -> Yes(ahead(m,0n,g,j,todo,hops,full,r,i,row)):
+def sideways(j: Nat,+m: Nat,+g: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,+open: Bool,
+             +ok: Yes(S.toured(1n+m,0n,1n+g,todo,hops,full,r,S.Found{i,row},open))) -> Yes(ahead(m,0n,g,j,todo,hops,full,r,i,row,open)):
   match j todo:
     case 0n Nil{}: {==}
     case 1n+_ Nil{}: {==}
     case 0n S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
-      left_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
-        S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row}),ok)
+      left_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row,open),
+        S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row},open),ok)
     case 1n+j S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
-      sideways(j,m,g,more,hops,full,r,i,row,
-        right_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
-          S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row}),ok))
+      sideways(j,m,g,more,hops,full,r,i,row,open,
+        right_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row,open),
+          S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row},open),ok))
 
-def hop_first(+j: Nat,+m: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
-              +ok: Yes(S.toured(1n+m,1n,0n,hops,hops,full,r,at))) -> Yes(hopping(m,1n,0n,j,hops,full,r,at)):
+def hop_first(+j: Nat,+m: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+open: Bool,
+              +ok: Yes(S.toured(1n+m,1n,0n,hops,hops,full,r,at,open))) -> Yes(hopping(m,1n,0n,j,hops,full,r,at,open)):
   match at:
     case S.Ended{}: {==}
     case S.Missing{}: {==}
-    case S.Found{+i,+row}: outward(j,m,hops,hops,full,r,i,row,ok)
+    case S.Found{+i,+row}: outward(j,m,hops,hops,full,r,i,row,open,ok)
 
-def hop_second(+j: Nat,+m: Nat,+g: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
-               +ok: Yes(S.toured(1n+m,0n,1n+g,hops,hops,full,r,at))) -> Yes(hopping(m,0n,g,j,hops,full,r,at)):
+def hop_second(+j: Nat,+m: Nat,+g: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+open: Bool,
+               +ok: Yes(S.toured(1n+m,0n,1n+g,hops,hops,full,r,at,open))) -> Yes(hopping(m,0n,g,j,hops,full,r,at,open)):
   match at:
     case S.Ended{}: {==}
     case S.Missing{}: {==}
-    case S.Found{+i,+row}: sideways(j,m,g,hops,hops,full,r,i,row,ok)
+    case S.Found{+i,+row}: sideways(j,m,g,hops,hops,full,r,i,row,open,ok)
 
 # A loop without a visit left owes nothing, since its path cannot go on.
 def past(+a: Bool,+b: Bool,ok: Yes(b)) -> Yes(implies(a,b)):
@@ -932,8 +932,8 @@ def past(+a: Bool,+b: Bool,ok: Yes(b)) -> Yes(implies(a,b)):
     case True{}: ok
     case False{}: {==}
 
-def idle(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+b: Bool) ->
-  Yes(implies(S.toured(n,0n,0n,todo,hops,full,r,at),b)):
+def idle(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+open: Bool,+b: Bool) ->
+  Yes(implies(S.toured(n,0n,0n,todo,hops,full,r,at,open),b)):
   match n todo at:
     case 0n Nil{} S.Ended{}: {==}
     case 0n Nil{} S.Missing{}: {==}

@@ -1,0 +1,14 @@
+[
+  {
+    "function": "cg_from_bytes_needs_check",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "types"], "id", [
+      [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+      [["==", "kind", 8], ["declaration", ["field", "p", "nodes"]], ["first", ["field", "p", "nodes"]]],
+      [["||", ["==", "kind", 8], ["==", "kind", 13]], ["first", ["field", "p", "nodes"]]]
+    ], [["field", "p", "nodes"], [
+      [true, ["next", ["field", "p", "nodes"]]],
+      [["bit-clear", "flags", 19], ["type_id", ["field", "p", "types"]]]
+    ]]]
+  }
+]
