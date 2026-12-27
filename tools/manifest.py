@@ -94,14 +94,15 @@ def observations(ir, root):
     return dict(callees=sorted(calls), other_calls=other, operators=operators, casts=casts, coercions=coercions)
 
 
-def diagnose(ir, root, sources):
+def diagnose(ir, root, sources, known=()):
     try:
-        cap = read_root(ir, root)
+        cap = read_root(ir, root, known)
     except ValueError as exc:
         # read_root gives the reason of its last reading, with names for slices read as the slices.
         shared = with_fields(ir, root) or ir
         tables = {name: ReadTable(shared[name]) for name in TABLES}
-        trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes"), names=shared.get("names", ())))
+        trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes"), names=shared.get("names", ())),
+                      known=known)
         try:
             trace.function(ir["nodes"][root])
         except ValueError as repeated:
@@ -110,6 +111,8 @@ def diagnose(ir, root, sources):
                 raise ValueError(f"inconsistent projection failure for {root}") from repeated
         reason = str(exc).partition(" (one statement at a time: ")[0]
         return reason.removeprefix("IR capture: "), trace.blocker or root
+    if known and dict(cap.order) != dict(known):
+        return "projection uses different callee proofs", root
     try:
         syntax.check_syntax(cap.evidence, cap.checked_rows,
                             {i: sources[i] for i in syntax.indices(cap.checked_rows)})
@@ -181,10 +184,12 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
         raise ValueError("checked IR digest mismatch")
     ir = json.loads(raw)
     del raw
-    for name in ir["sources"]:
+    sources = {}
+    for i, name in enumerate(ir["sources"]):
         data = Path(name).read_bytes()
         if digest(data) != archive["sources_sha256"][name]:
             raise ValueError("source changed: " + name)
+        sources[i] = data
     tree = archive.get("tree")
     declared = modulecheck.declarations(ir, tree)
     members = {item["root"]: item for item in archive["functions"]}
@@ -207,9 +212,6 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
     for root, (name, line, index) in declared.items():
         failure, blocker = diagnoses[root]
         module = ir["sources"][index]
-        if failure is not None:
-            first[re.sub(r"\b[0-9]+\b", "*", failure)] += 1
-            blockers[blocker].append(root)
         row = dict(root=root, module=module, function=name, line=line, records=signature(ir, root),
                    exported=bool(ir["nodes"][root]["flags"] & 4), failure=failure, blocker=blocker,
                    source_proof=False, wasm_proof=False, entry=None, replayed=False,
@@ -228,10 +230,22 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
             captured = (member.parent / "capture.json").read_bytes()
             if digest(captured) != receipt["artifacts_sha256"]["capture.json"]:
                 raise ValueError(f"capture mismatch for {root}")
+            evidence = json.loads(captured)
+            # The parallel survey only has the IR. A caller can require
+            # its callee's own proof even when expanding that body fails.
+            # Repeat the projection and syntax check with the same callees
+            # as the member, retaining their order and loop readings.
+            if "known" in receipt or "known" in evidence:
+                order = modulecheck.known_order(evidence)
+                names = sorted((label for _, label in order), key=lambda n: n.lstrip("+"))
+                if receipt.get("known") != names:
+                    raise ValueError(f"inconsistent callee proofs for {root}")
+                known = {key: label.startswith("+") for key, label in order}
+                row["failure"], row["blocker"] = diagnose(ir, root, sources, known)
             conditions = {r["index"]: r["requires"] for r in receipt.get("contracts", {}).get("calls", [])}
             row["captured_calls"] = []
-            covered = behind_rows(json.loads(captured))
-            for fn in called_functions(json.loads(captured)["functions"]):
+            covered = behind_rows(evidence)
+            for fn in called_functions(evidence["functions"]):
                 dep = members.get(fn["root"])
                 if fn["root"] in covered:
                     status = "row query"
@@ -258,6 +272,9 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
                 pairs[status] += 1
             row.update(source_proof=True, wasm_proof="compiled" in receipt["checks"],
                        entry=receipt.get("contracts", {}).get("entry"), replayed=bool(replay))
+        if row["failure"] is not None:
+            first[re.sub(r"\b[0-9]+\b", "*", row["failure"])] += 1
+            blockers[row["blocker"]].append(root)
         modules[module].append(row)
         for record in row["records"]:
             families[record].append(row)
