@@ -72,6 +72,8 @@ def is_loop(term):
 # The variables that stand for the programs of the writers, and the names of what is known of them.
 HIDDEN, KNOWN = "program", "same"
 LOOPED = "Wasm_3a_looped__run"
+# The arguments of such a run that hold its state.
+STATE = (2, 4, 7)
 
 
 # The functions that write a signed number in groups of seven bits, and where they take the number.
@@ -1167,7 +1169,21 @@ class Loop(Search):
         """
         if not self.plan.narrow or wanted == given or proof == "{==}":
             return proof
-        return call("Unfold.respelled", *wanted, *(given[i] for i in (2, 4, 7)), self.text.show(end), "{==}", "{==}", "{==}", proof)
+        return call("Unfold.respelled", *wanted, *(given[i] for i in STATE), self.text.show(end), "{==}", "{==}", "{==}", proof)
+
+    def named_as(self, goal, old, new):
+        """Name the parts of the states at a goal's loops as before, with `new` in the place of a variable.
+
+        The kernel runs the loops of two goals once for each spelling of the same states.
+        """
+        if not self.plan.narrow or old == new:
+            return
+        value, name = self.text.show(new), old.name[1:]
+        states = {run.args[i] for run in terms(goal) if run.name == LOOPED for i in STATE}
+        for part in {part for state in states for part in terms(state)}:
+            if part in self.text.names and name in variables(part):
+                text = re.sub(rf"(?<![\w.]){name}\b", lambda _: value, self.text.names[part])
+                self.text.names[substitute(part, {name: new})] = text
 
     def decided_case(self, *sides):
         """Prove a goal in which a test has just been decided. The kernel does not write out a number of unknown sign."""
@@ -1750,6 +1766,7 @@ class Loop(Search):
             if value == ".True":
                 known[size] = fact
             self.path.append(f"{test.brief()} = {value[1:]};")
+            self.named_as(replace(left, test, var("test")), var("test"), Term(value))
             proof = self.decided_case(*(replace(x, test, Term(value)) for x in (left, right)))
             self.path.pop()
             known.pop(size, None)

@@ -664,7 +664,12 @@ class Search:
         """Prove a goal in which a test has just been decided."""
         return self.prove(*map(self.simplify, sides))
 
+    def named_as(self, goal, old, new):
+        """Called when a goal gets `new` in the place of the variable `old`."""
+
     def split(self, left, right, test, kind, cases):
+        if test.name.startswith("$"):
+            self.named_as(left, test, var("test"))
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
@@ -680,6 +685,7 @@ class Search:
             before = self.seen
             name = f"{key}_{case[1:]}"
             self.seen = {**before, test: (name, case[1:], kind)}
+            self.named_as(replace(left, test, open_), open_, value)
             try:
                 proof = self.decided_case(*(replace(x, test, value) for x in (left, right)))
             finally:
