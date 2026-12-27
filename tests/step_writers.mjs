@@ -114,6 +114,10 @@ function get(f, slot) {
   if (slot >= f.params) note(f, 0x20n, slot);
   op(f, 0x20n, slot);
 }
+function set(f, slot) {
+  if (slot >= f.params) note(f, 0x21n, slot);
+  op(f, 0x21n, slot);
+}
 function save(f, type) {
   const slot = f.params + BigInt(f.locals.length);
   if (slot !== word64(slot)) throw new Fault();
@@ -482,6 +486,27 @@ const UPDATES = {
     if (m.prefix_helper < 0n || m.omit_publications || bytes <= 0n) return;
     constant(f, bytes, wide);
     op(f, 0x10n, m.prefix_helper);
+  },
+  cg_wire_add_i64([f], total, amount) {
+    get(f, total);
+    constant(f, amount, true);
+    f.code.push(0x7cn);
+    set(f, total);
+  },
+  cg_emit_in_span([f], low, high) {
+    get(f, f.coro_state);
+    constant(f, low, false);
+    if (low === high) { f.code.push(0x46n); return; }
+    f.code.push(0x6bn);
+    constant(f, exact(high - low), false);
+    f.code.push(0x4dn);
+  },
+  cg_sp_call_fix([m, f], path, head, length, before, now, guarded, at) {
+    for (const slot of [0n, path, head, length]) get(f, slot);
+    if (before >= 0n) get(f, before); else constant(f, before === -1n ? 0n : (1n << 63n) - 1n, true);
+    if (now >= 0n) get(f, now); else constant(f, 0n, true);
+    if (guarded) get(f, at);
+    op(f, 0x10n, guarded ? m.spc_fix : m.spans_fix);
   },
   cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
   cg_forward_span([, m, f], original, bytes, replacement) {
