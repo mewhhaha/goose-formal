@@ -847,7 +847,19 @@ function flat(given) {
   if (given.$ === 'EmptyRecord') return []
   if (given.$ === 'Table') return [given.rows]
   if (given.$ === 'View') return [given.buffer]
-  return [given.$ === 'Bit' ? given.value : bitsOf(given)]
+  // A writer receives the bytes already in the output, including any
+  // emitted by its caller before this call, as one list argument.
+  if (given.$ === 'Buffer') return [list(items(given.prefix).concat(items(given.appended)))]
+  const scalar = given.$ === 'Bit' ? given.value : bitsOf(given)
+  assert.notStrictEqual(scalar, undefined, `missing argument for ${given.$}`)
+  return [scalar]
+}
+
+// The resolver writes the call opcode before handing the output to wb_u.
+for (const appended of [[], [0x10n]]) {
+  const buffer = { $: 'Buffer', prefix: list([0n, 255n]), appended: list(appended) }
+  const given = { $: 'Pair', first: buffer, second: { $: 'Word', value: 16384n } }
+  assert.deepStrictEqual(flat(given), [list([0n, 255n, ...appended]), 16384n])
 }
 
 class Unanswered extends Error {}
