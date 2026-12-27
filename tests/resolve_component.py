@@ -11,7 +11,7 @@ from trusted import capture, kernel
 
 from branch_walks import check_examples
 from closed_terms import ClosedBook
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,7 +246,7 @@ def runner(folder, record, source):
     print("Rejected two execution statements with the wrong machine")
 
 
-def source_changes(ir, root):
+def source_changes(folder, ir, root, source):
     """Change the exit, the predicate, each guard and each write after the loop."""
     nodes = ir["nodes"]
     function = nodes[root]
@@ -270,9 +270,11 @@ def source_changes(ir, root):
                (nodes[component["left"]], "symbol", nodes[nodes[kind["right"]]["id"]]["symbol"]),
                (component, "integer", 27), (kind, "integer", 32), (clear, "integer", 30), (clear, "integer", 36),
                (mask, "integer", 49), (mask, "type_id", 4), (mask, "left", -1),
-               (locked, "third", locked["right"]), (locked, "type_id", 1), (nodes[locked["right"]], "first", -1),
+               (locked, "third", locked["right"]), (locked, "type_id", 1),
                (component, "coerced_type", 1), (component, "symbol", cursor)]
     reject_ir(ir, root, changes)
+    # An empty branch is a different procedure. It must not pass for the original.
+    reject_stale_source(folder, ir, root, source, [(nodes[locked["right"]], "first", -1)])
 
 
 def check(folder):
@@ -280,7 +282,7 @@ def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     ir, root, source = checked_rows(folder)
     runner(folder, record, source)
-    source_changes(ir, root)
+    source_changes(folder, ir, root, source)
     examples(folder)
     borrowed_tables(folder)
     reject_wasm(folder, record, [

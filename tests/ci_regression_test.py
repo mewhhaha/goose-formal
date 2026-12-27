@@ -45,6 +45,15 @@ class PartialProofs(unittest.TestCase):
         more = check.agreed_parts([*requests, {"function": "one_more"}], compiler)
         self.assertEqual([part - {"one_more"} for part in more], parts)
 
+    def test_known_functions_have_their_own_entry(self):
+        plans = [json.loads((check.ROOT / "examples" / f"{name}.json").read_text()) for name in ("compiler", "agreed", "reported")]
+        general = {r["function"]: r.get("general", False) for plan in plans for r in plan}
+        for request in [r for plan in plans for r in plan]:
+            for name in request.get("known", ()):
+                with self.subTest(caller=request["function"], callee=name):
+                    # The "+" says that the callee's own proof reads its loops with the general rule.
+                    self.assertEqual(general.get(name.lstrip("+")), name.startswith("+"))
+
     def test_callers_stay_with_their_callees(self):
         requests = [{"function": name} for name in "abcdef"]
         requests[1]["known"] = ["+e"]

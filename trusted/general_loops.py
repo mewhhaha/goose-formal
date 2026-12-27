@@ -179,6 +179,7 @@ class GeneralLoops:
         require(slot is not None, "expected a function that writes a record")
         require(n["kind"] == 36 or not (self.builtin(n, "push") or self.builtin(n, "resize") or self.builtin(n, "clear")),
                 "a loop beside a table that grows")
+        require(n["kind"] != 36 or self.named_row(n) is None, "a loop that writes through the name of a row")
         action = self.edit_action(n, scope, slot)
         effect = self.functions[fn["id"]].get("emission")
         if effect is not None:
@@ -308,7 +309,7 @@ class GeneralLoops:
                     init = f"G.Share{{{init}}}"
             else:
                 require(not mutable, "expected an immutable row")
-                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
+                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7 and not self.lives(fn, n):
                     # A borrow shows later changes of its row, and the value that stands for it doesn't.
                     behind = [m for later in tail for m in self.below(later)]
                     if self.written_parts(behind, place.written)[1]:

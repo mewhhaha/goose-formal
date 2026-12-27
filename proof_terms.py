@@ -24,7 +24,7 @@ TOKEN = re.compile(r"λ|=>|->|\(,\)|\(\)|[\w.]+|\S", re.ASCII)
 
 class Reader:
     def __init__(self, src):
-        if len(src) > 3_000_000:
+        if len(src) > 20_000_000:
             raise Unsupported("declaration too large for branch search")
         self.items = TOKEN.findall(src)
         self.pos = 0
@@ -171,6 +171,19 @@ class Term:
             return f"S.apply(~S.{name.split(':')[1]}, {args})"
         return name + "(" + args + ")"
 
+    def brief(self, size=80):
+        """The beginning of the text, for a message. The whole text repeats shared parts and can be endless."""
+        left = size
+
+        def cut(term):
+            nonlocal left
+            left -= 1
+            if left < 0:
+                return Term("$...")
+            return term if not term.args or term.name == "#" else Term(term.name, tuple([cut(a) for a in term.args]))
+
+        return cut(self).pretty()
+
 
 @dataclass(slots=True)
 class Closure:
@@ -263,18 +276,50 @@ def variables(term):
 
 
 def binders(term):
-    if term.name == "#":
-        return set()
-    own = {term.args[0].name} if term.name == FUNCTION else set()
-    return own.union(*(binders(a) for a in term.args))
+    found, seen, waiting = set(), set(), [term]
+    while waiting:
+        term = waiting.pop()
+        if term.name != "#" and term not in seen:
+            seen.add(term)
+            if term.name == FUNCTION:
+                found.add(term.args[0].name)
+            waiting.extend(term.args)
+    return found
+
+
+def rebuilt(term, change=None, stop=None):
+    """Build a term again. Terms share their parts, so each different part is built once.
+
+    `stop` gets a part before its arguments. It returns what stands there
+    instead, or None to go on. `change` gets a part with its new arguments.
+    """
+    built = {}
+
+    def build(term):
+        if term not in built:
+            new = stop(term) if stop else None
+            if new is None and term.name == "#":
+                # The literal can match, but its integer payload isn't a term.
+                new = term
+            if new is None:
+                # A list keeps the stack of the interpreter itself shallow.
+                args = tuple([build(a) for a in term.args])
+                same = all(a is b for a, b in zip(args, term.args, strict=True))
+                new = term if same else Term(term.name, args)
+                new = change(new) if change else new
+            built[term] = new
+        return built[term]
+
+    return build(term)
 
 
 def substitute(term, before, after):
-    if term == before:
-        return after
-    if not term.args or term.name == "#" or (term.name == FUNCTION and term.args[0] == before):
-        return term
-    return Term(term.name, tuple(substitute(a, before, after) for a in term.args))
+    def stop(part):
+        if part == before:
+            return after
+        return part if part.name == FUNCTION and part.args[0] == before else None
+
+    return after if term == before else rebuilt(term, stop=stop)
 
 
 class Book:
@@ -383,7 +428,7 @@ class Book:
         if name == FUNCTION:
             bound, body = term.args
             return Term(FUNCTION, (bound, self.quote(self.unquote(body))))
-        args = tuple(self.unquote(a) for a in term.args)
+        args = tuple([self.unquote(a) for a in term.args])
         if name.startswith("."):
             return wrap(name[1:], *args)
         if name.startswith("Semantics_3a_apply:"):

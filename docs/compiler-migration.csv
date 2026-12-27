@@ -298,6 +298,7 @@ codegen.goose,cg_fill_each,full,same,same,changed
 codegen.goose,cg_fixed_result_channel,full,same,not emitted,not emitted
 codegen.goose,cg_fixed_vectors,full,changed,same,changed
 codegen.goose,cg_float_wrap_body,full,same,same,changed
+codegen.goose,cg_forward_result_channel,partial,same,same,changed
 codegen.goose,cg_forward_span,partial,same,same,changed
 codegen.goose,cg_frame,full,same,same,changed
 codegen.goose,cg_frame_address,full,changed,same,changed

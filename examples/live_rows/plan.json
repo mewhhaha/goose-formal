@@ -1,0 +1,4 @@
+[
+  {"function": "follow", "auto": true, "partial": true},
+  {"function": "share", "auto": true, "partial": true}
+]
