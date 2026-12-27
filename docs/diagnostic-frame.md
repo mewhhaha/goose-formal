@@ -420,6 +420,38 @@ and interpreter profile. A control replays the loop decomposition and
 then fixes only the third initializer's count to 65, omitting its
 final test. BendTT must reject the changed decomposition.
 
+## Scheduled seed and rotation
+
+The [sweep check](../tests/diagnostic_trip_sweep.py) regenerates the
+modular source translation and verifies the two optimized loops that
+visit columns zero through the length of the second input.
+
+```sh
+make extractor
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --sweeps
+```
+
+The [common result](../tests/diagnostic_row_proofs/TripRelation.bend)
+describes the updated rows or a fault. Its two equations relate this
+same result to the source loop and the selected Wasm flow. The
+[machine induction](../tests/diagnostic_row_proofs/TripClock.bend) and
+[source induction](../tests/diagnostic_row_proofs/TripModelClock.bend)
+each follow 66 rounds. This includes the final comparison after cell
+64. The end bound is arbitrary, so an attempted access past cell 64
+must fault in both executions.
+
+The [register proof](../tests/diagnostic_row_proofs/TripRestore.bend)
+tracks the machine state through each backedge. In particular, rotation
+preserves the outer counter, both input lengths and both pointers.
+The [third row proof](../tests/diagnostic_row_proofs/TripCurrent.bend)
+shows that both loops also preserve the entire write history of
+`curr` on every successful exit.
+The three controls change the seed destination index to the exclusive
+end, substitute the old previous row for the current row in the second
+copy, or save the first pointer in place of the second.
+
 ## Remaining work
 
 The source receipt establishes the result and totality under the entry
