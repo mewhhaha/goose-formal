@@ -20,7 +20,7 @@ def inline(lower, helper, ir, files):
             target.replace("import ./Model.bend as Model\n", ""), fragments(ir, files))
 
 
-def attach(data, work, companion):
+def library(data, work, companion):
     source, _, metadata, helper, expressions = companion
     assert metadata["function_index"] == 594
     reader, sig, _ = layout.layout(data).body(594)
@@ -35,6 +35,10 @@ def attach(data, work, companion):
         shutil.copyfile(ROOT / "src" / f"{name}.bend", work / f"{name}.bend")
     for path in (HERE / "diagnostic_row_proofs").glob("Diagnostic*.bend"):
         shutil.copyfile(path, work / path.name)
+
+
+def attach(data, work, companion):
+    library(data, work, companion)
     with (work / "Verify.bend").open("a") as out:
         for name in ("Guards", "Zero", "Join", "Recurrence", "Fold", "Swap", "Loops"):
             out.write(f"import ./Diagnostic{name}.bend as {name}\n")

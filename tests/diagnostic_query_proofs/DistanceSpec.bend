@@ -4,6 +4,7 @@ import ./DistanceLetter.bend as L
 import ./DistanceCells.bend as C
 import ./DistanceSweep.bend as P
 import ./DistanceTrace.bend as T
+import ./DistanceMinimum.bend as N
 import ./DistanceGuard.bend as G
 import ./DistanceGap.bend as H
 
@@ -21,7 +22,7 @@ def walk(left:Nat,+xs:List<&2,Nat>,+ys:List<&2,Nat>,+limit:Nat,
       +m = row(xs,ys,a,b,c,i)
       +next = T.values(m)
       +end : Nat = 1n+S.count(ys)
-      G.choose(T.best(m),limit,walk(k,xs,ys,limit,P.first(end,0n,a,b,next),P.second(end,0n,b,next),next,1n+i))
+      G.choose(N.least(S.count(ys),next),limit,walk(k,xs,ys,limit,P.first(end,0n,a,b,next),P.second(end,0n,b,next),next,1n+i))
 
 def continued(k:Nat,xs:List<&2,Nat>,+ys:List<&2,Nat>,limit:Nat,
               a:List<&2,List<&2,Nat>>,+b:List<&2,List<&2,Nat>>,+c:List<&2,List<&2,Nat>>,i:Nat) -> Nat:
