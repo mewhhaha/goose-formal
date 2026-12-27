@@ -125,6 +125,8 @@ class Text:
         self.local = local
         self.uses = {}
         self.names = {}
+        # Terms whose text comes from a statement and never changes.
+        self.pinned = set()
         self.definitions = []
         # The variables of the goal that stand for tests, with their types.
         self.tests = {}
@@ -183,7 +185,7 @@ class Text:
     def lighten(self):
         """Name every long source tree from now on, and write what holds one again."""
         self.light = True
-        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG}
+        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG or term in self.pinned}
 
     def parts(self, term):
         """How many parts the text of a term has. Terms share their parts, so it can be far longer than they are."""

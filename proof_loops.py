@@ -3521,9 +3521,10 @@ def turn(plan, lemmas, key, kind):
     begun = [substitute(s, {"n": Term(".Succ", (var(rest),))}) for s in lemma.sides]
     if plan.narrow:
         # The kernel runs two programs that differ in the name of a part. So the round is spelled as in the statement.
-        search.text.names = {
-            substitute(term, {"n": Term(".Succ", (var(rest),))}): re.sub(r"\bn\b", f"1n+{rest}", text)
-            for term, text in stated(plan, lemma).names.items() if "n" in variables(term)}
+        whole = stated(plan, lemma)
+        texts = {**whole.names, **{t: whole.show(t) for side in lemma.sides for t in (side, *side.args) if t.args}}
+        search.text.names = {substitute(term, {"n": Term(".Succ", (var(rest),))}): re.sub(r"\bn\b", f"1n+{rest}", text) for term, text in texts.items()}
+        search.text.pinned = set(search.text.names)
     proof = search.prove(*map(plan.normal, begun))
     if plan.hidden or plan.narrow:
         proof = search.by_side(begun, list(map(plan.normal, begun)), proof)
