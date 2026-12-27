@@ -1267,6 +1267,25 @@ def copied_index(n, nodes):
     return value if value is not None and value["kind"] == 22 else None
 
 
+def returned_row(entry, field, outer, record, nodes, owner):
+    """Returning a whole row by value reads every column of this table."""
+    if not entry or entry["built"]["id"] != record["id"]:
+        return False
+    root = nodes[entry["root"]]
+    params = {n["symbol"] for n in siblings(root["first"], nodes)
+              if n["kind"] == 4 and n["type_id"] == owner["id"]}
+    for ret in nodes.values():
+        if ret["kind"] != 33 or ret["symbol"] != root["symbol"] or ret["first"] not in nodes:
+            continue
+        index = nodes[ret["first"]]
+        if (ret["next"] == index["next"] == index["first"] == index["symbol"] == -1
+                and index["integer"] == 0 and index["right"] in nodes
+                and nodes[index["right"]]["type_id"] in (4, 5, 7)
+                and row_of_field(index, field, outer, record, nodes, owner, params)):
+            return True
+    return False
+
+
 def copied_items(field, outer, record, nodes, tokens, owner, owners):
     """Assignments from the by-value scan of one copy of the receiver's table."""
     if outer["kind"] != 5 or outer["array_kind"] != 3 or outer["flags"]:
@@ -1877,7 +1896,7 @@ def visited_items(field, outer, record, nodes, tokens, views, bindings, changed)
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, copied=False, queried=None,
-                 stepped=False, entries=False, known=()):
+                 stepped=False, entries=False, known=(), result=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -2025,7 +2044,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         declared = [c["id"] for c in siblings(record["first"], nodes)]
         if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
             used.update(declared)
-    offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
+    every = append or bool(placed) or returned_row(result, field, outer, record, nodes, record_owner)
+    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -2607,6 +2627,7 @@ def projected_fields(capture, record, stored=None):
                                              "resized" in entry, views, keyed=keyed, extended=extended,
                                              looped="loops" in entry, copied=loop_writer(capture["functions"]), stepped="steps" in (entry.get("emission") or {}),
                                              entries="placed" in entry, known=known_statements(capture, nodes),
+                                             result=entry if "built" in entry and "loops" in entry else None,
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -4640,6 +4661,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 if listing and answering:
                     raise ValueError("a local array beside a written record and a result")
                 name, keep = ("listing", "+") if listing else ("looped__answer" if answering else "looped", "")
+                if signature.get("built"):
+                    if listing or answering or "local" in signature["built"]:
+                        raise ValueError("expected a read-only loop returning a record")
+                    name = "looped__built"
                 runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
@@ -5081,6 +5106,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
         if pin:
             audit_profile(module, target, functions, signature)
+        elif root.get("built") and "loops" in root:
+            raise ValueError("a loop returning a record requires a pinned result layout")
         elif root.get("emission") and any("OpenList" in tags for tags, _ in functions.values()):
             raise ValueError("a table copy requires a pinned channel reservation")
         if "\nEncode_3a_scratch :" in kernel:

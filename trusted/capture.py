@@ -1159,6 +1159,9 @@ class Capture:
             if self.results and self.receiver is not None:
                 require(runner == "looped", "a local array beside a written record and a result")
                 runner = "looped_answer"
+            if self.built:
+                require(runner == "looped" and "local" not in self.built, "expected a read-only loop returning a record")
+                runner = "looped_built"
             return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
@@ -5017,6 +5020,16 @@ class Projection(KnownCalls, GeneralLoops):
         return (value is not None and self.value_parameter(n["type_id"]) and not n["flags"] & (1 << 23)
                 and (value["kind"] == 26 or n["flags"] & 1 and value["kind"] in (17, 22)))
 
+    def row_fields(self, layout, table, source):
+        """Read a complete row, interpreting flags as Booleans."""
+        require(layout["id"] == table["row"] and layout["fields"] == table["fields"]
+                and layout["bytes"] == table["stride"], "wrong returned row layout")
+        start = "G.EmptyFields{}"
+        for i, (field, kind) in reversed(list(enumerate(zip(layout["fields"], layout["types"], strict=True)))):
+            require(self.observe_field(row(self.nodes, field), table) == i, "wrong column order")
+            start = f"G.Fields{{{i}n, {self.column_value(kind, f'G.Member{{{source}n, {i}n}}')}, {start}}}"
+        return start
+
     def keep_record(self, fn, n, scope, entry):
         """Bind such a local. Every change of a field makes its next version."""
         value, ty = row(self.nodes, n["right"]), n["type_id"]
@@ -5030,10 +5043,7 @@ class Projection(KnownCalls, GeneralLoops):
             tab, table = self.row_index(value, scope)
             source = self.hidden_slot(fn, -1 - n["id"], n)
             steps.append(f"G.Let{{{source}n, G.Share{{G.Index{{{tab}, {self.row_key(value, scope)}}}}}, ")
-            start = "G.EmptyFields{}"
-            for i, (field, kind) in reversed(list(enumerate(zip(layout["fields"], layout["types"], strict=True)))):
-                require(self.observe_field(row(self.nodes, field), table) == i, "wrong column order")
-                start = f"G.Fields{{{i}n, {self.column_value(kind, f'G.Member{{{source}n, {i}n}}')}, {start}}}"
+            start = self.row_fields(layout, table, source)
         else:
             start = self.term(value["id"], scope)
             if value["kind"] == 26:
@@ -12511,6 +12521,12 @@ class Projection(KnownCalls, GeneralLoops):
         low = actual == [5] and results == [4] and values[0]["kind"] == 18
         require(actual == results or widen or low or view or (actual == [6] and results == [5]), "wrong return types")
         last = values[-1]
+        if self.general and "built" in entry and last["kind"] == 22:
+            tab, table = self.row_index(last, scope)
+            slot = self.hidden_slot(fn, -1 - last["id"], last)
+            fields = self.row_fields(entry["built"], table, slot)
+            value = f"G.Index{{{tab}, {self.row_key(last, scope)}}}"
+            return f"G.Let{{{slot}n, {value}, G.Return{{{fields}}}}}"
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
                 and row(self.nodes, last["first"])["type_id"] == entry["reference"]["id"]
                 or self.cell_call(entry, last)):

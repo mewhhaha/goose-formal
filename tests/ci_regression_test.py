@@ -110,11 +110,14 @@ class PartialProofs(unittest.TestCase):
               patch.object(check, "print", create=True),
               patch("read_rehash.check") as rehash,
               patch("list_rehash.check") as rebuild,
+              patch("counting_rows.check") as counted,
               patch("known_calls.writers", return_value=(1, 1)) as writers):
             for group in (check.agreed_1, check.agreed_2, check.agreed_3):
                 group(Path(tmp))
             rehash.assert_called_once_with(Path(tmp) / "life_reads_rehash")
             rebuild.assert_called_once_with(Path(tmp) / "life_list_rehash")
+            self.assertCountEqual([c.args[0].name for c in counted.call_args_list],
+                                  ["check_binding_at", "check_interval_at"])
             writers.assert_called_once_with(Path(tmp) / "cc_run_skip", Path(tmp) / "cc_number", Path(tmp))
             self.assertCountEqual([c.args[-1].name for c in run.call_args_list], names)
         self.assertCountEqual(scheduled, expected)

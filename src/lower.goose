@@ -3174,6 +3174,22 @@ fn keeps_record(ir: IR, n: Node) -> bool {
     return kind == N_PRODUCT || (n.flags & F_VAR) != 0 && (kind == N_NAME || kind == N_INDEX);
 }
 
+// Copy a checked row to a record, decoding every Boolean field.
+fn row_fields(ir: IR, ty: i64, row: i64, out: u8[>..]&) {
+    var field = ir.types[ty].first;
+    var count = 0;
+    while field >= 0 {
+        out.append(str("S.put(", count, "n, "));
+        if ir.nodes[field].ty == BOOL { out.append(str("S.binary(S.Ne{}, S.Exact{}, S.member(v", row, ", ", count, "n), S.word(0n))")); }
+        else { out.append(str("S.member(v", row, ", ", count, "n)")); }
+        out.append(", ");
+        field = ir.nodes[field].next;
+        count++;
+    }
+    out.append("S.blank()");
+    for i in count { out.push(')'); }
+}
+
 // Bind such a local. The caller closes what is returned.
 fn keep_record(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, work: Work&, out: u8[>..]&) -> i64 {
     let value = ir.nodes[n.right];
@@ -3189,18 +3205,7 @@ fn keep_record(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, work: Work&, o
         out.append(str(", +v", row, " => S.chain("));
         bindings.push(Binding { -1, -1 });
         close++;
-        var field = ir.types[n.ty].first;
-        var count = 0;
-        while field >= 0 {
-            out.append(str("S.put(", count, "n, "));
-            if ir.nodes[field].ty == BOOL { out.append(str("S.binary(S.Ne{}, S.Exact{}, S.member(v", row, ", ", count, "n), S.word(0n))")); }
-            else { out.append(str("S.member(v", row, ", ", count, "n)")); }
-            out.append(", ");
-            field = ir.nodes[field].next;
-            count++;
-        }
-        out.append("S.blank()");
-        for i in count { out.push(')'); }
+        row_fields(ir, n.ty, row, out);
     } else { expr(c, n.right, work, out); }
     out.append(str(", +v", bindings.len, " => "));
     bindings.push(Binding { n.symbol, n.ty });
@@ -3416,6 +3421,14 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     }
     let second = ir.nodes[ret.first].next;
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
+    if work.general && ir.nodes[ret.first].kind == N_INDEX && built_record(ir, c.function, expected.ty) {
+        out.append("S.bind(");
+        expr(c, ret.first, work, out);
+        out.append(str(", +v", c.bindings.len, " => "));
+        row_fields(ir, expected.ty, c.bindings.len, out);
+        out.push(')');
+        return;
+    }
     if expected.ty == BYTES { work.memory = true; }
     if work.revising && returns_receiver(ir, c.function, ret.first) &&
        (ir.nodes[ret.first].kind != N_CALL || query_argument(ir, c.function, ret.first) >= 0) {

@@ -2687,6 +2687,18 @@ writes out the constant.
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
+A counted walk can return an input row by value. In `check_binding_at`
+and `check_interval_at`, each round follows a link and increments a
+counter. After the loop, the function indexes the table once more and
+returns all columns of that row. Both proofs use one more round than
+there are input rows, including the final test. The requested index
+can exceed that bound, the links can cycle, or the final subscript can
+be invalid. These are [partial proofs](../examples/agreed.json), with
+agreement only where the bounded source gives an answer. The
+[tests](../tests/counting_rows.py) change the limit, step, exit and
+final copy, and [run both bodies](../tests/counting_rows.mjs) with
+cyclic and terminating chains.
+
 [Generated programs](../tests/loop_sources.py) compare the captured
 meaning with native runs, including programs that have to fault and loops
 over texts.

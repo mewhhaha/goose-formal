@@ -2318,6 +2318,13 @@ its first store, and a store with another width, into the middle of a
 field or outside the record fails. The result must be the same address,
 and a field that was never stored makes the answer a fault.
 
+`looped_built` runs the bounded loops of a query with that same result
+address. A whole-row return copies a row of the input table to the
+unset result. Both addresses must point to the start of their records.
+The byte count must equal the row stride and span every field in order,
+with matching offsets and widths. The [machine tests](../tests/FitCases.bend)
+cover short and long copies, misplaced addresses and missing fields.
+
 A function can also copy a record into its frame, change the copy and
 return it. The frame then starts with that record. `run_drafted` gives
 the frame the same unset layout, checks that the record fits, and moves

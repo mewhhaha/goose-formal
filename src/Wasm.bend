@@ -2018,6 +2018,19 @@ def row_scalars(values: List<&2,Nat>, done: List<&2,S.Cell>) -> List<&2,S.Cell>:
     case Nil{}: done
     case x <> rest: row_scalars(rest,S.Scalar{x} <> done)
 
+# Only an unset, packed record can be the destination of a whole-row
+# return. An invalid layout must fail given_fits, even at the last field.
+def result_columns(layout: Slot) -> Slot:
+  match layout:
+    case Entry{at,key,Column{0n,0n,width,Unknown{}},rest}: Column{at,key,width,result_columns(rest)}
+    case Unknown{}: Unknown{}
+    case _: Position{}
+
+def returned_cells(data: Slot, +i: Nat) -> Slot:
+  match data:
+    case Cell{at,value,rest}: Entry{at,i,value,returned_cells(rest,1n+i)}
+    case _: Unknown{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case RowArgument{size,values} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{0n,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
@@ -2043,6 +2056,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
           ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
           data = project(cols,S.row_at(xs,i))
           Fork{ok,Run{ls,s,Revising{sp,xs,top,data}},Trap{}}
+        case _: Trap{}
+    case Record{ptr,0n,RowData{+stride,+data}} Editing{sp,fields} width:
+      match dst:
+        case Mutable{dest,0n,initial}:
+          ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
+          Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
         case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
@@ -5561,6 +5580,12 @@ def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Ca
   +ls = ls
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
+
+# A read-only loop may finish by returning a packed row. As for
+# run_built, the caller supplies the address of the result.
+def looped_built(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +code = code
+  observe_built(looped_within(with_trips(code,width,trips,callees),opened_result(ls),m,allowance(code)))
 
 # The number that a function returns, beside the record at the same exit.
 # The original global must have been restored, as in observe.

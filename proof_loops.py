@@ -3544,7 +3544,15 @@ import ./LAWS.bend as L
     if capture.emission:
         machine = procedure(capture, target, started, limits)
     else:
-        machine = Term("Wasm_3a_looped" + ("__calling" if callee else "__answer" if capture.results and capture.receiver is not None else ""), (
+        if callee:
+            runner = "Wasm_3a_looped__calling"
+        elif capture.built:
+            runner = "Wasm_3a_looped__built"
+        elif capture.results and capture.receiver is not None:
+            runner = "Wasm_3a_looped__answer"
+        else:
+            runner = "Wasm_3a_looped"
+        machine = Term(runner, (
             Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
     code, execution = loop_literal(plan, literal, Term("Target_3a_code"), "initial_code", True)
     if execution:

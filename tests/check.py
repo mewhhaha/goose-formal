@@ -4668,6 +4668,9 @@ def agreed(work, index):
             elif name == "life_list_rehash":
                 import list_rehash
                 list_rehash.check(folder)
+            elif name in ("check_binding_at", "check_interval_at"):
+                import counting_rows
+                counting_rows.check(folder)
     if "cc_run_skip" in own:
         import known_calls
         pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)

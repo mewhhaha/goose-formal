@@ -392,3 +392,50 @@ def before_row_copy_refused() ->
   {W.held_ordinary(W.Load32{0n},W.Push{W.Frame{32n},W.EmptyStack{}},W.BaseLocals{},
     scan_state(W.Scanning{W.Unknown{}}),0n,56n) == W.Trap{} : W.Flow}:
   {==}
+
+# A by-value return copies the entire row to an unset result. The
+# source and destination must both point at the beginning of a record.
+def return_fields() -> W.Slot:
+  W.Entry{0n,0n,W.Column{0n,0n,W.Word{},W.Unknown{}},
+    W.Entry{8n,1n,W.Column{0n,0n,W.Boolean{},W.Unknown{}},W.Unknown{}}}
+
+def return_copy(from: Nat, to: Nat, n: Nat, stride: Nat, tail: W.Slot, fields: W.Slot) -> W.Flow:
+  row : W.Slot = W.Record{99n,from,W.RowData{stride,W.Cell{0n,W.Long{7n},tail}}}
+  W.transfer(row,W.Editing{W.Saved{},fields},n,W.Mutable{40n,to,return_fields()},W.BaseLocals{},W.EmptyStack{})
+
+def return_row(from: Nat, to: Nat, n: Nat, stride: Nat) -> W.Flow:
+  return_copy(from,to,n,stride,W.Cell{8n,W.Flag{True{}},W.Unknown{}},return_fields())
+
+def copied_full_row() -> {return_row(0n,0n,9n,9n) ==
+  W.Run{W.BaseLocals{},W.EmptyStack{},W.Editing{W.Saved{},
+    W.Entry{0n,0n,W.Long{7n},W.Entry{8n,1n,W.Flag{True{}},W.Unknown{}}}}} : W.Flow}:
+  {==}
+
+def offset_source_refused() -> {return_row(1n,0n,9n,9n) == W.Trap{} : W.Flow}:
+  {==}
+
+def offset_destination_refused() -> {return_row(0n,1n,9n,9n) == W.Trap{} : W.Flow}:
+  {==}
+
+def short_result_refused() -> {return_row(0n,0n,8n,9n) == W.Trap{} : W.Flow}:
+  {==}
+
+def long_result_refused() -> {return_row(0n,0n,10n,9n) == W.Trap{} : W.Flow}:
+  {==}
+
+def wrong_result_stride_refused() -> {return_row(0n,0n,10n,10n) == W.Trap{} : W.Flow}:
+  {==}
+
+def missing_flag_refused() ->
+  {return_copy(0n,0n,9n,9n,W.Unknown{},return_fields()) == W.Trap{} : W.Flow}:
+  {==}
+
+def byte_for_flag_refused() ->
+  {return_copy(0n,0n,9n,9n,W.Cell{8n,W.Small{1n},W.Unknown{}},return_fields()) == W.Trap{} : W.Flow}:
+  {==}
+
+def stale_result_refused() ->
+  {return_copy(0n,0n,8n,8n,W.Unknown{},
+    W.Entry{0n,0n,W.Column{0n,0n,W.Word{},W.Unknown{}},
+      W.Entry{8n,1n,W.Flag{False{}},W.Unknown{}}}) == W.Trap{} : W.Flow}:
+  {==}

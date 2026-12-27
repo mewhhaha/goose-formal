@@ -18,6 +18,7 @@ import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { stepWriters, stepWriter } from "./step_writers.mjs";
 import { readRehash } from "./read_rehash.mjs";
 import { listRehash } from "./list_rehash.mjs";
+import { countingRow } from "./counting_rows.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1762,6 +1763,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (name === "check_binding_at" || name === "check_interval_at") {
+  countingRow(name, call, instance.exports, wasm);
 } else if (name === "life_list_rehash") {
   listRehash(call, instance.exports, wasm);
 } else if (name === "life_reads_rehash") {
