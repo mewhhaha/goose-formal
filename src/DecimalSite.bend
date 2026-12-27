@@ -27,7 +27,7 @@ def top(p: Site) -> Nat:
 # cannot be proved.
 def site(code: W.Code,room: Nat) -> Site:
   match code:
-    case W.Step{W.ReadFrame{},W.Step{W.Tee{2n},W.Step{W.Small32{40n},_}}}: Site{20n,19n,48n}
+    case W.Step{W.ReadFrame{},W.Step{W.Tee{2n},W.Step{W.Small32{40n},_}}}: Site{room,19n,48n}
     case _: Site{room,51n,72n}
 
 # The code that follows a loop, one level of blocks at a time.

@@ -327,3 +327,61 @@ law canon:
 
 def canon(x,fit):
   spelled(19n,x,K.capacity(x,fit))
+
+# Each remaining division can contribute at most one byte.
+def count(k: Nat,x: Nat,+zs: List<&2,Nat>) ->
+  G.Le(S.count(S.decimal(k,x,zs)),Nat.add(k,S.count(zs))):
+  match k x:
+    case +n 0n:
+      %Equal.sym(List<&2,Nat>,S.decimal(n,0n,zs),zs,nothing(n,zs)) :
+        G.Le(S.count(_),Nat.add(n,S.count(zs)))
+      after_prefix(n,S.count(zs))
+    case 0n 1n+y: reflexive(S.count(zs))
+    case 1n++n 1n++y:
+      %A.right_succ(n,S.count(zs)) :
+        G.Le(S.count(S.decimal(n,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)),_)
+      count(n,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
+
+# Even zero takes one byte. For a nonzero input this is the first
+# digit produced by the loop, wherever the other divisions stop.
+def retained(k: Nat,x: Nat,+b: Nat,+zs: List<&2,Nat>) ->
+  G.Le(1n,S.count(S.decimal(k,x,b <> zs))):
+  match k x:
+    case 0n 0n: Unit{}
+    case 1n+_ 0n: Unit{}
+    case 0n 1n+_: Unit{}
+    case 1n+j 1n++y:
+      retained(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)),b <> zs)
+
+def positive(+x: Nat) -> G.Le(1n,S.count(text(x))):
+  match x:
+    case 0n: Unit{}
+    case 1n++y: retained(19n,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)),[])
+
+def below(+x: Nat,+cap: Nat,fit: G.Le(S.count(text(x)),cap)) ->
+  G.Le(S.count(S.decimal(20n,x,[])),cap):
+  match x:
+    case 0n: Unit{}
+    case 1n+y: fit
+
+def bound(+x: Nat) -> G.Le(S.count(text(x)),20n):
+  match x:
+    case 0n: Unit{}
+    case 1n++y: count(20n,1n+y,[])
+
+# A known magnitude limit may be tighter than the loop fuel.
+def quotient(+j: Nat,+z: Nat,both: Z.Below(Nat.div(1n+z,10n),K.power(j,10n)) & Z.Below(Nat.mod(1n+z,10n),10n)) ->
+  Z.Below(Nat.div(1n+z,10n),K.power(j,10n)):
+  (fits,_) = both
+  fits
+
+def limited(+k: Nat,+x: Nat,+zs: List<&2,Nat>,fit: Z.Below(x,K.power(k,10n))) ->
+  G.Le(S.count(S.decimal(1n+k,x,zs)),Nat.add(k,S.count(zs))):
+  match k x:
+    case +j 0n: after_prefix(j,S.count(zs))
+    case 0n 1n++z: G.absurd(G.Le(S.count(S.decimal(1n,1n+z,zs)),S.count(zs)),G.never(z,fit))
+    case 1n++j 1n++z:
+      %A.right_succ(j,S.count(zs)) :
+        G.Le(S.count(S.decimal(1n+j,Nat.div(1n+z,10n),Nat.add(48n,Nat.mod(1n+z,10n)) <> zs)),_)
+      limited(j,Nat.div(1n+z,10n),Nat.add(48n,Nat.mod(1n+z,10n)) <> zs,
+        quotient(j,z,N.places(9n,K.power(j,10n),1n+z,Nat.div(1n+z,10n),Nat.mod(1n+z,10n),fit,V.magnitude(1n+z,9n))))

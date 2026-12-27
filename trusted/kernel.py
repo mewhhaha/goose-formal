@@ -4283,6 +4283,21 @@ def loop_arguments(wasm, limits):
                         plus=lambda a, b: f"(Nat.add {a} {b})")
 
 
+def decimal_slots(word):
+    """The direct decimal writer with its actual output length and any extra room.
+
+    x0 is the prefix, x1 the input word, x2 the buffer address and x4 the extra room.
+    The main execution theorem still supplies the fixed reservation for linked calls.
+    """
+    bits = "(Semantics_3a_bits64 x1)"
+    digits = (f"(Semantics_3a_signed__digits +{bits})" if word == 5 else
+              f"(Semantics_3a_digits__of +{nat(20)} {bits})")
+    room = f"(Nat.add x4 (Semantics_3a_count {digits}))"
+    out = constructor("Wasm_3a_Output", "x2", "x0", room, constructor("Wasm_3a_Unknown"))
+    base = constructor("Wasm_3a_SetAt", nat(0), out, constructor("Wasm_3a_BaseLocals"))
+    return constructor("Wasm_3a_SetAt", nat(1), constructor("Wasm_3a_Wide", bits), base)
+
+
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
                  breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
                  limits=None, listing=False, partial=False):
@@ -4736,6 +4751,19 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         expected["Target_3a_execution"] = (bind(inputs) + premise
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True, guarded)
+        # A writer may prove a tighter reservation than its call interface.
+        # Check the whole unguarded statement, including the actual instructions
+        # and both inputs, before recording the smaller memory assumption.
+        if "\nBACKEND_3a_capacity :" in kernel:
+            if (params not in ([12, 5], [12, 9]) or not memory or signature["results"]
+                    or not signature.get("writer", {}).get("scratch_loops") or pointers != 1
+                    or guarded or partial or contracts or records or wasm.get("spare_bytes") != 20
+                    or any(key in wasm for key in ("spare_lengths", "static_data"))
+                    or runner != f"(Wasm_3a_run Target_3a_code {slots} x{m})"):
+                raise ValueError("unexpected inputs of a decimal reservation")
+            direct = f"(Wasm_3a_run Target_3a_code {decimal_slots(params[1])} x{m})"
+            expected["BACKEND_3a_capacity"] = (bind([*inputs, "Nat"], reuse=True)
+                + f"{{{direct} == {evaluate(m)} : Semantics_3a_Value}}")
     if partial:
         # The code gives each answer of the source. When there is one stays open.
         if contracts is not None or post is not None:

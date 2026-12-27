@@ -72,25 +72,25 @@ def rest() -> H.Rest:
   rest_of(found())
 
 # The code after the loop is at the same level, so no label is left.
-def settle(a: W.Code,r: H.Rest,f: W.Flow,+m: Nat,+limit: Nat) -> S.Value:
-  H.settle(Loop.site(),r,H.proceed(Loop.site(),a,f,m,limit),m,limit)
+def settle(+cap: Nat,a: W.Code,r: H.Rest,f: W.Flow,+m: Nat,+limit: Nat) -> S.Value:
+  H.settle(Loop.space(cap),r,H.proceed(Loop.space(cap),a,f,m,limit),m,limit)
 
-def follow(+a: W.Code,+r: H.Rest,f: W.Flow,+m: Nat,+limit: Nat) -> S.Value:
+def follow(+cap: Nat,+a: W.Code,+r: H.Rest,f: W.Flow,+m: Nat,+limit: Nat) -> S.Value:
   match f:
-    case W.Fork{t,x,y}: S.choose(S.bit(t),follow(a,r,x,m,limit),follow(a,r,y,m,limit))
-    case other: settle(a,r,other,m,limit)
+    case W.Fork{t,x,y}: S.choose(S.bit(t),follow(cap,a,r,x,m,limit),follow(cap,a,r,y,m,limit))
+    case other: settle(cap,a,r,other,m,limit)
 
-def followed(+a: W.Code,+r: H.Rest,+f: W.Flow,+m: Nat,+limit: Nat) ->
-  {settle(a,r,f,m,limit) == follow(a,r,f,m,limit) : S.Value}:
+def followed(+cap: Nat,+a: W.Code,+r: H.Rest,+f: W.Flow,+m: Nat,+limit: Nat) ->
+  {settle(cap,a,r,f,m,limit) == follow(cap,a,r,f,m,limit) : S.Value}:
   match f:
     case W.Fork{+t,+x,+y}:
-      +p = Loop.site()
+      +p = Loop.space(cap)
       +l = H.proceed(p,a,x,m,limit)
       +k = H.proceed(p,a,y,m,limit)
-      %followed(a,r,x,m,limit) :
-        {settle(a,r,W.Fork{t,x,y},m,limit) == S.choose(S.bit(t),_,follow(a,r,y,m,limit)) : S.Value}
-      %followed(a,r,y,m,limit) :
-        {settle(a,r,W.Fork{t,x,y},m,limit) == S.choose(S.bit(t),settle(a,r,x,m,limit),_) : S.Value}
+      %followed(cap,a,r,x,m,limit) :
+        {settle(cap,a,r,W.Fork{t,x,y},m,limit) == S.choose(S.bit(t),_,follow(cap,a,r,y,m,limit)) : S.Value}
+      %followed(cap,a,r,y,m,limit) :
+        {settle(cap,a,r,W.Fork{t,x,y},m,limit) == S.choose(S.bit(t),settle(cap,a,r,x,m,limit),_) : S.Value}
       %Equal.sym(W.Flow,H.proceed(p,a,W.Fork{t,x,y},m,limit),W.Fork{t,l,k},H.ahead(p,a,t,x,y,m,limit)) :
         {H.settle(p,r,_,m,limit) == S.choose(S.bit(t),H.settle(p,r,l,m,limit),H.settle(p,r,k,m,limit)) : S.Value}
       H.apart(p,r,t,l,k,m,limit)
@@ -99,131 +99,171 @@ def followed(+a: W.Code,+r: H.Rest,+f: W.Flow,+m: Nat,+limit: Nat) ->
     case W.Exited{_,_}: {==}
     case W.Trap{}: {==}
 
-def output(ptr: Nat,xs: List<&2,Nat>) -> W.Slot:
-  H.output(Loop.site(),ptr,xs)
+def output(+cap: Nat,ptr: Nat,xs: List<&2,Nat>) -> W.Slot:
+  H.output(Loop.space(cap),ptr,xs)
 
 # The locals at the head of the loop, as the back edge arranges them.
-def seed(+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat) -> W.Locals:
-  low : W.Locals = W.SetAt{3n,output(ptr,xs),W.SetAt{2n,W.Frame{0n},W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,output(ptr,xs),ls}}}}
+def seed(+cap: Nat,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat) -> W.Locals:
+  low : W.Locals = W.SetAt{3n,output(cap,ptr,xs),W.SetAt{2n,W.Frame{0n},W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,output(cap,ptr,xs),ls}}}}
   mid : W.Locals = W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.Frame{at},W.SetAt{5n,W.Flag{b},W.SetAt{4n,W.Frame{72n},low}}}}
   W.SetAt{11n,W.Wide{x},W.SetAt{10n,W.get(ls,10n),W.SetAt{9n,W.get(ls,9n),W.SetAt{8n,W.get(ls,8n),mid}}}}
 
-def carried(+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat,i: Nat,q: Nat) -> W.Locals:
-  W.SetAt{11n,W.Wide{q},W.SetAt{6n,W.Frame{i},seed(ls,b,ptr,xs,at,x)}}
+def carried(+cap: Nat,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat,i: Nat,q: Nat) -> W.Locals:
+  W.SetAt{11n,W.Wide{q},W.SetAt{6n,W.Frame{i},seed(cap,ls,b,ptr,xs,at,x)}}
 
-def state(+xs: List<&2,Nat>,mem: W.Locals) -> W.State:
-  H.state(Loop.site(),xs,mem)
+def state(+cap: Nat,+xs: List<&2,Nat>,mem: W.Locals) -> W.State:
+  H.state(Loop.space(cap),xs,mem)
 
-def run(+n: Nat,+a: W.Code,+r: H.Rest,ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat,mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
-  follow(a,r,W.rounds(n,ops(),W.scheduled(n,ops(),seed(ls,b,ptr,xs,at,x),state(xs,mem),m),m),m,limit)
+def run(+cap: Nat,+n: Nat,+a: W.Code,+r: H.Rest,ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,at: Nat,x: Nat,mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
+  follow(cap,a,r,W.rounds(n,ops(),W.scheduled(n,ops(),seed(cap,ls,b,ptr,xs,at,x),state(cap,xs,mem),m),m),m,limit)
 
 # The stored byte keeps the low bits of the sum.
 def ascii(r: Nat) -> Nat:
   B.low(8n,B.low(32n,48n+r))
 
-def written(+a: W.Code,+r: H.Rest,ls: W.Locals,mem: W.Locals,+xs: List<&2,Nat>,+m: Nat,+limit: Nat) -> S.Value:
-  settle(a,r,W.Run{ls,W.EmptyStack{},state(xs,mem)},m,limit)
+def written(+cap: Nat,+a: W.Code,+r: H.Rest,ls: W.Locals,mem: W.Locals,+xs: List<&2,Nat>,+m: Nat,+limit: Nat) -> S.Value:
+  settle(cap,a,r,W.Run{ls,W.EmptyStack{},state(cap,xs,mem)},m,limit)
 
 # Every turn stores a digit. A zero quotient ends the loop.
-def turned(+n: Nat,+a: W.Code,+r: H.Rest,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+at: Nat,+x: Nat,+i: Nat,+c: Nat,+mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
-  +fail = settle(a,r,W.Trap{},m,limit)
+def turned(+cap: Nat,+n: Nat,+a: W.Code,+r: H.Rest,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+at: Nat,+x: Nat,+i: Nat,+c: Nat,+mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
+  +fail = settle(cap,a,r,W.Trap{},m,limit)
   +q = Nat.div(x,10n)
-  +next = carried(ls,b,ptr,xs,at,x,i,q)
+  +next = carried(cap,ls,b,ptr,xs,at,x,i,q)
   +kept : W.Locals = W.SetAt{i,W.Small{c},mem}
   S.choose(S.bit(Nat.is_le(Nat.add(i,1n),72n)),
     S.choose(S.bit(Bool.not(Nat.is_eq(q,0n))),
-      run(n,a,r,next,b,ptr,xs,i,q,kept,m,limit),
-      written(a,r,next,kept,xs,m,limit)),fail)
+      run(cap,n,a,r,next,b,ptr,xs,i,q,kept,m,limit),
+      written(cap,a,r,next,kept,xs,m,limit)),fail)
 
-def step(+n: Nat,+a: W.Code,+r: H.Rest,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+i: Nat,+x: Nat,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {run(1n+n,a,r,ls,b,ptr,xs,1n+i,x,mem,m,limit) == turned(n,a,r,ls,b,ptr,xs,1n+i,x,i,ascii(Nat.mod(x,10n)),mem,m,limit) : S.Value}:
+def step(+cap: Nat,+n: Nat,+a: W.Code,+r: H.Rest,+ls: W.Locals,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+i: Nat,+x: Nat,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {run(cap,1n+n,a,r,ls,b,ptr,xs,1n+i,x,mem,m,limit) == turned(cap,n,a,r,ls,b,ptr,xs,1n+i,x,i,ascii(Nat.mod(x,10n)),mem,m,limit) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+j: {==}
 
 # The code after the loop, from any position of the finished digits.
-def signed(+i: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
-  written(after(),rest(),carried(ls,True{},ptr,xs,at,x,i,q),H.digits(zs,i,mem),xs,m,limit)
+def signed(+cap: Nat,+i: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
+  written(cap,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,q),H.digits(zs,i,mem),xs,m,limit)
 
-def signed0(+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(72n,q,x,at,ls,ptr,xs,[],mem,m,limit) == Loop.result(xs,45n <> []) : S.Value}:
-  {==}
+def signed0(+extra: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(1n+extra,72n,q,x,at,ls,ptr,xs,[],mem,m,limit) == Loop.result(xs,45n <> []) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed1(+d0: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(71n,q,x,at,ls,ptr,xs,[d0],mem,m,limit) == Loop.result(xs,45n <> [d0]) : S.Value}:
-  {==}
+def signed1(+extra: Nat,+d0: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(2n+extra,71n,q,x,at,ls,ptr,xs,[d0],mem,m,limit) == Loop.result(xs,45n <> [d0]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed2(+d0: Nat,+d1: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(70n,q,x,at,ls,ptr,xs,[d0,d1],mem,m,limit) == Loop.result(xs,45n <> [d0,d1]) : S.Value}:
-  {==}
+def signed2(+extra: Nat,+d0: Nat,+d1: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(3n+extra,70n,q,x,at,ls,ptr,xs,[d0,d1],mem,m,limit) == Loop.result(xs,45n <> [d0,d1]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed3(+d0: Nat,+d1: Nat,+d2: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(69n,q,x,at,ls,ptr,xs,[d0,d1,d2],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2]) : S.Value}:
-  {==}
+def signed3(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(4n+extra,69n,q,x,at,ls,ptr,xs,[d0,d1,d2],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed4(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(68n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3]) : S.Value}:
-  {==}
+def signed4(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(5n+extra,68n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed5(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(67n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4]) : S.Value}:
-  {==}
+def signed5(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(6n+extra,67n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed6(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(66n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5]) : S.Value}:
-  {==}
+def signed6(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(7n+extra,66n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed7(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(65n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6]) : S.Value}:
-  {==}
+def signed7(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(8n+extra,65n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed8(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(64n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7]) : S.Value}:
-  {==}
+def signed8(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(9n+extra,64n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed9(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(63n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8]) : S.Value}:
-  {==}
+def signed9(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(10n+extra,63n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed10(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(62n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9]) : S.Value}:
-  {==}
+def signed10(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(11n+extra,62n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed11(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(61n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10]) : S.Value}:
-  {==}
+def signed11(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(12n+extra,61n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed12(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(60n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11]) : S.Value}:
-  {==}
+def signed12(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(13n+extra,60n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed13(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(59n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12]) : S.Value}:
-  {==}
+def signed13(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(14n+extra,59n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed14(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(58n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13]) : S.Value}:
-  {==}
+def signed14(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(15n+extra,58n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed15(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(57n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14]) : S.Value}:
-  {==}
+def signed15(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(16n+extra,57n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed16(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(56n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15]) : S.Value}:
-  {==}
+def signed16(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(17n+extra,56n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed17(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(55n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16]) : S.Value}:
-  {==}
+def signed17(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(18n+extra,55n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed18(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+d17: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(54n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17]) : S.Value}:
-  {==}
+def signed18(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+d17: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(19n+extra,54n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
-def signed19(+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+d17: Nat,+d18: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
-  {signed(53n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18]) : S.Value}:
-  {==}
+def signed19(+extra: Nat,+d0: Nat,+d1: Nat,+d2: Nat,+d3: Nat,+d4: Nat,+d5: Nat,+d6: Nat,+d7: Nat,+d8: Nat,+d9: Nat,+d10: Nat,+d11: Nat,+d12: Nat,+d13: Nat,+d14: Nat,+d15: Nat,+d16: Nat,+d17: Nat,+d18: Nat,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {signed(20n+extra,53n,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18]) : S.Value}:
+  match extra:
+    case 0n: {==}
+    case 1n+_: {==}
 
 # There is one extra byte for the minus sign. A twentieth
 # magnitude digit would contradict the starting bound.
@@ -232,75 +272,82 @@ def Beyond(n: Nat) -> Type:
     case 20n+_: Unit
     case _: Empty
 
-def last(+i: Nat,+j: Nat,+zs: List<&2,Nat>,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+def last(+extra: Nat,+i: Nat,+j: Nat,+zs: List<&2,Nat>,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
          span: {Nat.add(S.count(zs),i) == 72n : Nat},few: {Nat.add(S.count(zs),j) == 19n : Nat}) ->
-  {signed(i,q,x,at,ls,ptr,xs,zs,mem,m,limit) == Loop.result(xs,45n <> zs) : S.Value}:
+  {signed(Nat.add(1n+S.count(zs),extra),i,q,x,at,ls,ptr,xs,zs,mem,m,limit) == Loop.result(xs,45n <> zs) : S.Value}:
   match zs:
     case Nil{}:
-      %Loop.position(i,0n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[],mem,m,limit) == Loop.result(xs,45n <> []) : S.Value}
-      signed0(q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,0n,72n,span) : {signed(Nat.add(1n+S.count([]),extra),_,q,x,at,ls,ptr,xs,[],mem,m,limit) == Loop.result(xs,45n <> []) : S.Value}
+      signed0(extra,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> Nil{}:
-      %Loop.position(i,1n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0],mem,m,limit) == Loop.result(xs,45n <> [d0]) : S.Value}
-      signed1(d0,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,1n,72n,span) : {signed(Nat.add(1n+S.count([d0]),extra),_,q,x,at,ls,ptr,xs,[d0],mem,m,limit) == Loop.result(xs,45n <> [d0]) : S.Value}
+      signed1(extra,d0,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> Nil{}:
-      %Loop.position(i,2n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1],mem,m,limit) == Loop.result(xs,45n <> [d0,d1]) : S.Value}
-      signed2(d0,d1,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,2n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1]),extra),_,q,x,at,ls,ptr,xs,[d0,d1],mem,m,limit) == Loop.result(xs,45n <> [d0,d1]) : S.Value}
+      signed2(extra,d0,d1,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> Nil{}:
-      %Loop.position(i,3n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2]) : S.Value}
-      signed3(d0,d1,d2,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,3n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2]) : S.Value}
+      signed3(extra,d0,d1,d2,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> Nil{}:
-      %Loop.position(i,4n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3]) : S.Value}
-      signed4(d0,d1,d2,d3,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,4n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3]) : S.Value}
+      signed4(extra,d0,d1,d2,d3,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> Nil{}:
-      %Loop.position(i,5n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4]) : S.Value}
-      signed5(d0,d1,d2,d3,d4,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,5n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4]) : S.Value}
+      signed5(extra,d0,d1,d2,d3,d4,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> Nil{}:
-      %Loop.position(i,6n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5]) : S.Value}
-      signed6(d0,d1,d2,d3,d4,d5,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,6n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5]) : S.Value}
+      signed6(extra,d0,d1,d2,d3,d4,d5,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> Nil{}:
-      %Loop.position(i,7n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6]) : S.Value}
-      signed7(d0,d1,d2,d3,d4,d5,d6,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,7n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6]) : S.Value}
+      signed7(extra,d0,d1,d2,d3,d4,d5,d6,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> Nil{}:
-      %Loop.position(i,8n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7]) : S.Value}
-      signed8(d0,d1,d2,d3,d4,d5,d6,d7,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,8n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7]) : S.Value}
+      signed8(extra,d0,d1,d2,d3,d4,d5,d6,d7,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> Nil{}:
-      %Loop.position(i,9n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8]) : S.Value}
-      signed9(d0,d1,d2,d3,d4,d5,d6,d7,d8,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,9n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8]) : S.Value}
+      signed9(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> Nil{}:
-      %Loop.position(i,10n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9]) : S.Value}
-      signed10(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,10n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9]) : S.Value}
+      signed10(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> Nil{}:
-      %Loop.position(i,11n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10]) : S.Value}
-      signed11(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,11n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10]) : S.Value}
+      signed11(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> Nil{}:
-      %Loop.position(i,12n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11]) : S.Value}
-      signed12(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,12n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11]) : S.Value}
+      signed12(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> Nil{}:
-      %Loop.position(i,13n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12]) : S.Value}
-      signed13(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,13n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12]) : S.Value}
+      signed13(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> Nil{}:
-      %Loop.position(i,14n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13]) : S.Value}
-      signed14(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,14n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13]) : S.Value}
+      signed14(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> Nil{}:
-      %Loop.position(i,15n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14]) : S.Value}
-      signed15(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,15n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14]) : S.Value}
+      signed15(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> +d15 <> Nil{}:
-      %Loop.position(i,16n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15]) : S.Value}
-      signed16(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,16n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15]) : S.Value}
+      signed16(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> +d15 <> +d16 <> Nil{}:
-      %Loop.position(i,17n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16]) : S.Value}
-      signed17(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,17n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16]) : S.Value}
+      signed17(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> +d15 <> +d16 <> +d17 <> Nil{}:
-      %Loop.position(i,18n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17]) : S.Value}
-      signed18(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,18n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17]) : S.Value}
+      signed18(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> +d15 <> +d16 <> +d17 <> +d18 <> Nil{}:
-      %Loop.position(i,19n,72n,span) : {signed(_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18]) : S.Value}
-      signed19(d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18,q,x,at,ls,ptr,xs,mem,m,limit)
+      %Loop.position(i,19n,72n,span) : {signed(Nat.add(1n+S.count([d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18]),extra),_,q,x,at,ls,ptr,xs,[d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18],mem,m,limit) == Loop.result(xs,45n <> [d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18]) : S.Value}
+      signed19(extra,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18,q,x,at,ls,ptr,xs,mem,m,limit)
     case +d0 <> +d1 <> +d2 <> +d3 <> +d4 <> +d5 <> +d6 <> +d7 <> +d8 <> +d9 <> +d10 <> +d11 <> +d12 <> +d13 <> +d14 <> +d15 <> +d16 <> +d17 <> +d18 <> +d19 <> +t:
-      G.absurd({signed(i,q,x,at,ls,ptr,xs,d0 <> d1 <> d2 <> d3 <> d4 <> d5 <> d6 <> d7 <> d8 <> d9 <> d10 <> d11 <> d12 <> d13 <> d14 <> d15 <> d16 <> d17 <> d18 <> d19 <> t,mem,m,limit) ==
+      G.absurd({signed(Nat.add(1n+S.count(d0 <> d1 <> d2 <> d3 <> d4 <> d5 <> d6 <> d7 <> d8 <> d9 <> d10 <> d11 <> d12 <> d13 <> d14 <> d15 <> d16 <> d17 <> d18 <> d19 <> t),extra),i,q,x,at,ls,ptr,xs,d0 <> d1 <> d2 <> d3 <> d4 <> d5 <> d6 <> d7 <> d8 <> d9 <> d10 <> d11 <> d12 <> d13 <> d14 <> d15 <> d16 <> d17 <> d18 <> d19 <> t,mem,m,limit) ==
         Loop.result(xs,45n <> d0 <> d1 <> d2 <> d3 <> d4 <> d5 <> d6 <> d7 <> d8 <> d9 <> d10 <> d11 <> d12 <> d13 <> d14 <> d15 <> d16 <> d17 <> d18 <> d19 <> t) : S.Value},
         %few : Beyond(_)
         Unit{})
+
+def complete(+cap: Nat,+i: Nat,+j: Nat,+zs: List<&2,Nat>,+q: Nat,+x: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+             span: {Nat.add(S.count(zs),i) == 72n : Nat},few: {Nat.add(S.count(zs),j) == 19n : Nat},
+             fit: G.Le(1n+S.count(zs),cap)) ->
+  {signed(cap,i,q,x,at,ls,ptr,xs,zs,mem,m,limit) == Loop.result(xs,45n <> zs) : S.Value}:
+  %Loop.split(1n+S.count(zs),cap,fit) : {signed(_,i,q,x,at,ls,ptr,xs,zs,mem,m,limit) == Loop.result(xs,45n <> zs) : S.Value}
+  last(Nat.sub(cap,1n+S.count(zs)),i,j,zs,q,x,at,ls,ptr,xs,mem,m,limit,span,few)
 
 def digit(r: Nat,fit: Z.Below(r,10n)) -> {ascii(r) == Nat.add(48n,r) : Nat}:
   match r:
@@ -324,61 +371,66 @@ def within(i: Nat,n: Nat,fit: Z.Below(i,1n+n)) -> {Nat.is_le(i,n) == True{} : Bo
     case 1n+j 1n+k: within(j,k,fit)
 
 # The stored digit is in range. The quotient decides what follows.
-def opened(+n: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+at: Nat,+x: Nat,+i: Nat,+c: Nat,+mem: W.Locals,+m: Nat,+limit: Nat,
+def opened(+cap: Nat,+n: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+at: Nat,+x: Nat,+i: Nat,+c: Nat,+mem: W.Locals,+m: Nat,+limit: Nat,
            fit: Z.Below(i,72n)) ->
-  {turned(n,after(),rest(),ls,True{},ptr,xs,at,x,i,c,mem,m,limit) ==
+  {turned(cap,n,after(),rest(),ls,True{},ptr,xs,at,x,i,c,mem,m,limit) ==
    S.choose(S.bit(Bool.not(Nat.is_eq(Nat.div(x,10n),0n))),
-     run(n,after(),rest(),carried(ls,True{},ptr,xs,at,x,i,Nat.div(x,10n)),True{},ptr,xs,i,Nat.div(x,10n),W.SetAt{i,W.Small{c},mem},m,limit),
-     written(after(),rest(),carried(ls,True{},ptr,xs,at,x,i,Nat.div(x,10n)),W.SetAt{i,W.Small{c},mem},xs,m,limit)) : S.Value}:
+     run(cap,n,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,Nat.div(x,10n)),True{},ptr,xs,i,Nat.div(x,10n),W.SetAt{i,W.Small{c},mem},m,limit),
+     written(cap,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,Nat.div(x,10n)),W.SetAt{i,W.Small{c},mem},xs,m,limit)) : S.Value}:
   +q = Nat.div(x,10n)
   +good = S.choose(S.bit(Bool.not(Nat.is_eq(q,0n))),
-     run(n,after(),rest(),carried(ls,True{},ptr,xs,at,x,i,q),True{},ptr,xs,i,q,W.SetAt{i,W.Small{c},mem},m,limit),
-     written(after(),rest(),carried(ls,True{},ptr,xs,at,x,i,q),W.SetAt{i,W.Small{c},mem},xs,m,limit))
+     run(cap,n,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,q),True{},ptr,xs,i,q,W.SetAt{i,W.Small{c},mem},m,limit),
+     written(cap,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,q),W.SetAt{i,W.Small{c},mem},xs,m,limit))
   %Equal.sym(Bool,Nat.is_le(Nat.add(i,1n),72n),True{},
      %Equal.sym(Nat,Nat.add(i,1n),1n+i,A.swap(i,1n)) : {Nat.is_le(_,72n) == True{} : Bool}
      within(i,71n,fit)) :
-    {S.choose(S.bit(_),good,settle(after(),rest(),W.Trap{},m,limit)) == good : S.Value}
+    {S.choose(S.bit(_),good,settle(cap,after(),rest(),W.Trap{},m,limit)) == good : S.Value}
   {==}
 
 # The loop and the source decimal function both keep their original
 # fuel. Each has one more turn than the bound on magnitude digits.
 # What the turn leaves: the last digit, or a smaller word to write.
-def Left(+j: Nat,+i: Nat,+x: Nat,+q: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
+def Left(+cap: Nat,+j: Nat,+i: Nat,+x: Nat,+q: Nat,+at: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
+  G.Le(1n+S.count(S.decimal(1n+j,q,zs)),cap) ->
   {S.choose(S.bit(Bool.not(Nat.is_eq(q,0n))),
-     run(1n+j,after(),rest(),carried(ls,True{},ptr,xs,at,x,i,q),True{},ptr,xs,i,q,H.digits(zs,i,mem),m,limit),
-     signed(i,q,x,at,ls,ptr,xs,zs,mem,m,limit)) ==
+     run(cap,1n+j,after(),rest(),carried(cap,ls,True{},ptr,xs,at,x,i,q),True{},ptr,xs,i,q,H.digits(zs,i,mem),m,limit),
+     signed(cap,i,q,x,at,ls,ptr,xs,zs,mem,m,limit)) ==
    Loop.result(xs,45n <> S.decimal(1n+j,q,zs)) : S.Value}
 
 # The position is always 53 above the number of digits still allowed.
-def Goal(+k: Nat,+at: Nat,+x: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
-  {run(1n+k,after(),rest(),ls,True{},ptr,xs,at,x,H.digits(zs,at,mem),m,limit) == Loop.result(xs,45n <> S.decimal(1n+k,x,zs)) : S.Value}
+def Goal(+cap: Nat,+k: Nat,+at: Nat,+x: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
+  G.Le(1n+S.count(S.decimal(1n+k,x,zs)),cap) ->
+  {run(cap,1n+k,after(),rest(),ls,True{},ptr,xs,at,x,H.digits(zs,at,mem),m,limit) == Loop.result(xs,45n <> S.decimal(1n+k,x,zs)) : S.Value}
 
 def Span(+k: Nat,+at: Nat,+zs: List<&2,Nat>) -> Type:
   {Nat.add(S.count(zs),at) == 72n : Nat} & {Nat.add(S.count(zs),k) == 19n : Nat}
 
-def again(+j: Nat,+i: Nat,+y: Nat,+q: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+def again(+cap: Nat,+j: Nat,+i: Nat,+y: Nat,+q: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
           same: {Nat.div(1n+y,10n) == q : Nat},fit: Z.Below(i,72n),small: Z.Below(Nat.mod(1n+y,10n),10n),
-          left: Left(j,i,1n+y,q,1n+i,ls,ptr,xs,Nat.add(48n,Nat.mod(1n+y,10n)) <> zs,mem,m,limit)) ->
-  Goal(1n+j,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
+          left: Left(cap,j,i,1n+y,q,1n+i,ls,ptr,xs,Nat.add(48n,Nat.mod(1n+y,10n)) <> zs,mem,m,limit)) ->
+  Goal(cap,1n+j,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
+  space_ok =>
   +r = Nat.mod(1n+y,10n)
   +d = Nat.div(1n+y,10n)
+  agreed : Left(cap,j,i,1n+y,d,1n+i,ls,ptr,xs,Nat.add(48n,r) <> zs,mem,m,limit) =
+    %Equal.sym(Nat,d,q,same) :
+      Left(cap,j,i,1n+y,_,1n+i,ls,ptr,xs,Nat.add(48n,r) <> zs,mem,m,limit)
+    left
   +old = H.digits(zs,1n+i,mem)
   +c = ascii(r)
   +answer = Loop.result(xs,45n <> S.decimal(2n+j,1n+y,zs))
   +next = S.choose(S.bit(Bool.not(Nat.is_eq(d,0n))),
-     run(1n+j,after(),rest(),carried(ls,True{},ptr,xs,1n+i,1n+y,i,d),True{},ptr,xs,i,d,W.SetAt{i,W.Small{c},old},m,limit),
-     written(after(),rest(),carried(ls,True{},ptr,xs,1n+i,1n+y,i,d),W.SetAt{i,W.Small{c},old},xs,m,limit))
-  +mid = turned(1n+j,after(),rest(),ls,True{},ptr,xs,1n+i,1n+y,i,c,old,m,limit)
-  Equal.trans(S.Value,run(2n+j,after(),rest(),ls,True{},ptr,xs,1n+i,1n+y,old,m,limit),mid,answer,
-    step(1n+j,after(),rest(),ls,True{},ptr,xs,i,1n+y,old,m,limit),
-    Equal.trans(S.Value,mid,next,answer,opened(1n+j,ls,ptr,xs,1n+i,1n+y,i,c,old,m,limit,fit),
+     run(cap,1n+j,after(),rest(),carried(cap,ls,True{},ptr,xs,1n+i,1n+y,i,d),True{},ptr,xs,i,d,W.SetAt{i,W.Small{c},old},m,limit),
+     written(cap,after(),rest(),carried(cap,ls,True{},ptr,xs,1n+i,1n+y,i,d),W.SetAt{i,W.Small{c},old},xs,m,limit))
+  +mid = turned(cap,1n+j,after(),rest(),ls,True{},ptr,xs,1n+i,1n+y,i,c,old,m,limit)
+  Equal.trans(S.Value,run(cap,2n+j,after(),rest(),ls,True{},ptr,xs,1n+i,1n+y,old,m,limit),mid,answer,
+    step(cap,1n+j,after(),rest(),ls,True{},ptr,xs,i,1n+y,old,m,limit),
+    Equal.trans(S.Value,mid,next,answer,opened(cap,1n+j,ls,ptr,xs,1n+i,1n+y,i,c,old,m,limit,fit),
       %Equal.sym(Nat,ascii(r),Nat.add(48n,r),digit(r,small)) :
         {S.choose(S.bit(Bool.not(Nat.is_eq(d,0n))),
-           run(1n+j,after(),rest(),carried(ls,True{},ptr,xs,1n+i,1n+y,i,d),True{},ptr,xs,i,d,W.SetAt{i,W.Small{_},old},m,limit),
-           written(after(),rest(),carried(ls,True{},ptr,xs,1n+i,1n+y,i,d),W.SetAt{i,W.Small{_},old},xs,m,limit)) == answer : S.Value}
-      %Equal.sym(Nat,d,q,same) :
-        Left(j,i,1n+y,_,1n+i,ls,ptr,xs,Nat.add(48n,r) <> zs,mem,m,limit)
-      left))
+           run(cap,1n+j,after(),rest(),carried(cap,ls,True{},ptr,xs,1n+i,1n+y,i,d),True{},ptr,xs,i,d,W.SetAt{i,W.Small{_},old},m,limit),
+           written(cap,after(),rest(),carried(cap,ls,True{},ptr,xs,1n+i,1n+y,i,d),W.SetAt{i,W.Small{_},old},xs,m,limit)) == answer : S.Value}
+      agreed(space_ok)))
 
 def Spans(+j: Nat,+i: Nat,+zs: List<&2,Nat>) -> Type:
   {Nat.add(53n,j) == i : Nat} & ({Nat.add(S.count(zs),1n+i) == 72n : Nat} & {Nat.add(S.count(zs),1n+j) == 19n : Nat})
@@ -388,23 +440,26 @@ def shift(+c: Nat,+i: Nat,+n: Nat,eq: {Nat.add(c,1n+i) == n : Nat}) -> {Nat.add(
   eq
 
 # A zero quotient means that the last digit has just been stored.
-def finished(+j: Nat,+i: Nat,+x: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
-             span: Spans(j,i,zs)) -> Left(j,i,x,0n,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
+def finished(+cap: Nat,+j: Nat,+i: Nat,+x: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+             span: Spans(j,i,zs)) -> Left(cap,j,i,x,0n,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
   (_,counts) = span
   (place,few) = counts
+  space_ok =>
   %Equal.sym(List<&2,Nat>,S.decimal(1n+j,0n,c <> zs),c <> zs,D.nothing(1n+j,c <> zs)) :
-    {signed(i,0n,x,1n+i,ls,ptr,xs,c <> zs,mem,m,limit) == Loop.result(xs,45n <> _) : S.Value}
-  last(i,j,c <> zs,0n,x,1n+i,ls,ptr,xs,mem,m,limit,shift(S.count(zs),i,72n,place),shift(S.count(zs),j,19n,few))
+    {signed(cap,i,0n,x,1n+i,ls,ptr,xs,c <> zs,mem,m,limit) == Loop.result(xs,45n <> _) : S.Value}
+  complete(cap,i,j,c <> zs,0n,x,1n+i,ls,ptr,xs,mem,m,limit,shift(S.count(zs),i,72n,place),shift(S.count(zs),j,19n,few),
+    %D.nothing(1n+j,c <> zs) : G.Le(1n+S.count(_),cap)
+    space_ok)
 
-def none(+i: Nat,+x: Nat,+q: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
-         span: Spans(0n,i,zs),bound: Z.Below(q,1n)) -> Left(0n,i,x,q,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
+def none(+cap: Nat,+i: Nat,+x: Nat,+q: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+         span: Spans(0n,i,zs),bound: Z.Below(q,1n)) -> Left(cap,0n,i,x,q,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
   match q:
-    case 0n: finished(0n,i,x,c,ls,ptr,xs,zs,mem,m,limit,span)
-    case 1n+w: G.absurd(Left(0n,i,x,1n+w,1n+i,ls,ptr,xs,c <> zs,mem,m,limit),G.never(w,bound))
+    case 0n: finished(cap,0n,i,x,c,ls,ptr,xs,zs,mem,m,limit,span)
+    case 1n+w: G.absurd(Left(cap,0n,i,x,1n+w,1n+i,ls,ptr,xs,c <> zs,mem,m,limit),G.never(w,bound))
 
-def Again(+h: Nat,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
+def Again(+cap: Nat,+h: Nat,+ptr: Nat,+xs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat) -> Type:
   @+e:Nat -> @+w:Nat -> @+ls:W.Locals -> @+zs:List<&2,Nat> -> Spans(h,e,zs) -> Z.Below(1n+w,K.power(1n+h,10n)) ->
-    Goal(1n+h,1n+e,1n+w,ls,ptr,xs,zs,mem,m,limit)
+    Goal(cap,1n+h,1n+e,1n+w,ls,ptr,xs,zs,mem,m,limit)
 
 def Zero(n: Nat) -> Type:
   match n:
@@ -422,17 +477,17 @@ def next(+h: Nat,+e: Nat,+c: Nat,+zs: List<&2,Nat>,span: Spans(1n+h,1n+e,zs)) ->
   (%at : {Nat.add(53n,h) == before(_) : Nat} {==},
     (shift(S.count(zs),1n+e,72n,place),shift(S.count(zs),1n+h,19n,few)))
 
-def some(+h: Nat,+i: Nat,+x: Nat,+q: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
-         span: Spans(1n+h,i,zs),bound: Z.Below(q,K.power(1n+h,10n)),ih: Again(h,ptr,xs,mem,m,limit)) ->
-  Left(1n+h,i,x,q,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
+def some(+cap: Nat,+h: Nat,+i: Nat,+x: Nat,+q: Nat,+c: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+         span: Spans(1n+h,i,zs),bound: Z.Below(q,K.power(1n+h,10n)),ih: Again(cap,h,ptr,xs,mem,m,limit)) ->
+  Left(cap,1n+h,i,x,q,1n+i,ls,ptr,xs,c <> zs,mem,m,limit):
   match i q:
-    case 0n 0n: finished(1n+h,0n,x,c,ls,ptr,xs,zs,mem,m,limit,span)
-    case 1n++e 0n: finished(1n+h,1n+e,x,c,ls,ptr,xs,zs,mem,m,limit,span)
+    case 0n 0n: finished(cap,1n+h,0n,x,c,ls,ptr,xs,zs,mem,m,limit,span)
+    case 1n++e 0n: finished(cap,1n+h,1n+e,x,c,ls,ptr,xs,zs,mem,m,limit,span)
     case 0n 1n++w:
       (at,_) = span
-      G.absurd(Left(1n+h,0n,x,1n+w,1n,ls,ptr,xs,c <> zs,mem,m,limit),%at : Zero(_) Unit{})
+      G.absurd(Left(cap,1n+h,0n,x,1n+w,1n,ls,ptr,xs,c <> zs,mem,m,limit),%at : Zero(_) Unit{})
     case 1n++e 1n++w:
-      ih(e,w,carried(ls,True{},ptr,xs,2n+e,x,1n+e,1n+w),c <> zs,next(h,e,c,zs,span),bound)
+      ih(e,w,carried(cap,ls,True{},ptr,xs,2n+e,x,1n+e,1n+w),c <> zs,next(h,e,c,zs,span),bound)
 
 def shared(+j: Nat,+i: Nat,+zs: List<&2,Nat>,at: {Nat.add(53n,j) == i : Nat},few: {Nat.add(S.count(zs),1n+j) == 19n : Nat},
            place: {Nat.add(S.count(zs),1n+i) == 72n : Nat} & {Nat.add(S.count(zs),1n+i) == 72n : Nat}) -> Z.Below(i,72n) & Spans(j,i,zs):
@@ -450,28 +505,29 @@ def fitting(+j: Nat,+i: Nat,+zs: List<&2,Nat>,span: Spans(j,i,zs)) -> Z.Below(i,
 def Parts(+j: Nat,+y: Nat) -> Type:
   Z.Below(Nat.div(1n+y,10n),K.power(j,10n)) & Z.Below(Nat.mod(1n+y,10n),10n)
 
-def final(+i: Nat,+y: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
-          span: Z.Below(i,72n) & Spans(0n,i,zs),parts: Parts(0n,y)) -> Goal(1n,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
+def final(+cap: Nat,+i: Nat,+y: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+          span: Z.Below(i,72n) & Spans(0n,i,zs),parts: Parts(0n,y)) -> Goal(cap,1n,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
   (fit,spans) = span
   (less,small) = parts
   +r = Nat.mod(1n+y,10n)
   +d = Nat.div(1n+y,10n)
-  again(0n,i,y,d,ls,ptr,xs,zs,mem,m,limit,{==},fit,small,none(i,1n+y,d,Nat.add(48n,r),ls,ptr,xs,zs,mem,m,limit,spans,less))
+  again(cap,0n,i,y,d,ls,ptr,xs,zs,mem,m,limit,{==},fit,small,none(cap,i,1n+y,d,Nat.add(48n,r),ls,ptr,xs,zs,mem,m,limit,spans,less))
 
-def longer(+h: Nat,+i: Nat,+y: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
-           span: Z.Below(i,72n) & Spans(1n+h,i,zs),parts: Parts(1n+h,y),ih: Again(h,ptr,xs,mem,m,limit)) ->
-  Goal(2n+h,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
+def longer(+cap: Nat,+h: Nat,+i: Nat,+y: Nat,+ls: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+zs: List<&2,Nat>,+mem: W.Locals,+m: Nat,+limit: Nat,
+           span: Z.Below(i,72n) & Spans(1n+h,i,zs),parts: Parts(1n+h,y),ih: Again(cap,h,ptr,xs,mem,m,limit)) ->
+  Goal(cap,2n+h,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit):
   (fit,spans) = span
   (less,small) = parts
   +r = Nat.mod(1n+y,10n)
   +d = Nat.div(1n+y,10n)
-  again(1n+h,i,y,d,ls,ptr,xs,zs,mem,m,limit,{==},fit,small,some(h,i,1n+y,d,Nat.add(48n,r),ls,ptr,xs,zs,mem,m,limit,spans,less,ih))
+  again(cap,1n+h,i,y,d,ls,ptr,xs,zs,mem,m,limit,{==},fit,small,some(cap,h,i,1n+y,d,Nat.add(48n,r),ls,ptr,xs,zs,mem,m,limit,spans,less,ih))
 
 def parted(+j: Nat,+y: Nat,bound: Z.Below(1n+y,K.power(1n+j,10n))) -> Parts(j,y):
   N.places(9n,K.power(j,10n),1n+y,Nat.div(1n+y,10n),Nat.mod(1n+y,10n),bound,V.magnitude(1n+y,9n))
 
 # Every turn stores one digit, and the last one is followed by the sign.
 law traversal:
+  for +cap: Nat
   for +j: Nat
   for +i: Nat
   for +y: Nat
@@ -484,42 +540,43 @@ law traversal:
   for +limit: Nat
   for span: Spans(j,i,zs)
   for bound: Z.Below(1n+y,K.power(1n+j,10n))
-  Goal(1n+j,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit)
+  Goal(cap,1n+j,1n+i,1n+y,ls,ptr,xs,zs,mem,m,limit)
 
-def traversal(j,i,y,ls,ptr,xs,zs,mem,m,limit,span,bound):
+def traversal(cap,j,i,y,ls,ptr,xs,zs,mem,m,limit,span,bound):
   match j:
-    case 0n: final(i,y,ls,ptr,xs,zs,mem,m,limit,fitting(0n,i,zs,span),parted(0n,y,bound))
+    case 0n: final(cap,i,y,ls,ptr,xs,zs,mem,m,limit,fitting(0n,i,zs,span),parted(0n,y,bound))
     case 1n++h:
-      longer(h,i,y,ls,ptr,xs,zs,mem,m,limit,fitting(1n+h,i,zs,span),parted(1n+h,y,bound),
-        +e => +w => +more => +ys => s => b => traversal(h,e,w,more,ptr,xs,ys,mem,m,limit,s,b))
+      longer(cap,h,i,y,ls,ptr,xs,zs,mem,m,limit,fitting(1n+h,i,zs,span),parted(1n+h,y,bound),
+        +e => +w => +more => +ys => s => b => traversal(cap,h,e,w,more,ptr,xs,ys,mem,m,limit,s,b))
 
 # The locals and frame when the magnitude reaches the loop.
-def ready(+b: Bool,ptr: Nat,xs: List<&2,Nat>,+x: Nat,+v: Nat) -> W.Locals:
-  +o = output(ptr,xs)
+def ready(+cap: Nat,+b: Bool,ptr: Nat,xs: List<&2,Nat>,+x: Nat,+v: Nat) -> W.Locals:
+  +o = output(cap,ptr,xs)
   frame : W.Locals = W.SetAt{3n,W.Frame{0n},W.SetAt{3n,W.Frame{72n},W.SetAt{2n,W.Frame{0n},W.SetAt{1n,W.Wide{x},W.SetAt{0n,o,W.BaseLocals{}}}}}}
   word : W.Locals = W.SetAt{5n,W.Flag{False{}},W.SetAt{4n,W.Frame{40n},W.SetAt{11n,W.Wide{x},W.SetAt{3n,o,frame}}}}
   W.SetAt{6n,W.Frame{72n},W.SetAt{4n,W.Frame{72n},W.SetAt{11n,W.Wide{v},W.SetAt{5n,W.Flag{b},word}}}}
 
-def section(+n: Nat,ls: W.Locals,ptr: Nat,+xs: List<&2,Nat>,v: Nat,+m: Nat,+limit: Nat) -> S.Value:
-  settle(after(),rest(),W.rounds(n,ops(),W.Jump{0n,ls,state(xs,W.BaseLocals{})},m),m,limit)
+def section(+cap: Nat,+n: Nat,ls: W.Locals,ptr: Nat,+xs: List<&2,Nat>,v: Nat,+m: Nat,+limit: Nat) -> S.Value:
+  settle(cap,after(),rest(),W.rounds(n,ops(),W.Jump{0n,ls,state(cap,xs,W.BaseLocals{})},m),m,limit)
 
-def begin(+n: Nat,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+v: Nat,+m: Nat,+limit: Nat) ->
-  {section(1n+n,ready(b,ptr,xs,x,v),ptr,xs,v,m,limit) ==
-   run(n,after(),rest(),ready(b,ptr,xs,x,v),b,ptr,xs,72n,v,W.BaseLocals{},m,limit) : S.Value}:
-  +ls = ready(b,ptr,xs,x,v)
-  +f = W.rounds(n,ops(),W.scheduled(n,ops(),seed(ls,b,ptr,xs,72n,v),state(xs,W.BaseLocals{}),m),m)
-  followed(after(),rest(),f,m,limit)
+def begin(+cap: Nat,+n: Nat,+b: Bool,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+v: Nat,+m: Nat,+limit: Nat) ->
+  {section(cap,1n+n,ready(cap,b,ptr,xs,x,v),ptr,xs,v,m,limit) ==
+   run(cap,n,after(),rest(),ready(cap,b,ptr,xs,x,v),b,ptr,xs,72n,v,W.BaseLocals{},m,limit) : S.Value}:
+  +ls = ready(cap,b,ptr,xs,x,v)
+  +f = W.rounds(n,ops(),W.scheduled(n,ops(),seed(cap,ls,b,ptr,xs,72n,v),state(cap,xs,W.BaseLocals{}),m),m)
+  followed(cap,after(),rest(),f,m,limit)
 
 # A nonzero magnitude is written after a minus sign.
-def negative(+n: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+v: Nat,+m: Nat,+limit: Nat,rounds: {21n == n : Nat},
-             full: {Nat.is_eq(v,0n) == False{} : Bool},fit: Z.Below(v,K.power(19n,10n))) ->
-  {section(n,ready(True{},ptr,xs,x,v),ptr,xs,v,m,limit) == Loop.result(xs,45n <> D.text(v)) : S.Value}:
+def negative(+cap: Nat,+n: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+v: Nat,+m: Nat,+limit: Nat,rounds: {21n == n : Nat},
+             full: {Nat.is_eq(v,0n) == False{} : Bool},fit: Z.Below(v,K.power(19n,10n)),
+             space_ok: G.Le(1n+S.count(D.text(v)),cap)) ->
+  {section(cap,n,ready(cap,True{},ptr,xs,x,v),ptr,xs,v,m,limit) == Loop.result(xs,45n <> D.text(v)) : S.Value}:
   match v:
-    case 0n: I.impossible({section(n,ready(True{},ptr,xs,x,0n),ptr,xs,0n,m,limit) == Loop.result(xs,45n <> D.text(0n)) : S.Value},full)
+    case 0n: I.impossible({section(cap,n,ready(cap,True{},ptr,xs,x,0n),ptr,xs,0n,m,limit) == Loop.result(xs,45n <> D.text(0n)) : S.Value},full)
     case 1n+y:
-      %rounds : {section(_,ready(True{},ptr,xs,x,1n+y),ptr,xs,1n+y,m,limit) == Loop.result(xs,45n <> D.text(1n+y)) : S.Value}
-      +ls = ready(True{},ptr,xs,x,1n+y)
-      Equal.trans(S.Value,section(21n,ls,ptr,xs,1n+y,m,limit),run(20n,after(),rest(),ls,True{},ptr,xs,72n,1n+y,W.BaseLocals{},m,limit),
+      %rounds : {section(cap,_,ready(cap,True{},ptr,xs,x,1n+y),ptr,xs,1n+y,m,limit) == Loop.result(xs,45n <> D.text(1n+y)) : S.Value}
+      +ls = ready(cap,True{},ptr,xs,x,1n+y)
+      Equal.trans(S.Value,section(cap,21n,ls,ptr,xs,1n+y,m,limit),run(cap,20n,after(),rest(),ls,True{},ptr,xs,72n,1n+y,W.BaseLocals{},m,limit),
         Loop.result(xs,45n <> D.text(1n+y)),
-        begin(20n,True{},ptr,xs,x,1n+y,m,limit),
-        traversal(18n,71n,y,ls,ptr,xs,[],W.BaseLocals{},m,limit,({==},({==},{==})),fit))
+        begin(cap,20n,True{},ptr,xs,x,1n+y,m,limit),
+        traversal(cap,18n,71n,y,ls,ptr,xs,[],W.BaseLocals{},m,limit,({==},({==},{==})),fit)(space_ok))

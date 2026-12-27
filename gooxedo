@@ -1443,10 +1443,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 receipt["assumptions"].append(
                     "Each immutable byte slice occupies valid linear memory at its packed address, with "
                     "address + length <= 2^32, and is disjoint from all writable regions.")
+            reservation = f"{capacity} writable bytes"
+            if "capacity" in receipt["checks"]:
+                kind = "signed" if captured.parameters[1] == 5 else "unsigned"
+                reservation = f"enough writable bytes for the {kind} decimal text of p1"
             receipt["assumptions"].append(
                 "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
-                f"{capacity} writable bytes before the control block. "
+                f"{reservation} before the control block. "
                 "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
             if captured.emission:
                 receipt["assumptions"].append(
