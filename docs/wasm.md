@@ -679,6 +679,61 @@ empty prefix and after 17 earlier bytes.
 python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
 ```
 
+### Inlined signed decimal fields
+
+`cache_append_int_field` appends the tag, an equals sign, the signed
+decimal value and a newline. This includes zero and the most negative
+`i64`. The output must have room for the tag and 66 further bytes.
+The compiled function needs 48 bytes of stack space, including its
+helpers. The prefix of the buffer and the input tag stay unchanged.
+
+`cc_thread_emit_image` writes five numbers between six literals.
+It prints the type twice, the packet once and the value twice.
+`cc_stage_caught` reads `stage_marks` from its record twice and writes
+the count in the two generated C loops. The two writers require 405
+and 542 free output bytes, respectively, and 160 and 64 stack bytes.
+Each number uses its own 32-byte slot. The literal bytes must keep
+their original values throughout the call.
+
+[`cc_storage_type`](../examples/emission/storage-type) first checks the
+type ID against the signed length of the type table. Negative and past
+IDs, other type kinds and negative storage lengths all produce `g_t`
+followed by the signed ID. A relative cell with storage length zero
+produces `GVarRelative`. A positive length selects `uint`, the length
+in bits and `_t`. Only this last case requires the multiplication by
+eight to fit in signed 64 bits. Both copies of the inlined lookup use
+the same input table. The two number sites use different halves of
+the 64-byte frame. The writer needs 70 free output bytes.
+
+[The proof search](../proof_format.py) finds the loop at instruction
+boundaries. It quotes the code that computes the magnitude, writes the
+digits backwards, stores an optional minus sign and calls the append
+helper. [The loop proof](../src/InlineDigits.bend) uses induction on the
+remaining turns. Each step stores one remainder and divides by ten.
+[The copy proof](../src/InlineFormat.bend) reads the actual bytes from
+the frame and appends them to the previous contents. It also establishes
+which locals still hold their old values. For repeated fields,
+[the composition proof](../src/InlineText.bend) carries the output,
+scratch memory and remaining inputs from each append to the next.
+The proof of the whole writer checks that the reassembled code is the
+body of the selected function.
+
+The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
+including the scratch bytes, on 702 tagged writes, 234 calls to each of
+the thread and stage writers and 478 type names. The type cases also
+check how the machine wraps products outside the source condition.
+The compiler tests re-encode changes
+to the quotient, remainder, digit position, sign, input and frame slot.
+Each must fail at the link between the quoted code and the writer.
+
+Run `python3 tests/inline_digits.py` to check the individual fragments
+in `cache_append_int_field`, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
+`cc_thread_emit_image`. The 13 sites use the same proof with different
+local numbers and source lines. This test keeps the byte encodings in
+sync with deliberate changes to the quotient, remainder and position.
+The kernel must reject each change at the loop itself. A fragment proof
+leaves the surrounding instructions and their preconditions to its caller.
+
 ### Appends through an output field
 
 `cc_region_argument`, `cc_restore` and `cc_emit_local_field_store`
