@@ -2283,6 +2283,21 @@ interpreter compares the loaded word with the low 32 bits of that
 expression in either operand order. The [tests](../tests/collect_name_owner.py)
 check both orders with nonzero high bits.
 
+[`opt_collect_name`](../examples/known/opt_collect_name.json) keeps a
+reference to `nodes[node]` while the inlined dependency code can change
+the record. Its packed read-only slices are disjoint from all written
+storage. The interpreter marks their row pointers `ReadOnly` when it
+opens the record for editing. A change of part preserves those pointers
+and discards old pointers to mutable rows. The
+[tests](../tests/collect_name.py) check both outcomes.
+
+The caller can visit the dependency code, the fact collector, both
+or neither. It passes the symbol, both written flags and a zero call
+increment to `opt_collect_fact` only for a linear move with a
+nonnegative symbol outside a dependency-only pass. The
+[call check](trust.md#calls-that-use-the-called-functions-own-proof)
+needs the separate proof of that body in the same archive.
+
 ## Updating an existing byte
 
 [`life_mark_set`](../examples/lifetimes/mark) takes an exclusive

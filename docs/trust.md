@@ -1134,8 +1134,25 @@ assignments of its own. Both readers check the fields used by the
 callee against its body, because its projection also contains fields
 used only by the caller. The map must be absent from the fields the
 callee uses. As with other read-only slices, its rows must be disjoint
-from the writable rows and remain constant for the entire call. This
-does not yet cover the two calls in `opt_collect_name`.
+from the writable rows and remain constant for the entire call.
+
+[`opt_collect_name`](../examples/known/opt_collect_name.json) has a second
+read-only slice, `nodes`. The two calls write the same record. The
+first can change the dependency storage and the second can update
+`facts`, `entries` and `slots`. Both can set `overflow`. The only table
+the two calls share is `slots`, and the dependency writer reads just
+its length. The reader checks this in the writer's body. It also checks
+the fields lent to each call, and that neither wrapper stores directly.
+The probe must leave both read-only slices out of its inputs and results.
+
+The first call and its dependency writer are inlined. The second uses
+[the fact collector's own proof](#calls-that-use-the-called-functions-own-proof).
+The caller checks all three entry conditions. The
+[probe induction](../src/ProbePath.bend) shows that the condition for
+the node's symbol agrees with that for the argument passed to the probe
+after the dependency update. It uses equality of the slot and entry
+tables, `used`, the symbol and the call increment, without requiring the
+rest of the record to stay unchanged.
 
 A local variable without `var` can also hold a copy of a row, as in
 [`opt_snap_discard`](../examples/step_writers/opt_snap_discard.json). It keeps

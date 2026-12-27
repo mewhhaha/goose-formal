@@ -146,7 +146,12 @@ class KnownCalls:
                 and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS and not own.evidence.get("globals"),
                 "a called function has a form without an answer")
         extra = root.keys() - READING - WRITING - {"writer"}
-        require(not extra and root["reference"] is None and len(root["results"]) < 2,
+        # A checked probe changes one record of fixed mutable slices. It needs no free rows.
+        probe = ("probe" in root and extra == {"stores"} and root["stores"] == [0]
+                 and len(records_of(root)) == 1 and not root["results"]
+                 and root["params"] == [records_of(root)[0]["id"], 5, 8, 4]
+                 and len(own.evidence["functions"]) == 1 and not own.evidence.get("globals"))
+        require((not extra or probe) and root["reference"] is None and len(root["results"]) < 2,
                 "a called function has a form without an answer")
         for caller in self.active:
             self.reached[caller] |= {key}
@@ -169,7 +174,7 @@ class KnownCalls:
         params, theirs = self.links(fn["first"]), records_of(root)
         used, records, frame, scope = {}, [], [], set()
         for record in theirs:
-            records.append(self.known_record(record))
+            records.append(self.known_record(record, probe))
             used[record["id"]] = [f["ordinal"] for f in record["observed"]]
         for param in params:
             ours = next((r for r in records if r["id"] == param["type_id"]), None)
@@ -243,7 +248,7 @@ class KnownCalls:
         self.bindings[-1 - node] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node}
         return slot
 
-    def known_record(self, record):
+    def known_record(self, record, probe):
         """The caller's view of a record, with every field that the called function uses."""
         ours = self.record_reference(record["id"])
         for field in record["observed"]:
@@ -261,7 +266,7 @@ class KnownCalls:
             if "table" in field:
                 table, theirs = mine["table"], field["table"]
                 require(all(table[k] == theirs[k] for k in ("mode", "row", "stride", "fields"))
-                        and table["mode"] in ("dynamic", "inline")
+                        and (table["mode"] == "mutable" if probe else table["mode"] in ("dynamic", "inline"))
                         and not theirs.keys() - {"mode", "row", "stride", "fields", "columns", "append", "revise", "clear"},
                         "a called function uses a part that an answer has no form for")
                 # The caller can read every column of a new row.

@@ -987,6 +987,9 @@ def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: Lis
     case Editing{sp,fields}:
       match columns:
         case SliceAt{key,cols}: Existing{index,RowData{stride,SliceAt{key,cols}},0n}
+        # Disjoint immutable slice rows keep their data when a later
+        # part edits another field. Never renew a mutable slice this way.
+        case ReadOnly{cols}: kept_apart(row_pointer(base,stride,cols,rows,index))
         case cols: row_pointer(base,stride,cols,rows,index)
     case _: row_pointer(base,stride,columns,rows,index)
 
@@ -10633,6 +10636,7 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Inline{Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     # A slice of rows that the procedure only reads.
     case Cell{off,Rows{p,w,Column{at,k,kind,columns},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    case Cell{off,Rows{p,w,ReadOnly{Column{at,k,kind,columns}},xs},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()
     case _ _: S.Fault{}

@@ -673,6 +673,46 @@ const UPDATES = {
       {type_id, header, lifetime, elements, normal, escape, construction: state, open0,
        publication: -1n, entry, start: -1n}) - 1);
   },
+  opt_collect_name([p, c], node, depsOnly, events) {
+    const {symbol, flags} = at(c.nodes, node);
+    const prior = c.last_dep;
+    if (c.track_deps || depsOnly) UPDATES.opt_collect_name_owner([p, c], symbol);
+    if (depsOnly || !(flags & (1n << 51n)) || symbol < 0n) {
+      if (c.last_dep !== prior) events.add("dependency only");
+      return;
+    }
+    const moved = 3n;
+    if (!c.slots.length) {
+      at(c.facts, symbol).flags |= moved;
+      events.add("direct");
+    } else {
+      const mask = BigInt(c.slots.length) - 1n;
+      let slot = (symbol ^ (symbol >> 11n)) & mask;
+      let visits = 0;
+      while (at(c.slots, slot).value >= 0n) {
+        assert(++visits <= c.slots.length, "generated a probe that never stops");
+        const entry = at(c.entries, c.slots[slot].value);
+        if (entry.symbol === symbol) {
+          entry.flags |= moved;
+          events.add("match");
+          if (c.last_dep !== prior) events.add("both");
+          return;
+        }
+        events.add("collision");
+        slot = (slot + 1n) & mask;
+      }
+      if (c.used === BigInt(c.entries.length)) {
+        events.add("full");
+        c.overflow = 1n;
+        return;
+      }
+      at(c.entries, c.used);
+      c.slots[slot].value = c.used;
+      c.entries[c.used++] = {symbol, flags: moved, calls: 0n};
+      events.add("insert");
+    }
+    if (c.last_dep !== prior) events.add("both");
+  },
   opt_collect_name_owner([p, c], sym) {
     if (sym < 0n || sym >= BigInt(p.symbols.length)) return;
     const owner = at(p.symbols, sym).owner;
@@ -772,6 +812,7 @@ const FRAMES = {
 // A cursor of the parser in a list of up to four tokens.
 const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
 const COMMON = {
+  opt_collect_name: {rows: 4, owner: [-1n, 0n, 1n, 2n], dep_used: [-1n, 0n, 1n, 2n]},
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
   life_par_vis_mark: {
@@ -822,6 +863,23 @@ const COMMON = {
 const LEAST = {parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
+  opt_collect_name([p, c], node, depsOnly, pick) {
+    // All searches must terminate. For a collision we need a second
+    // reachable slot, so use only a power-of-two length on that path.
+    for (const cell of c.slots) cell.value = -1n;
+    const n = c.nodes[node];
+    if (!n) return;
+    if (pick(4)) n.flags |= 1n << 51n;
+    if (pick(3)) n.symbol = BigInt(pick(3));
+    if (c.slots.length && c.entries.length && pick(2)) {
+      const mask = BigInt(c.slots.length - 1);
+      const slot = (n.symbol ^ (n.symbol >> 11n)) & mask;
+      c.slots[slot].value = 0n;
+      const collision = mask && !(BigInt(c.slots.length) & mask) && pick(2);
+      c.entries[0].symbol = collision ? -1n : n.symbol;
+    }
+    c.used = BigInt(pick(c.entries.length + 1));
+  },
   wchk_ty_rec_eq([module, a, b], extra, pick) {
     if (pick(8) === 0) return;
     const {first, count} = b;
@@ -954,7 +1012,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       }
       model.push(values);
     }
-    let args = (integers || params.includes(12)) ? draw() : undefined;
+    let args = (integers || params.includes(12) || ALIKE[name]) ? draw() : undefined;
+    if (name === "opt_collect_name" && pick(4)) args[0] = BigInt(pick(model[1].nodes.length));
     ALIKE[name]?.(model, ...args, pick);
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
@@ -983,7 +1042,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     let answer, fault = false;
     try {
-      answer = UPDATES[name](model, ...args);
+      answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
       if (!(error instanceof Fault)) throw error;
       fault = true;
@@ -1011,6 +1070,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   }
   if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
     assert.equal(outcomes.size, name === "opt_collect_dep_val" ? 4 : 5, [...outcomes].join(", "));
+    assert(counts.faults > 0);
+  }
+  if (name === "opt_collect_name") {
+    assert.equal(outcomes.size, 7, [...outcomes].join(", "));
     assert(counts.faults > 0);
   }
   // Keep the length writers' previous coverage and exercise their index check too.

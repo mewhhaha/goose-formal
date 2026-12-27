@@ -1079,6 +1079,7 @@
   {"function": "opt_collect_dep_val", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_collect_dep_val.json"},
   {"function": "opt_collect_name_owner", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_collect_name_owner.json"},
   {"function": "opt_collect_fact", "module": "optimizer.goose", "proofs": "optimizer/collect-fact", "contracts": "optimizer/collect-fact/conditions.json"},
+  {"function": "opt_collect_name", "module": "optimizer.goose", "auto": true, "known": ["opt_collect_fact"], "contracts": "known/opt_collect_name.json"},
   {"function": "opt_add_len_eq_raw", "module": "optimizer.goose", "proofs": "optimizer/add-length", "contracts": "optimizer/add-length/conditions.json"},
   {"function": "opt_array_path_into", "module": "optimizer.goose", "proofs": "optimizer/array-path", "contracts": "optimizer/array-path/conditions.json"},
   {"function": "opt_len_target_into", "module": "optimizer.goose", "proofs": "optimizer/len-target", "contracts": "optimizer/len-target/conditions.json"},

@@ -1592,6 +1592,10 @@ def compiler_runtime(name, folder):
         import collect_name_owner
         run("node", ROOT / "tests/wasm.mjs", folder)
         collect_name_owner.check(folder, GOOSEW)
+    elif name == "opt_collect_name":
+        import collect_name
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        collect_name.check(folder)
     elif name == "opt_collect_fact":
         import collect_fact
         collect_fact.check(folder, GOOSEW)

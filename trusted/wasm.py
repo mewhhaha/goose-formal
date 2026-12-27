@@ -12,7 +12,7 @@ import re
 from . import procedure
 from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, offset_base, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
-                      self_calls, value_positions)
+                      self_calls, value_positions, vector_probe)
 from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
@@ -366,7 +366,7 @@ def open_list(r):
 
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
              idle=None, loop=False, pushes=None,
-             runtime=False):
+             runtime=False, word_last=()):
     # idle collects the loops whose guard must fail on entry. Everything
     # after the exit branch of such a loop is quoted without a meaning.
     # pushes collects the branches of a push that a free row rules out: the
@@ -377,7 +377,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
 
     def nested(stop, depth=inner, loop=False):
         return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop, pushes=pushes,
-                        runtime=runtime)
+                        runtime=runtime, word_last=word_last)
 
     ops = []
     starts = []
@@ -455,6 +455,12 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                     # A successful execution must bypass this call site.
                     ops.append(f"W.Step{{W.DeadCall{{{groups(index)}}}")
                 else:
+                    # A zero or one just before this call supplies its last
+                    # argument. Keep the integer view for a numeric formal.
+                    # Small32 and False32/True32 encode the same immediate.
+                    if index in word_last and ops and ops[-1] in ("W.Step{W.False32{}", "W.Step{W.True32{}"):
+                        n = int(ops[-1] == "W.Step{W.True32{}")
+                        ops[-1] = f"W.Step{{W.Small32{{{n}n}}"
                     ops.append(f"W.Call{{{groups(index)}, {arity}n, callee{index}()")
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
@@ -682,14 +688,14 @@ class Body:
 
     @classmethod
     def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False,
-             runtime=False):
+             runtime=False, word_last=()):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
         idle = [] if loops else None
         code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle, pushes=[] if pushes else None,
-                        runtime=runtime)
+                        runtime=runtime, word_last=word_last)
         expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
@@ -803,6 +809,8 @@ class Target:
                         # A length-only slice has no columns to load or replace.
                         if table["mode"] == "mutable":
                             columns = f"W.SliceAt{{{offset}n, {columns}}}"
+                        elif table["mode"] == "slice" and vector_probe(capture.evidence):
+                            columns = f"W.ReadOnly{{{columns}}}"
                         if capture.written_places[i]["ordinal"] in capture.emission.get("fits", ()):
                             columns = f"W.Elastic{{{columns}}}"
                     elif capture.rebuild:
@@ -1853,9 +1861,12 @@ def decode(ir, captured, source, indices, module):
 
             literals = None if (captured.output or captured.trace is not None) and i != main else images
             appends = entry.get("name") == "$append"
+            word_last = {indices[f["root"]] for f in functions if "known" in f and f["root"] in indices
+                         and f["params"][-1:] in ([4], [8])}
             bodies[i] = Body.read(reader, call, calls, None if appends else literals,
                                   i == main and captured.results in ([6], [7], [8]),
-                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends)
+                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends,
+                                  word_last=word_last)
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
