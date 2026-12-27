@@ -1584,9 +1584,9 @@ def frame_peaks(bodies, main, least=0, recursive=None):
 
 
 def own_proof(ir, root, order):
-    """Read a function as its own proof does: with all bodies, or else with the proofs of the functions before it in `order`.
+    """Read a function with all bodies, or else with the proofs of the functions before it in `order`.
 
-    What the caller assumes about it is compared with that proof later, so a different reading is refused there.
+    Its own proof can read it in another way. The checks that compare the two refuse the pair then.
     """
     try:
         return capture_root(ir, root, general=order[root])
