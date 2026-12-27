@@ -1110,7 +1110,7 @@ class Loop(Search):
             values, facts = self.scope((term,), "")
             law = self.helper([*self.binders(values, facts), *(f"+{x}: Nat" for x in free)], goal, "  {==}\n")
             now, rest = substitute(after, put), "{==}"
-            begun_text = show(more(put["fuel"], turns))
+            begun_text, spelled = show(more(put["fuel"], turns)), list(map(show, term.args))
             run = show(Term(LOOPED, (*term.args[:3], var("n"), *term.args[4:])))
             first = (f"Unfold.ran(n => {run},{begun_text},{show(term.args[3])},{show(now)},{show(end)},{{==}},"
                      f"{call(law, *values, *map(show, put.values()))},")
@@ -1119,7 +1119,9 @@ class Loop(Search):
             for part in waiting:
                 value = self.plan.normal(part)
                 if part == now and value == end:
+                    before = list(map(show, part.args))
                     rest, now = self.ran_to(part, value), end
+                    rest = self.respelled(before, list(map(show, part.args)), end, rest)
                 elif value != part:
                     steps.append(f"%Equal.sym(S.Value,{show(part)},{show(value)},{self.ran_to(part, value)}) : {self.goal(replace(now, part, var('_')), end)}")
                     now = replace(now, part, value)
@@ -1131,7 +1133,8 @@ class Loop(Search):
                 now = with_(left)
             if now != end:
                 raise Unsupported(f"{self.prefix}: a run in parts ends in another way")
-            body = f"  {first}{'\n    '.join(['', *steps, rest])})\n"
+            body = f"{first}{'\n    '.join(['', *steps, rest])})"
+            body = f"  {self.respelled(list(map(show, term.args)), spelled, end, body)}\n"
         elif start := self.first_state(term):
             state, lemma = start
             body = f"  %Equal.sym(S.Value,{show(term)},{show(state)},{lemma}) : {self.goal(var('_'), end)}\n  {self.ran_to(state, end)}\n"
@@ -1156,6 +1159,15 @@ class Loop(Search):
         name = self.helper(self.binders(values, facts), self.goal(term, end), body)
         self.evaluations[term, end] = call(name, *values, *(n for n, _ in facts))
         return self.evaluations[term, end]
+
+    def respelled(self, wanted, given, end, proof):
+        """The proof about a run for other texts of its state, some of whose parts got names in the meantime.
+
+        The kernel would otherwise run the program once for each spelling.
+        """
+        if not self.plan.narrow or wanted == given or proof == "{==}":
+            return proof
+        return call("Unfold.respelled", *wanted, *(given[i] for i in (2, 4, 7)), self.text.show(end), "{==}", "{==}", "{==}", proof)
 
     def decided_case(self, *sides):
         """Prove a goal in which a test has just been decided. The kernel does not write out a number of unknown sign."""
@@ -3402,6 +3414,8 @@ def stated(plan, lemma):
     """The text of a statement about all rounds, with the definitions of its parts."""
     whole = Rounds({"n": "Nat", **lemma.params}, lemma.name + "_side", "", plan.book.types)
     whole.spelled = plan.alone or Rounds.whole
+    # What a side waits for stands in it once, and the proof of a round spells it in the same way.
+    whole.sharing = plan.narrow and not whole.spelled
     for s in lemma.sides:
         whole.count(s)
     for s in lemma.sides:

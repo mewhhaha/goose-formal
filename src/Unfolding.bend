@@ -478,6 +478,17 @@ def begins(+at: Nat, +depth: Nat, +code: W.Code, +ls: W.Locals, +m: Nat, +plan: 
 def same_number(+a: Nat, +b: Nat, same: {a == b : Nat}) -> {a == b : Nat}:
   same
 
+# The same state of a run with its copies, its walk and its fields spelled in another way.
+def respelled(+depth: Nat, +turns: Nat, +copies: W.Code, +fuel: Nat, +walk: W.Walk, +full: Nat, +r: Nat, +fields: W.Slot,
+              +keys: List<&2,Nat>, +m: Nat, +limit: Nat, +copies2: W.Code, +walk2: W.Walk, +fields2: W.Slot, +end: S.Value,
+              first: {copies == copies2 : W.Code}, second: {walk == walk2 : W.Walk}, third: {fields == fields2 : W.Slot},
+              rest: {W.looped_run(depth,turns,copies2,fuel,walk2,full,r,fields2,keys,m,limit) == end : S.Value}) ->
+  {W.looped_run(depth,turns,copies,fuel,walk,full,r,fields,keys,m,limit) == end : S.Value}:
+  %Equal.sym(W.Code,copies,copies2,first) : {W.looped_run(depth,turns,_,fuel,walk,full,r,fields,keys,m,limit) == end : S.Value}
+  %Equal.sym(W.Walk,walk,walk2,second) : {W.looped_run(depth,turns,copies2,fuel,_,full,r,fields,keys,m,limit) == end : S.Value}
+  %Equal.sym(W.Slot,fields,fields2,third) : {W.looped_run(depth,turns,copies2,fuel,walk2,full,r,_,keys,m,limit) == end : S.Value}
+  rest
+
 # A run with some of its turns made, whose fuel is written in another way.
 def ran(run: Nat -> S.Value, +a: Nat, +b: Nat, +now: S.Value, +end: S.Value, same: {a == b : Nat},
         +made: {run(a) == now : S.Value}, +rest: {now == end : S.Value}) -> {run(b) == end : S.Value}:

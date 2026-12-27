@@ -221,6 +221,8 @@ class Text:
             text = self.plain(rest)
         finally:
             self.holes = outer
+        if self.sharing and not variables(value) & self.holes.keys():
+            self.names.setdefault(value, written)
         return self.defined(rest, "S.Value", text, {name: written})
 
     def defined(self, term, kind, text, given={}):
