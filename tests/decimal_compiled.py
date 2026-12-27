@@ -5,6 +5,7 @@ Every case is still a valid module. The proof must fail at the named lemma.
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -74,6 +75,24 @@ OBSERVED = {
 }
 
 
+def check_scope(folder, record):
+    """Keep the proof intact while changing only the space promised by the caller."""
+    cli = runpy.run_path(str(HERE.parent / "gooxedo"))
+    captured = cli["replay_rows"](folder)
+    audit = cli["audit_growth_scope"]
+    audit(record, captured)
+    assumptions = record["assumptions"]
+    space, = (s for s in assumptions if "before the control block" in s)
+    for replacement in ("", "One byte of output space always suffices."):
+        altered = [replacement if line == space else line for line in assumptions]
+        try:
+            audit({**record, "assumptions": [s for s in altered if s]}, captured)
+        except ValueError as exc:
+            assert "growth assumptions mismatch" in str(exc), exc
+        else:
+            raise AssertionError("accepted a changed output reservation")
+
+
 def outputs(name, folder, target):
     path = folder / "Module.wasm"
     index, start = target["function_index"], target["instruction_offset"]
@@ -92,6 +111,8 @@ def outputs(name, folder, target):
 def check(folder):
     folder = Path(folder)
     record = json.loads((folder / "receipt.json").read_bytes())
+    if "capacity" in record["checks"]:
+        check_scope(folder, record)
     name = record["function"]
     outputs(name, folder, record["wasm"])
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
