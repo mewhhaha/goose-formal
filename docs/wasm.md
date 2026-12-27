@@ -619,9 +619,14 @@ Wasm truncations. The four functions have no entry preconditions.
 The optimized `cc_u64` and `cc_number` bodies append exactly the decimal
 text of every 64-bit input. As for other writers, the buffer must have
 free space after its last byte and no active alias list. The proof
-assumes 20 free bytes for `cc_u64` and 64 for `cc_number`. The second
-number is a rough bound, since no text is longer than 20 bytes. Growing
-the buffer remains open. [Three callers](#appends-through-an-output-field)
+uses 20 free bytes for either direct call. A signed value needs at most
+19 magnitude digits and a sign. [DecimalMagnitude](../src/DecimalMagnitude.bend)
+proves that even the magnitude of the minimum i64 is below `10^19`.
+The [engine checks](../tests/decimal_writer.mjs) also exercise every
+length from one to twenty with exactly that much space. With a byte
+missing the compiled code calls `abort`. These checks do not prove
+growth or recovery from exhaustion. Deferred calls retain their
+64-byte reservation. [Three callers](#appends-through-an-output-field)
 of `cc_number` are proved so far. The
 [source proofs](../examples/emission/decimal) and the compiled proofs
 end at the same bytes, so the two agree. For `cc_number` this includes

@@ -93,6 +93,8 @@ def check(folder):
     folder = Path(folder)
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
+    assert name in CASES and record["wasm"]["spare_bytes"] == 20
+    assert not record["wasm"].get("spare_lengths")
     outputs(name, folder, record["wasm"])
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
         list(pool.map(lambda item: reject_wasm(folder, record, item[1], goal=item[0]),

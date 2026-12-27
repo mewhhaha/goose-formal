@@ -303,7 +303,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
                      "TypeChains.bend", "TypeSyncChains.bend", "TypeSyncSource.bend", "TypeSyncShape.bend", "TypeFind.bend",
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
-                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMagnitude.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "InlineDigits.bend", "InlineRun.bend", "InlineTail.bend", "InlineStart.bend", "InlineBytes.bend",
                      "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
                      "InlineLiteral.bend", "InlineView.bend", "InlineText.bend", "InlineLoad.bend",
