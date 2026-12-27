@@ -3423,7 +3423,11 @@ class Projection(KnownCalls, GeneralLoops):
                     "expected one leading record beside an error report")
             entry["report"] = reporter["id"]
             tree = self.report_body(fn, statements, results, scope, prefixes)
+        # Longer top-level sequences use the ordinary procedure plan below.
+        # It keeps the same captured tree but proves each call separately.
+        # The six-call node-address proof still uses the direct sequence.
         elif (projected and (not entry["index"] or self.emitting and self.emitting[-1] == key)
+                and (entry["index"] or len(statements) <= 6)
                 and self.is_emission_sequence(statements)):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")

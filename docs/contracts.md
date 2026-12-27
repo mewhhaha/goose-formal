@@ -2463,6 +2463,13 @@ The slots must fit signed 32 bits and `len(f.code) + 11 < 2^31` leaves
 room for the second event position. Neither the offset nor the final
 load needs an event, even with 64-bit addresses.
 
+The seven calls in `cg_sp_slot_addr` include two constant encoders.
+Expanding the whole sequence in one proof exhausts memory. For a root
+with more than six such calls, the procedure rule proves each call
+separately. When `cg_sp_load64` calls the same function, it still uses
+the nested instruction sequence. Both readings produce the same Goose
+expression, including the two recorded events in their original order.
+
 ### Appending a row
 
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)
