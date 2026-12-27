@@ -308,6 +308,10 @@ type Part is Data:
   # The frame in use, its size and the leading cells of a row stored in
   # it. The other part is the length after one more row.
   Draft{size: Nat, cells: List<&2,S.Cell>}
+  # An eight-byte copy of a packed pair of i32s. The first half of a
+  # sixteen-byte frame holds a visited row and the second a pending push.
+  PackedPair{first: S.Cell, second: S.Cell}
+  PairDraft{cells: List<&2,S.Cell>}
   Count{length: Nat}
   # A resize to any length, see fit_step. The present length, as it was
   # read from the header.
@@ -4702,7 +4706,9 @@ def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
 # enclosing frame. Inspect both arms and direct callees, even if an
 # argument would short circuit one of them. A normal return must also
 # restore the incoming stack pointer (checked by observe).
-def reads_only(code: Code) -> Bool:
+# Only the element visitor handles a scratch store. No called function
+# or nested loop inherits permission to write the visitor's frame.
+def read_steps(code: Code, +scratch: Bool) -> Bool:
   match code:
     case End{}: True{}
     case Step{ReadFrame{},_}: False{}
@@ -4712,7 +4718,7 @@ def reads_only(code: Code) -> Bool:
     case Step{StoreByte{},_}: False{}
     case Step{StoreHalf{},_}: False{}
     case Step{Store64{},_}: False{}
-    case Step{StoreBytes64{},_}: False{}
+    case Step{StoreBytes64{},next}: Bool.and(scratch,read_steps(next,scratch))
     case Step{StoreBytes32{},_}: False{}
     case Step{StoreF32{},_}: False{}
     case Step{StoreF64{},_}: False{}
@@ -4728,14 +4734,17 @@ def reads_only(code: Code) -> Bool:
     case Step{ResetPageEnd{},_}: False{}
     case Step{RestoreMark{},_}: False{}
     case Step{WriteBytes{_},_}: False{}
-    case Step{_,next}: reads_only(next)
-    case Block{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case Loop{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case IfVoid{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case If32{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case If64{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case IfElse{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case Call{_,_,body,next}: Bool.and(reads_only(body),reads_only(next))
+    case Step{_,next}: read_steps(next,scratch)
+    case Block{body,next}: Bool.and(read_steps(body,scratch),read_steps(next,scratch))
+    case Loop{body,next}: Bool.and(read_steps(body,False{}),read_steps(next,scratch))
+    case IfVoid{body,next}: Bool.and(read_steps(body,scratch),read_steps(next,scratch))
+    case If32{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case If64{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case IfElse{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case Call{_,_,body,next}: Bool.and(read_steps(body,False{}),read_steps(next,scratch))
+
+def reads_only(code: Code) -> Bool:
+  read_steps(code,False{})
 
 def return_bit(v: S.Value, ls: Locals, state: State) -> Flow:
   match v:
@@ -7858,9 +7867,43 @@ def visited(f: Flow, +cursor: Nat) -> Visit:
     case Jump{2n,ls,Editing{sp,Entry{off,key,value,rest}}}: Found{}
     case _: Stray{}
 
+# Only an eight-byte row with two consecutive Dwords can supply this
+# copy. Check the current table and the row index before reading it.
+def packed_pair(value: Slot, +i: Nat, key: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match value:
+    case Inline{Rows{ptr,8n,Growable{owner,Column{0n,0n,Dword{},Column{4n,1n,Dword{},Unknown{}}}},+xs}}:
+      +row = S.row_at(xs,i)
+      pair : Part = PackedPair{S.Scalar{S.cell(row,0n)},S.Scalar{S.cell(row,1n)}}
+      Fork{Bool.and(Nat.is_eq(key,owner),Nat.is_lt(i,S.rows(xs))),
+        Run{ls,Push{Enlarge{pair},s},Editing{sp,fields}},Trap{}}
+    case _: Trap{}
+
+def pair_room(sp: Slot) -> Bool:
+  match sp:
+    case Enlarge{Draft{16n,Nil{}}}: True{}
+    case _: False{}
+
+# A visit starts from an empty draft. Neither the snapshot nor a local
+# assigned in this visit can be read in the next one before a new write.
+def row_visit_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match i s state:
+    case LoadBytes64{} Push{Existing{at,RowData{8n,Growable{+key,cols}},0n},rest} Editing{sp,+fields}:
+      packed_pair(field(fields,key),at,key,sp,fields,ls,rest)
+    case StoreBytes64{} Push{Enlarge{PackedPair{a,b}},Push{Frame{0n},rest}} Editing{Enlarge{Draft{16n,Nil{}}},fields}:
+      Run{ls,rest,Editing{Enlarge{PackedPair{a,b}},fields}}
+    case StoreBytes64{} _ _: Trap{}
+    case Add32{} Push{Small{4n},Push{Frame{0n},rest}} Editing{Enlarge{PackedPair{a,b}},fields}:
+      Run{ls,Push{Frame{4n},rest},Editing{Enlarge{PackedPair{a,b}},fields}}
+    case Load32{off} Push{Frame{at},rest} Editing{Enlarge{PackedPair{S.Scalar{+a},S.Scalar{+b}}},fields}:
+      +pos = Nat.add(at,off)
+      sp : Slot = Enlarge{PackedPair{S.Scalar{a},S.Scalar{b}}}
+      v : Slot = Bool.pick(Slot,Nat.is_eq(pos,0n),Full32{a},Bool.pick(Slot,Nat.is_eq(pos,4n),Full32{b},Unknown{}))
+      run_field(v,sp,fields,ls,rest)
+    case i s state: list_advance(i,s,ls,state,m,budget)
+
 def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:
   start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},state}
-  visited(drive(~list_advance,~nested,body,start,m,0n,0n,0n),cursor)
+  visited(drive(~row_visit_step,~nested,body,start,m,0n,0n,0n),cursor)
 
 def next_cursor(visit: Visit) -> Slot:
   match visit:
@@ -8090,8 +8133,39 @@ def push_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: L
         Run{ls,s,Editing{Enlarge{Draft{top,Nil{}}},Cell{owner,Enlarge{Copied{current,cells,False{}}},rest}}},Trap{}}
     case _ _: Trap{}
 
+# The pending row starts eight bytes above the snapshot. Record both
+# stores in order. Only a complete row can reach the reserved output.
+def draft_pair(sp: Slot, +at: Nat, new: List<&2,S.Cell>, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp new:
+    case Enlarge{Draft{16n,Nil{}}} x <> Nil{}:
+      Fork{Bool.and(Nat.is_eq(at,8n),column_at(array_columns(field(fields,0n)),0n,0n,0n,Dword{})),
+        Run{ls,s,Editing{Enlarge{PairDraft{[x]}},fields}},Trap{}}
+    case Enlarge{PairDraft{[x]}} y <> Nil{}:
+      Fork{Bool.and(Nat.is_eq(at,12n),column_at(array_columns(field(fields,0n)),1n,1n,4n,Dword{})),
+        Run{ls,s,Editing{Enlarge{PairDraft{[x,y]}},fields}},Trap{}}
+    case _ _: Trap{}
+
+def push_pair(sp: Slot, a: S.Cell, b: S.Cell, key: Nat, at: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp:
+    case Enlarge{PairDraft{[_,_]}}: push_draft(Enlarge{Draft{16n,[a,b]}},key,at,8n,fields,ls,s)
+    case _: Trap{}
+
 def number_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
+    case LoadBytes64{} Push{Frame{8n},s}:
+      match sp:
+        case Enlarge{PairDraft{[+a,+b]}}: Run{ls,Push{Enlarge{PackedPair{a,b}},s},Editing{Enlarge{PairDraft{[a,b]}},fields}}
+        case _: Trap{}
+    case StoreBytes64{} Push{Enlarge{PackedPair{a,b}},Push{Enlarge{Edge{key,8n,at}},s}}:
+      push_pair(sp,a,b,key,at,fields,ls,s)
+    case Store32{0n} Push{v,Push{Frame{8n},s}}:
+      match sp:
+        case Enlarge{Draft{16n,Nil{}}}: draft_pair(Enlarge{Draft{16n,Nil{}}},8n,stored_cell(v),fields,ls,s)
+        case sp: staged_column(sp,stored_cell(v),Dword{},8n,fields,ls,s)
+    case Store32{0n} Push{v,Push{Frame{12n},s}}:
+      match sp:
+        case Enlarge{PairDraft{cells}}: draft_pair(Enlarge{PairDraft{cells}},12n,stored_cell(v),fields,ls,s)
+        case sp: staged_column(sp,stored_cell(v),Dword{},12n,fields,ls,s)
     case Store64{} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
       store_number(number_cell(v),Word{},key,at,fields,sp,ls,s)
     case Store32{0n} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
@@ -8130,12 +8204,12 @@ def gather(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: 
       +round = gather_round(body,cursor,at,ls,fields,m)
       after_round(round,gather(n,body,cursor,round_cursor(round),ls,round_fields(round),m))
 
-# A search of the written array from a given index. A visit has no store,
-# so all of them see the same rows, and none can go past the last row.
+# A search can copy the current row into private scratch space. It
+# cannot change the array, and no visit inherits a previous copy.
 def element_search(+turn: Code, +tail: Code, +cursor: Nat, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat) -> Flow:
   +scope = forget(tail,cursor,ls)
   fuel : Nat = 1n+S.rows(rows_in(field(fields,0n)))
-  Bool.pick(Flow,reads_only(turn),
+  Bool.pick(Flow,read_steps(turn,pair_room(sp)),
     searched(search_list(fuel,turn,cursor,get(ls,cursor),scope,Editing{sp,fields},m),
       SetAt{cursor,Unknown{},scope},Editing{sp,fields}),Trap{})
 

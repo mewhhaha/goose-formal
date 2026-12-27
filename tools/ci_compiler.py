@@ -40,7 +40,7 @@ SLOW = {
     "cache_sp_bytes", "cc_place_type", "cc_ref_start", "cc_ref_temp", "cc_region_width", "cc_set",
     "cc_undef", "cc_variable_prefix_frame", "cg_frame_address", "cg_sp_call_newnode", "cg_wire_advance",
     "check_resolve_component", "format_token_location", "life_fpw_field_ord", "opt_has_len_min_raw",
-    "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack",
+    "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
@@ -64,7 +64,8 @@ RUNTIME_SECONDS = {
     "format_token_location": 110, "life_isl_enc_cls_ord": 110, "opt_index_key_into": 110,
     "validation_contains_binding": 110, "cg_result_types": 100, "cg_save": 100, "cg_set": 100, "life_find": 100,
     "cc_emit_local_field_store": 90, "cc_fixed": 90, "check_add_root": 90, "opt_collect_fact": 90,
-    "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "cache_sip_round": 80, "cache_sp_i64": 80,
+    "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "wchk_add_mdep": 90,
+    "cache_sip_round": 80, "cache_sp_i64": 80,
     "cc_channels_address": 80, "cc_fixed_storage": 80, "cc_region_width": 80, "cc_split_match": 80,
     "cg_decl_diverges": 80, "cg_tee": 80, "check_numeric_value_type": 80, "check_tail_contains": 80,
     "life_assume_meta": 80, "life_isl_can_decode_root": 80, "model_top_const_eq": 80,
