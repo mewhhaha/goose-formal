@@ -36,6 +36,12 @@ def check_writer(folder):
     name = record["function"]
     module = (folder / "Module.wasm").read_bytes()
     if name == "ci_array_args":
+        bound = ["<", "type_id", ["len", ["field", "p", "types"]]]
+        assert "calls" in record["checks"]
+        assert record["contracts"]["calls"] == [
+            {"index": 1, "function": "cc_array_kind", "requires": bound},
+            {"index": 3, "function": "cc_prefix", "requires": bound},
+        ]
         assert target["scratch_bytes"] == 280 and target["spare_bytes"] == 194
         assert target["static_views"] == [{"address": 90122, "bytes": [44]}]
         subprocess.run(["node", ROOT / "tests/array_args.mjs", str(target["function_index"])],

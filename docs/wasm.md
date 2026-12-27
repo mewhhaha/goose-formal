@@ -700,8 +700,10 @@ decimal fields separated by commas. The first is the array kind, with
 the slice override. The second is the count in the saved type row.
 The last is the result of `cc_prefix`, which uses the original stored
 array kind even for slices. The initial `p.types[id]` access must be
-in bounds. The proof also relates an invalid subscript to a trap before
-the first append. The writer needs 194 free bytes and 280 stack bytes.
+in bounds. The same index and table reach both `cc_array_kind` and
+`cc_prefix`, so that first access establishes the entry conditions
+of both helpers. An invalid subscript traps before the first append.
+The writer needs 194 free bytes and 280 stack bytes.
 Its input table, output and frame must occupy separate memory.
 
 The [frame proof](../src/ArrayArgsFrame.bend) keeps the 180-byte copy
