@@ -1724,6 +1724,10 @@ def compiler_runtime(name, folder):
         import module_map
         module_map.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "lex_float_integer":
+        import float_integer
+        float_integer.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "source_spmd_find_file":
         import path_lookup
         path_lookup.check(folder)

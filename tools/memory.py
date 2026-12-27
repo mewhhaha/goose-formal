@@ -39,6 +39,7 @@ LARGE = {
         cg_sp_call_newnode cg_sp_dropnode cg_sp_slot_addr cg_ws_clear_pending life_body_or_globals life_depth_note
         life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_accept ws_pack
     """.split(), 5),
+    "lex_float_integer": 5,
     "source_spmd_find_file": 4,
     "life_class_slot": 4,
     "life_target_activation": 4,

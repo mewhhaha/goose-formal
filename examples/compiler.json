@@ -226,6 +226,7 @@
   {"function": "life_pop_holds", "module": "checker_lifetimes.goose", "contracts": "loops/life_pop_holds.json", "auto": true},
   {"function": "life_body_or_globals", "module": "checker_lifetimes.goose", "contracts": "loops/life_body_or_globals.json", "auto": true},
   {"function": "opt_mark_guard_pos", "module": "optimizer.goose", "contracts": "loops/opt_mark_guard_pos.json", "auto": true},
+  {"function": "lex_float_integer", "module": "lexer.goose", "auto": true, "general": true, "contracts": "loops/lex_float_integer.json"},
   {"function": "source_spmd_find_file", "module": "sources.goose", "auto": true, "general": true, "contracts": "loops/source_spmd_find_file.json"},
   {"function": "source_spmd_find_seen", "module": "sources.goose", "contracts": "loops/source_spmd_find_seen.json", "auto": true, "general": true},
   {"function": "ws_bytes_contain", "module": "watch_session.goose", "contracts": "loops/ws_bytes_contain.json", "auto": true, "general": true},

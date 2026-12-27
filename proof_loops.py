@@ -927,8 +927,45 @@ class Loop(Search):
             raise Later("a checked offset in the loop needs its entry condition")
         return None
 
+    def positive_range(self, test):
+        """Use signed digit bounds before subtracting or converting to an unsigned word."""
+        show = self.text.show
+        k, zero = Term("#", (63,)), Term("#", (0,))
+        if test.name == "Semantics_3a_safe":
+            op, degree, x, y = test.args
+            if op.name != ".Semantics_3a_Minus" or degree != k or y.name != "#" or not 0 <= y.args[0] <= 8191:
+                return None
+            for asked, (seen, value, _) in self.seen.items():
+                if asked.name != "Cmp.is__le" or value != "True" or asked.args[0].name != "Nat.cmp":
+                    continue
+                at, end = asked.args[0].args
+                if x == at and end.name == "#" and 0 <= end.args[0] <= 8191:
+                    return Term(".True"), call("Unfold.safe_difference", "63n", show(x), show(end), show(y),
+                                               seen, "{==}", "{==}")
+            return None
+        degree, word = test.args
+        if degree != k:
+            return None
+
+        def nonnegative(t):
+            ask = Term("Cmp.is__lt", (Term("Signed_3a_compare", (t, zero)),))
+            if (fact := self.seen.get(ask)) and fact[1] == "False":
+                return fact[0]
+
+        if low := nonnegative(word):
+            return Term(".False"), call("Unfold.not_negative", show(word), low)
+        for asked, (seen, value, _) in self.seen.items():
+            if asked.name == "Cmp.is__ge" and value == "False" and asked.args[0].name == "Signed_3a_compare":
+                left, right = asked.args[0].args
+                if right == word and (low := nonnegative(left)):
+                    return Term(".False"), call("Unfold.above_nonnegative", show(left), show(word), low, seen)
+        return None
+
     def stored(self, term):
         """An equal form of a store to a table row or of what depends on one, and the proof."""
+        if self.kind == "Bool" and self.seen and term.name in ("Signed_3a_high", "Semantics_3a_safe"):
+            if fact := self.positive_range(term):
+                return fact
         if term.name == "Semantics_3a_rows" and (table := term.args[0]).name.startswith("$"):
             for i in self.around:
                 if same := self.by_index[i].kept.get(table.name[1:]):
@@ -2187,6 +2224,10 @@ class Loop(Search):
         i, show = lemma.index, self.text.show
         at, start = given[lemma.counter], rounds == Term(".Succ", (lemma.size,))
         if lemma.way == "midway" and not again:
+            # The signed length can also be the upper bound.
+            if start and lemma.floor == lemma.size and self.sign(at) and self.sign(lemma.size):
+                return [call("Midway.start", show(lemma.size), show(at), show(lemma.floor), self.sign(at),
+                             call("Midway.same", show(lemma.size), self.sign(lemma.size)))]
             if start and self.sign(at) and self.limit(lemma.floor, lemma.size):
                 return [call("Midway.start", show(lemma.size), show(at), show(lemma.floor), self.sign(at),
                              self.limit(lemma.floor, lemma.size))]
@@ -2214,6 +2255,9 @@ class Loop(Search):
             raise problem(f"no relation between the index and the end of a loop: {at.brief()[:200]}, {end.brief()[:200]}")
         if start and at == (lemma.size if lemma.way == "down" else Term("#", (0,))):
             return [f"Count.{'last' if lemma.way == 'down' else 'start'}({show(lemma.size)})"]
+        # A nonzero starting cursor leaves at least as many rounds as remaining bytes.
+        if start and not again and lemma.way == "up" and self.sign(at) and self.sign(lemma.size):
+            raise Counted(lemma, lemma.counter, "midway", lemma.size)
         if lemma.way == "down" and not again:
             # It starts below the end of the table.
             raise Counted(lemma, lemma.counter, "falls", Term("#", (0,)))
