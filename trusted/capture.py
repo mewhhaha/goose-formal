@@ -1644,6 +1644,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.local_rows = {}
         self.row_results = {}
         self.local_lists = {}
+        self.fixed_lists = {}
         self.stopping, self.stopped = {}, set()
         self.live_rows = {}
         self.borrowed_rows = {}
@@ -2582,7 +2583,7 @@ class Projection(KnownCalls, GeneralLoops):
             whole = visited and n["kind"] == 21 and ty["kind"] == 7 and row(self.types, ty["element"])["kind"] == 5
             require(ty["kind"] in (5, 6) or whole or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
-        if base["kind"] == 17 and base["symbol"] in self.local_lists:
+        if base["kind"] == 17 and (base["symbol"] in self.local_lists or base["symbol"] in self.fixed_lists):
             return self.local_list(base, scope)
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
@@ -2602,6 +2603,8 @@ class Projection(KnownCalls, GeneralLoops):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
         require((table["row"] in (*SCALAR_ROWS, 6)) == scalar, "wrong table element shape")
+        if table.get("mode") == "fixed":
+            require(row(self.nodes, index["right"])["type_id"] == 5, "expected an i64 fixed-array index")
         require((table["row"] != 6 or store) and index["kind"] == 22 and op["text"] == "["
                 and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
@@ -4822,6 +4825,8 @@ class Projection(KnownCalls, GeneralLoops):
     def assigned(self, n):
         """The name that an assignment changes, also through a field of a local record."""
         target = row(self.nodes, n["left"])
+        if self.fixed_target(target):
+            return row(self.nodes, target["left"])["symbol"]
         return row(self.nodes, target["left"])["symbol"] if self.steps and self.sets_field(n) else target["symbol"]
 
     def copies_row(self, n):
