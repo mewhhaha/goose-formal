@@ -642,10 +642,14 @@ def capture_checks(folder):
         changes += [(loop, "third", loop["left"]), (early, "third", early["right"]), (step, "integer", 37),
                     (nodes[step["left"]], "symbol", number)]
         for choice in (n for n in nodes.values() if n["kind"] == 27 and n["next"] == loop["id"]):
-            change = nodes[nodes[choice["right"]]["first"]]
-            changes += [(choice, "third", choice["right"]), (choice, "token", loop["token"]),
-                        (change, "integer", 37), (change, "next", change["left"]),
-                        (nodes[change["left"]], "symbol", number), (nodes[choice["left"]], "type_id", 5)]
+            # Every alternative must assign just the cursor, including
+            # the tuple case when the declaration guard fails.
+            while choice:
+                change = nodes[nodes[choice["right"]]["first"]]
+                changes += [(choice, "third", choice["right"]), (choice, "token", loop["token"]),
+                            (change, "integer", 37), (change, "next", change["left"]),
+                            (nodes[change["left"]], "symbol", number), (nodes[choice["left"]], "type_id", 5)]
+                choice = nodes.get(choice["third"])
     reject_ir(ir, root, changes)
 
 
