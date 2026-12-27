@@ -96,6 +96,7 @@ const plans = [
     [name + " stale image", name, name === "text" ? 16 : 40, [[name, 1 << 2]]],
   ]),
   // A stored size wins even when a fresh one would differ.
+  ["wrong frame for open array", "open", 5, [["open", stored, undefined, undefined, 5]]],
   ["stored", "holder", 5, [["holder", stored, undefined, undefined, 5]]],
   ["stored negative", "deep", -7, [["deep", stored, undefined, undefined, -7]]],
   ["foreign tag", "holder", 60, [["holder", stored, 3, undefined, 5]]],
@@ -119,6 +120,24 @@ const cases = plans.map(([label, name, result, initial = []]) => {
 });
 
 exercise(original, index, types, nodes, cases);
+
+// Cold.table copies the 24 ordinary fields and zeroes the tag, flags,
+// frame and width in every row. Compare a cold run, a hit on its output
+// and a fresh run on that output, including every descendant's writes.
+const cleared = types.map((_, i) => [i, 0, 0, 0, 0n]);
+const published = Object.entries(names).map(([name, key]) => {
+  const memo = new Map(cleared.map(([i, flags, tag, width, frame]) => [i, {flags, tag, width, frame}]));
+  const answer = model(types, nodes, memo).frame(key);
+  const {tag, flags, frame} = memo.get(key);
+  assert.equal(tag, key, name);
+  assert.ok(flags & stored, name);
+  assert.equal(frame, answer, name);
+  const writes = [...memo].map(([i, e]) => [i, e.flags, e.tag, e.width, e.frame]);
+  return ["fresh " + name, key, answer, writes, cleared, true];
+});
+exercise(original, index, types, nodes, published);
+console.log("cc_frame_size", published.length, "cold, warm and recomputed frames with exact memory");
+
 // The helper reads the kind of its type first, and reserves the widest form
 // of an encoded integer without any write.
 function fresh(query, name) {

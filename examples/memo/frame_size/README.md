@@ -33,6 +33,65 @@ program gives the same answer and leaves the program unchanged.
 A stale hit also repeats. For example, a cached 5 for an image yields 5
 both times even though the image rule would give 24.
 
+## Fresh computation after publication
+
+The [cold table](../../../src/FrameCold.bend) keeps all 24 ordinary
+fields of each `Type`. It omits the four C memo fields, so their tag,
+flags, frame and width all read as zero. The [blank entry proof](../../../src/FrameCold.bend) rules out
+a frame hit at **every** key. The `cold_start` law forces the miss path
+at every in-range, representable key. This matters when an aggregate reads a
+child with a stale frame or a cached image test.
+
+The `preserves` law starts from any admitted table. It follows the
+history of the whole call, including child calls, and shows that the
+row count and every field outside columns 24 through 27 stay the same.
+Consequently, clearing all the C memos gives identical input tables
+before and after the call.
+
+The `fresh_published` law covers all kinds of type. Start at an in-range
+key that fits the signed i32 conversion, and require the entry condition
+on the cold table. The first call [publishes](../../../src/FramePosted.bend)
+its exact answer with a matching tag and bit 21 set. A warm call on the
+returned program and a fresh call after clearing that program's memos
+both return the same answer **and the same program** as the first call.
+The proof uses preservation and the fact that clearing twice has the
+same effect as clearing once. It needs no assumption about the size
+stored by the first call.
+
+The [runtime cases](../../../tests/frame_size.mjs) perform all three
+calls against the optimized Wasm. They reset only the memo bytes in
+the actual output before the third call and compare the entire memory
+after each call. The cases include shared children, padding, a negative
+frame and an answer above the exact integer range of a JavaScript number.
+
+## Partially populated caches
+
+The [frame invariant](../../../src/FrameInvariant.bend) compares each
+live frame with the layout rule on the cold table, before the final
+store. It checks the full frame value and that the destination exists
+in the result of the child calls. A failed computation cannot certify
+an entry. The rule reads no cached answer from the supplied program.
+A wrong tag or an unset frame bit has no obligation.
+
+* `cold_start` establishes the invariant for an empty cache.
+* `fresh_published` supplies the check for the frame it computes.
+  `valid_update` proves that installing any checked frame preserves
+  the invariant and the cold table. The next hit returns that frame
+  with no changes to the receiver. These writes can occur in any order.
+* `valid_exact` excludes a stale frame at a live key. The
+  [`stale_frame` proof](PROOF.bend) shows that writing a different
+  value produces a hit and fails the check. The original certificate
+  still holds. An open array with a stored 5 returns 5 even though
+  its checked frame is 24.
+* `fresh_valid` covers a hit at any in-range, representable key of
+  a valid cache. The hit returns the original program. Clearing all
+  C memos and querying that key gives the same frame and may update
+  the program.
+
+These laws concern frame hits. They do not assume that a warm miss
+can trust an unrelated cached width, size class or image flag, or that
+the child entries it creates have each been checked independently.
+
 ## Fresh computation for open arrays
 
 An array is open when it has variable length or when its mode is limited
@@ -49,23 +108,23 @@ size, with their respective tables. Clearing just bit 21 would leave a
 stale false image answer in force. [The runtime cases](../../../tests/frame_size.mjs)
 exercise this distinction for both array modes.
 
-[Issue #22](https://github.com/mewhhaha/goose-formal/issues/22) remains
-open for general agreement, including nested lookups and preservation
-of a validity invariant across the entire table.
-
 `cc_root_component_size` is proved here as a part of `cc_frame_size`. It also
 has [a proof of its own](../root_component_size).
 
 ## Applying the Wasm theorem
 
-The new laws are about `Model.run`. In an optimized receipt, the generated
-`Target.compiled` theorem takes a successful model evaluation and yields
-the same answer and returned program for the linked Wasm bodies. For
-`retry`, apply it first to the original rows and then to the returned
-rows. For `fresh_array`, apply it once to the original rows and once to
-the rows with column 25 cleared at the queried key. The receipt checks
-the general theorem and the model laws separately. These pairs of
-applications are not additional checked Wasm theorems.
+The [backend proof](BACKEND.bend) applies `Target.execution` to the actual
+linked Wasm bodies. For every successful model result, the translation
+proof supplies the same result in the exact source evaluator. The
+refinement lemma `Refine.returned` carries it to the wrapping evaluation
+used by the Wasm theorem.
+
+The backend's `fresh_valid` compares the original hit with a cold
+computation on the same layout. Its `fresh_published` proves three
+executions return the same frame and program. The second execution
+starts with the output of the first, and the third starts with the
+cold copy of that output. All three use the same record and table
+addresses.
 
 ## Reproduce
 

@@ -17,6 +17,8 @@ export function load(path) {
 // Tests are [name, key, result, writes, initial]. Both lists hold
 // [row, memo flags, tag = row, cached width, cached frame size]. A row with
 // no entry starts cold, and a missing number leaves its cache alone.
+// With recompute, reset all four memo fields in the actual returned
+// memory after the warm lookup, then require exactly the first result.
 export function exercise(raw, index, types, nodes, tests, calls = 2) {
   assert(WebAssembly.validate(raw));
   const module = new WebAssembly.Module(expose(expose(expose(raw, index), 11, 3, "a"), 1, 3, "s"));
@@ -60,13 +62,19 @@ export function exercise(raw, index, types, nodes, tests, calls = 2) {
       if (width != null) expected.writeInt32LE(width, at + 16);
     }
   }
-  for (const [name, key, result, writes = [], initial = []] of tests) {
+  for (const [name, key, result, writes = [], initial = [], recompute = false] of tests) {
     base.copy(expected);
     set(initial);
     expected.copy(mem);
     set(writes);
     // The repeated call must hit the cache and leave every byte alone.
-    for (let pass = 0; pass < calls; pass++) {
+    for (let pass = 0; pass < calls + Number(recompute); pass++) {
+      if (pass === calls) {
+        for (let i = 0; i < types.length; i++) {
+          const at = start + i * TYPE;
+          mem.fill(0, at + 160, at + TYPE);
+        }
+      }
       assert.equal(BigInt(x(p, BigInt(key))), BigInt(result), name);
       assert.equal(memory.buffer, mem.buffer);
       assert.equal(a.value, 0);
