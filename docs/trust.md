@@ -2365,9 +2365,12 @@ scan inside the frame query runs under `Wasm.bounded` with its own
 visit count. The binding proof checks the copied code and the empty
 inner scan against the quoted instructions. A separate induction over
 the copies checks the signed cursor test each time and passes the
-actual local stack and revised table along a backedge. It assumes
-the outcome of each reached field after the sign test. A negative
-cursor needs no such assumption.
+actual local stack and revised table along a backedge. The linked
+loop proof covers the node and type loads, bounds checks, skips,
+breaks and all four reference call sites. At each reached reference
+it assumes the four linked bodies answer their rules on tables of
+the original length. Each selected continuation uses the returned
+table. Paths with no reached reference need no query premise.
 
 The entry proof covers arbitrary tables and keys through the signed
 bounds check. It closes both rejecting paths and identifies the state
