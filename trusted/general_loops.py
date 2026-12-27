@@ -17,6 +17,8 @@ more name that a round can change, and its last version is the answer.
 from dataclasses import dataclass, field, replace
 import re
 
+from .loops import LITERAL
+
 
 def require(ok, why):
     if not ok:
@@ -289,7 +291,9 @@ class GeneralLoops:
             value = self.node(n["right"])
             require(n["captures"] == -1 and not n["flags"] & (1 << 23), "expected one local")
             mutable = bool(n["flags"] & 1)
-            if value["kind"] == 24:
+            if value["kind"] == 25 and mutable:
+                slot, init = self.open_fixed(fn, n, value, scope, place)
+            elif value["kind"] == 24:
                 slot, init = self.open_list(fn, n, value, scope)
             elif self.is_scalar(n["type_id"]):
                 init = self.term(value["id"], scope)
@@ -301,26 +305,60 @@ class GeneralLoops:
                 else:
                     require(value["type_id"] == n["type_id"], "converted local")
                 slot = self.bind(fn, n, 10, scope, mutable=mutable)
+                if self.copied_item is not None and mutable:
+                    init = f"G.Share{{{init}}}"
             else:
                 require(not mutable, "expected an immutable row")
-                if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7 and not self.lives(fn, n):
-                    # A borrow shows later changes of its row, and the value that stands for it doesn't.
+                # With a single version of the record a saved index can
+                # read the updated row. A sizing loop retains a second version.
+                if (place.written is not None and (place.results or self.steps)
+                        and self.types[n["type_id"]]["kind"] == 7
+                        and (fn["id"] in self.first_versions or not self.lives(fn, n))):
                     behind = [m for later in tail for m in self.below(later)]
-                    require(not self.written_parts(behind, place.written)[1], "a row is borrowed beside a record that changes")
+                    if self.written_parts(behind, place.written)[1]:
+                        # In a procedure the next immutable Boolean or integer can consume the borrow.
+                        # It cannot keep the reference or change the record, and no
+                        # statement after it may mention the borrowed row.
+                        first = tail[0]
+                        require(self.steps and first["kind"] == 10 and 1 <= first["type_id"] <= 9
+                                and not first["flags"] & 1 and not self.has_effects(self.below(first))
+                                and not self.written_parts(self.below(first), place.written)[1]
+                                and all(m["symbol"] != n["symbol"] for later in tail[1:] for m in self.below(later)),
+                                "a row is borrowed beside a record that changes")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
+        if n["kind"] == 36 and self.fixed_target(self.node(n["left"])):
+            slot, value = self.fixed_assignment(n, scope)
+            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         if self.is_push(n):
             slot, value = self.push_list(n, scope)
             return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         if n["kind"] in (20, 36):
             local = n["kind"] == 36 and self.node(n["left"])["kind"] == 17
             slot, value = self.local_assign(n, scope) if local else self.loop_edit(fn, n, scope, place.written)
+            if self.copied_item is not None and local:
+                value = f"G.Share{{{value}}}"
             return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         self.record(n)
         if n["kind"] == 27:
             require(n["type_id"] == 0 and n["captures"] == -1 and self.node(n["left"])["type_id"] == 1,
                     "expected a Boolean guard")
             test = self.term(n["left"], scope)
+            # For a single local assignment, select its new value and
+            # share the continuation. A chain of minima then stays linear.
+            if n["third"] == -1 and self.general and self.uses_fixed(scope, tail):
+                body = self.node(n["right"])
+                if body["kind"] == 11 and body["first"] != -1:
+                    arm = self.node(body["first"])
+                    if (arm["kind"] == 36 and arm["integer"] == 36 and arm["next"] == -1
+                            and self.node(arm["left"])["kind"] == 17 and arm["coerced_type"] == -1
+                            and self.is_scalar(self.node(arm["left"])["type_id"])):
+                        self.record(body)
+                        require(body["type_id"] in (-1, 0) and body["next"] == body["coerced_type"] == body["captures"] == -1,
+                                "expected a plain conditional assignment")
+                        slot, value = self.local_assign(arm, scope)
+                        choice = f"G.If{{{test}, {value}, {name(slot)}}}"
+                        return f"G.Let{{{slot}n, {choice}, {self.loop_statements(fn, tail, scope, place)}}}"
             # Both arms continue behind the guard. Those statements are
             # captured once, in the scope outside, and limits stay in order.
             later = []
@@ -359,6 +397,78 @@ class GeneralLoops:
         require(n["kind"] in (34, 35) and place.loop is not None, f"unsupported statement {n['id']}")
         self.jump(n, place.loop)
         return place.leave if n["kind"] == 34 else place.again
+
+    def uses_fixed(self, scope, tail):
+        return any(s in scope for s in self.fixed_lists) or any(
+            x["kind"] == 10 and x["flags"] & 1 and x["right"] >= 0 and self.node(x["right"])["kind"] == 25
+            for x in tail)
+
+    @staticmethod
+    def fixed_budget(n):
+        # Count the final test as well as every allowed body visit.
+        return ["sum", ["literal", n], ["literal", 1]]
+
+    def open_fixed(self, fn, n, value, scope, place):
+        """A mutable, fixed-size i64 array initialized by a literal zero repeat."""
+        entry = self.functions[fn["id"]]
+        require(self.general and place.loop is None and place.written is None and place.results and entry["slots"],
+                "expected a fixed array at the top of a read-only query")
+        require(type(n["symbol"]) is int and 0 <= n["symbol"] < len(self.symbols)
+                and type(n["type_id"]) is int and 0 <= n["type_id"] < len(self.types),
+                "expected a named array with a checked type")
+        symbol = self.symbols[n["symbol"]]
+        ty = self.types[n["type_id"]]
+        count = ty["count"]
+        require(ty["id"] == n["type_id"] and ty["kind"] == 5 and ty["array_kind"] == 0 and ty["element"] == 5
+                and type(count) is int and 0 < count <= LITERAL and ty["size"] == count * 8
+                and ty["storage"] == ty["flags"] == ty["padding"] == 0
+                and all(ty[k] == -1 for k in ("declaration", "first", "pool", "prefix", "tail", "length_storage", "arguments")),
+                "expected a fixed array of i64")
+        self.components[ty["id"]] = ty
+        self.check_type(5)
+        label = self.node(n["left"])
+        element, length = self.node(label["left"]), self.node(label["right"])
+        for node in (label, element, length, value):
+            self.record(node)
+        require(n["flags"] & 1 and symbol["flags"] & 8 and n["third"] == n["first"] == -1
+                and label["kind"] == 39 and label["type_id"] == ty["id"]
+                and element["kind"] == 38 and element["type_id"] == 5
+                and length["kind"] == 12 and length["integer"] == count and length["type_id"] == -1
+                and all(part[x] == -1 for part in (label, element, length)
+                        for x in ("symbol", "coerced_type", "first", "next", "third", "captures")),
+                "expected an explicit fixed array type")
+        cell, = self.siblings(value["first"])
+        amount = self.node(value["right"])
+        require(value["type_id"] == ty["id"] and value["integer"] == 0
+                and all(value[k] == -1 for k in ("left", "third", "symbol", "captures", "coerced_type", "next"))
+                and cell["kind"] == amount["kind"] == 12 and cell["type_id"] == amount["type_id"] == 5
+                and amount["integer"] == count and amount["next"] == -1 and cell["integer"] == 0,
+                "expected an exact zero repeat")
+        item = self.term(cell["id"], scope)
+        size = self.term(amount["id"], scope)
+        slot = self.bind(fn, n, 10, scope, {"name": "list"}, mutable=True)
+        self.fixed_lists[n["symbol"]] = dict(mode="fixed", count=count, row=5, stride=8, fields=[], columns=[])
+        place.loops.append({"limit": self.fixed_budget(count), "loops": []})
+        return slot, f"G.Resize{{G.NoRows{{}}, G.Pair{{{size}, G.RowCell{{{item}, G.EmptyRow{{}}}}}}}}"
+
+    def fixed_target(self, target):
+        if not self.fixed_lists or target["kind"] != 22:
+            return False
+        base = self.node(target["left"])
+        return base["kind"] == 17 and base["symbol"] in self.fixed_lists
+
+    def fixed_assignment(self, n, scope):
+        token = self.record(n)
+        lhs, rhs = self.node(n["left"]), self.node(n["right"])
+        base = self.node(lhs["left"])
+        require(n["integer"] == token["kind"] == 36 and token["text"] == "=" and n["type_id"] == 0
+                and n["first"] == n["third"] == n["captures"] == n["symbol"] == -1
+                and lhs["type_id"] == rhs["type_id"] == self.node(lhs["right"])["type_id"] == 5
+                and rhs["coerced_type"] == -1, "expected an indexed assignment to a fixed i64 array")
+        array, _ = self.row_index(lhs, scope, scalar=True)
+        key = self.row_key(lhs, scope)
+        value = self.term(rhs["id"], scope)
+        return self.bindings[base["symbol"]]["slot"], f"G.Revise{{{array}, G.Pair{{{key}, G.Pair{{G.Integer{{0n}}, {value}}}}}}}"
 
     def open_list(self, fn, n, value, scope):
         """A growing local array of integers, with at most one element to begin with."""
@@ -402,7 +512,8 @@ class GeneralLoops:
         decl = self.node(self.bindings[base["symbol"]]["node"])
         require(base["symbol"] in scope and base["type_id"] == decl["type_id"]
                 and base["coerced_type"] == base["captures"] == -1, "wrong local list")
-        return name(slot), self.local_lists[base["symbol"]]
+        tables = self.fixed_lists if base["symbol"] in self.fixed_lists else self.local_lists
+        return name(slot), tables[base["symbol"]]
 
     def is_push(self, n):
         return (n["kind"] == 20 and n["first"] != -1 and self.node(n["first"])["symbol"] in self.local_lists
@@ -424,6 +535,88 @@ class GeneralLoops:
         require(key not in self.bindings, "repeated loop")
         self.bindings[key] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
         return slot
+
+    def copied_table(self, local):
+        """A fresh local followed immediately by an append of one entire table."""
+        if local["kind"] != 10 or local["right"] < 0 or local["next"] < 0:
+            return None
+        empty, append = self.node(local["right"]), self.node(local["next"])
+        if empty["kind"] != 24 or append["kind"] != 20 or not self.builtin(append, "append"):
+            return None
+        args = self.siblings(append["first"])
+        if len(args) == 2 and args[0]["kind"] == 17 and args[0]["symbol"] == local["symbol"] and args[1]["kind"] == 21:
+            return args[1]
+
+    def snapshot(self, fn, entry, local, table, scope):
+        """An empty local followed by an append copies the table at this point.
+
+        The only remaining use is a loop over its elements, by value.
+        """
+        empty, label, append = (self.node(local[k]) for k in ("right", "left", "next"))
+        element, dest, callee = self.node(label["left"]), self.node(append["first"]), self.node(append["left"])
+        ty = self.types[local["type_id"]]
+        for n in (empty, label, element, append, dest, callee):
+            self.record(n)
+        require(not self.local_lists and not entry["index"] and fn["id"] in self.first_versions
+                and local in self.siblings(self.node(fn["right"])["first"])
+                and ty["kind"] == 5 and ty["array_kind"] == 3 and ty["flags"] == 0
+                and label["kind"] == 39 and label["integer"] == 3 and element["kind"] == 38
+                and element["type_id"] == ty["element"] and self.types[ty["element"]]["kind"] == 8
+                and all(n["type_id"] == local["type_id"] for n in (label, empty, dest, table))
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (local, label, element, empty, dest, append, callee))
+                and all(empty[k] == dest[k] == -1 for k in ("left", "right", "third", "first"))
+                and label["right"] == label["first"] == label["third"] == -1
+                and self.record(local)["text"] == self.record(dest)["text"] and local["flags"] & 1
+                and append["type_id"] == 0 and append["right"] == append["third"] == -1
+                and append["token"] == callee["token"] and self.record(append)["text"] == "append",
+                "expected a fresh local and a whole table")
+        tail = self.siblings(append["next"])
+        uses = [m for n in tail for m in self.below(n) if m["symbol"] == local["symbol"]]
+        require(tail and len(uses) == 1, "expected one scan of the copy")
+        loop = self.node(tail[-1]["first"]) if tail[-1]["kind"] == 33 else tail[-1]
+        require(loop["kind"] == 29 and loop["next"] == -1 and loop["left"] == uses[0]["id"]
+                and uses[0]["kind"] == 17 and self.record(uses[0])["text"] == self.record(local)["text"],
+                "expected a final scan of the copy")
+        item = self.node(loop["first"])
+        require(item["kind"] == 48 and item["next"] == -1 and not item["flags"] and item["type_id"] == ty["element"]
+                and item["symbol"] >= 0 and item["coerced_type"] == item["captures"] == -1,
+                "expected a copied row by value")
+        self.copied_item = item["symbol"]
+        data, layout = self.table(table, scope)
+        require(layout["mode"] == "inline" and layout["fields"], "expected a table of records")
+        slot = self.bind(fn, local, 10, scope, {"name": "list"}, mutable=True)
+        self.local_lists[local["symbol"]] = layout
+        return slot, data
+
+    def doubling_table(self, loop, body):
+        """The input table that a procedure sizes its new array from or copies next."""
+        if not self.steps or loop["kind"] != 28:
+            return None
+        test, actions = self.node(loop["left"]), self.siblings(body["first"])
+        if test["kind"] != 19 or test["integer"] != 41 or len(actions) != 1:
+            return None
+        product, length, step = self.node(test["left"]), self.node(test["right"]), actions[0]
+        if (product["kind"] == 17 and product["type_id"] == 5 and length["kind"] == 19
+                and length["integer"] == 23 and loop["next"] >= 0
+                and step["kind"] == 36 and step["integer"] == 45):
+            # size <= 2 * (record.count + 1), then a copy of the old rows.
+            factor, plus = self.node(length["left"]), self.node(length["right"])
+            dest, shift = self.node(step["left"]), self.node(step["right"])
+            if (factor["kind"] == shift["kind"] == 12 and factor["integer"] == 2 and shift["integer"] == 1
+                    and dest["kind"] == 17 and product["symbol"] == dest["symbol"] >= 0
+                    and plus["kind"] == 19 and plus["integer"] == 21 and self.node(plus["left"])["kind"] == 21
+                    and self.node(plus["right"])["kind"] == 12 and self.node(plus["right"])["integer"] == 1):
+                return self.copied_table(self.node(loop["next"]))
+        if (product["kind"] != 19 or product["integer"] != 23 or length["kind"] != 20
+                or not self.builtin(length, "len") or step["kind"] != 36 or step["integer"] != 45):
+            return None
+        factor, name = self.node(product["left"]), self.node(product["right"])
+        dest, shift, table = self.node(step["left"]), self.node(step["right"]), self.node(length["first"])
+        if (factor["kind"] == shift["kind"] == 12 and factor["integer"] == 2 and shift["integer"] == 1
+                and dest["kind"] == name["kind"] == 17 and dest["symbol"] == name["symbol"] >= 0
+                and name["type_id"] == 5 and table["kind"] == 21):
+            return table
+        return None
 
     def general_loop(self, fn, n, tail, scope, place):
         entry = self.functions[fn["id"]]
@@ -479,17 +672,40 @@ class GeneralLoops:
                     if m["kind"] == 10 and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"]))):
                         moving = moving | {m["symbol"]}
                 index = moved(inside)
-            require(index is not None, "expected a loop that moves through a table")
-            # In `roots[alts[i].root]` the loop goes through `alts`.
-            while inner_index := moved(self.below(self.node(index["right"]))):
-                index = inner_index
-            table = self.loop_table(self.node(index["left"]), scope)
-            # The rows of this table also bound the lists that the loop goes through.
-            for m in self.below(self.node(n["left"])) if test is not None else ():
-                if m["kind"] == 17 and m["symbol"] in self.local_lists:
-                    self.local_lists[m["symbol"]]["limit"] = table
+            if index is None:
+                # A doubling loop only reads the length. Use the same
+                # visits budget as an indexed loop. Exhaustion faults.
+                base = self.doubling_table(n, body)
+                if base is None:
+                    # For a changing word in the condition, allow one
+                    # round per bit and one final test. This is a fuel
+                    # limit, not a claim that the loop terminates.
+                    params = entry["params"]
+                    require(n["kind"] == 28 and place.written is None and params
+                            and all(t in (5, 9) for t in params)
+                            and any(t["kind"] == 17 and t["symbol"] in targets & scope
+                                    for t in self.below(self.node(n["left"]))),
+                            "expected a loop that moves through a table or a word loop with a changing test")
+            else:
+                # In `roots[alts[i].root]` the loop goes through `alts`.
+                while inner_index := moved(self.below(self.node(index["right"]))):
+                    index = inner_index
+                base = self.node(index["left"])
+            if base is not None:
+                table = self.loop_table(base, scope)
+                # Give a scan of a local array the budget of the enclosing
+                # while loop when no list limit was selected by its test.
+                if test is not None:
+                    for m in self.below(self.node(n["left"])):
+                        if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                            self.local_lists[m["symbol"]]["limit"] = table
+                    if n["kind"] == 28:
+                        for m in inside:
+                            if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                                self.local_lists[m["symbol"]].setdefault("limit", table)
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
+            require(table is not None, "expected a table to bound the local list")
         limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"], (None, None))[1])
         if limit[0] == "rows" and "G.LimitedRows{%dn, " % limit[1] in wrapper:
             # The compiled loop counts its rounds from the rows at the start of the function.
@@ -538,7 +754,7 @@ class GeneralLoops:
         if returns:
             answer = name(slot) if place.valued else f"G.Return{{{value}}}"
             after = f"G.If{{G.First{{{name(slot)}}}, {answer}, {after}}}"
-        if place.loop is None:
+        if place.loop is None or self.copied_item is not None and place.loop["id"] != n["id"]:
             # A shared value has one name, so that a proof does not repeat the loop.
             tree = f"G.Share{{{tree}}}"
         return f"G.Let{{{slot}n, {tree}, {after}}}"
@@ -564,6 +780,7 @@ class GeneralLoops:
         require(len(names) in (1, 2) and (len(names) == 1 or names[1]["type_id"] == 5), "expected an element and an index")
         table = self.loop_table(source, scope)
         data, layout, _ = table
+        require(layout is None or layout.get("mode") != "fixed", "expected an index loop for a fixed array")
         item = names[0]
         if len(names) == 2:
             at = self.bind(fn, names[1], 48, scope)
@@ -734,7 +951,15 @@ class GeneralLoops:
         """The input that bounds the rounds, and the term that expands them.
 
         The slot `start` holds the written record as it was at first."""
+        if table is None:
+            return self.fixed_budget(64), f"G.Limited{{63n, {entry['slots'][0] + 1}n, "
         _, layout, slot = table
+        if layout is not None and layout.get("mode") == "fixed":
+            # Limited expands the body before descending and seals the
+            # inner backedges. Its allowance is last + 2. The parameter
+            # delays reduction but does not choose the number of rounds.
+            delay = next((s for s, ty in zip(entry["slots"], entry["params"]) if ty == 5), entry["slots"][0])
+            return self.fixed_budget(layout["count"]), f"G.Limited{{{layout['count'] - 1}n, {delay + 1}n, "
         if slot is not None and slot in entry["slots"]:
             return ["length", entry["slots"].index(slot)], f"G.Across{{{slot}n, "
         record, field = self.table_source(entry, layout)

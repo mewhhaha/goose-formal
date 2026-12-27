@@ -235,7 +235,8 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend", "SignedAnswer.bend",
+                     "CarryRounds.bend", "CarrySum.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "PairSearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend", "SignedAnswer.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -328,7 +329,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
-                     "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
+                     "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend", "TextCopy.bend", "TextReport.bend",
                      "ByteMatch.bend", "SelectedFlow.bend", "Drafts.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
@@ -704,6 +705,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"report": captured.report} if captured.report is not None else {}),
+                          **({"local_text": True} if "local_text" in captured.evidence["functions"][0] else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"rebuild": captured.rebuild} if captured.rebuild else {}),
                           **({"placed": {k: captured.placed[k] for k in ("rows", "arrays", "scalars")}}
@@ -723,7 +725,7 @@ def hashes(folder, target, version, contracts):
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
-    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend"):
+    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend", "LoopAgreement.bend"):
         if (folder / name).exists():
             helpers.append(name)
     if target and (folder / "BACKEND.bend").exists():
@@ -755,7 +757,7 @@ def proof_file(directory, name, function):
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend",
-                                         "MachineTrace.bend", "Verify.bend", "Model.bend")
+                                         "MachineTrace.bend", "LoopAgreement.bend", "Verify.bend", "Model.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -767,9 +769,9 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-# The 1.92 MB stack-address proof keeps over 3 GB live during BendTT
-# if both programs run together. Release the elaborator before the kernel.
-LARGE_PROOF = 1_800_000
+# The 1.08 MB effect-table proof keeps 3.5 GB live during BendTT if
+# the programs run together. Release the elaborator before the kernel.
+LARGE_PROOF = 1_000_000
 
 
 def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
@@ -863,7 +865,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     # Some straight-line bodies also need a staged proof. The translation
     # statement is unchanged and is checked independently in the kernel.
     proof = (proofs / "PROOF.bend") if proofs is not None else None
-    manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
+    source = proof.read_text() if proof and proof.is_file() else ""
+    manual = re.search(r"^def\s+translation\s*\(", source, re.M)
+    agreement = bool(manual) and proof_loops.requests_agreement(captured, source)
     # A recursive query has a generated proof by induction on its calls.
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
     # A loop over the rows of a table has one by induction on its rounds.
@@ -898,6 +902,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     expected = render(return_value(post, captured.evidence)) if post is not None else None
     split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
     formatted = None
+    supplied_backend = not generate and (proofs / "BACKEND.bend").is_file()
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -932,8 +937,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # A manual source proof can leave a report or stepwise resize to
         # the same execution search as an automatic proof.
         derived = (not generate and (captured.report is not None or proof_paths.fits_table(captured.emission))
-                   and not (proofs / "BACKEND.bend").is_file())
-        external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
+                   and not supplied_backend)
+        external = split or derived or backend is not None or supplied_backend or agreement
         modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts, captured.placed))
         imports = "import ./Target.bend as Target\n"
         if external:
@@ -941,7 +946,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 modules["BACKEND.bend"] = backend
             elif derived:
                 modules["BACKEND.bend"] = proof_paths.backend(bend, run, ROOT / "src", modules, captured, quoted.metadata)
-            elif not generate:
+            elif supplied_backend:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
@@ -993,7 +998,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     elif formatted:
         proof = formatted[0]
     elif not generate:
-        proof = (proofs / "PROOF.bend").read_text()
+        proof = source
+        if agreement:
+            # Search only for agreement. A supplied machine proof takes
+            # precedence. The ordinary total obligations remain in force.
+            machine = target[0].metadata if target and not supplied_backend else None
+            helper, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                  None, None, target=machine, agreement_only=True)
+            modules["LoopAgreement.bend"] = helper
+            if machine is not None:
+                modules["BACKEND.bend"] = backend
     else:
         proof = proof_search.script(captured, contracts, post, supplied_laws)
     if supplied_laws:
@@ -1138,6 +1152,19 @@ def state_scope(receipt, captured):
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if target and target.get("local_text"):
+        receipt["assumptions"].append(
+            "The local text has a private 24-byte header in the frame and a fresh channel. Global 3 is below "
+            "global 8. The two adjacent u32 bounds at global 9 + 4 * global 3 enclose space for the sum of "
+            "the appended slice lengths, followed by a 16-byte control block at the high end. The sum and "
+            "addresses fit u32 within current memory of fewer than 65536 pages. The channel and frame are "
+            "writable, disjoint from each other, all inputs, static bytes and the channel table. Every input "
+            "view remains readable through the call to the reporter.")
+    if target and target.get("table_snapshot"):
+        receipt["assumptions"].append(
+            "A free channel of the data stack holds a complete copy of the input table. Its control block and "
+            "the space for all copied rows are live, writable and disjoint from each other, the inputs, the "
+            "array pool and the frame. The channel bounds and the end of the copy fit u32 within current memory.")
     if any("work_list" in fn for fn in captured.evidence["functions"]):
         receipt["assumptions"].append(
             "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
@@ -1573,8 +1600,13 @@ def state_scope(receipt, captured):
                 "memory of fewer than 65536 pages. The new row, cursor and header length are writable "
                 "and disjoint from each other, existing rows, scratch and other live fields.")
         if receipt["wasm"].get("result_abi") == "indirect":
-            receipt["assumptions"].append(
-                "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
+            if result := captured.built:
+                receipt["assumptions"].append(
+                    f"The extra output address denotes a writable {result['bytes']}-byte {result['name']} record "
+                    "disjoint from all inputs, their tables and the frame.")
+            else:
+                receipt["assumptions"].append(
+                    "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
         if receipt["wasm"].get("empty_pages"):
             receipt["assumptions"].append(
                 "The page resolver has an empty range and no pending moves (globals 6 and 8 are zero).")
@@ -1629,14 +1661,23 @@ def state_scope(receipt, captured):
 
 
 def audit_growth_scope(receipt, captured):
-    # Reconstruct the conditions on an inclusive owner push or a writer
-    # with a proved output length. Older receipts retain their replay rules.
+    # These proofs add caller obligations. Older receipts retain
+    # their original replay rules.
     owner = captured.writer and captured.writer.get("growth_field")
-    if owner or "capacity" in receipt["checks"]:
+    snapshot = (receipt.get("wasm") or {}).get("table_snapshot")
+    if owner or snapshot or "capacity" in receipt["checks"] or "local_text" in captured.evidence["functions"][0]:
         rebuilt = receipt.copy()
         state_scope(rebuilt, captured)
         for key in ("assumptions", "excluded"):
             compare(rebuilt[key], receipt.get(key), f"growth {key}")
+
+
+def audit_result_scope(receipt, captured):
+    if captured.built and receipt.get("wasm") is not None:
+        rebuilt = receipt.copy()
+        state_scope(rebuilt, captured)
+        for key in ("assumptions", "excluded"):
+            compare(rebuilt[key], receipt.get(key), f"record result {key}")
 
 
 def automatic_claims(claims, checks, post):
@@ -1751,6 +1792,12 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("unsupported receipt format")
     if version >= 4 and (not isinstance(receipt["signature"], dict) or not receipt["signature"]):
         raise ValueError("missing function signature")
+    if version < 8 and any("local_text" in (receipt.get(k) or {}) for k in ("signature", "wasm")):
+        raise ValueError("a local text requires a format 8 receipt")
+    if version < 8 and "table_snapshot" in (receipt.get("wasm") or {}):
+        raise ValueError("a table copy requires a format 8 receipt")
+    if 4 <= version < 8 and "built" in receipt["signature"] and receipt.get("wasm") is not None:
+        raise ValueError("a returned record requires a format 8 receipt")
     if 4 <= version < 8 and "growth_field" in (receipt["signature"].get("writer") or {}):
         raise ValueError("field growth requires a format 8 receipt")
     if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):
@@ -1770,6 +1817,7 @@ def audit_archive(path, kernel_only, current):
     if version >= 6:
         captured = replay_rows(folder)
         audit_growth_scope(receipt, captured)
+        audit_result_scope(receipt, captured)
     if version >= 7:
         syntax.replay_sources(folder, receipt)
     if receipt.get("proofs") is None and version >= 7:
@@ -1796,8 +1844,9 @@ def original_request(receipt):
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
                 if (name == "BACKEND.bend" and not (proofs / name).is_file()
-                        and ("assumes" in receipt or proof_paths.fits_table(receipt["signature"].get("emission")))):
-                    # Derived by the path search. reproduce() derives it again
+                        and ("assumes" in receipt or proof_paths.fits_table(receipt["signature"].get("emission"))
+                             or "LoopAgreement.bend" in receipt["artifacts_sha256"])):
+                    # Derived by proof search. reproduce() derives it again
                     # and compares the hash, so a deleted file still fails.
                     continue
                 actual = proof_file(proofs, name, receipt["function"])

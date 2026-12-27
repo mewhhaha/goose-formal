@@ -102,6 +102,8 @@ class Static:
     copies: bool = False
     # The longest text that a constant may name.
     longest: int = 48
+    # A local append executes memory.copy even on an empty slice.
+    empty_limit: int | None = None
 
 
 def longest_text(evidence, messages):
@@ -245,6 +247,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         # compared is a number. Neither is an address.
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] in (b"\x83", *(bytes([op]) for op in range(0x51, 0x5b)))
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
+            expect(images.empty_limit is None or n <= images.empty_limit, "empty text source outside initial memory")
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
         if images and images.views is not None and 1 <= n >> 32 <= images.longest:
             address, width = n & 0xFFFFFFFF, n >> 32
@@ -313,14 +316,14 @@ def frame_amount(lo, hi):
 
 def list_patterns():
     """The fixed code that opens a local array, as written by Encode.open_list and Encode.instr."""
-    names = {"copy": "c", "header": "h", "block": "b", "low": "l", "size": "s", "none": "z"}
+    names = {"copy", "header", "block", "low", "size", "none"}
     seen = set()
 
     def part(text):
         out = b""
         for word in text.split():
-            if word in names or word in ("count", "line", "channels", "memory", "full"):
-                shape = {"line": rb"[\x80-\xff]{0,3}[\x00-\x7f]", "count": rb"[\x00-\x01]"}.get(
+            if word in names or word in ("count", "line", "channels", "memory", "full", "source", "segment"):
+                shape = {"source": rb"[\x20\x22]", "line": rb"[\x80-\xff]{0,3}[\x00-\x7f]", "count": rb"[\x00-\x01]"}.get(
                     word, rb"[\x00-\x7f]" if word in names else rb"[\x80-\xff]?[\x00-\x7f]")
                 out += b"(?P=" + word.encode() + b")" if word in seen else b"(?P<" + word.encode() + b">" + shape + b")"
                 seen.add(word)
@@ -340,36 +343,55 @@ def list_patterns():
                   "20 header 4100360210 20 header 20 block 360200 20 header 20 size 360204")
     seen.clear()
     ready = part("20 header 20 size 36020c 20 header 4100360214 20 header 280208 20 block 360200")
-    return re.compile(opened, re.DOTALL), re.compile(ready, re.DOTALL)
+    # The contiguous append reads the same source twice. It can start
+    # either by saving the operand in a local or by reading that local.
+    seen.clear()
+    names.update({"view", "word", "length", "after"})
+    append = part("source view 422088a721 length 20 header 28021445047f 20 header 28020405"
+                  " 20 header 41 line 10 segment 422088a70bad 20 length ad7c22 word"
+                  " 42ffffffff0f560440 41 line 10 full 000b 20 word a721 size 20 length ad42017e21 word"
+                  " 20 header 28020822 block 28020022 low 20 block 28020849 20 low 20 block 4b72"
+                  " 20 word 20 block 20 low 6bad56720440 41 line 10 full 000b"
+                  " 20 low 20 word a76a22 after " + enlarge.replace("block", "after") +
+                  "20 low 20 view a720 length fc0a0000 20 block 20 after 360200 20 header 20 size 360204")
+    return tuple(re.compile(code, re.DOTALL) for code in (opened, ready, append))
 
 
-OPEN_LIST, LIST_READY = list_patterns()
+OPEN_LIST, LIST_READY, APPEND_TEXT = list_patterns()
 
 
-def open_list(r):
-    """Quote the setup of a local array as one step, if it starts one byte before the reader."""
-    if found := OPEN_LIST.match(r.data, r.i - 1):
-        line = [b & 127 for b in found["line"]]
-        # Encode.magnitude adds a last empty group exactly where the sign bit needs one.
-        if len(line) > 1 and line[-1] == 0:
-            line.pop()
-        expect(line[-1] < 64 or len(line) < len(found["line"]), "unsupported source line")
-        index = {k: found[k][0] if len(found[k]) == 1 else found[k][0] & 127 | found[k][1] << 7
-                 for k in ("channels", "memory", "full")}
-        locals_ = ", ".join(f"{found[k][0]}n" for k in ("copy", "header", "block", "low", "size", "none", "count"))
-        quote = (f"OpenList{{{locals_}, [{', '.join(f'{x}n' for x in line)}], "
-                 f"{', '.join(groups(index[k]) for k in index)}}}")
+def open_list(r, local_text=False):
+    """Quote a local array operation, starting one byte before the reader."""
+    found = OPEN_LIST.match(r.data, r.i - 1)
+    if found:
+        tag = "OpenList"
+        names = ("copy", "header", "block", "low", "size", "none", "count")
+        calls = ("channels", "memory", "full")
+    elif local_text and (found := APPEND_TEXT.match(r.data, r.i - 1)):
+        tag = "AppendText"
+        names = ("source", "view", "header", "length", "word", "size", "block", "low", "after")
+        calls = ("segment", "memory", "full")
     elif found := LIST_READY.match(r.data, r.i - 1):
-        quote = f"ListReady{{{', '.join(f'{found[k][0]}n' for k in ('header', 'size', 'block'))}}}"
+        r.i = found.end()
+        return "W.Step{W.ListReady{" + ", ".join(f"{found[k][0]}n" for k in ("header", "size", "block")) + "}"
     else:
         return None
+    line = [b & 127 for b in found["line"]]
+    # Encode.magnitude adds a last empty group exactly where the sign bit needs one.
+    if len(line) > 1 and line[-1] == 0:
+        line.pop()
+    expect(line[-1] < 64 or len(line) < len(found["line"]), "unsupported source line")
+    indices = [found[k][0] if len(found[k]) == 1 else found[k][0] & 127 | found[k][1] << 7 for k in calls]
+    locals_ = ", ".join(f"{found[k][0]}n" for k in names)
+    quote = (f"{tag}{{{locals_}, [{', '.join(f'{x}n' for x in line)}], "
+             f"{', '.join(groups(index) for index in indices)}}}")
     r.i = found.end()
     return f"W.Step{{W.{quote}"
 
 
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
              idle=None, loop=False, pushes=None,
-             runtime=False, word_last=()):
+             runtime=False, word_last=(), local_text=False):
     # idle collects the loops whose guard must fail on entry. Everything
     # after the exit branch of such a loop is quoted without a meaning.
     # pushes collects the branches of a push that a free row rules out: the
@@ -380,7 +402,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
 
     def nested(stop, depth=inner, loop=False):
         return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop, pushes=pushes,
-                        runtime=runtime, word_last=word_last)
+                        runtime=runtime, word_last=word_last, local_text=local_text)
 
     ops = []
     starts = []
@@ -388,7 +410,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
     while (op := r.byte()) not in stops:
         if cuts is not None:
             starts.append(r.i - 1)
-        if op in (0x20, 0x23) and (setup := open_list(r)):
+        if op in (0x20, 0x22, 0x23) and (setup := open_list(r, local_text)):
             ops.append(setup)
         elif op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
@@ -691,14 +713,14 @@ class Body:
 
     @classmethod
     def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False,
-             runtime=False, word_last=()):
+             runtime=False, word_last=(), local_text=False):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
         idle = [] if loops else None
         code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle, pushes=[] if pushes else None,
-                        runtime=runtime, word_last=word_last)
+                        runtime=runtime, word_last=word_last, local_text=local_text)
         expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
@@ -719,6 +741,12 @@ class Body:
             self.split.fragment = self.split.fragment.replace(old, new)
         elif self.split:
             self.split.ops = [op.replace(old, new) for op in self.split.ops]
+
+    def loop_products(self):
+        # A product with a computed or loaded right operand, such as 2 * (i + 1), is
+        # dynamic. Both views encode i64.mul, and Encode checks the bytes.
+        if self.split is None:
+            self.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", self.code)
 
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
@@ -1839,6 +1867,8 @@ def decode(ir, captured, source, indices, module):
         expect(captured.report in indices, "error reporter has no Wasm binding")
         reporter = meta["report"] = indices[captured.report]
         images = Static(set(), set(), empty_views, set())
+        if "local_text" in functions[0]:
+            images.empty_limit = module.page_limits()["initial"] * 65536
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1918,7 +1948,7 @@ def decode(ir, captured, source, indices, module):
             bodies[i] = Body.read(reader, call, calls, None if appends else literals,
                                   i == main and captured.results in ([6], [7], [8]),
                                   functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends,
-                                  word_last=word_last)
+                                  word_last=word_last, local_text=i == main and "local_text" in functions[0])
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
@@ -2046,6 +2076,10 @@ def decode(ir, captured, source, indices, module):
     saves_aliases = bool(joined_records(functions[0]) and not array_pair(functions[0])
                          and functions[0]["emission"]["calls"] and
                          any("W.ReadAliases{}" in b.code or "W.RestoreAliases{}" in b.code for b in bodies.values()))
+    # Opening an array beside a resize needs space for a copy of the
+    # input rows in a separate channel, in addition to the array's pool.
+    if captured.emission and any("W.OpenList{" in b.code for b in bodies.values()):
+        meta["table_snapshot"] = True
     if saves_aliases:
         module.check_globals(12, (11,))
         meta["empty_channels"] = True
@@ -2074,6 +2108,10 @@ def decode(ir, captured, source, indices, module):
         # Only functions with their own proof have frames, and those state the limit of the stack.
         meta["scratch_bytes"] = frame_peaks(bodies, main)[1][main]
         meta["frame_limits"] = 0
+    if "local_text" in functions[0]:
+        expect(captured.report is not None and "W.OpenList{" in bodies[main].code
+               and meta.get("scratch_bytes") == 48, "expected a local text frame")
+        meta["local_text"] = True
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
@@ -2191,10 +2229,7 @@ def decode(ir, captured, source, indices, module):
         # Compare the nesting for a clear message. A loop that gets another
         # loop's limit or none can only lose an answer.
         for body in bodies.values():
-            # A product with a computed or loaded right operand, such as 2 * (i + 1), is
-            # dynamic. Both views encode i64.mul, and Encode checks the bytes.
-            if body.split is None:
-                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
+            body.loop_products()
         copied = {}
         for f in reversed(functions[1:]):
             i = indices.get(f["root"])

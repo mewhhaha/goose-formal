@@ -1687,6 +1687,25 @@ at the end of such an array: its elements are different rows of a table, so
 it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
 describes a loop that looks for a number in the array.
 
+The [nested reference query](../examples/lists/nested_ref) starts with
+an empty list of syntax nodes. Its outer loop follows aliases. Each round
+first scans the list, returning false on a repeated node, then pushes the
+fresh node. When the test of the outer loop does not read the list, the
+two readers can still give the scan the same limit as the outer loop.
+Both limits count one more round than the number of nodes. Exhaustion
+faults. The proof shows that each miss consumes one unused node, so even
+a cyclic chain finishes. The [entry condition](../examples/lists/nested_ref/conditions.json)
+bounds the starting index and links through nodes, types and symbols,
+allowing negative sentinels. Only type names need a valid symbol index.
+
+A manual proof for a query with a local list can import
+`./LoopAgreement.bend` and forward `translation` to it. The
+[generator](../proof_loops.py) supplies the induction for agreement of
+the source and model, and the machine proof if no `BACKEND.bend` was
+provided. The manual proof still supplies totality and an input
+satisfying the entry condition. Full replay regenerates the helper and
+any derived backend, and compares their hashes.
+
 ### Loops that write a record
 
 A record that a loop writes is one more value that changes from round to
@@ -2243,9 +2262,9 @@ the record or either array.
 
 Many functions end by passing an error to `diagnose`, whose body has no
 proof yet. [`W.run_reported`](../src/Wasm.bend) runs such a body up to
-that call. The decoder quotes the call as `DeadCall`, which every other
-runner refuses. This runner accepts it once, with the leading record as the
-first operand, no open frame and no pending store. It records the token
+that call. The decoder quotes the call as `DeadCall`. This runner accepts
+it once, with the leading record as the first operand, no open frame and
+no pending store. It records the token
 and the bytes of the message. The unproved function can change any memory, so
 only constants, locals and branches may follow. A later load, store, loop or
 call of an unproved function faults.
@@ -2260,6 +2279,45 @@ The path search proves the agreement of source and target on its own, also
 beside a manual proof of the source laws. [`region_sum`](../examples/reports/region_sum)
 needs such a proof: its guard `left > MAX - right` excludes the overflow of
 `left + right`.
+
+A caller can build one local `u8[>..]` from an empty initializer and a
+sequence of borrowed byte slices. The readers keep the local out of scope
+while reading those slices. An `if` can test the current length and append
+more slices in either arm. Each guard binds the prefix once, so nested
+guards and statements after a branch see the text produced on that path.
+Only the final report can borrow the whole text as a slice. It can also
+use the length as the token. In
+[`diag_tok_err`](../examples/reports/diag_tok_err) the message consists of
+the prefix, the bytes of `token_text(p, name_tok)` and the suffix. A missing
+name contributes no bytes. For a present name, the
+[entry condition](../examples/reports/diag_tok_err/entry.json) requires
+ordered offsets within the source text.
+
+[`validation_extern_diagnostic`](../examples/reports/validation_extern_diagnostic)
+appends the function name and adds a parameter name only when the
+parameter index is nonnegative. It then appends the reason and reports
+the function's token. The
+[entry condition](../examples/reports/validation_extern_diagnostic/entry.json)
+checks the function node on every path and the parameter node only on
+the selected path. In each lookup, a missing token contributes an empty
+name. A present token needs a valid span. The borrowed `u8[:]` reason can
+view the record's data because the only writes build the private text.
+
+[`W.run_text_report`](../src/Wasm.bend) keeps the 24-byte header in a
+private frame. The usual minimum scratch reservation is 48 bytes. The
+caller also supplies a separate free channel with enough space for every
+appended byte and its 16-byte control block. As for local arrays,
+`OpenList` and `ListReady` check initialization. Each `AppendText` quotes
+the inline checks for a contiguous array, length overflow, channel bounds
+and page capacity, the byte copy from the same packed slice, and the two
+stores publishing the cursor and length. The encoding proof covers those
+instructions and the failure paths. They cannot fail under the caller
+conditions. Even an empty `memory.copy` checks its source address. The
+decoder and the independent kernel audit both check empty literal addresses
+against the initial memory size. A packed message from before the last
+append cannot stand for the final text. The trace takes the message while
+the channel is live. If the reporter returns, the epilogue must restore
+the channel and frame without reading memory again.
 
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.
@@ -2317,6 +2375,13 @@ with every field unset. A field keeps its declared offset and width until
 its first store, and a store with another width, into the middle of a
 field or outside the record fails. The result must be the same address,
 and a field that was never stored makes the answer a fault.
+
+`looped_built` runs the bounded loops of a query with that same result
+address. A whole-row return copies a row of the input table to the
+unset result. Both addresses must point to the start of their records.
+The byte count must equal the row stride and span every field in order,
+with matching offsets and widths. The [machine tests](../tests/FitCases.bend)
+cover short and long copies, misplaced addresses and missing fields.
 
 A function can also copy a record into its frame, change the copy and
 return it. The frame then starts with that record. `run_drafted` gives

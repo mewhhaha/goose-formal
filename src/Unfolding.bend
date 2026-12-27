@@ -203,6 +203,14 @@ def spelled(+tree: G.Expr, +env: G.Env, +tree2: G.Expr, +env2: G.Env, +policy: S
   %Equal.sym(G.Env,env,env2,second) : {G.execute(tree2,_,policy) == to : S.Value}
   rest
 
+# Rename the remaining code and its environment without running a loop in them.
+def resumed(+tree: G.Expr, +env: G.Env, +next: G.Expr, +there: G.Env, +policy: S.Policy, +to: S.Value,
+            code: {tree == next : G.Expr}, given: {env == there : G.Env},
+            rest: {G.execute(next,there,policy) == to : S.Value}) ->
+  {G.execute(tree,env,policy) == to : S.Value}:
+  %Equal.sym(G.Expr,tree,next,code) : {G.execute(_,env,policy) == to : S.Value}
+  entered(next,env,there,policy,to,given,rest)
+
 def in_block(+x: G.Expr, +env: G.Env, +policy: S.Policy, +to: S.Value, rest: {G.execute(x,env,policy) == to : S.Value}) ->
   {G.execute(G.Block{x},env,policy) == to : S.Value}:
   rest
@@ -308,6 +316,83 @@ def chosen(+test: G.Expr, +yes: G.Expr, +no: G.Expr, +env: G.Env, +policy: S.Pol
   %Equal.sym(S.Value,G.execute(no,env,policy),c,third) :
     {S.choose(a,b,_) == to : S.Value}
   joined
+
+# Discard a common successful prefix and keep a fault on both sides.
+def sequence(test: S.Value, x: S.Value, y: S.Value, same: {x == y : S.Value}) ->
+  {S.seq(test,x) == S.seq(test,y) : S.Value}:
+  match test:
+    case S.Fault{}: {==}
+    case S.Good{a}: same
+
+def following(test: S.Value, -f: @+v:S.Value -> S.Value, -g: @+v:S.Value -> S.Value,
+              same: @+x:S.Atom -> {f(S.Good{x}) == g(S.Good{x}) : S.Value}) ->
+  {S.chain(test,f) == S.chain(test,g) : S.Value}:
+  match test:
+    case S.Fault{}: {==}
+    case S.Good{+x}: same(x)
+
+# When the update's continuation and the alternative both fail,
+# evaluating the condition or the update cannot produce an answer.
+def failed_update(test: S.Value, change: S.Value, other: S.Value,
+                  skipped: {other == S.Fault{} : S.Value}) ->
+  {S.choose(test,S.chain(change,+v => S.Fault{}),other) == S.Fault{} : S.Value}:
+  match test:
+    case S.Good{S.Bit{False{}}}: skipped
+    case S.Good{S.Bit{True{}}}:
+      match change:
+        case S.Fault{}: {==}
+        case S.Good{a}: {==}
+    case S.Fault{}: {==}
+    case S.Good{S.Word{w}}: {==}
+    case S.Good{S.Int{width,bits}}: {==}
+    case S.Good{S.Float{width,bits}}: {==}
+    case S.Good{S.Limit{sign,bits}}: {==}
+    case S.Good{S.Power{bits}}: {==}
+    case S.Good{S.Flags{xs}}: {==}
+    case S.Good{S.Table{rows}}: {==}
+    case S.Good{S.Row{cells}}: {==}
+    case S.Good{S.PendingRow{cells}}: {==}
+    case S.Good{S.EmptyRecord{}}: {==}
+    case S.Good{S.Field{key,value,rest}}: {==}
+    case S.Good{S.Buffer{start,xs}}: {==}
+    case S.Good{S.View{i,j,d}}: {==}
+    case S.Good{S.Pair{a,b}}: {==}
+
+def below_zero(+sign: Bool, +x: Nat) ->
+  {sign == Cmp.is_lt(Z.order(sign,False{},x,0n)) : Bool}:
+  match sign:
+    case True{}: {==}
+    case False{}:
+      match x:
+        case 0n: {==}
+        case 1n+n: {==}
+
+def negative(+x: Nat) ->
+  {Z.high(63n,x) == Cmp.is_lt(Z.compare(x,0n)) : Bool}:
+  below_zero(Z.high(63n,x),x)
+
+# When both paths need the same induction hypothesis, select the path
+# before applying it. A non-boolean test makes both programs fault.
+def by_choice(test: S.Value, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value,
+              path: @+bit:Bool -> {S.choose(S.Good{S.Bit{bit}},a,b) == S.choose(S.Good{S.Bit{bit}},c,d) : S.Value}) ->
+  {S.choose(test,a,b) == S.choose(test,c,d) : S.Value}:
+  match test:
+    case S.Good{S.Bit{bit}}: path(bit)
+    case S.Fault{}: {==}
+    case S.Good{S.Word{w}}: {==}
+    case S.Good{S.Int{width,bits}}: {==}
+    case S.Good{S.Float{width,bits}}: {==}
+    case S.Good{S.Limit{sign,bits}}: {==}
+    case S.Good{S.Power{bits}}: {==}
+    case S.Good{S.Flags{xs}}: {==}
+    case S.Good{S.Table{rows}}: {==}
+    case S.Good{S.Row{cells}}: {==}
+    case S.Good{S.PendingRow{cells}}: {==}
+    case S.Good{S.EmptyRecord{}}: {==}
+    case S.Good{S.Field{key,value,rest}}: {==}
+    case S.Good{S.Buffer{start,xs}}: {==}
+    case S.Good{S.View{i,j,d}}: {==}
+    case S.Good{S.Pair{a,b}}: {==}
 
 # Two programs that take the same branches and agree in each of them.
 def branches(+test: S.Value, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value,

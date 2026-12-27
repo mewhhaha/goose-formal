@@ -48,6 +48,8 @@ type Instr is Data:
   OpenList{copy: Nat, header: Nat, block: Nat, low: Nat, size: Nat, none: Nat, count: Nat,
            line: List<&2,Nat>, channels: Immediate, memory: Immediate, full: Immediate}
   ListReady{header: Nat, size: Nat, block: Nat}
+  AppendText{source: Nat, view: Nat, header: Nat, length: Nat, word: Nat, size: Nat, block: Nat,
+             low: Nat, after: Nat, line: List<&2,Nat>, segment: Immediate, memory: Immediate, full: Immediate}
   ReadAliases{}
   RestoreAliases{}
   ReadBuckets{}
@@ -262,6 +264,11 @@ type ListPart is Data:
   ListSpace{pushes: Nat}
   ListTotal{pushes: Nat}
   ListLonger{pushes: Nat}
+  TextOpen{buffer: S.Value}
+  TextView{version: Nat}
+  TextLength{version: Nat}
+  TextLive{}
+  Rebuild{part: RebuildPart}
 
 # Symbolic quantities in one enlargement of an embedded array. The array
 # owns its pool, so the pool cursor is the end of its last element. The
@@ -308,6 +315,10 @@ type Part is Data:
   # The frame in use, its size and the leading cells of a row stored in
   # it. The other part is the length after one more row.
   Draft{size: Nat, cells: List<&2,S.Cell>}
+  # An eight-byte copy of a packed pair of i32s. The first half of a
+  # sixteen-byte frame holds a visited row and the second a pending push.
+  PackedPair{first: S.Cell, second: S.Cell}
+  PairDraft{cells: List<&2,S.Cell>}
   Count{length: Nat}
   # A resize to any length, see fit_step. The present length, as it was
   # read from the header.
@@ -341,6 +352,46 @@ type Mark is Data:
   Element{}
   Intact{}
   Shorter{}
+
+# A private copy of an embedded table in one fresh stack channel. The
+# header occupies the first 24 bytes of the frame. A row read from it and
+# the draft for the resize occupy disjoint 16-byte slots above the header.
+type RebuildPart is Data:
+  # Phases. Only one append into the initially empty channel is allowed.
+  Opening{phase: ListPart}
+  Transferred{}
+  Advanced{}
+  PublishedCopy{}
+  Emptied{}
+  RefilledTable{}
+  Scanning{held: Slot}
+  Released{}
+  Restored{}
+  # Words derived from the exact header of the chosen array, including
+  # its count in elements and the corresponding count in bytes.
+  OriginalHeader{}
+  OriginalBase{}
+  OriginalSize{}
+  OriginalSize32{}
+  EmptyLength{}
+  CopySize{}
+  CopySize32{}
+  CopyBytes{}
+  CopyBytes32{}
+  CopyEnd{}
+  # Frame addresses saved across the draft and the new channel depth.
+  OuterFrame{offset: Nat}
+  LiveChannels{}
+
+# A zero-filled span owns every byte of its aligned i64s. Writes use
+# relative byte offsets so a whole-span copy can share the snapshot.
+type WordWrites is Data:
+  AllZero{}
+  WordAt{offset: Nat, value: Nat, older: WordWrites}
+
+type WordSpans is Data:
+  NoSpans{}
+  WordSpan{base: Nat, size: Nat, cells: WordWrites, other: WordSpans}
 
 type Slot is Data:
   Flag{bit: Bool}
@@ -532,6 +583,9 @@ type State is Data:
   Plain{global: Slot}
   FinalAppend{global: Slot, top: Nat, result: S.Value}
   Copying{global: Slot, top: Nat, fields: Slot}
+  # A scratch frame owns zeroed spans. Copied records keep their own
+  # load rule for arbitrary field lists, including an unknown tail.
+  WordFrame{global: Slot, top: Nat, rows: WordSpans}
   Editing{global: Slot, fields: Slot}
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
@@ -595,6 +649,7 @@ def read_sp(state: State) -> Slot:
       sp
     case Copying{sp, top, fields}:
       sp
+    case WordFrame{sp, top, rows}: sp
     case FinalAppend{sp,top,value}: sp
     case Plain{sp}:
       sp
@@ -614,6 +669,7 @@ def write_sp(state: State, value: Slot) -> State:
       Editing{value, fields}
     case Copying{sp, top, fields}:
       Copying{value, top, fields}
+    case WordFrame{sp, top, rows}: WordFrame{value, top, rows}
     case FinalAppend{sp,top,result}: FinalAppend{value,top,result}
     case Plain{sp}:
       Plain{value}
@@ -1236,6 +1292,7 @@ def frame(state: State) -> Slot:
       Frame{0n}
     case Copying{sp, top, fields}:
       Frame{top}
+    case WordFrame{sp, top, rows}: Frame{top}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{top, bytes, image}}:
       Frame{top}
     case Returning{base, out, scratch, top}:
@@ -1267,6 +1324,8 @@ def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flo
       next : State = Copying{sp, offset, Unknown{}}
       Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
     case Copying{sp, top, fields}:
+      Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
+    case WordFrame{sp, top, rows}:
       Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, +image}}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
@@ -1459,6 +1518,110 @@ def fresh_column(at: Nat, +n: Nat, value: Slot, ls: Locals, s: Stack, state: Sta
       next_column(left_columns(cols,cells),at,n,fresh_cell(n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
     case _: Trap{}
 
+# A fill or copy introduces a complete new region. Never put an i64
+# overlay on an existing row, a previous scratch region, or a gap that
+# is too short. Scratch spans and ordinary copied record fields are
+# distinct, so a byte or partial-word load cannot use a zero default.
+def fresh_span(+start: Nat,+end: Nat,rows: WordSpans) -> Bool:
+  match rows:
+    case NoSpans{}: True{}
+    case WordSpan{+base,size,cells,other}:
+      apart = Bool.or(Nat.is_le(end,base),Nat.is_le(Nat.add(base,size),start))
+      Bool.and(apart,fresh_span(start,end,other))
+
+def put_span(+base: Nat,+size: Nat,cells: WordWrites,+rows: WordSpans,
+             sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  aligned = Bool.and(Nat.is_gt(size,0n),Nat.is_eq(Nat.mod(size,8n),0n))
+  valid = Bool.and(aligned,Bool.and(room(base,size,top),fresh_span(base,Nat.add(base,size),rows)))
+  data : WordSpans = WordSpan{base,size,cells,rows}
+  Fork{valid,Run{ls,s,WordFrame{sp,top,data}},Trap{}}
+
+def clear_span(base: Nat,size: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case Copying{sp,top,Unknown{}}:
+      put_span(base,size,AllZero{},NoSpans{},sp,top,ls,s)
+    case WordFrame{sp,top,rows}:
+      put_span(base,size,AllZero{},rows,sp,top,ls,s)
+    case _: Trap{}
+
+def snapshot_span(+source: Nat,+size: Nat,rows: WordSpans) -> Maybe<&2,WordWrites>:
+  match rows:
+    case NoSpans{}: None{}
+    case WordSpan{base,n,cells,other}:
+      ok = Bool.and(Nat.is_eq(source,base),Nat.is_eq(size,n))
+      Bool.pick(Maybe<&2,WordWrites>,ok,Some{cells},snapshot_span(source,size,other))
+
+def install_span(data: Maybe<&2,WordWrites>,source: Nat,dest: Nat,+size: Nat,rows: WordSpans,
+                 sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  match data:
+    case Some{cells}:
+      Fork{room(source,size,top),put_span(dest,size,cells,rows,sp,top,ls,s),Trap{}}
+    case None{}: Trap{}
+
+def clone_span(+source: Nat,dest: Nat,+size: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,top,+rows}:
+      install_span(snapshot_span(source,size,rows),source,dest,size,rows,sp,top,ls,s)
+    case _: Trap{}
+
+def within_span(+base: Nat,size: Nat,+at: Nat) -> Bool:
+  Bool.and(Nat.is_le(base,at),Nat.is_le(Nat.add(at,8n),Nat.add(base,size)))
+
+def word_value(+at: Nat,cells: WordWrites) -> Nat:
+  match cells:
+    case AllZero{}: 0n
+    case WordAt{offset,value,older}:
+      Bool.pick(Nat,Nat.is_eq(at,offset),value,word_value(at,older))
+
+def span_read(+at: Nat,rows: WordSpans) -> Slot:
+  match rows:
+    case NoSpans{}: Unknown{}
+    case WordSpan{+base,size,cells,other}:
+      value : Slot = Long{word_value(Nat.sub(at,base),cells)}
+      Bool.pick(Slot,within_span(base,size,at),value,span_read(at,other))
+
+def span_write(+at: Nat,+x: Nat,rows: WordSpans) -> WordSpans:
+  match rows:
+    case NoSpans{}: NoSpans{}
+    case WordSpan{+base,+size,+cells,+other}:
+      updated : WordWrites = WordAt{Nat.sub(at,base),x,cells}
+      Bool.pick(WordSpans,within_span(base,size,at),
+        WordSpan{base,size,updated,other},WordSpan{base,size,cells,span_write(at,x,other)})
+
+def write_slot(old: Slot,+at: Nat,x: Nat,rows: WordSpans,sp: Slot,+top: Nat,ls: Locals,s: Stack) -> Flow:
+  match old:
+    case Long{value}:
+      data : WordSpans = span_write(at,x,rows)
+      Fork{room(at,8n,top),Run{ls,s,WordFrame{sp,top,data}},Trap{}}
+    case _: Trap{}
+
+def store_span(+at: Nat,x: Nat,+rows: WordSpans,sp: Slot,top: Nat,ls: Locals,s: Stack) -> Flow:
+  write_slot(span_read(at,rows),at,x,rows,sp,top,ls,s)
+
+# A scaled address starts at a live span's base. Even when the next
+# span is initialized, a subscript one past this one is inadmissible.
+def span_size(+at: Nat,rows: WordSpans) -> Nat:
+  match rows:
+    case NoSpans{}: 0n
+    case WordSpan{base,size,cells,other}:
+      Bool.pick(Nat,Nat.is_eq(at,base),size,span_size(at,other))
+
+def indexed_span(+base: Nat,i: Nat,+state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,top,rows}:
+      +delta = Nat.mul(i,8n)
+      +at = Nat.add(base,delta)
+      ok = Bool.and(Nat.is_le(Nat.add(delta,8n),span_size(base,rows)),room(at,8n,top))
+      Fork{ok,Run{ls,Push{Frame{at},s},state},Trap{}}
+    case _: Trap{}
+
+def next_span_index(+i: Nat,state: State,ls: Locals,s: Stack) -> Flow:
+  match state:
+    case WordFrame{sp,+top,rows}:
+      updated : Flow = Run{ls,Push{Offset{1n+i},s},WordFrame{sp,top,rows}}
+      Fork{Nat.is_le(Nat.mul(1n+i,8n),top),updated,Trap{}}
+    case _: Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
@@ -1479,6 +1642,8 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       Run{ls, s, Returning{base, SetAt{8n, v, out}, scratch, top}}
     case Push{v, Push{Frame{+at}, s}} Returning{base, out, mem, +top}:
       Fork{room(at, 8n, top), Run{ls, s, Returning{base, out, SetAt{at, v, mem}, top}}, Trap{}}
+    case Push{Long{x}, Push{Frame{at}, s}} WordFrame{sp,top,rows}:
+      store_span(at,x,rows,sp,top,ls,s)
     # A frame that holds one i64 local lent to a callee. The word must
     # fill the frame, so no other field can overlap it.
     case Push{Long{x}, Push{Frame{at}, s}} Copying{sp, +top, fields}:
@@ -1908,10 +2073,14 @@ def saved_load(value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
     case Long{x}: Run{ls,Push{Long{x},s},state}
     case _: Trap{}
 
-def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
+def copied(+at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Revising{sp,xs,top,+data}:
       load_field(field(data,at),wide,ls,s,Revising{sp,xs,top,data})
+    case WordFrame{sp,+top,+rows}:
+      valid = Bool.and(wide,room(at,8n,top))
+      loaded = push(span_read(at,rows),ls,s,WordFrame{sp,top,rows})
+      Fork{valid,loaded,Trap{}}
     case Copying{sp, top, +data}:
       load_field(field(data, at), wide, ls, s, Copying{sp, top, data})
     case Writing{sp,xs,ys,n,pos,cap,Area{+top,+mem,Unknown{}}}:
@@ -1992,6 +2161,19 @@ def row_scalars(values: List<&2,Nat>, done: List<&2,S.Cell>) -> List<&2,S.Cell>:
     case Nil{}: done
     case x <> rest: row_scalars(rest,S.Scalar{x} <> done)
 
+# Only an unset, packed record can be the destination of a whole-row
+# return. An invalid layout must fail given_fits, even at the last field.
+def result_columns(layout: Slot) -> Slot:
+  match layout:
+    case Entry{at,key,Column{0n,0n,width,Unknown{}},rest}: Column{at,key,width,result_columns(rest)}
+    case Unknown{}: Unknown{}
+    case _: Position{}
+
+def returned_cells(data: Slot, +i: Nat) -> Slot:
+  match data:
+    case Cell{at,value,rest}: Entry{at,i,value,returned_cells(rest,1n+i)}
+    case _: Unknown{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case RowArgument{size,values} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{0n,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
@@ -2017,6 +2199,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
           ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
           data = project(cols,S.row_at(xs,i))
           Fork{ok,Run{ls,s,Revising{sp,xs,top,data}},Trap{}}
+        case _: Trap{}
+    case Record{ptr,0n,RowData{+stride,+data}} Editing{sp,fields} width:
+      match dst:
+        case Mutable{dest,0n,initial}:
+          ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
+          Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
         case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
@@ -2777,6 +2965,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
+    case Fill{} Push{Large{size},Push{Flag{False{}},Push{Frame{at},s}}}:
+      clear_span(at,size,state,ls,s)
+    case Copy{} Push{Large{size},Push{Frame{src},Push{Frame{dst},s}}}:
+      clone_span(src,dst,size,state,ls,s)
     case Fill{} Push{Small{n}, Push{Flag{False{}}, Push{Frame{at}, s}}}:
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{size}, Push{Existing{j,RowData{stride,from},0n}, Push{Existing{i,RowData{width,to},0n}, s}}}:
@@ -2919,7 +3111,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Shl32{} Push{Small{n}, Push{PageCount{}, s}}:
       Bool.pick(Flow,Nat.is_eq(n,16n),Run{ls,Push{Capacity{},s},state},Trap{})
     # i32.const size, i32.add at a fresh relative frame base saved
-    # by local.tee. No general addition on Large or nonzero offsets.
+    # by local.tee. This is the only rule for a fresh reservation.
     case FrameAdd{size} Push{Frame{0n},EmptyStack{}}:
       match ls:
         case SetAt{+i,Frame{0n},rest}:
@@ -2927,6 +3119,33 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           ok = Bool.and(Nat.is_lt(i,128n),Bool.and(Nat.is_gt(end,0n),Nat.is_le(end,budget)))
           Fork{ok,Run{SetAt{i,Frame{0n},rest},Push{Frame{end},EmptyStack{}},state},Trap{}}
         case _: Trap{}
+    # Displacements into an already live frame use its top, never the
+    # allowance of a new call. A static base points to an aligned word.
+    case Add32{} Push{Large{+at}, Push{Frame{0n}, s}}:
+      match state:
+        case Copying{sp,+top,fields}:
+          ok = Bool.and(Nat.is_gt(at,0n),room(at,8n,top))
+          Fork{ok,Run{ls,Push{Frame{at},s},Copying{sp,top,fields}},Trap{}}
+        case WordFrame{sp,+top,rows}:
+          ok = Bool.and(Nat.is_gt(at,0n),room(at,8n,top))
+          Fork{ok,Run{ls,Push{Frame{at},s},WordFrame{sp,top,rows}},Trap{}}
+        case _: Trap{}
+    # Test the scale only for a frame. A table address must reduce
+    # for an arbitrary scale in TableMemory.indexed.
+    case Add32{} Push{Scaled{i,n}, Push{Frame{base}, s}}:
+      Bool.pick(Flow,Nat.is_eq(n,8n),indexed_span(base,i,state,ls,s),Trap{})
+    # The first iteration uses i32.const 0. Later counters have an
+    # Offset tag. Increment only as far as a word count in this frame.
+    # As for Add32, leave the factor symbolic for ordinary offsets.
+    case Mul32{} Push{Small{n},Push{Flag{False{}},s}}:
+      match state:
+        case WordFrame{sp,top,rows}:
+          Bool.pick(Flow,Nat.is_eq(n,8n),Run{ls,Push{Scaled{0n,8n},s},WordFrame{sp,top,rows}},Trap{})
+        case _: Trap{}
+    case Add32{} Push{Flag{True{}},Push{Flag{False{}},s}}:
+      next_span_index(0n,state,ls,s)
+    case Add32{} Push{Flag{True{}},Push{Offset{i},s}}:
+      next_span_index(i,state,ls,s)
     case Add32{} Push{Flag{b}, Push{Frame{at}, s}}:
       +end = Nat.add(at, Bool.pick(Nat,b,1n,0n))
       Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
@@ -4666,6 +4885,13 @@ def fill_repeat(+counter: Nat,+address: Nat,+temporary: Nat,ls: Locals,ok: Bool,
       Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,len,pos,cap,area}},Trap{}}
     case _ _ _ _ _ _: Trap{}
 
+def span_rounds(bound: Slot,code: Code,ls: Locals,state: State,first: Flow,m: Nat) -> Flow:
+  match bound state:
+    case Offset{+n} WordFrame{sp,+top,rows}:
+      start : Flow = Jump{0n,ls,WordFrame{sp,top,rows}}
+      Fork{Nat.is_le(Nat.mul(n,8n),top),rounds(1n+n,code,start,m),Trap{}}
+    case _ st: loop_result(code,ls,st,first)
+
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
     case Step{Get{11n},Step{Get{9n},Step{Ge32{},Step{BrIf{1n},Step{Get{8n},
@@ -4682,6 +4908,10 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
          Step{Set{8n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
       +ls = ls
       fill_repeat(8n,9n,10n,ls,empty_resolver(resolver1),get(ls,8n),get(ls,6n),get(ls,7n),get(ls,5n),state)
+    case Step{Get{i},Step{Get{+j},Step{Ge32{},Step{BrIf{1n},ops}}}}:
+      +ls = ls
+      code : Code = Step{Get{i},Step{Get{j},Step{Ge32{},Step{BrIf{1n},ops}}}}
+      span_rounds(get(ls,j),code,ls,state,first,m)
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
@@ -4751,7 +4981,9 @@ def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
 # enclosing frame. Inspect both arms and direct callees, even if an
 # argument would short circuit one of them. A normal return must also
 # restore the incoming stack pointer (checked by observe).
-def reads_only(code: Code) -> Bool:
+# Only the element visitor handles a scratch store. No called function
+# or nested loop inherits permission to write the visitor's frame.
+def read_steps(code: Code, +scratch: Bool) -> Bool:
   match code:
     case End{}: True{}
     case Step{ReadFrame{},_}: False{}
@@ -4761,13 +4993,14 @@ def reads_only(code: Code) -> Bool:
     case Step{StoreByte{},_}: False{}
     case Step{StoreHalf{},_}: False{}
     case Step{Store64{},_}: False{}
-    case Step{StoreBytes64{},_}: False{}
+    case Step{StoreBytes64{},next}: Bool.and(scratch,read_steps(next,scratch))
     case Step{StoreBytes32{},_}: False{}
     case Step{StoreF32{},_}: False{}
     case Step{StoreF64{},_}: False{}
     case Step{StoreNext64{},_}: False{}
     case Step{StorePair{},_}: False{}
     case Step{Copy{},_}: False{}
+    case Step{AppendText{_,_,_,_,_,_,_,_,_,_,_,_,_},_}: False{}
     case Step{CopyEight{},_}: False{}
     case Step{Fill{},_}: False{}
     case Step{Grow{},_}: False{}
@@ -4777,14 +5010,17 @@ def reads_only(code: Code) -> Bool:
     case Step{ResetPageEnd{},_}: False{}
     case Step{RestoreMark{},_}: False{}
     case Step{WriteBytes{_},_}: False{}
-    case Step{_,next}: reads_only(next)
-    case Block{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case Loop{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case IfVoid{body,next}: Bool.and(reads_only(body),reads_only(next))
-    case If32{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case If64{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case IfElse{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
-    case Call{_,_,body,next}: Bool.and(reads_only(body),reads_only(next))
+    case Step{_,next}: read_steps(next,scratch)
+    case Block{body,next}: Bool.and(read_steps(body,scratch),read_steps(next,scratch))
+    case Loop{body,next}: Bool.and(read_steps(body,False{}),read_steps(next,scratch))
+    case IfVoid{body,next}: Bool.and(read_steps(body,scratch),read_steps(next,scratch))
+    case If32{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case If64{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case IfElse{yes,no,next}: Bool.and(read_steps(yes,scratch),Bool.and(read_steps(no,scratch),read_steps(next,scratch)))
+    case Call{_,_,body,next}: Bool.and(read_steps(body,False{}),read_steps(next,scratch))
+
+def reads_only(code: Code) -> Bool:
+  read_steps(code,False{})
 
 def return_bit(v: S.Value, ls: Locals, state: State) -> Flow:
   match v:
@@ -5535,6 +5771,12 @@ def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Ca
   +ls = ls
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
+
+# A read-only loop may finish by returning a packed row. As for
+# run_built, the caller supplies the address of the result.
+def looped_built(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +code = code
+  observe_built(looped_within(with_trips(code,width,trips,callees),opened_result(ls),m,allowance(code)))
 
 # The number that a function returns, beside the record at the same exit.
 # The original global must have been restored, as in observe.
@@ -7922,9 +8164,43 @@ def visited(f: Flow, +cursor: Nat) -> Visit:
     case Jump{2n,ls,Editing{sp,Entry{off,key,value,rest}}}: Found{}
     case _: Stray{}
 
+# Only an eight-byte row with two consecutive Dwords can supply this
+# copy. Check the current table and the row index before reading it.
+def packed_pair(value: Slot, +i: Nat, key: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match value:
+    case Inline{Rows{ptr,8n,Growable{owner,Column{0n,0n,Dword{},Column{4n,1n,Dword{},Unknown{}}}},+xs}}:
+      +row = S.row_at(xs,i)
+      pair : Part = PackedPair{S.Scalar{S.cell(row,0n)},S.Scalar{S.cell(row,1n)}}
+      Fork{Bool.and(Nat.is_eq(key,owner),Nat.is_lt(i,S.rows(xs))),
+        Run{ls,Push{Enlarge{pair},s},Editing{sp,fields}},Trap{}}
+    case _: Trap{}
+
+def pair_room(sp: Slot) -> Bool:
+  match sp:
+    case Enlarge{Draft{16n,Nil{}}}: True{}
+    case _: False{}
+
+# A visit starts from an empty draft. Neither the snapshot nor a local
+# assigned in this visit can be read in the next one before a new write.
+def row_visit_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match i s state:
+    case LoadBytes64{} Push{Existing{at,RowData{8n,Growable{+key,cols}},0n},rest} Editing{sp,+fields}:
+      packed_pair(field(fields,key),at,key,sp,fields,ls,rest)
+    case StoreBytes64{} Push{Enlarge{PackedPair{a,b}},Push{Frame{0n},rest}} Editing{Enlarge{Draft{16n,Nil{}}},fields}:
+      Run{ls,rest,Editing{Enlarge{PackedPair{a,b}},fields}}
+    case StoreBytes64{} _ _: Trap{}
+    case Add32{} Push{Small{4n},Push{Frame{0n},rest}} Editing{Enlarge{PackedPair{a,b}},fields}:
+      Run{ls,Push{Frame{4n},rest},Editing{Enlarge{PackedPair{a,b}},fields}}
+    case Load32{off} Push{Frame{at},rest} Editing{Enlarge{PackedPair{S.Scalar{+a},S.Scalar{+b}}},fields}:
+      +pos = Nat.add(at,off)
+      sp : Slot = Enlarge{PackedPair{S.Scalar{a},S.Scalar{b}}}
+      v : Slot = Bool.pick(Slot,Nat.is_eq(pos,0n),Full32{a},Bool.pick(Slot,Nat.is_eq(pos,4n),Full32{b},Unknown{}))
+      run_field(v,sp,fields,ls,rest)
+    case i s state: list_advance(i,s,ls,state,m,budget)
+
 def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:
   start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},state}
-  visited(drive(~list_advance,~nested,body,start,m,0n,0n,0n),cursor)
+  visited(drive(~row_visit_step,~nested,body,start,m,0n,0n,0n),cursor)
 
 def next_cursor(visit: Visit) -> Slot:
   match visit:
@@ -8154,8 +8430,39 @@ def push_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: L
         Run{ls,s,Editing{Enlarge{Draft{top,Nil{}}},Cell{owner,Enlarge{Copied{current,cells,False{}}},rest}}},Trap{}}
     case _ _: Trap{}
 
+# The pending row starts eight bytes above the snapshot. Record both
+# stores in order. Only a complete row can reach the reserved output.
+def draft_pair(sp: Slot, +at: Nat, new: List<&2,S.Cell>, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp new:
+    case Enlarge{Draft{16n,Nil{}}} x <> Nil{}:
+      Fork{Bool.and(Nat.is_eq(at,8n),column_at(array_columns(field(fields,0n)),0n,0n,0n,Dword{})),
+        Run{ls,s,Editing{Enlarge{PairDraft{[x]}},fields}},Trap{}}
+    case Enlarge{PairDraft{[x]}} y <> Nil{}:
+      Fork{Bool.and(Nat.is_eq(at,12n),column_at(array_columns(field(fields,0n)),1n,1n,4n,Dword{})),
+        Run{ls,s,Editing{Enlarge{PairDraft{[x,y]}},fields}},Trap{}}
+    case _ _: Trap{}
+
+def push_pair(sp: Slot, a: S.Cell, b: S.Cell, key: Nat, at: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp:
+    case Enlarge{PairDraft{[_,_]}}: push_draft(Enlarge{Draft{16n,[a,b]}},key,at,8n,fields,ls,s)
+    case _: Trap{}
+
 def number_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
+    case LoadBytes64{} Push{Frame{8n},s}:
+      match sp:
+        case Enlarge{PairDraft{[+a,+b]}}: Run{ls,Push{Enlarge{PackedPair{a,b}},s},Editing{Enlarge{PairDraft{[a,b]}},fields}}
+        case _: Trap{}
+    case StoreBytes64{} Push{Enlarge{PackedPair{a,b}},Push{Enlarge{Edge{key,8n,at}},s}}:
+      push_pair(sp,a,b,key,at,fields,ls,s)
+    case Store32{0n} Push{v,Push{Frame{8n},s}}:
+      match sp:
+        case Enlarge{Draft{16n,Nil{}}}: draft_pair(Enlarge{Draft{16n,Nil{}}},8n,stored_cell(v),fields,ls,s)
+        case sp: staged_column(sp,stored_cell(v),Dword{},8n,fields,ls,s)
+    case Store32{0n} Push{v,Push{Frame{12n},s}}:
+      match sp:
+        case Enlarge{PairDraft{cells}}: draft_pair(Enlarge{PairDraft{cells}},12n,stored_cell(v),fields,ls,s)
+        case sp: staged_column(sp,stored_cell(v),Dword{},12n,fields,ls,s)
     case Store64{} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
       store_number(number_cell(v),Word{},key,at,fields,sp,ls,s)
     case Store32{0n} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
@@ -8194,12 +8501,12 @@ def gather(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: 
       +round = gather_round(body,cursor,at,ls,fields,m)
       after_round(round,gather(n,body,cursor,round_cursor(round),ls,round_fields(round),m))
 
-# A search of the written array from a given index. A visit has no store,
-# so all of them see the same rows, and none can go past the last row.
+# A search can copy the current row into private scratch space. It
+# cannot change the array, and no visit inherits a previous copy.
 def element_search(+turn: Code, +tail: Code, +cursor: Nat, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat) -> Flow:
   +scope = forget(tail,cursor,ls)
   fuel : Nat = 1n+S.rows(rows_in(field(fields,0n)))
-  Bool.pick(Flow,reads_only(turn),
+  Bool.pick(Flow,read_steps(turn,pair_room(sp)),
     searched(search_list(fuel,turn,cursor,get(ls,cursor),scope,Editing{sp,fields},m),
       SetAt{cursor,Unknown{},scope},Editing{sp,fields}),Trap{})
 
@@ -9781,6 +10088,8 @@ type Section is Data:
   Placing{field: Nat}
   # Giving an embedded array another length, beside scalar fields.
   Fitting{field: Nat}
+  # Snapshot, clear and fill an inline table, then scan its snapshot.
+  Rebuilding{field: Nat}
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
@@ -10663,8 +10972,352 @@ def frameless(code: Code) -> Bool:
     case If32{yes,no,tail}: Bool.and(frameless(yes),Bool.and(frameless(no),frameless(tail)))
     case If64{yes,no,tail}: Bool.and(frameless(yes),Bool.and(frameless(no),frameless(tail)))
 
+# A read-only function can build one growing array of its own. The array
+# lies in a channel of the data stack, its header in the stack frame. No
+# other memory of the run can lie there, because the channel was free. The
+# record state of the pair keeps the elements, the phase of a push and the
+# address of the header, the other state is that of the function.
+#
+# A channel ends when its memory is full, and memory can fail to grow. Both
+# stop the program. The rules assume that neither happens, like the page
+# check of a stack frame. A push only appends, so the elements in an earlier
+# read of the header stay valid while the array is open.
+def work_state(+part: ListPart, rows: List<&2,List<&2,Nat>>, pushes: Nat, home: Slot, base: State) -> State:
+  Stores{Revising{Listed{part},rows,pushes,home},base}
+
+def opened_list(+count: Nat, +size: Nat, +block: Nat, home: Slot, copied: Slot, ls: Locals, base: State) -> Flow:
+  match home copied base:
+    case Frame{+at} Frame{+same} Copying{sp,+top,fields}:
+      locals : Locals = SetAt{size,Listed{ListInitial{}},SetAt{block,Listed{ListStart{}},ls}}
+      Bool.pick(Flow,Bool.and(Nat.is_eq(at,same),room(at,24n,top)),
+        Run{locals,EmptyStack{},work_state(ListSetUp{count},Nil{},0n,Frame{at},Copying{sp,top,fields})},Trap{})
+    case _ _ _: Trap{}
+
+def ready_list(home: Slot, header: Slot, size: Slot, block: Slot, count: Nat, ls: Locals, base: State) -> Flow:
+  match home header size block:
+    case Frame{+at} Frame{+same} Listed{ListInitial{}} Listed{ListStart{}}:
+      Bool.pick(Flow,Nat.is_eq(at,same),Run{ls,EmptyStack{},work_state(ListOpen{count},Nil{},0n,Frame{at},base)},Trap{})
+    case _ _ _ _: Trap{}
+
+# The packed length and address of the elements between two pushes.
+def work_rows(xs: List<&2,List<&2,Nat>>) -> Slot:
+  Rows{0n,8n,Column{0n,0n,Word{},Unknown{}},xs}
+
+def work_home(home: Slot, at: Nat) -> Bool:
+  match home:
+    case Frame{n}: Nat.is_eq(n,at)
+    case _: False{}
+
+def work_header(i: Instr, mine: Bool, ls: Locals, s: Stack, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
+                home: Slot, base: State) -> Flow:
+  match i mine part:
+    case Load32{20n} True{} part: Run{ls,Push{Flag{False{}},s},work_state(part,xs,pushes,home,base)}
+    case Load32{8n} True{} part: Run{ls,Push{Listed{ListBlock{}},s},work_state(part,xs,pushes,home,base)}
+    case Load32{4n} True{} ListOpen{0n}: Run{ls,Push{Listed{ListTotal{pushes}},s},work_state(ListOpen{0n},xs,pushes,home,base)}
+    case Load64{} True{} ListOpen{0n}: Run{ls,Push{work_rows(xs),s},work_state(ListOpen{0n},xs,pushes,home,base)}
+    case _ _ _: Trap{}
+
+# The cursor moves past the element. For a literal the length already
+# includes it.
+def work_moved(part: ListPart, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+               home: Slot, base: State) -> Flow:
+  match part same:
+    case ListStored{0n,x} True{}: Run{ls,s,work_state(ListCounted{x},xs,pushes,home,base)}
+    case ListStored{1n+k,x} True{}:
+      Run{ls,s,work_state(ListOpen{k},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
+    case _ _: Trap{}
+
+def work_longer(part: ListPart, mine: Bool, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+                home: Slot, base: State) -> Flow:
+  match part mine same:
+    case ListCounted{x} True{} True{}:
+      Run{ls,s,work_state(ListOpen{0n},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
+    case _ _ _: Trap{}
+
+def work_element(part: ListPart, same: Bool, x: Nat, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+                 home: Slot, base: State) -> Flow:
+  match part same:
+    case ListOpen{k} True{}: Run{ls,s,work_state(ListStored{k,x},xs,pushes,home,base)}
+    case _ _: Trap{}
+
+def work_close(part: ListPart, xs: List<&2,List<&2,Nat>>, ls: Locals, base: State) -> Flow:
+  match part:
+    case ListBefore{}: Run{ls,EmptyStack{},work_state(ListBefore{},xs,0n,Unknown{},base)}
+    case ListOpen{0n}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
+    case ListClosed{}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
+    case _: Trap{}
+
+# Nothing else may write memory. The frame stays as it is while the array is
+# open. Afterwards an old address could lead into the free channel, so there
+# is no further access to memory.
+def is_load(i: Instr) -> Bool:
+  match i:
+    case Load8{}: True{}
+    case LoadS16{}: True{}
+    case LoadU16{}: True{}
+    case LoadPair{}: True{}
+    case Load32{_}: True{}
+    case Load64{}: True{}
+    case LoadField{_,_}: True{}
+    case LoadBytes64{}: True{}
+    case _: False{}
+
+def work_allows(+i: Instr, part: ListPart) -> Bool:
+  match i part:
+    case ReadFrame{} ListBefore{}: True{}
+    case WriteFrame{} ListBefore{}: True{}
+    case ReadFrame{} ListClosed{}: True{}
+    case WriteFrame{} ListClosed{}: True{}
+    case op ListClosed{}: Bool.and(Bool.not(is_load(op)),reads_only(Step{op,End{}}))
+    case op _: reads_only(Step{op,End{}})
+
+def work_step(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
+              +home: Slot, +base: State, +m: Nat, +budget: Nat) -> Flow:
+  match i s part:
+    case ReadChannels{} t ListBefore{}: Run{ls,Push{Listed{ListChannels{}},t},work_state(part,xs,pushes,home,base)}
+    case ReadChannels{} t _: Trap{}
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} part: work_close(part,xs,ls,base)
+    case OpenList{copy,header,block,low,size,none,count,line,a,b,c} EmptyStack{} ListBefore{}:
+      old : Locals = SetAt{none,Unknown{},SetAt{low,Unknown{},ls}}
+      opened_list(count,size,block,get(ls,header),get(ls,copy),old,base)
+    case ListReady{header,size,block} EmptyStack{} ListSetUp{count}:
+      ready_list(home,get(ls,header),get(ls,size),get(ls,block),count,ls,base)
+    case Load32{0n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListCursor{pushes}},t},work_state(part,xs,pushes,home,base)}
+    case Load32{8n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListLowEdge{}},t},work_state(part,xs,pushes,home,base)}
+    case Lt32{} Push{Listed{ListLowEdge{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Gt32{} Push{Listed{ListBlock{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Sub32{} Push{Listed{ListCursor{n}},Push{Listed{ListBlock{}},t}} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
+    case Extend32{} Push{Listed{ListSpace{n}},t} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
+    case Gt64{} Push{Listed{ListSpace{n}},Push{Long{8n},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Add32{} Push{Offset{8n},Push{Listed{ListCursor{n}},t}} _: Run{ls,Push{Listed{ListBeyond{n}},t},work_state(part,xs,pushes,home,base)}
+    case Gt32{} Push{Capacity{},Push{Listed{ListBeyond{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Add32{} Push{Flag{True{}},Push{Listed{ListTotal{n}},t}} _: Run{ls,Push{Listed{ListLonger{n}},t},work_state(part,xs,pushes,home,base)}
+    case Store64{} Push{Long{x},Push{Listed{ListCursor{n}},t}} part:
+      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
+    case Store64{} Push{Extended{x},Push{Listed{ListCursor{n}},t}} part:
+      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
+    case Store32{0n} Push{Listed{ListBeyond{n}},Push{Listed{ListBlock{}},t}} part:
+      work_moved(part,Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
+    case Store32{4n} Push{Listed{ListLonger{n}},Push{Frame{at},t}} part:
+      work_longer(part,work_home(home,at),Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
+    case op Push{Frame{at},t} part:
+      Bool.pick(Flow,is_load(op),work_header(op,work_home(home,at),ls,t,part,xs,pushes,home,base),
+        Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,Push{Frame{at},t},ls,base,m,budget)),Trap{}))
+    case op stack part:
+      Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+# One empty text in a 24-byte frame. Its bytes live in a fresh channel,
+# disjoint from every input. An append must fit the channel and its length
+# must fit a u32. Encode.append_text checks both tests, the byte stride,
+# the copy from the same view and both publications. No other instruction
+# can write the text. Keep the revision with every read of the header.
+def text_state(buffer: S.Value, version: Nat, base: State) -> State:
+  work_state(TextOpen{buffer},Nil{},version,Frame{0n},base)
+
+def append_view(home: Slot, +value: Slot, view: Nat, length: Nat, word: Nat, size: Nat, block: Nat, low: Nat, after: Nat,
+                buffer: S.Value, version: Nat, ls: Locals, base: State) -> Flow:
+  piece = S.part(result(Push{value,EmptyStack{}}))
+  # All scratch locals have changed. None of their old contents can
+  # serve as a pointer, a length or a token after the copy.
+  saved : Locals = SetAt{view,value,ls}
+  temps : Locals = SetAt{word,Unknown{},SetAt{length,Unknown{},SetAt{size,Unknown{},saved}}}
+  end : Locals = SetAt{block,Unknown{},SetAt{low,Unknown{},SetAt{after,Unknown{},temps}}}
+  Bool.pick(Flow,work_home(home,0n),Run{end,EmptyStack{},text_state(S.apply(~S.splice,buffer,piece),1n+version,base)},Trap{})
+
+def text_size(value: S.Value, ls: Locals, s: Stack, st: State) -> Flow:
+  match value:
+    case S.Good{S.Word{n}}: Run{ls,Push{Long{n},s},st}
+    case _: Trap{}
+
+def text_instr(+i: Instr,+s: Stack,+ls: Locals,+buffer: S.Value,+version: Nat,+base: State,
+               m: Nat,budget: Nat,saved: State,st: State) -> Flow:
+  match i s:
+    case AppendText{32n,+view,h,length,word,size,block,low,after,line,segment,memory,full} EmptyStack{}:
+      append_view(get(ls,h),get(ls,view),view,length,word,size,block,low,after,buffer,version,ls,base)
+    case AppendText{34n,view,h,length,word,size,block,low,after,line,segment,memory,full} Push{value,EmptyStack{}}:
+      append_view(get(ls,h),value,view,length,word,size,block,low,after,buffer,version,ls,base)
+    case AppendText{_,_,_,_,_,_,_,_,_,_,_,_,_} _: Trap{}
+    case Load32{20n} Push{Frame{0n},t}: Run{ls,Push{Flag{False{}},t},st}
+    case Load32{4n} Push{Frame{0n},t}: Run{ls,Push{Listed{TextLength{version}},t},st}
+    case Extend32{} Push{Listed{TextLength{when}},t}:
+      Bool.pick(Flow,Nat.is_eq(when,version),text_size(S.length(S.argument(buffer)),ls,t,st),Trap{})
+    case Load64{} Push{Frame{0n},t}: Run{ls,Push{Listed{TextView{version}},t},st}
+    case ReadChannels{} t: Run{ls,Push{Listed{TextLive{}},t},st}
+    case WriteChannels{} Push{Listed{TextLive{}},t}: Run{ls,t,st}
+    case WriteChannels{} _: Trap{}
+    case DeadCall{target} Push{Listed{TextView{when}},Push{token,Push{Record{ptr,0n,cells},EmptyStack{}}}}:
+      pair = S.apply(~S.pair,scalar(token),S.argument(buffer))
+      from : S.Value = S.Good{S.Pair{S.Word{report_target(target)},S.Word{ptr}}}
+      event = S.apply(~S.pair,from,S.apply(~S.pair,pair,S.bit(True{})))
+      Bool.pick(Flow,Nat.is_eq(when,version),Run{ls,EmptyStack{},FinalAppend{Listed{TextLive{}},24n,event}},Trap{})
+    case DeadCall{_} _: Trap{}
+    case +op stack: Bool.pick(Flow,reads_only(Step{op,End{}}),beside(saved,advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def text_action(+i: Instr, +s: Stack, +ls: Locals, +buffer: S.Value, +version: Nat, +base: State, m: Nat, budget: Nat) -> Flow:
+  +saved : State = Revising{Listed{TextOpen{buffer}},Nil{},version,Frame{0n}}
+  text_instr(i,s,ls,buffer,version,base,m,budget,saved,Stores{saved,base})
+
+# The report itself has no proof. After it only the saved channel count
+# and stack pointer can be restored. The body cannot use the text again.
+def text_exit(i: Instr,s: Stack,ls: Locals,part: ListPart,event: S.Value) -> Flow:
+  match i s part:
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} _:
+      Run{ls,EmptyStack{},FinalAppend{Listed{ListClosed{}},24n,event}}
+    case WriteFrame{} Push{Frame{0n},EmptyStack{}} ListClosed{}:
+      Run{ls,EmptyStack{},FinalAppend{Saved{},0n,event}}
+    case op stack phase: report_exit(op,stack,ls,Listed{phase},24n,event)
+
+def text_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{Revising{Listed{ListBefore{}},Nil{},0n,Unknown{}},base}:
+      work_step(i,s,ls,ListBefore{},Nil{},0n,Unknown{},base,m,budget)
+    case Stores{Revising{Listed{ListSetUp{0n}},Nil{},0n,Frame{0n}},Copying{Saved{},24n,Unknown{}}}:
+      work_step(i,s,ls,ListSetUp{0n},Nil{},0n,Frame{0n},Copying{Saved{},24n,Unknown{}},m,budget)
+    case Stores{Revising{Listed{ListOpen{0n}},Nil{},0n,Frame{0n}},base}:
+      text_action(i,s,ls,S.buffer(Nil{}),0n,base,m,budget)
+    case Stores{Revising{Listed{TextOpen{buffer}},Nil{},version,Frame{0n}},base}:
+      text_action(i,s,ls,buffer,version,base,m,budget)
+    case FinalAppend{Listed{phase},24n,event}: text_exit(i,s,ls,phase,event)
+    case _: Trap{}
+
+# The only loops are in runtime helpers that return on the first pass.
+def text_loop(body: Code,ls: Locals,state: State,first: Flow,m: Nat,limit: Nat) -> Flow:
+  once(first)
+
+def text_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  match state:
+    case FinalAppend{_,_,_}: Trap{}
+    case _: normal
+
+def run_text_report(+code: Code, +ls: Locals, m: Nat, target: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},Plain{Saved{}})}
+  after = dispatch(~text_step,~text_loop,~text_call,code,start,m,10n,10n,allowance(code))
+  report_result(get(ls,0n),after,target)
+
+# In a rebuild, keep the old table until the code has copied it into
+# a fresh local array. The list setup and the tests of the control block
+# use the same rules as a local push. Every write is checked here.
+def rebuild_list(origin: Slot, f: Flow) -> Flow:
+  match f:
+    case Run{ls,s,Stores{Revising{Listed{part},Nil{},0n,Frame{0n}},base}}:
+      Run{ls,s,Stores{Editing{Listed{Rebuild{Opening{part}}},origin},base}}
+    case Jump{d,ls,Stores{Revising{Listed{part},Nil{},0n,Frame{0n}},base}}:
+      Jump{d,ls,Stores{Editing{Listed{Rebuild{Opening{part}}},origin},base}}
+    case Fork{b,yes,no}:
+      +origin = origin
+      Fork{b,rebuild_list(origin,yes),rebuild_list(origin,no)}
+    case _: Trap{}
+
+def snapshot_append(i: Instr, s: Stack, part: ListPart, +ls: Locals, +origin: Slot, +base: State,
+                m: Nat, budget: Nat, saved: State, st: State) -> Flow:
+  match i s part:
+    case ReadChannels{} t ListBefore{}: Run{ls,Push{Listed{ListChannels{}},t},st}
+    case ReadChannels{} t _: Trap{}
+    case WriteChannels{} t _: Trap{}
+    case OpenList{copy,header,block,low,size,none,0n,line,a,b,c} EmptyStack{} ListBefore{}:
+      match base:
+        case Copying{Saved{},56n,Unknown{}}:
+          old : Locals = SetAt{none,Unknown{},SetAt{low,Unknown{},ls}}
+          rebuild_list(origin,opened_list(0n,size,block,get(ls,header),get(ls,copy),old,Copying{Saved{},56n,Unknown{}}))
+        case _: Trap{}
+    case ListReady{header,size,block} EmptyStack{} ListSetUp{0n}:
+      rebuild_list(origin,ready_list(Frame{0n},get(ls,header),get(ls,size),get(ls,block),0n,ls,base))
+    case Shr64{} Push{Long{32n},Push{Listed{Rebuild{OriginalHeader{}}},t}} _: Run{ls,Push{Listed{Rebuild{OriginalSize{}}},t},st}
+    case Wrap64{} Push{Listed{Rebuild{OriginalHeader{}}},t} _: Run{ls,Push{Listed{Rebuild{OriginalBase{}}},t},st}
+    case Wrap64{} Push{Listed{Rebuild{OriginalSize{}}},t} _: Run{ls,Push{Listed{Rebuild{OriginalSize32{}}},t},st}
+    case Extend32{} Push{Listed{Rebuild{OriginalSize32{}}},t} _: Run{ls,Push{Listed{Rebuild{OriginalSize{}}},t},st}
+    case Extend32{} Push{Listed{ListTotal{0n}},t} _: Run{ls,Push{Listed{Rebuild{EmptyLength{}}},t},st}
+    case Add64{} Push{Listed{Rebuild{OriginalSize{}}},Push{Listed{Rebuild{EmptyLength{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopySize{}}},t},st}
+    case Gt64{} Push{Limit{False{},32n},Push{Listed{Rebuild{CopySize{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
+    case Wrap64{} Push{Listed{Rebuild{CopySize{}}},t} _: Run{ls,Push{Listed{Rebuild{CopySize32{}}},t},st}
+    case Mul64{} Push{Long{16n},Push{Listed{Rebuild{OriginalSize{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopyBytes{}}},t},st}
+    case Gt64{} Push{Listed{ListSpace{0n}},Push{Listed{Rebuild{CopyBytes{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
+    # work_step assumes space for an eight-byte push. A copy can
+    # instead be empty, so only the exact byte count is justified.
+    case Gt64{} Push{Listed{ListSpace{_}},_} _: Trap{}
+    case Wrap64{} Push{Listed{Rebuild{CopyBytes{}}},t} _: Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st}
+    case Add32{} Push{Listed{Rebuild{CopyBytes32{}}},Push{Listed{ListCursor{0n}},t}} _: Run{ls,Push{Listed{Rebuild{CopyEnd{}}},t},st}
+    case Gt32{} Push{Capacity{},Push{Listed{Rebuild{CopyEnd{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
+    case Shl32{} Push{Small{4n},Push{Listed{Rebuild{OriginalSize32{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st}
+    case Copy{} Push{Listed{Rebuild{CopyBytes32{}}},Push{Listed{Rebuild{OriginalBase{}}},Push{Listed{ListCursor{0n}},t}}} ListOpen{0n}:
+      Run{ls,t,Stores{Editing{Listed{Rebuild{Transferred{}}},origin},base}}
+    case +op stack ListOpen{0n}:
+      Bool.pick(Flow,reads_only(Step{op,End{}}),rebuild_list(origin,work_step(op,stack,ls,ListOpen{0n},Nil{},0n,Frame{0n},base,m,budget)),Trap{})
+    case +op stack phase:
+      Bool.pick(Flow,work_allows(op,phase),beside(saved,advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def append_table(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +origin: Slot, +base: State,
+                 +m: Nat, +budget: Nat) -> Flow:
+  +saved : State = Editing{Listed{Rebuild{Opening{part}}},origin}
+  snapshot_append(i,s,part,ls,origin,base,m,budget,saved,Stores{saved,base})
+
+# Supply every column from the copy in the frame and no other values.
+def rebuild_row(+i: Nat, fields: Slot, +key: Nat, +data: Slot) -> Slot:
+  match fields:
+    case Entry{+offset,+ordinal,Inline{Rows{+p,16n,SliceAt{+pos,+cols},+xs}},+rest}:
+      +value : Slot = Inline{Rows{p,16n,SliceAt{pos,cols},xs}}
+      changed : Slot = Inline{Rows{p,16n,SliceAt{pos,cols},placed_row(given_row(cols,data),i,xs,0n)}}
+      Bool.pick(Slot,Nat.is_eq(key,offset),
+        Bool.pick(Slot,given_fits(cols,data,0n,0n,16n),Entry{offset,ordinal,changed,rest},Unknown{}),
+        keep_field(offset,ordinal,value,rebuild_row(i,rest,key,data)))
+    case Entry{offset,ordinal,value,rest}: keep_field(offset,ordinal,value,rebuild_row(i,rest,key,data))
+    case _: Unknown{}
+
+def snapshot_scan(i: Instr, s: Stack, ls: Locals, held: Slot, origin: Slot, entries: Slot, m: Nat, budget: Nat,
+              saved: State, base: State, st: State) -> Flow:
+  match i s:
+    case Load32{20n} Push{Frame{0n},t}: Run{ls,Push{Flag{False{}},t},st}
+    case Load64{} Push{Frame{0n},t}: Run{ls,Push{origin,t},st}
+    case Copy{} Push{Small{16n},Push{Record{p,0n,RowData{16n,data}},Push{Frame{24n},t}}}:
+      Run{ls,t,Stores{Editing{Listed{Rebuild{Scanning{data}}},origin},base}}
+    case Load64{} Push{Frame{24n},t}: load_field(field(held,0n),True{},ls,t,st)
+    case Load32{0n} Push{Frame{32n},t}: push(loaded32(field(held,8n)),ls,t,st)
+    case Copy{} Push{Small{16n},Push{Frame{24n},Push{Existing{x,RowData{16n,SliceAt{key,cols}},0n},t}}}:
+      beside(saved,stored(rebuild_row(x,entries,key,held),Saved{},ls,t))
+    case ReadChannels{} t: Run{ls,Push{Listed{Rebuild{LiveChannels{}}},t},st}
+    case WriteChannels{} Push{Listed{Rebuild{LiveChannels{}}},t}: Run{ls,t,st}
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}}:
+      Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{Released{}}},Unknown{}},base}}
+    case WriteChannels{} _: Trap{}
+    case +op stack: Bool.pick(Flow,reads_only(Step{op,End{}}),beside(saved,advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def scan_copy(+i: Instr, +s: Stack, +ls: Locals, +held: Slot, +origin: Slot, +entries: Slot, m: Nat, budget: Nat) -> Flow:
+  +saved : State = Editing{Listed{Rebuild{Scanning{held}}},origin}
+  +base : State = Editing{Saved{},entries}
+  snapshot_scan(i,s,ls,held,origin,entries,m,budget,saved,base,Stores{saved,base})
+
+def snapshot_step(phase: RebuildPart, i: Instr, s: Stack, ls: Locals, origin: Slot, base: State, m: Nat, budget: Nat,
+                  saved: State) -> Flow:
+  match phase i s:
+    case Opening{part} op stack: append_table(op,stack,ls,part,origin,base,m,budget)
+    case Transferred{} Store32{0n} Push{Listed{Rebuild{CopyEnd{}}},Push{Listed{ListBlock{}},t}}:
+      Run{ls,t,Stores{Editing{Listed{Rebuild{Advanced{}}},origin},base}}
+    case Advanced{} Store32{4n} Push{Listed{Rebuild{CopySize32{}}},Push{Frame{0n},t}}:
+      Run{ls,t,Stores{Editing{Listed{Rebuild{PublishedCopy{}}},origin},base}}
+    case PublishedCopy{} Load32{20n} Push{Frame{0n},t}: Run{ls,Push{Flag{False{}},t},Stores{saved,base}}
+    case Scanning{held} op stack:
+      match base:
+        case Editing{Saved{},entries}: scan_copy(op,stack,ls,held,origin,entries,m,budget)
+        case _: Trap{}
+    case Released{} WriteFrame{} Push{Frame{0n},EmptyStack{}}:
+      Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{Restored{}}},Unknown{}},base}}
+    case Released{} Get{k} stack: beside(saved,advance_step(Get{k},stack,ls,base,m,budget))
+    case Released{} _ _: Trap{}
+    case Restored{} _ _: Trap{}
+    case _ +op stack: Bool.pick(Flow,reads_only(Step{op,End{}}),beside(saved,advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def rebuild_step(+i: Instr, +s: Stack, +ls: Locals, +phase: RebuildPart, +origin: Slot, +base: State, m: Nat, budget: Nat) -> Flow:
+  +saved : State = Editing{Listed{Rebuild{phase}},origin}
+  snapshot_step(phase,i,s,ls,origin,base,m,budget,saved)
+
 def held_ordinary(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
-  held_step(~advance_step,i,s,ls,st,m,budget)
+  # A left shift by one is a doubled word, never the high half of
+  # a packed pointer. Keep it numeric across rounds of a sizing loop.
+  match i s st:
+    case Set{at} Push{Shifted64{x,1n},t} st:
+      advance_step(Set{at},Push{Long{shifted_value(x,1n)},t},ls,st,m,budget)
+    case op stack Stores{Editing{Listed{Rebuild{phase}},origin},base}: rebuild_step(op,stack,ls,phase,origin,base,m,budget)
+    case op stack st: held_step(~advance_step,op,stack,ls,st,m,budget)
 
 def held_drop(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   held_step(~drop_advance,i,s,ls,st,m,budget)
@@ -10678,40 +11331,6 @@ def held_place_step(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: N
 def held_hold(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   held_step(~hold_advance,i,s,ls,st,m,budget)
 
-# The receipt assumes that the base of a table stays where it is, so an address
-# of a row stays the address of the row with that index. The table can have lost
-# rows since then. The index is checked against its present length whenever a kept
-# address is taken from a local.
-def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow:
-  match v:
-    case Lasting{Existing{+i,RowData{stride,SliceAt{+key,cols}},at}}:
-      Fork{Nat.is_lt(i,S.rows(rows_in(field(fields,key)))),
-        Run{ls,Push{Existing{i,RowData{stride,SliceAt{key,cols}},at},s},Editing{sp,fields}},Trap{}}
-    case v: push(v,ls,s,Editing{sp,fields})
-
-def borrowed_local(n: Nat, s: Stack, +ls: Locals, sp: Slot, fields: Slot) -> Flow:
-  borrowed_row(get(ls,n),ls,s,sp,fields)
-
-def held_borrow(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
-  match i st:
-    case Get{n} Editing{sp,fields}: borrowed_local(n,s,ls,sp,fields)
-    case i st: held_step(~advance_step,i,s,ls,st,m,budget)
-
-# A frame can be larger than the scratch size if a known prologue in
-# these nodes opens it. stack_use counts the same prologue. A frame that
-# is already open keeps its size.
-def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
-  match part:
-    case Dropping{at}: drive(~held_drop,~link_loop,code,f,m,10n,10n,scratch())
-    case Clearing{at}: drive(~held_clear,~link_loop,code,f,m,10n,10n,scratch())
-    case Fitting{at}: drive(~held_fit,~fit_loop,code,f,m,10n,10n,scratch())
-    case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
-    case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
-    case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
-    # Outside a function with limits no loop has the form of a round mark:
-    # its body would leave a value behind, which no valid module does.
-    case _: drive(~held_ordinary,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
-
 # Scalars and the caller's frame survive a change of the open part. The
 # record gets the view of the new part, and other addresses are dropped.
 def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
@@ -10721,6 +11340,7 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
     case Clearing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,clearing_field(field(fields,at)))}
     case Placing{+at}: Record{r,0n,growing_record(at,placing_field(field(fields,at)),viewed_fields(fields))}
+    case Rebuilding{at}: Unknown{}
     case Fitting{at}: Mutable{r,0n,fitting_entries(fields,at)}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
@@ -10740,6 +11360,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Clearing{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Placing{at}: placing_state(placing_field(field(fields,at)),top)
+    case Rebuilding{at}: Plain{Unknown{}}
     case Fitting{at}: Editing{Enlarge{Draft{top,Nil{}}},fitting_entries(fields,at)}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
@@ -10861,6 +11482,8 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
                              Unknown{},rows,Unknown{}}:
       Contents{S.table(rows),now,room}
+    case Rebuilding{at} Stores{Editing{Listed{Rebuild{Restored{}}},Unknown{}},Editing{Saved{},+entries}}:
+      Bool.pick(Settled,only_entries(entries),Values{entries,0n,room},Unsettled{})
     case Fitting{at} Editing{Enlarge{Draft{size,cells}},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
@@ -10889,10 +11512,102 @@ def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
 
 def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
   match part:
+    case Rebuilding{at}: close_cells(fields,entries)
     case Cells{}: close_cells(fields,entries)
     case Borrowing{}: close_cells(fields,entries)
     case Fitting{at}: close_fitting(fields,entries,at)
     case _: from_entries(fields,entries)
+
+# A change of phase forgets all derived pointers. Protect the two lower
+# frame slots from the fill loop by giving its draft a separate origin.
+def rebuild_local(v: Slot, record: Slot, draft: Bool) -> Slot:
+  match v draft:
+    case Listed{ListChannels{}} _: Listed{ListChannels{}}
+    case Frame{a} True{}: Listed{Rebuild{OuterFrame{a}}}
+    case Listed{Rebuild{OuterFrame{a}}} True{}: Listed{Rebuild{OuterFrame{a}}}
+    case Listed{Rebuild{OuterFrame{a}}} False{}: Frame{a}
+    case Frame{a} False{}: Unknown{}
+    case Record{p,0n,Cell{off,x,rest}} _: record
+    case Mutable{p,0n,entries} _: record
+    case other _: renewed(free_held(other),Unknown{},Unknown{})
+
+def rebuild_locals(ls: Locals, +record: Slot, +draft: Bool) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,rebuild_local(v,record,draft),rebuild_locals(old,record,draft)}
+    case _: BaseLocals{}
+
+def rebuild_fit(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case Add32{} Push{Small{40n},Push{Listed{Rebuild{OuterFrame{0n}}},t}}: Run{ls,Push{Frame{0n},t},st}
+    case ReadFrame{} _: Trap{}
+    case WriteFrame{} _: Trap{}
+    case op stack: fit_advance(op,stack,ls,st,m,budget)
+
+def begin_scan(old: Slot, code: Code, ls: Locals, +r: Nat, +at: Nat, +fields: Slot, +entries: Slot, +m: Nat) -> Flow:
+  match old:
+    case Inline{Rows{p,16n,Elastic{columns},rows}}:
+      old : Slot = Rows{0n,16n,plain_layout(columns),rows}
+      edited = close_fitting(settled_fields(Clearing{at},fields,S.Table{Nil{}}),entries,at)
+      +cells = open_cells(edited)
+      locals = rebuild_locals(ls,Mutable{r,0n,cells},False{})
+      st : State = Stores{Editing{Listed{Rebuild{Scanning{Unknown{}}}},old},Editing{Saved{},cells}}
+      Bool.pick(Flow,only_entries(entries),drive(~held_ordinary,~round_start,code,Run{locals,EmptyStack{},st},m,10n,10n,56n),Trap{})
+    case _: Trap{}
+
+# Clear and resize are existing interpreters with an empty operand stack
+# at both ends. Neither can reach the old array or the live channel.
+def rebuild_part(+code: Code, f: Flow, +m: Nat) -> Flow:
+  match f:
+    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{PublishedCopy{}}},Record{+r,+at,+fields}},Copying{Saved{},56n,Unknown{}}}}:
+      part : Section = Clearing{at}
+      locals = rebuild_locals(ls,open_record(part,r,fields,0n),True{})
+      st = open_state(Clearing{at},fields,0n,0n)
+      saved : State = Editing{Listed{Rebuild{Emptied{}}},Record{r,at,fields}}
+      beside(saved,drive(~clear_advance,~link_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,56n))
+    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{Emptied{}}},Record{+r,+at,+fields}},Linking{Plain{Saved{}},Unknown{},Nil{},Position{}}}}:
+      +cleared = settled_fields(Clearing{at},fields,S.Table{Nil{}})
+      locals = rebuild_locals(ls,open_record(Fitting{at},r,cleared,0n),True{})
+      st = open_state(Fitting{at},cleared,16n,0n)
+      saved : State = Editing{Listed{Rebuild{RefilledTable{}}},Record{r,at,fields}}
+      beside(saved,drive(~rebuild_fit,~fit_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,16n))
+    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{RefilledTable{}}},Record{r,+at,+fields}},Editing{Enlarge{Draft{16n,_}},entries}}}:
+      begin_scan(field(fields,at),code,ls,r,at,fields,entries,m)
+    case other: drive(~held_ordinary,~round_start,code,other,m,10n,10n,56n)
+
+# The receipt assumes that the base of a table stays where it is, so an address
+# of a row stays the address of the row with that index. The table can have lost
+# rows since then. The index is checked against its present length whenever a kept
+# address is taken from a local.
+def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow:
+  match v:
+    case Lasting{Existing{+i,RowData{stride,SliceAt{+key,cols}},at}}:
+      Fork{Nat.is_lt(i,S.rows(rows_in(field(fields,key)))),
+        Run{ls,Push{Existing{i,RowData{stride,SliceAt{key,cols}},at},s},Editing{sp,fields}},Trap{}}
+    case v: push(v,ls,s,Editing{sp,fields})
+
+def borrowed_local(n: Nat, s: Stack, +ls: Locals, sp: Slot, fields: Slot) -> Flow:
+  borrowed_row(get(ls,n),ls,s,sp,fields)
+
+def held_borrow(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+  match i st:
+    case Get{n} Editing{sp,fields}: borrowed_local(n,s,ls,sp,fields)
+    case i st: held_step(~advance_step,i,s,ls,st,m,budget)
+
+# A frame can be larger than the scratch size if a known prologue in
+# these nodes opens it. stack_use counts the same prologue. A frame that
+# is already open keeps its size.
+def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
+  match part:
+    case Dropping{at}: drive(~held_drop,~link_loop,code,f,m,10n,10n,scratch())
+    case Clearing{at}: drive(~held_clear,~link_loop,code,f,m,10n,10n,scratch())
+    case Rebuilding{at}: rebuild_part(code,f,m)
+    case Fitting{at}: drive(~held_fit,~fit_loop,code,f,m,10n,10n,scratch())
+    case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
+    case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
+    case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
+    # Outside a function with limits no loop has the form of a round mark:
+    # its body would leave a value behind, which no valid module does.
+    case _: drive(~held_ordinary,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
 
 # A nested procedure borrows the wanted fields. The free rows it may use
 # are taken from those of its caller.
@@ -11391,6 +12106,17 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
   match plan code more:
     case Arrived{} End{} Route{next,then,under} <> others: left_empty(s,Walk{Resting{under,ls,top,room},next,then,others})
     case Arrived{} End{} Answer{next,then,under} <> others: left_resting(s,under,ls,top,room,next,then,others)
+    case Switch{Rebuilding{+at},rest} code Nil{}:
+      match s top:
+        case EmptyStack{} 0n:
+          record : Slot = Record{r,0n,set_part(viewed_fields(fields),at,Inline{Listed{Rebuild{OriginalHeader{}}}})}
+          saved : State = Editing{Listed{Rebuild{Opening{ListBefore{}}}},Record{r,at,fields}}
+          locals = rebuild_locals(ls,record,False{})
+          f : Flow = Run{locals,EmptyStack{},Stores{saved,Plain{Saved{}}}}
+          Bool.pick(Walk,Nat.is_le(56n,limit),Walk{Active{f,Rebuilding{at},0n,room},code,rest,Nil{}},broken())
+        case _ _: broken()
+    case Switch{Rebuilding{_},rest} code more: broken()
+    case Rebind{Rebuilding{_},i,at,rest} code more: broken()
     case Switch{+part,rest} code more:
       record = open_record(part,r,fields,room)
       f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
@@ -11411,6 +12137,14 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
       +call = sized(plan,s)
       Bool.pick(Walk,lend_fits(call,code,top,room,limit),lend_to(call,code,more,s,ls,top,room,r,fields,m),broken())
 
+# A rebuild is the last part. No stale header or frame address can
+# be read after its channel and frame have been released.
+def after_rebuild(part: Section, plan: Plan, code: Code, more: List<&2,Route>, normal: Walk) -> Walk:
+  match part plan code more:
+    case Rebuilding{_} Arrived{} End{} Nil{}: normal
+    case Rebuilding{_} _ _ _: broken()
+    case _ _ _ _: normal
+
 def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +ls: Locals, +s: Stack, +st: State,
                 +top: Nat, +room: Nat, +m: Nat) -> Walk:
   match plan code more:
@@ -11428,7 +12162,8 @@ def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +
     case Within{inside,rest} IfVoid{yes,tail} more:
       Walk{Active{Run{ls,operands(1n,s),st},part,top,room},Step{Eqz32{},Step{BrIf{0n},yes}},inside,
         Route{tail,rest,numbers(below(1n,s))} <> more}
-    case plan code more: Walk{Settling{settle_part(part,st,top,room),part,s,ls},code,plan,more}
+    case +plan +code +more:
+      after_rebuild(part,plan,code,more,Walk{Settling{settle_part(part,st,top,room),part,s,ls},code,plan,more})
 
 def active_jump(depth: Nat, more: List<&2,Route>, part: Section, ls: Locals, st: State, top: Nat, room: Nat) -> Walk:
   match depth more:
@@ -12370,140 +13105,6 @@ def draft_run(+code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
 def run_drafted(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start : Flow = Run{declared(code,ls),EmptyStack{},Stores{prepare(ls,Plain{Saved{}}),Plain{Saved{}}}}
   observe_draft(draft_run(code,start,m,allowance(code)))
-
-# A read-only function can build one growing array of its own. The array
-# lies in a channel of the data stack, its header in the stack frame. No
-# other memory of the run can lie there, because the channel was free. The
-# record state of the pair keeps the elements, the phase of a push and the
-# address of the header, the other state is that of the function.
-#
-# A channel ends when its memory is full, and memory can fail to grow. Both
-# stop the program. The rules assume that neither happens, like the page
-# check of a stack frame. A push only appends, so the elements in an earlier
-# read of the header stay valid while the array is open.
-def work_state(+part: ListPart, rows: List<&2,List<&2,Nat>>, pushes: Nat, home: Slot, base: State) -> State:
-  Stores{Revising{Listed{part},rows,pushes,home},base}
-
-def opened_list(+count: Nat, +size: Nat, +block: Nat, home: Slot, copied: Slot, ls: Locals, base: State) -> Flow:
-  match home copied base:
-    case Frame{+at} Frame{+same} Copying{sp,+top,fields}:
-      locals : Locals = SetAt{size,Listed{ListInitial{}},SetAt{block,Listed{ListStart{}},ls}}
-      Bool.pick(Flow,Bool.and(Nat.is_eq(at,same),room(at,24n,top)),
-        Run{locals,EmptyStack{},work_state(ListSetUp{count},Nil{},0n,Frame{at},Copying{sp,top,fields})},Trap{})
-    case _ _ _: Trap{}
-
-def ready_list(home: Slot, header: Slot, size: Slot, block: Slot, count: Nat, ls: Locals, base: State) -> Flow:
-  match home header size block:
-    case Frame{+at} Frame{+same} Listed{ListInitial{}} Listed{ListStart{}}:
-      Bool.pick(Flow,Nat.is_eq(at,same),Run{ls,EmptyStack{},work_state(ListOpen{count},Nil{},0n,Frame{at},base)},Trap{})
-    case _ _ _ _: Trap{}
-
-# The packed length and address of the elements between two pushes.
-def work_rows(xs: List<&2,List<&2,Nat>>) -> Slot:
-  Rows{0n,8n,Column{0n,0n,Word{},Unknown{}},xs}
-
-def work_home(home: Slot, at: Nat) -> Bool:
-  match home:
-    case Frame{n}: Nat.is_eq(n,at)
-    case _: False{}
-
-def work_header(i: Instr, mine: Bool, ls: Locals, s: Stack, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
-                home: Slot, base: State) -> Flow:
-  match i mine part:
-    case Load32{20n} True{} part: Run{ls,Push{Flag{False{}},s},work_state(part,xs,pushes,home,base)}
-    case Load32{8n} True{} part: Run{ls,Push{Listed{ListBlock{}},s},work_state(part,xs,pushes,home,base)}
-    case Load32{4n} True{} ListOpen{0n}: Run{ls,Push{Listed{ListTotal{pushes}},s},work_state(ListOpen{0n},xs,pushes,home,base)}
-    case Load64{} True{} ListOpen{0n}: Run{ls,Push{work_rows(xs),s},work_state(ListOpen{0n},xs,pushes,home,base)}
-    case _ _ _: Trap{}
-
-# The cursor moves past the element. For a literal the length already
-# includes it.
-def work_moved(part: ListPart, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
-               home: Slot, base: State) -> Flow:
-  match part same:
-    case ListStored{0n,x} True{}: Run{ls,s,work_state(ListCounted{x},xs,pushes,home,base)}
-    case ListStored{1n+k,x} True{}:
-      Run{ls,s,work_state(ListOpen{k},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
-    case _ _: Trap{}
-
-def work_longer(part: ListPart, mine: Bool, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
-                home: Slot, base: State) -> Flow:
-  match part mine same:
-    case ListCounted{x} True{} True{}:
-      Run{ls,s,work_state(ListOpen{0n},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
-    case _ _ _: Trap{}
-
-def work_element(part: ListPart, same: Bool, x: Nat, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
-                 home: Slot, base: State) -> Flow:
-  match part same:
-    case ListOpen{k} True{}: Run{ls,s,work_state(ListStored{k,x},xs,pushes,home,base)}
-    case _ _: Trap{}
-
-def work_close(part: ListPart, xs: List<&2,List<&2,Nat>>, ls: Locals, base: State) -> Flow:
-  match part:
-    case ListBefore{}: Run{ls,EmptyStack{},work_state(ListBefore{},xs,0n,Unknown{},base)}
-    case ListOpen{0n}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
-    case ListClosed{}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
-    case _: Trap{}
-
-# Nothing else may write memory. The frame stays as it is while the array is
-# open. Afterwards an old address could lead into the free channel, so there
-# is no further access to memory.
-def is_load(i: Instr) -> Bool:
-  match i:
-    case Load8{}: True{}
-    case LoadS16{}: True{}
-    case LoadU16{}: True{}
-    case LoadPair{}: True{}
-    case Load32{_}: True{}
-    case Load64{}: True{}
-    case LoadField{_,_}: True{}
-    case LoadBytes64{}: True{}
-    case _: False{}
-
-def work_allows(+i: Instr, part: ListPart) -> Bool:
-  match i part:
-    case ReadFrame{} ListBefore{}: True{}
-    case WriteFrame{} ListBefore{}: True{}
-    case ReadFrame{} ListClosed{}: True{}
-    case WriteFrame{} ListClosed{}: True{}
-    case op ListClosed{}: Bool.and(Bool.not(is_load(op)),reads_only(Step{op,End{}}))
-    case op _: reads_only(Step{op,End{}})
-
-def work_step(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
-              +home: Slot, +base: State, +m: Nat, +budget: Nat) -> Flow:
-  match i s part:
-    case ReadChannels{} t ListBefore{}: Run{ls,Push{Listed{ListChannels{}},t},work_state(part,xs,pushes,home,base)}
-    case ReadChannels{} t _: Trap{}
-    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} part: work_close(part,xs,ls,base)
-    case OpenList{copy,header,block,low,size,none,count,line,a,b,c} EmptyStack{} ListBefore{}:
-      old : Locals = SetAt{none,Unknown{},SetAt{low,Unknown{},ls}}
-      opened_list(count,size,block,get(ls,header),get(ls,copy),old,base)
-    case ListReady{header,size,block} EmptyStack{} ListSetUp{count}:
-      ready_list(home,get(ls,header),get(ls,size),get(ls,block),count,ls,base)
-    case Load32{0n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListCursor{pushes}},t},work_state(part,xs,pushes,home,base)}
-    case Load32{8n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListLowEdge{}},t},work_state(part,xs,pushes,home,base)}
-    case Lt32{} Push{Listed{ListLowEdge{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
-    case Gt32{} Push{Listed{ListBlock{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
-    case Sub32{} Push{Listed{ListCursor{n}},Push{Listed{ListBlock{}},t}} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
-    case Extend32{} Push{Listed{ListSpace{n}},t} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
-    case Gt64{} Push{Listed{ListSpace{n}},Push{Long{8n},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
-    case Add32{} Push{Offset{8n},Push{Listed{ListCursor{n}},t}} _: Run{ls,Push{Listed{ListBeyond{n}},t},work_state(part,xs,pushes,home,base)}
-    case Gt32{} Push{Capacity{},Push{Listed{ListBeyond{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
-    case Add32{} Push{Flag{True{}},Push{Listed{ListTotal{n}},t}} _: Run{ls,Push{Listed{ListLonger{n}},t},work_state(part,xs,pushes,home,base)}
-    case Store64{} Push{Long{x},Push{Listed{ListCursor{n}},t}} part:
-      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
-    case Store64{} Push{Extended{x},Push{Listed{ListCursor{n}},t}} part:
-      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
-    case Store32{0n} Push{Listed{ListBeyond{n}},Push{Listed{ListBlock{}},t}} part:
-      work_moved(part,Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
-    case Store32{4n} Push{Listed{ListLonger{n}},Push{Frame{at},t}} part:
-      work_longer(part,work_home(home,at),Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
-    case op Push{Frame{at},t} part:
-      Bool.pick(Flow,is_load(op),work_header(op,work_home(home,at),ls,t,part,xs,pushes,home,base),
-        Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,Push{Frame{at},t},ls,base,m,budget)),Trap{}))
-    case op stack part:
-      Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,stack,ls,base,m,budget)),Trap{})
 
 def work_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:

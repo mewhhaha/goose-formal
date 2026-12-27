@@ -77,6 +77,29 @@ def open_list(copy, header, block, low, size, none, count, line, *handlers):
         *get(header), 65, 0, *store(16), *get(header), *get(block), *store(0), *get(header), *get(size), *store(4)]
 
 
+def append_text(source, view, header, length, word, size, block, low, after, line, *handlers):
+    """Inline contiguous text append, including the complete error paths."""
+    line = sleb(sum(x << 7 * i for i, x in enumerate(line)))
+    segment, memory, full = ([65, *line, 16, *uleb(a + 128 * b)] for a, b in handlers)
+    get, put, tee = (lambda x, op=op: [op, x] for op in (32, 33, 34))
+    load, store = (lambda at, op=op: [op, 2, at] for op in (40, 54))
+    return [
+        # Get the packed slice length and the old length. Reject u32 overflow.
+        source, view, 66, 32, 136, 167, *put(length), *get(header), *load(20), 69, 4, 127,
+        *get(header), *load(4), 5, *get(header), *segment, 66, 32, 136, 167, 11,
+        173, *get(length), 173, 124, *tee(word), 66, *sleb(0xffffffff), 86, 4, 64, *full, 0, 11,
+        *get(word), 167, *put(size), *get(length), 173, 66, 1, 126, *put(word),
+        # Test both edges of the channel and the free space, then page capacity.
+        *get(header), *load(8), *tee(block), *load(0), *tee(low), *get(block), *load(8), 73,
+        *get(low), *get(block), 75, 114, *get(word), *get(block), *get(low), 107, 173, 86, 114,
+        4, 64, *full, 0, 11, *get(low), *get(word), 167, 106, *tee(after), 63, 0, 65, 16, 116,
+        75, 4, 64, *get(after), 65, 16, 118, *get(after), 65, *sleb(65535), 113, 69, 69, 106,
+        63, 0, 107, 64, 0, 65, 127, 70, 4, 64, *memory, 0, 11, 11,
+        # Copy and publish both the new cursor and the length.
+        *get(low), *get(view), 167, *get(length), 252, 10, 0, 0,
+        *get(block), *get(after), *store(0), *get(header), *get(size), *store(4)]
+
+
 # Each entry gives the operands and the bytes of the instruction that the
 # interpreter executes. LEB widths follow Encode.bend where it pads.
 def faithful():
@@ -141,8 +164,11 @@ def faithful():
                    (5, 1, 3, 4, 5, 6, 1, [64], (5, 0), (6, 0), (7, 0)),
                    (0, 127, 126, 125, 124, 123, 1, [127] * 4, *[(127, 127)] * 3)):
         yield "OpenList", fields, open_list(*fields)
+    for fields in (TEXT, (34, 127, 126, 125, 124, 123, 122, 121, 120, [127] * 4, *[(127, 127)] * 3)):
+        yield "AppendText", fields, append_text(*fields)
 
 
+TEXT = 32, 0, 1, 2, 3, 4, 5, 6, 7, [1], (0, 0), (127, 0), (0, 1)
 LIST = 1, 1, 3, 4, 5, 6, 0, [1], (0, 0), (127, 0), (0, 1)
 # The same bytes start another instruction, or give a different constant.
 ALIASES = [
@@ -167,6 +193,7 @@ ALIASES = [
     ("Variable32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
     ("Variable32", (0, 0, 128), [65, 128, 128, 128]),
     ("ListReady", (128, 1, 2), list_ready(128, 1, 2)),
+    ("AppendText", (32, 128, *TEXT[2:]), append_text(32, 128, *TEXT[2:])),
     ("OpenList", (128, *LIST[1:]), open_list(128, *LIST[1:])),
     ("OpenList", (*LIST[:2], 128, *LIST[3:]), open_list(*LIST[:2], 128, *LIST[3:])),
     ("Literal32", ([0] * 4 + [16],), [65, 128, 128, 128, 128, 128]),
@@ -180,6 +207,10 @@ OUTSIDE = [
     ("Unentered", ([],)), ("Unentered", ([65, 256],)),
     # The rules follow each local of the setup separately, and an array
     # starts with at most one element.
+    ("AppendText", (33, *TEXT[1:])),
+    *(("AppendText", (*TEXT[:i], 0, *TEXT[i + 1:])) for i in range(2, 9)),
+    *(("AppendText", (*TEXT[:9], line, *TEXT[10:])) for line in ([], [128], [1] * 5)),
+    *(("AppendText", (*TEXT[:i], (128, 0), *TEXT[i + 1:])) for i in range(10, 13)),
     ("ListReady", (1, 1, 2)), ("ListReady", (1, 2, 1)), ("ListReady", (3, 2, 2)),
     *(("OpenList", (*LIST[:i], 3, *LIST[i + 1:])) for i in (0, 1, 3, 4, 5)), ("OpenList", (6, *LIST[1:])),
     ("OpenList", (*LIST[:6], 2, *LIST[7:])),
@@ -231,6 +262,10 @@ def ranges():
         reject("unrecognized Wasm callee", kernel.audit_code, define("code", call(5, 0, body)), "code")
     for pair in ((128, 0), (0, 128)):
         reject(outside, kernel.audit_code, define("code", call(*pair, END)), "code")
+
+    empty = define("code", step("EmptyView", (0, 0, 4)))
+    kernel.audit_code(empty, "code", 65536)
+    reject("empty text source", kernel.audit_code, empty, "code", 65535)
 
     # New operands must be given a range here before a proof can use them.
     instr = (ROOT / "src/Wasm.bend").read_text().split("\ntype Instr is Data:\n")[1].split("\n\n")[0]

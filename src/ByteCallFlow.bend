@@ -70,6 +70,7 @@ def landed(+s: W.Stack,+st: W.State,+old: W.Locals,+xs: List<&2,List<&2,Nat>>,+l
     case W.Push{t,W.EmptyStack{}} W.Plain{a}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Plain{a}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.FinalAppend{a,b,c}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.FinalAppend{a,b,c}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Copying{a,b,c}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Copying{a,b,c}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
+    case W.Push{t,W.EmptyStack{}} W.WordFrame{a,b,c}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.WordFrame{a,b,c}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Editing{a,b}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Editing{a,b}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Writing{a,b,c,d,e,f,g}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Writing{a,b,c,d,e,f,g}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Borrowed{a,b,c}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Borrowed{a,b,c}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)

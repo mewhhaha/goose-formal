@@ -1,0 +1,5 @@
+[
+  {"function": "coro_path_pop", "requires":
+    ["||", ["negative", "saved"],
+      ["||", ["signed<=", ["len", ["field", "c", "coro_path"]], "saved"], ["<", "saved", 4294967296]]]}
+]

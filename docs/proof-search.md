@@ -115,3 +115,72 @@ A zero means no script bytes were observed. The `large` flag uses
 [Gooxedo's threshold](../gooxedo) for running Bend and BendTT separately.
 It measures generated text only. It cannot diagnose an out-of-memory
 failure or measure the size of the elaborated proof.
+
+## The walk-set probe
+
+The [entry condition](../examples/loops/life_walk_set_has.json) for
+`life_walk_set_has` returns immediately for an empty table. Otherwise
+it checks the three i32 conversions and follows the masked probe until
+the generation changes or the pair matches. A full table can cycle.
+Even a non-full table can cycle if masking skips an empty slot. The
+condition must reach its answer within the loop budget.
+
+The proof search shares repeated products of the two unsigned hash
+constants. It also checks the guard with the loop abstracted, then
+connects the loop to its actual body. This keeps the kernel from
+recomputing the hash in every branch of the entry proof. The
+[boundary tests](../tests/walk_set.py) evaluate the checked entry and
+the source on the same inputs, including cycles, wraparound and both
+sides of the signed conversion range.
+
+## Removing a checker effect
+
+The [removal condition](../examples/loops/check_effect_remove.json)
+checks the three inputs to the key, the length of the table and the
+probe itself. The first empty slot leaves the record unchanged. At
+the first matching nonzero key, the compiler writes the tombstone
+`15` and invalidates both cached function identifiers. The
+[tests](../tests/effect_remove.py) include a probe that skips an
+empty slot and cycles.
+
+For a single probe loop, the proof can relate the compiled hash
+prefix to the first step of the induction while the number of rounds
+is still a variable. It then applies that result at the actual bound.
+This avoids unfolding the first probe while comparing the two hashes.
+
+### Scanning a stack backwards
+
+[lin_real_fn](../examples/loops/lin_real_fn.json) starts at
+`checking_count - 1`. On an empty stack this is already negative. A
+proof that assumes a nonnegative starting index would lose the ordinary
+empty-stack case. When proof search cannot relate that index to the
+remaining rounds at entry, it tries the scan again without the countdown
+invariant. The generated proof must then justify the subtraction in the
+initial state and in every round that continues.
+
+For the separate proof that the entry condition can hold, search first
+tries one row with a matching tag. Starting that proof with an empty
+stack can make the checker expand the 64-bit value of `0 - 1` in
+every comparison. The totality proof still quantifies over all inputs
+that meet the condition, including empty stacks.
+
+The entry check only visits rows up to the first matching function. It
+checks the fallback index if the search reaches it. The caller
+[lin_in_trusted](../examples/loops/lin_in_trusted.json) proves the same
+entry condition for its call and checks the flag of the selected node.
+[Regression cases](../tests/stack_scan.py) distinguish out-of-range rows
+that the scan visits from rows that it skips.
+
+## Looking up a module symbol
+
+The [condition for `life_mod_map_get`](../examples/loops/life_mod_map_get.json)
+requires a nonempty key table whose length fits a signed word and a
+symbol that fits i32. The compiler initializes the three arrays with
+256 entries and doubles them together. The proof follows the individual
+reads, so it can also handle arrays with different lengths.
+
+Every probe reads a generation. A stale generation returns −1 without
+reading the key or the value. Only a matching key needs a value slot.
+The [tests](../tests/module_map.py) check these cases, signed results
+and probes that wrap around. A cycle exhausts the loop budget and does
+not satisfy the condition.

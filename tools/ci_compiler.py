@@ -29,9 +29,12 @@ SHARDS = 12
 VERY_SLOW = {
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
     "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
-    "cg_mark_regions", "cg_sp_load64",
+    "validation_c_nested_ref",
+    "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
+    "life_class_slot", "life_target_activation",
 }
 SLOW = {
+    "coro_path_pop",
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
@@ -40,7 +43,8 @@ SLOW = {
     "cache_sp_bytes", "cc_place_type", "cc_ref_start", "cc_ref_temp", "cc_region_width", "cc_set",
     "cc_undef", "cc_variable_prefix_frame", "cg_frame_address", "cg_sp_call_newnode", "cg_wire_advance",
     "check_resolve_component", "format_token_location", "life_fpw_field_ord", "opt_has_len_min_raw",
-    "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack",
+    "lin_in_trusted", "lin_real_fn",
+    "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
@@ -55,6 +59,10 @@ RUNTIME_SECONDS = {
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
     "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
+    "validation_c_nested_ref": 150,
+    "life_class_slot": 120,
+    "life_target_activation": 150,
+    "life_mod_map_get": 150,
     "cg_normalize": 170, "cache_sp_bytes": 160, "cc_stage_kind": 160, "check_bottom": 160,
     "life_fpw_field_ord": 160, "cg_hoist_array_types_disjoint": 150, "cc_relative_fields": 140,
     "opt_array_path_into": 140, "cc_variable_prefix_frame": 130, "cg_frame_owner": 130, "expansion_query": 130,
@@ -63,8 +71,10 @@ RUNTIME_SECONDS = {
     "cg_wire_advance": 110, "check_literal_scalar": 110, "check_literal_tree": 110, "check_root_head": 110,
     "format_token_location": 110, "life_isl_enc_cls_ord": 110, "opt_index_key_into": 110,
     "validation_contains_binding": 110, "cg_result_types": 100, "cg_save": 100, "cg_set": 100, "life_find": 100,
+    "coro_path_pop": 90,
     "cc_emit_local_field_store": 90, "cc_fixed": 90, "check_add_root": 90, "opt_collect_fact": 90,
-    "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "cache_sip_round": 80, "cache_sp_i64": 80,
+    "opt_add_bits": 90, "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "wchk_add_mdep": 90,
+    "cache_sip_round": 80, "cache_sp_i64": 80,
     "cc_channels_address": 80, "cc_fixed_storage": 80, "cc_region_width": 80, "cc_split_match": 80,
     "cg_decl_diverges": 80, "cg_tee": 80, "check_numeric_value_type": 80, "check_tail_contains": 80,
     "life_assume_meta": 80, "life_isl_can_decode_root": 80, "model_top_const_eq": 80,

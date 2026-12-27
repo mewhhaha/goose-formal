@@ -78,6 +78,7 @@ type Expr is Data:
   While{limit: Expr, data: Expr, op: S.Op, byte: Nat}
   Advance{record: Expr, amount: Expr}
   EmptyBytes{}
+  AsSlice{buffer: Expr}
   EmptyView{}
   Literal{bytes: List<&2,Nat>}
   Append{buffer: Expr, bytes: Expr}
@@ -517,6 +518,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.word(n)
     case Length{xs}:
       S.length(execute(xs, env, policy))
+    case AsSlice{xs}:
+      S.argument(execute(xs, env, policy))
     case Part{xs}:
       S.part(execute(xs, env, policy))
     case Index{x, y}:
@@ -708,6 +711,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(value,fixed,tables)
     case Length{slice}:
       expands(slice,fixed,tables)
+    case AsSlice{buffer}:
+      expands(buffer,fixed,tables)
     case Part{slice}:
       expands(slice,fixed,tables)
     case Index{slice, at}:
@@ -995,6 +1000,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Update{symbol, ordinal, unfold(n,scoped,value,env)}
     case _ Length{slice}:
       Length{unfold(n,scoped,slice,env)}
+    case _ AsSlice{buffer}:
+      AsSlice{unfold(n,scoped,buffer,env)}
     case _ Part{slice}:
       Part{unfold(n,scoped,slice,env)}
     case _ Index{slice, at}:

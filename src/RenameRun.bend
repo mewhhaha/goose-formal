@@ -250,6 +250,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.ScratchByte{+a,+b}: refuse(G.ScratchByte{a,b},m,new,old,p,ok)
     case G.CursorPrefix{+a}: refuse(G.CursorPrefix{a},m,new,old,p,ok)
     case G.ZeroBytes{+a}: refuse(G.ZeroBytes{a},m,new,old,p,ok)
+    case G.AsSlice{+a}: refuse(G.AsSlice{a},m,new,old,p,ok)
     case G.Part{+a}: refuse(G.Part{a},m,new,old,p,ok)
     case G.CursorSuffix{+a,+b}: refuse(G.CursorSuffix{a,b},m,new,old,p,ok)
     case G.SignedText{+a}: refuse(G.SignedText{a},m,new,old,p,ok)

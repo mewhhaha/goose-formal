@@ -146,6 +146,43 @@ def outcome(book, args, function):
     return book.quote(book.invoke("Goose_3a_eval", (expr, env, wrap("Semantics_3a_Exact"))))
 
 
+def pointer(book):
+    # The long path calls wb_u on the output including its opcode.
+    # Supply the answer for precisely that buffer and that operand.
+    def pair(a, b):
+        return wrap("Semantics_3a_Pair", a, b)
+
+    def buffer(*data):
+        return wrap("Semantics_3a_Buffer", rows(*data), rows())
+
+    empty = wrap("Semantics_3a_EmptyRecord")
+    for x in (MINUS_ONE, 1 << 63, 0, 1, 126, 127, 128, 255, 256, 16383, 16384, 65535, MAX_COUNT):
+        for prefix in ((), (99, 7)):
+            output = list(prefix)
+            if x <= MAX_COUNT:
+                output.append(16)
+                n = x
+                while n >= 128:
+                    output.append(128 | (n & 127))
+                    n >>= 7
+                output.append(n)
+            question = pair(buffer(*prefix, 16), pair(wrap("Semantics_3a_Word", x), empty))
+            answer = pair(pair(question, buffer(*output)), empty)
+            args = x, rows(*prefix), answer if 16384 <= x <= MAX_COUNT else empty
+            got = outcome(book, args, "Capture_3a_tree")
+            expected = wrap("Semantics_3a_Good", wrap("Semantics_3a_Field", 2, buffer(*output), empty))
+            assert got == book.quote(expected), (x, prefix, got.pretty())
+            if 16384 <= x <= MAX_COUNT:
+                # Missing the opcode in the linked request cannot justify
+                # what the writer returns, even if the answer bytes match.
+                wrong = pair(buffer(*prefix), pair(wrap("Semantics_3a_Word", x), empty))
+                stale = pair(pair(wrong, buffer(*output)), empty)
+                got = outcome(book, (x, rows(*prefix), stale), "Capture_3a_tree")
+                # A missed S.recall has the empty buffer for its shape.
+                miss = wrap("Semantics_3a_Good", wrap("Semantics_3a_Field", 2, buffer(), empty))
+                assert got == book.quote(miss), (x, prefix, got.pretty())
+
+
 def adaptation(book):
     # Columns 0, 9 and 11 hold the type kind, array kind and length storage.
     def array(kind, storage):
@@ -171,6 +208,16 @@ def check(name, folder):
     if name == "cg_sp_slot_addr":
         from emission_calls import long_sequence
         long_sequence(folder)
+    if name == "cg_resolve_pointer":
+        import json
+        from changes import reject_wasm
+        reject_wasm(folder, json.loads((folder / "receipt.json").read_text()), [
+            ("skip resolver zero", "420053", "420153"),
+            ("extend one-byte range", "4280015a", "4281015a"),
+            ("extend two-byte range", "428080015a", "428180015a"),
+            ("change continuation bit", "42800184", "42810184"),
+            ("change second digit", "420787", "420687"),
+        ], goal="BACKEND.ran")
     book = ClosedBook((folder / "Proof.bendtt").read_text())
     if name == "cg_value_array_adaptation":
         return adaptation(book)
@@ -180,6 +227,8 @@ def check(name, folder):
     fuel, nodes = book.fuel, book.nodes
     try:
         sys.setrecursionlimit(max(limit, 20_000))
+        if name == "cg_resolve_pointer":
+            return pointer(book)
         for args, allowed, answers in cases(name):
             book.fuel, book.nodes = fuel, nodes
             condition = outcome(book, args, "Requires_3a_entry")

@@ -17,7 +17,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, b
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body, updating_scan
-from .loops import loop_writer, stores_words, write_limits
+from .loops import guarded_call, loop_writer, stores_words, write_limits
 from .obligations import conditional_run
 
 
@@ -163,6 +163,13 @@ def list_setup(copy, header, block, low, size, none, count, *rest):
             and count < 2 and 0 < len(line) < 5 and payloads(rest))
 
 
+def text_append(source, view, header, length, word, size, block, low, after, *rest):
+    # The source local survives until memory.copy. Other locals are
+    # temporaries whose values must not alias the header or one another.
+    return (source in (0x20, 0x22) and list_locals(view, header, length, word, size, block, low, after)
+            and 0 < len(rest[:-6]) < 5 and payloads(rest))
+
+
 # Encode.bend writes these operands as given. Outside these ranges a byte
 # can set the LEB continuation bit and absorb the next opcode, or carry a
 # sign that the interpreter does not see. The encoding theorem then holds
@@ -189,6 +196,7 @@ OPERANDS = {
     "Unentered": (LIST, lambda *xs: len(xs) > 0 and all(n < 256 for n in xs)),
     # The setup of a local array is one instruction for the interpreter.
     "OpenList": (BYTE * 7 + LIST + PAIR * 3, list_setup),
+    "AppendText": (BYTE * 9 + LIST + PAIR * 3, text_append),
     "ListReady": (BYTE * 3, list_locals),
     "Negative32": (LIST + BYTE, lambda *xs: payloads(xs) and len(xs) < 5 and xs[-1] < 64),
 }
@@ -322,7 +330,7 @@ def audit_known_code(kernel, capture, entry):
     return digest(step.encode())
 
 
-def audit_code(kernel, label):
+def audit_code(kernel, label, empty_limit=None):
     """Check what the bytes of one function leave open in its code term.
 
     Require literal operands within the ranges that Encode.bend encodes
@@ -360,7 +368,14 @@ def audit_code(kernel, label):
                 values = [int(n) for field in operand.groups() for n in re.findall(r"[0-9]+", field)]
                 if not check(*values):
                     raise ValueError(f"{tag} operand outside its encoded range")
+                # Even a zero-length memory.copy checks its source address.
+                if tag == "EmptyView" and empty_limit is not None:
+                    low, mid, high = values
+                    if low + 128 * mid + 16384 * high > empty_limit:
+                        raise ValueError("empty text source outside initial memory")
                 at = operand.end()
+                if tag in ("OpenList", "AppendText"):
+                    plain.add(tag)
                 if tag == "Call":
                     callee = CALLEE.match(term, at)
                     if not callee or int(callee[2]) != values[0] + 128 * values[1]:
@@ -408,6 +423,14 @@ def audit_profile(module, target, functions, signature):
         # Wasm.layered links the queries inside a query as well.
         if "layered" not in target and reached.intersection(nested) != {i}:
             raise ValueError("nested query calls another recursive query")
+    text = signature.get("local_text")
+    if (target.get("local_text") is not text
+            or text and ("OpenList" not in functions[main][0] or target.get("scratch_bytes") != 48)
+            or any("AppendText" in tags and (i != main or not text) for i, (tags, _) in functions.items())):
+        raise ValueError("invalid local text frame or append")
+    snapshot = signature.get("emission") and any("OpenList" in tags for tags, _ in functions.values())
+    if target.get("table_snapshot") is not (True if snapshot else None):
+        raise ValueError("wrong channel reservation for a table copy")
     if any(plain & {"ReadAliases", "RestoreAliases"} for plain, _ in functions.values()):
         # The interpreter reads zero from global 11.
         layout(module).check_globals(12, (11,))
@@ -415,7 +438,7 @@ def audit_profile(module, target, functions, signature):
             raise ValueError("missing runtime forwarding assumption")
 
 
-def audit_encoding(kernel, module, target, callee=None, functions=None):
+def audit_encoding(kernel, module, target, callee=None, functions=None, empty_limit=None):
     # Reconstruct the expected kernel statement from the actual byte span.
     # This never consults the decoded instructions or the Bend source.
     start, end = target["instruction_offset"], target["end_offset"]
@@ -427,7 +450,7 @@ def audit_encoding(kernel, module, target, callee=None, functions=None):
     statement = f"Target_3a_encoding{suffix} : {{(Encode_3a_bytes Target_3a_{label}) == "
     if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
         raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
-    code = audit_code(kernel, label)
+    code = audit_code(kernel, label, empty_limit)
     if functions is not None:
         functions[target["function_index"]] = code
     return digest(data)
@@ -701,7 +724,7 @@ def recursive_edge(code, index, arity, marks=False):
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
 
 
-def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None):
+def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None, empty_limit=None):
     callees = {}
     for entry in target["callees"]:
         i = entry["function_index"]
@@ -827,7 +850,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
             if functions is not None:
                 functions[i] = set(), set()
         else:
-            found[str(i)] = audit_encoding(kernel, module, entry, i, functions)
+            found[str(i)] = audit_encoding(kernel, module, entry, i, functions, empty_limit)
     return found
 
 
@@ -1279,6 +1302,72 @@ def copied_index(n, nodes):
     return value if value is not None and value["kind"] == 22 else None
 
 
+def returned_row(entry, field, outer, record, nodes, owner):
+    """Returning a whole row by value reads every column of this table."""
+    if not entry or entry["built"]["id"] != record["id"]:
+        return False
+    root = nodes[entry["root"]]
+    params = {n["symbol"] for n in siblings(root["first"], nodes)
+              if n["kind"] == 4 and n["type_id"] == owner["id"]}
+    for ret in nodes.values():
+        if ret["kind"] != 33 or ret["symbol"] != root["symbol"] or ret["first"] not in nodes:
+            continue
+        index = nodes[ret["first"]]
+        if (ret["next"] == index["next"] == index["first"] == index["symbol"] == -1
+                and index["integer"] == 0 and index["right"] in nodes
+                and nodes[index["right"]]["type_id"] in (4, 5, 7)
+                and row_of_field(index, field, outer, record, nodes, owner, params)):
+            return True
+    return False
+
+
+def copied_items(field, outer, record, nodes, tokens, owner, owners):
+    """Assignments from the by-value scan of one copy of the receiver's table."""
+    if outer["kind"] != 5 or outer["array_kind"] != 3 or outer["flags"]:
+        return
+    for local in nodes.values():
+        if local["kind"] != 10 or local["type_id"] != outer["id"] or local["right"] not in nodes:
+            continue
+        empty = nodes[local["right"]]
+        if (empty["kind"] != 24 or empty["type_id"] != outer["id"]
+                or any(empty[k] != -1 for k in ("left", "right", "third", "first"))):
+            continue
+        calls = [c for c in array_calls("append", nodes, tokens) if c["id"] == local["next"]]
+        if not calls:
+            continue
+        call, = calls
+        args = siblings(call["first"], nodes)
+        if len(args) != 2 or call["type_id"] != 0:
+            continue
+        dest, data = args
+        if (dest["kind"] != 17 or dest["symbol"] != local["symbol"] or data["symbol"] != field
+                or data["type_id"] != outer["id"] or not receiver_member(data, nodes, owner, owners)):
+            continue
+        later = siblings(call["next"], nodes)
+        if not later:
+            continue
+        loop = later[-1]
+        if loop["kind"] == 33 and loop["first"] in nodes:
+            loop = nodes[loop["first"]]
+        if (loop["kind"] != 29 or loop["next"] != -1 or loop["first"] not in nodes
+                or loop["left"] not in nodes or loop["right"] not in nodes):
+            continue
+        base, item, body = nodes[loop["left"]], nodes[loop["first"]], nodes[loop["right"]]
+        uses = {n["id"] for n in nodes.values() if n["symbol"] == local["symbol"]}
+        if (local["flags"] & 1 and local["symbol"] >= 0
+                and uses == {local["id"], dest["id"], base["id"]} and base["kind"] == 17
+                and dest["type_id"] == base["type_id"] == outer["id"] and base["symbol"] == local["symbol"]
+                and item["kind"] == 48 and item["type_id"] == record["id"] and not item["flags"]
+                and item["symbol"] >= 0 and item["next"] == -1 and body["kind"] == 11
+                and tokens[dest["token"]] == tokens[local["token"]] == tokens[base["token"]]
+                and all(x["coerced_type"] == x["captures"] == -1 for x in (local, empty, dest, data, base, item, call))):
+            for action in siblings(body["first"], nodes):
+                if action["kind"] == 36 and action["right"] in nodes:
+                    value = nodes[action["right"]]
+                    if value["symbol"] == item["symbol"] and tokens[value["token"]] == tokens[item["token"]]:
+                        yield action["id"]
+
+
 def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False, known=()):
     """List the assignments that replace a whole row of one exclusive table.
 
@@ -1288,6 +1377,7 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
     found = []
     values = {n["symbol"] for n in nodes.values()
               if (n["kind"] == 4 or kept_record(n, nodes)) and n["type_id"] == record["id"]}
+    copied = set() if copies else set(copied_items(field, outer, record, nodes, tokens, owner, owners))
     for action in nodes.values():
         if action["kind"] != 36:
             continue
@@ -1307,7 +1397,7 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
                 or not (row_of_field(index, field, outer, record, nodes, owner, owners)
                         and row_of_field(item, field, outer, record, nodes, owner, owners) if copies or item["kind"] == 22 else
                         item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
-                        or item["kind"] == 17 and item["symbol"] in values)):
+                        or item["kind"] == 17 and (item["symbol"] in values or action["id"] in copied))):
             raise ValueError("invalid assignment of a whole row")
         found.append(action["id"])
     return found
@@ -1841,7 +1931,7 @@ def visited_items(field, outer, record, nodes, tokens, views, bindings, changed)
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, copied=False, queried=None,
-                 stepped=False, entries=False, known=()):
+                 stepped=False, entries=False, known=(), result=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1989,7 +2079,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         declared = [c["id"] for c in siblings(record["first"], nodes)]
         if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
             used.update(declared)
-    offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
+    every = append or bool(placed) or returned_row(result, field, outer, record, nodes, record_owner)
+    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -2571,6 +2662,7 @@ def projected_fields(capture, record, stored=None):
                                              "resized" in entry, views, keyed=keyed, extended=extended,
                                              looped="loops" in entry, copied=loop_writer(capture["functions"]), stepped="steps" in (entry.get("emission") or {}),
                                              entries="placed" in entry, known=known_statements(capture, nodes),
+                                             result=entry if "built" in entry and "loops" in entry else None,
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -2979,6 +3071,25 @@ def audit_procedure(capture, root, emission, groups, target):
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         fitted = [k for k, t in tables.items()
                   if array_fills(members[k], t["mode"], t["row"], nodes, tokens, {}, t["fields"])]
+        if fitted and root.get("loops"):
+            # Only a checked resize with a fill can account for an extra
+            # top-level loop. Rebuild its position among the source loops.
+            fills = {n["id"]: k for k in fitted for n in array_calls("resize", nodes, tokens, members[k])
+                     if len(siblings(n["first"], nodes)) == 3}
+            if fills or any("fill" in item for item in root["loops"]):
+                statements = siblings(nodes[nodes[root["root"]]["right"]]["first"], nodes)
+                # A final guarded resize still contributes a static Wasm
+                # loop. No source loop follows it when the guard is false.
+                final = guarded_call(statements, nodes)
+                if final in fills:
+                    statements[-1] = nodes[final]
+                # The checker can wrap a final void loop in an implicit return.
+                if statements and statements[-1]["kind"] == 33 and statements[-1]["first"] >= 0:
+                    statements[-1] = nodes[statements[-1]["first"]]
+                order = [fills.get(n["id"]) for n in statements if n["kind"] in (28, 29, 30) or n["id"] in fills]
+                if (len(fills) != 1 or len(fitted) != 1 or fitted[0] not in order
+                        or [item.get("fill") for item in root["loops"]] != order):
+                    raise ValueError("invalid position of a resize fill")
         emptied = {*cleared, *fitted}
         moved = {tables[k]["row"] for k in {*changed, *emptied, *([] if code is None else [code])} & set(tables)}
         caller = vector_caller(fns, nodes)
@@ -3206,6 +3317,40 @@ def audit_report(capture, target):
     """Match an error report with its reporter, beside no other effect."""
     root = capture["functions"][0]
     projected, report = root.get("projected"), root.get("report")
+    if any("local_text" in fn for fn in capture["functions"][1:]):
+        raise ValueError("a local text can only be opened by the reporting function")
+    if "local_text" in root:
+        # The checked row replay also rebuilds the exact sequence of appends.
+        nodes = {n["id"]: n for n in capture["nodes"]}
+        body = nodes[nodes[root["root"]]["right"]]
+        local, *writes, last = siblings(body["first"], nodes)
+        appends, seen = [], set()
+
+        def trace(items):
+            for write in items:
+                if write["id"] in seen:
+                    raise ValueError("a repeated local text update")
+                seen.add(write["id"])
+                if write["kind"] == 27 and nodes[write["left"]]["type_id"] == 1 and write["right"] != -1:
+                    for side in (write["right"], write["third"]):
+                        if side != -1:
+                            if nodes[side]["kind"] != 11:
+                                raise ValueError("invalid local text arm")
+                            trace(siblings(nodes[side]["first"], nodes))
+                elif write["kind"] == 20 and nodes[write["first"]]["symbol"] == local["symbol"]:
+                    appends.append(write["id"])
+                else:
+                    raise ValueError("invalid local text update")
+
+        trace(writes)
+        slot = capture["symbols"][str(local["symbol"])]
+        ty = next((t for t in capture["components"] if t["id"] == local["type_id"]), {})
+        if (report is None or root["results"] or local["kind"] != 10 or slot["node"] != local["id"]
+                or slot["owner"] != root["root"] or slot["type"] != "u8[>..]"
+                or root["local_text"] != {"node": local["id"], "slot": slot["slot"], "appends": appends}
+                or [ty.get(k) for k in ("kind", "element", "array_kind", "storage", "size", "count", "flags")]
+                   != [5, 6, 3, 0, 24, -1, 0]):
+            raise ValueError("invalid local text in an error report")
     if "report" in root:
         # The record is only read, and the proof ends at the call of the
         # reporter. Every callee that reports passes its errors to the same one.
@@ -3898,6 +4043,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
+            or signature.get("local_text") is not (True if "local_text" in root else None)
             or signature.get("report") != report or type(signature.get("report")) is not type(report)
             or signature.get("rewrites") != rewrites
             or signature.get("rebuild") != rebuild or signature.get("placed") != placed
@@ -4539,7 +4685,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
                       f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
         elif signature.get("report") is not None:
-            runner = f"(Wasm_3a_run__reported +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
+            report = "text__report" if signature.get("local_text") else "reported"
+            runner = f"(Wasm_3a_run__{report} +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
         elif deep is not None or limited:
             if len(limited) != len(wasm.get("limited", [])) or walk is not None and walk not in tables:
                 raise ValueError("missing recursive query or loop bound")
@@ -4595,6 +4742,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 if listing and answering:
                     raise ValueError("a local array beside a written record and a result")
                 name, keep = ("listing", "+") if listing else ("looped__answer" if answering else "looped", "")
+                if signature.get("built"):
+                    if listing or answering or "local" in signature["built"]:
+                        raise ValueError("expected a read-only loop returning a record")
+                    name = "looped__built"
                 runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
@@ -5024,7 +5175,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         if target.get("push_arena") is not (arena if "pushes" in root else None):
             raise ValueError("wrong storage for a pushed array")
         functions = {}
-        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target, functions=functions)
+        empty_limit = layout(module).page_limits()["initial"] * 65536 if "local_text" in root else None
+        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target, functions=functions, empty_limit=empty_limit)
         # A call carries the body that the interpreter runs. A receipt that
         # leaves out its calls must not skip the comparison with the module.
         if pin and not all(isinstance(target.get(key), list) for key in ("calls", "callees")):
@@ -5033,9 +5185,15 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
             checks["encoded_callees_sha256"] = audit_links(
                 kernel, module, target, functions, capture.get("functions", [{}])[0].get("deep"),
                 limited_queries(capture["functions"]) if capture.get("functions") else (),
-                "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
+                "record" in capture.get("functions", [{}])[0].get("emission", {}), capture, empty_limit)
         if pin:
             audit_profile(module, target, functions, signature)
+        elif "local_text" in root:
+            raise ValueError("a local text requires a pinned channel reservation")
+        elif root.get("built"):
+            raise ValueError("a returned record requires a pinned result layout")
+        elif root.get("emission") and any("OpenList" in tags for tags, _ in functions.values()):
+            raise ValueError("a table copy requires a pinned channel reservation")
         if "\nEncode_3a_scratch :" in kernel:
             size = target.get("scratch_bytes", 0)
             audit_scratch(kernel, size)

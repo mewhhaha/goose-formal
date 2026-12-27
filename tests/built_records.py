@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from trusted import capture, kernel, wasm
 from trusted.layout import Reader
 
 ROOT = Path(__file__).resolve().parents[1]
+CURSOR = "The extra output address denotes a writable 16-byte cursor disjoint from all inputs."
 SOURCE = ROOT / "examples/built_records"
 WASM = {
     "make": [("write another field", "20032000360200", "20032000360204"),
@@ -34,6 +36,49 @@ WASM = {
                ("return the frame", "200221042003", "200321042003"),
                ("keep the frame", "200324002004", "200424002004")],
 }
+
+
+def result_scope(folder, receipt, size, name):
+    """The output buffer must fit the actual packed record, disjoint from all other data."""
+    cli = runpy.run_path(str(ROOT / "gooxedo"))
+    captured = capture.replay_rows(folder)
+    verify = cli["audit_result_scope"]
+    verify(receipt, captured)
+    start = "The extra output address denotes a writable "
+    address = f"{start}{size}-byte {name} record"
+    expected = address + " disjoint from all inputs, their tables and the frame."
+    saved = receipt["assumptions"]
+    assert [s for s in saved if s.startswith(start)] == [expected]
+    assert not any("16-byte cursor" in s for s in saved)
+    i = saved.index(expected)
+    for replacement in ([], [CURSOR], [address + "."],
+                        [expected.replace(f"{size}-byte", "1-byte")], [expected.replace(name, "Other")]):
+        changed = saved[:i] + replacement + saved[i+1:]
+        reject("record result assumptions mismatch", lambda: verify({**receipt, "assumptions": changed}, captured))
+    reject("record result excluded mismatch", lambda: verify({**receipt, "excluded": []}, captured))
+
+    # The physical calling convention is checked against the actual module.
+    module = (folder / "Module.wasm").read_bytes()
+    target = {**receipt["wasm"], "result_abi": "direct"}
+    reject("wrong record result ABI", lambda: kernel.audit_layout(module, target, captured.evidence["functions"]))
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "receipt.json"
+        path.write_text(json.dumps({**receipt, "format": 7}))
+        reject("a returned record requires a format 8 receipt", lambda: cli["audit_archive"](path, True, False))
+
+
+def stale_result(folder, receipt):
+    """Both replay modes refuse the old cursor claim with an otherwise valid proof."""
+    changed = copy.deepcopy(receipt)
+    i, = [i for i, s in enumerate(changed["assumptions"]) if "18-byte Span record" in s]
+    changed["assumptions"][i] = CURSOR
+    with tempfile.NamedTemporaryFile("w", dir=folder, suffix=".json") as out:
+        json.dump(changed, out)
+        out.flush()
+        for flags in ([], ["--kernel-only"]):
+            trial = subprocess.run([ROOT / "gooxedo", "replay", out.name, "--require-current", *flags],
+                                   text=True, capture_output=True)
+            assert trial.returncode and "record result assumptions mismatch" in trial.stdout + trial.stderr
 
 
 def archives(folder, receipt):
@@ -148,10 +193,13 @@ def verify():
             folder = module.parent / f"function-{row['root']}"
             receipt = json.loads((folder / "receipt.json").read_bytes())
             subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+            result_scope(folder, receipt, 18, "Span")
             if level == "-O0":
                 continue
             _, _, captured = checked_rows(folder)
             archives(folder, receipt)
+            if receipt["function"] == "make":
+                stale_result(folder, receipt)
             cases = WASM[receipt["function"]]
             reject_wasm(folder, receipt, cases)
             if "local" in receipt["signature"]["built"]:

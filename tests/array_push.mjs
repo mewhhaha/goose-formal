@@ -65,7 +65,8 @@ function run(rows, stride, args, added, room = added ? stride : 0, kinds = []) {
   assert.equal(memory.buffer, bytes.buffer);
   // The stack below the frame is scratch.
   assert(bytes.subarray(0, frame).equals(wanted.subarray(0, frame)), label);
-  assert(bytes.subarray(frame + 48).equals(wanted.subarray(frame + 48)), label);
+  const scratch = name === "wchk_add_mdep" ? 16 : 48;
+  assert(bytes.subarray(frame + scratch).equals(wanted.subarray(frame + scratch)), label);
   runs++;
 }
 
@@ -87,6 +88,17 @@ if (name === "expansion_hide") {
       const pushes = !skipped.includes(kinds[id]);
       run(rows, 8, [program, header, BigInt(id)], pushes ? wide(BigInt(id)) : null, 8, kinds);
       if (pushes) run(rows, 8, [program, header, BigInt(id)], wide(BigInt(id)), 0, kinds);
+    }
+  }
+} else if (name === "wchk_add_mdep") {
+  const values = [-(2 ** 31), -1, 0, 1, 2, 2 ** 31 - 1];
+  const pairs = [[1, 2], [2, 1], [1, 2], [-1, 0], [0, 1], [2 ** 31 - 1, 1]];
+  const pair = (src, mod) => Buffer.concat([narrow(src), narrow(mod)]);
+  for (const held of [[], [[0, 0]], [[1, 1], [2, 2]], pairs, Array.from({length: 300}, (_, i) => [i, 300 - i])]) {
+    const rows = held.map(([src, mod]) => pair(src, mod));
+    for (const src of values) for (const mod of values) {
+      const skip = src < 0 || mod < 0 || held.some(([x, y]) => x === src && y === mod);
+      for (const room of [0, 7, 8, 11]) run(rows, 8, [header, src, mod], skip ? null : pair(src, mod), room);
     }
   }
 } else if (name === "ws_push_unique_i32") {

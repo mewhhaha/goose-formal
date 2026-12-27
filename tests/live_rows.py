@@ -74,9 +74,25 @@ fn moved(b: Book&, i: i64) { let i2 = b.rows[i].next; let r: const Row& = b.rows
 fn copied(b: Book&, i: i64) { let r: const Row& = b.rows[i]; b.rows.push(r); b.count = r.key; }
 fn lent(b: Book&, i: i64) { let r: Row& = b.rows[i]; b.count = 1; put(r); b.last = r.key; }
 fn again(b: Book&, n: i64) { let r: Row& = b.rows[n]; for i in 0..b.notes.len { r.key = b.notes[i]; } b.count = r.key; }
+fn each(b: Book&) {
+    for i in 0..b.rows.len {
+        let r: const Row& = b.rows[i];
+        b.rows[0].key = 3;
+        b.count = r.key;
+    }
+}
+fn dropped(b: Book&) {
+    for i in 0..b.rows.len {
+        let r: const Row& = b.rows[i];
+        b.rows[0].key = 3;
+        b.count = r.key;
+    }
+    b.rows.clear();
+}
 """
 # What each function's readings hold: the reads that go to the table again, or None where both readers refuse it.
-READS = {"stored": 1, "called": 1, "grown": None, "through": 2, "cleared": None, "wiped": None, "taken": None, "longer": 1, "moved": 1, "copied": None, "lent": None, "again": None}
+READS = {"stored": 1, "called": 1, "grown": None, "through": 2, "cleared": None, "wiped": None, "taken": None,
+         "longer": 1, "moved": 1, "copied": None, "lent": None, "again": None, "each": 1, "dropped": None}
 
 
 def refuse(label, action):
@@ -122,7 +138,34 @@ def check_readers(work, compiler):
         # The name holds the index of the row, and local 2 or a later one keeps it.
         found = tree and sum(tree.count(f"G.Column{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{{at}n}}, ") for at in range(2, 9))
         assert found == reads, (name, found, tree)
+        if name == "each":
+            check_scan(work, tree, second.stdout)
     print("Read", sum(x is not None for x in READS.values()), "functions with a live row and refused", list(READS.values()).count(None))
+
+
+def check_scan(work, tree, model):
+    """The first read sees the store. A later iteration uses its own index."""
+    folder = work / "live-scan"
+    folder.mkdir()
+    for lib in (ROOT / "src").glob("*.bend"):
+        (folder / lib.name).symlink_to(lib)
+    (folder / "Capture.bend").write_text(tree)
+    (folder / "Model.bend").write_bytes(model)
+    (folder / "Read.bend").write_text("""import Base
+import ./Goose.bend as G
+import ./Semantics.bend as S
+import ./Capture.bend as C
+import ./Model.bend as M
+
+def scan(rows: List<&2,List<&2,Nat>>) -> S.Value:
+  S.member(G.eval(C.tree(),C.inputs(0n,rows),S.Exact{}),0n)
+
+def first() -> {scan([[9n]]) == S.word(3n) : S.Value}: {==}
+def second() -> {scan([[9n],[8n]]) == S.word(8n) : S.Value}: {==}
+def first_model() -> {S.member(M.run(0n,[[9n]]),0n) == S.word(3n) : S.Value}: {==}
+def second_model() -> {S.member(M.run(0n,[[9n],[8n]]),0n) == S.word(8n) : S.Value}: {==}
+""")
+    subprocess.run(["bend", "Read.bend", "--verdict"], check=True, cwd=folder)
 
 
 def machine(work):

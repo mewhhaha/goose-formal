@@ -15,7 +15,7 @@ import ./Position.bend as P
 # The quoted parts are the whole body, in this order.
 def split() ->
   {J.emit(J.prefix(T.frame()),W.Block{J.emit(J.prefix(T.before()),W.Block{W.Loop{T.visit(),W.End{}},
-     J.emit(J.prefix(T.place()),J.emit(J.prefix(T.size()),J.emit(J.prefix(T.append()),T.push())))}),T.close()}) == T.code() : W.Code}:
+     J.emit(J.prefix(T.place()),J.emit(J.prefix(T.size()),J.emit(J.prefix(T.append()),T.push())))}),T.close()}) == T.record_body() : W.Code}:
   {==}
 
 def quit(f: W.Flow) -> O.Left:
