@@ -2962,6 +2962,20 @@ def audit_procedure(capture, root, emission, groups, target):
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         fitted = [k for k, t in tables.items()
                   if array_fills(members[k], t["mode"], t["row"], nodes, tokens, {}, t["fields"])]
+        if fitted and root.get("loops"):
+            # Only a checked resize with a fill can account for an extra
+            # top-level loop. Rebuild its position among the source loops.
+            fills = {n["id"]: k for k in fitted for n in array_calls("resize", nodes, tokens, members[k])
+                     if len(siblings(n["first"], nodes)) == 3}
+            if fills or any("fill" in item for item in root["loops"]):
+                statements = siblings(nodes[nodes[root["root"]]["right"]]["first"], nodes)
+                # The checker can wrap a final void loop in an implicit return.
+                if statements and statements[-1]["kind"] == 33 and statements[-1]["first"] >= 0:
+                    statements[-1] = nodes[statements[-1]["first"]]
+                order = [fills.get(n["id"]) for n in statements if n["kind"] in (28, 29, 30) or n["id"] in fills]
+                if (len(fills) != 1 or len(fitted) != 1 or fitted[0] not in order
+                        or [item.get("fill") for item in root["loops"]] != order):
+                    raise ValueError("invalid position of a resize fill")
         emptied = {*cleared, *fitted}
         moved = {tables[k]["row"] for k in {*changed, *emptied, *([] if code is None else [code])} & set(tables)}
         caller = vector_caller(fns, nodes)

@@ -56,6 +56,10 @@ WRITTEN = {".Semantics_3a_Field": "S.Atom", ".Goose_3a_Bind": "G.Env", "Semantic
            ".Goose_3a_Step": "G.Expr"}
 
 
+# Large literals in a fill proof are repeated as unary integers in the kernel.
+FILLING = {**WRITTEN, "#": "Nat", "Bits_3a_masked": "Nat"}
+
+
 # What a step replaces there, with its type.
 HOLES = {"Bits_3a_fill": "Nat", "Bits_3a_low": "Nat", "Signed_3a_high": "Bool", "Wasm_3a_run": "S.Value", "Goose_3a_execute": "S.Value", "Wasm_3a_stack__use": "W.Frames",
          "Semantics_3a_joined": "List<&2,Nat>", "Leb.encode": "List<&2,Nat>", "Nat.cmp": "Cmp", "Cmp.is__lt": "Bool", "Cmp.is__eq": "Bool"}
@@ -233,7 +237,8 @@ class Rounds(Text):
                 args = [p for p in inputs if p in free]
                 formal = ", ".join(f"+{p}: {inputs[p]}" for p in args)
                 name = f"piece{len(self.pieces)}"
-                self.pieces[term] = (text, None) if len(text) <= 60 else (call(name, *args), f"def {name}({formal}) -> {kind}:\n  {text}\n")
+                size = term.args[0] if term.name == "#" else len(text)
+                self.pieces[term] = (text, None) if size <= 60 else (call(name, *args), f"def {name}({formal}) -> {kind}:\n  {text}\n")
             if term in self.pieces:
                 self.names[term] = self.pieces[term][0]
         return super().show(term)
@@ -279,8 +284,15 @@ def generalise(types, lemma, new, fresh, taken=frozenset()):
             # The program keeps a link as it is, and the condition its widened copy.
             return Term(a.name, (*a.args[:2], pairs[a.args[2], b.args[2]]))
         chain = a.name in (".Wasm_3a_SetAt", ".Goose_3a_Bind")
+        shadowed = chain and len(a.args) == 3 and a.args[0] in seen
+        # A continuation can copy its argument into the same slot twice.
+        # Passing the second binding as an environment to the induction
+        # hypothesis would take h0 (or a deeper argument) out of scope.
+        if (shadowed and a.name == ".Goose_3a_Bind" and a.args[:2] == b.args[:2]
+                and re.fullmatch(r"\$h\d+", a.args[1].name)):
+            shadowed = False
         if (a.name != b.name or len(a.args) != len(b.args) or a.name == "#" or a.name.startswith("$")
-                or not a.args or ty == "Nat" or chain and (a.args[0] != b.args[0] or a.args[0] in seen)):
+                or not a.args or ty == "Nat" or chain and (a.args[0] != b.args[0] or shadowed)):
             return opened(a, b, ty)
         if chain:
             # What a newer value hides is never read again.
@@ -414,6 +426,8 @@ class Lemma:
         self.floor = floor
         # An index whose end this loop also lowers, before the end is a variable.
         self.closing = None
+        # The programs of a sizing loop and any following scans.
+        self.sized = None
         # Other variables that lose one in some rounds.
         self.rooms = list(rooms)
         # Tables that a round can store into, with a table of the same length
@@ -683,7 +697,41 @@ class Loop(Search):
             a = goal if is_loop(self.last(condition)) or not condition.args else condition
         return a, b
 
+    def resize(self, left, right):
+        """Keep the loop after a fill independent of the value just resized."""
+        show = self.text.show
+        if left.name == right.name == "Semantics_3a_seq" and left.args[0] == right.args[0]:
+            x, y = left.args[1], right.args[1]
+            return call("Unfold.sequence", show(left.args[0]), show(x), show(y), self.prove(x, y))
+        if (left.name == right.name == "Semantics_3a_chain" and left.args[0] == right.args[0]
+                and left.args[1].name == right.args[1].name == FUNCTION):
+            name = next(f"atom{i}" for i in count() if f"atom{i}" not in self.params)
+            good = Term(".Semantics_3a_Good", (var(name),))
+            previous, self.params = self.params, {**self.params, name: "S.Atom"}
+            try:
+                x, y = (self.simplify(replace(body, bound, good)) for bound, body in
+                        (side.args[1].args for side in (left, right)))
+                proof = self.prove(x, y)
+            finally:
+                self.params = previous
+            return call("Unfold.following", show(left.args[0]), show(left.args[1]), show(right.args[1]),
+                        f"+{name} => {proof}")
+        # A negative size traps. Compare the signed model test with the
+        # high bit used by the target before asking about available space.
+        if left.name == "Semantics_3a_choose":
+            test = left.args[0]
+            if test.name == ".Semantics_3a_Good" and test.args[0].name == ".Semantics_3a_Bit":
+                asked = test.args[0].args[0]
+                if (asked.name == "Cmp.is__lt" and asked.args[0].name == "Signed_3a_compare"
+                        and asked.args[0].args[1] == Term("#", (0,))):
+                    x = asked.args[0].args[0]
+                    high = Term("Signed_3a_high", (Term("#", (63,)), x))
+                    if high in terms(right):
+                        return self.rewrite(left, right, asked, high, call("Unfold.negative", show(x)))
+
     def step(self, left, right):
+        if self.plan.filling and self.kind == "S.Value" and (proof := self.resize(left, right)):
+            return proof
         if self.plan.callee and (proof := self.plan.callee.step(self, left, right)):
             return proof
         if self.plan.asking:
@@ -843,7 +891,9 @@ class Loop(Search):
 
     def rewrite(self, left, right, before, after, lemma):
         kind = HOLES.get(before.name)
-        if not self.book.writers or not kind:
+        if self.plan.filling and before.name == "Semantics_3a_rows":
+            kind = "Nat"
+        if not self.text.more or not kind:
             return super().rewrite(left, right, before, after, lemma)
         # The parts around the change are named too, with the change as a parameter.
         self.text.count(left)
@@ -1154,7 +1204,7 @@ class Loop(Search):
                 return self.signed(left, right, order)
         if self.plan.alone and not self.around and kind == "Bool" and self.kind == "S.Value":
             return self.stepwise(left, right, test)
-        if self.book.writers:
+        if self.text.more:
             self.around_hole(kind, *(replace(x, test, var("test")) for x in (left, right)), "test")
         return super().split(left, right, test, kind, cases)
 
@@ -1748,7 +1798,8 @@ class Loop(Search):
                 # An arm can leave an empty block behind the next round. All
                 # arrivals must have the same form.
                 if t.name.startswith(RUN) and t.args[0] == Term(".Wasm_3a_End") and self.last(t) in loops:
-                    fact = f"Frames.ended({', '.join(map(self.text.show, (t.args[1], t.args[2], t.args[5])))})"
+                    ended = "Frames.held_ended" if self.text.stepped else "Frames.ended"
+                    fact = call(ended, *map(self.text.show, (t.args[1], t.args[2], t.args[5])))
                     return self.rewrite(left, right, t, t.args[1], fact)
         if grown := self.pushed_limit([t.args[0] for t in loops]):
             return self.rewrite(left, right, *grown)
@@ -1892,7 +1943,10 @@ class Loop(Search):
                 if kinds.get(x.name[1:]) == "W.Locals" and x.name[1:] in follows:
                     return False
         # A number that is -1 at first and an index later has two forms.
-        return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
+        # During the scan after a fill a record may instead be an arbitrary
+        # successful update, quantified over by Unfold.following.
+        return not any((ty == "S.Atom" and not self.plan.filling) or (ty == "S.Value" and x in follows)
+                       for x, ty in kinds.items())
 
     def uncounted(self, size):
         """Without a condition on a length, only a test in the condition can show that an index is an i64."""
@@ -2129,6 +2183,7 @@ class Plan:
         self.alone = self.long = False
         # Whether the loops of a writer have values of their own.
         self.several = False
+        self.filling = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
         # The programs of writers that a proof has variables for.
@@ -2281,7 +2336,13 @@ def induct(plan, name, params, left, right, kind, source=None):
     elif plan.alone:
         goal, before, proof = joined(plan, name, params, whole, right, kind, source, proof)
     elif source:
+        helper = None
+        if (plan.filling and first and whole[0].name == "Wasm_3a_run__looped"
+                and whole[0].args[-2].name == ".Wasm_3a_Trip"):
+            search, helper, proof = first_budget(plan, name, params, whole[0], first, lemmas)
         goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first)
+        if helper:
+            before.append(helper)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
              for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
     return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers, *before,
@@ -2351,6 +2412,93 @@ def unsealed(plan, name, params, outer, given, whole, ends, kind, source, proof)
     return before, f"{{{show(whole[0])} == {show(whole[1])} : {kind}}}", opening.rstrip() + "\n" + "".join(f"  {x}\n" for x in steps) + f"  {end}"
 
 
+def close_loops(term, loops, hidden=()):
+    if term.name == "Goose_3a_descend" or term in hidden:
+        return loops.setdefault(term, var(f"loop{len(loops)}"))
+    if not term.args or term.name == "#":
+        return term
+    return Term(term.name, tuple(close_loops(x, loops, hidden) for x in term.args))
+
+
+class Sized:
+    """Keep both loops symbolic, even where an old environment has saved one.
+
+    Give the statement about the first round explicit arguments for these
+    two programs. Matching its result against the checked source then only
+    compares names. Otherwise the kernel runs the scan again at each use.
+    """
+
+    def __init__(self, lemma, args):
+        self.lemma = lemma
+        self.loops = {}
+        self.body = close_loops(lemma.sides[1], self.loops)
+        self.args = args
+        self.budget = Term(".Succ", (lemma.size,))
+        self.closed = dict(zip(self.programs(self.budget), self.loops.values(), strict=True))
+        self.terms = [close_loops(t, self.closed) for t in args]
+        if len(self.closed) != len(self.loops):
+            raise Unsupported("unexpected loop in a saved environment")
+
+    def programs(self, budget):
+        values = {"n": budget, **dict(zip(self.lemma.params, self.args))}
+        return [substitute(body, values) for body in self.loops]
+
+    def arguments(self, abstract=None):
+        show = Rounds({}, "", "").show
+        render = Rounds({}, "", "")
+        render.names.update({v: show(abstract[k] if abstract is not None else k) for k, v in self.closed.items()})
+        return list(map(render.show, self.terms))
+
+    def right(self, budget, abstract=None):
+        show = Rounds({}, "", "").show
+        programs = self.programs(budget)
+        return call(self.lemma.name + "_right", show(budget), *self.arguments(abstract),
+                    *(show(abstract[p] if abstract is not None else p) for p in programs))
+
+
+def first_budget(plan, name, params, machine, first, lemmas):
+    """Reach a sizing loop without executing its first round.
+
+    Its count can be a large constant. Keep the budget of this loop
+    symbolic while matching the induction hypothesis, then instantiate
+    the resulting lemma at the actual limit, leaving later limits alone.
+    """
+    lemma, args = first
+    trip = machine.args[-2]
+    bound = var("turns")
+    changed = Term(trip.name, (bound, *trip.args[1:]))
+    start = Term(machine.name, (*machine.args[:-2], changed, machine.args[-1]))
+    end = substitute(lemma.sides[1], {"n": bound, **dict(zip(lemma.params, args))})
+    show = Rounds({}, "", "").show
+    params_ = {**params, "turns": "Nat"}
+    search = Loop(plan, params_, name + "_entry", "S.Value", lemmas)
+    lemma.sized = Sized(lemma, args)
+    entered, finish = plan.normal(start), plan.normal(end)
+    right = lemma.sized.right(bound)
+    search.text.names.update(zip(args, lemma.sized.arguments()))
+    search.text.names[finish] = right
+    proof = search.prove(entered, finish)
+    if search.failed:
+        raise search.failed
+    formal = ", ".join(f"+{p}: {t}" for p, t in params_.items())
+    # Isolate execution up to this first loop, including the remaining
+    # machine code. A changed instruction must satisfy that equality too.
+    rounds = call(name + "_rounds", *params_)
+    started = call(name + "_started", *params_)
+    helper = f"""def {name}_rounds({formal}) -> S.Value:
+  {show(entered)}
+
+def {name}_started({formal}) ->
+  {{{show(start)} == {rounds} : S.Value}}:
+  {{==}}
+
+def {name}_entered({formal}) ->
+  {{{show(start)} == {right} : S.Value}}:
+  %Equal.sym(S.Value,{show(start)},{rounds},{started}) : {{_ == {right} : S.Value}}
+  {proof}"""
+    return search, helper, call(name + "_entered", *params, show(trip.args[0]))
+
+
 def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None, loops=None):
     """Reach the first loop of the source tree without running it.
 
@@ -2364,14 +2512,9 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     expanded = plan.normal(prepared)
     loops = {} if loops is None else loops
 
-    def close(term):
-        if term.name == "Goose_3a_descend" or term in plan.hidden.values():
-            return loops.setdefault(term, var(f"loop{len(loops)}"))
-        return term if not term.args or term.name == "#" else Term(term.name, tuple(map(close, term.args)))
-
-    end = close(right)
+    end = close_loops(right, loops, plan.hidden.values())
     count_ = len(loops)
-    start = close(expanded)
+    start = close_loops(expanded, loops, plan.hidden.values())
     if len(loops) != count_:
         raise Unsupported(f"{name}: a loop of the tree is not in its value")
     around = lambda t: replace(whole[side], source, Term("Goose_3a_execute", (t, inputs, policy)))
@@ -2381,11 +2524,14 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     facing = facing or show(whole[0])
     goal = lambda value: f"{{{facing} == {value} : {kind}}}" if side else f"{{{value} == {facing} : {kind}}}"
     before = []
-    direct = plan.long and whole[side] == source
-    calls = direct and proof_unfolding.calls_first(start)
-    named = direct and not reached and not first
+    sized = first and first[0].sized
+    direct = (plan.long or sized) and whole[side] == source
+    calls = direct and not sized and proof_unfolding.calls_first(start)
+    named = direct and not reached and (not first or sized)
     if reached:
         pass
+    elif sized:
+        reached = sized.right(sized.budget)
     elif first:
         lemma, args = first
         reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
@@ -2416,11 +2562,14 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     elif named:
         # Name both sides, so that `source` below compares two names. See proof_unfolding.reached.
         values = ", ".join([*(v.name[1:] for v in loops.values()), names])
-        before += [
-            f"def {name}_reached_start({variables_}{formal}) -> G.Expr:\n  {show(start)}",
-            f"def {name}_reached_end0({variables_}{formal}) -> {kind}:\n  {show(end)}",
-            f"def {name}_reached({variables_}{formal}) ->\n  {{G.execute({name}_reached_start({values}),{show(inputs)},{show(policy)})"
-            f" == {name}_reached_end0({values}) : {kind}}}:\n  {{==}}"]
+        before.append(f"def {name}_reached_start({variables_}{formal}) -> G.Expr:\n  {show(start)}")
+        if sized:
+            value = sized.right(sized.budget, loops)
+        else:
+            before.append(f"def {name}_reached_end0({variables_}{formal}) -> {kind}:\n  {show(end)}")
+            value = f"{name}_reached_end0({values})"
+        before.append(f"def {name}_reached({variables_}{formal}) ->\n  {{G.execute({name}_reached_start({values}),{show(inputs)},{show(policy)})"
+                      f" == {value} : {kind}}}:\n  {{==}}")
     else:
         before.append(f"def {name}_reached({variables_}{formal}) ->\n  {{{show(around(start))} == {show(end)} : {kind}}}:\n  {{==}}")
     before += [
@@ -2499,6 +2648,15 @@ class Branched:
                 return
             atom = f"a{len(atoms)}"
             good = Term(".Semantics_3a_Good", (var(atom),))
+            # When a resize succeeds, only its own table changes.
+            # Name that result, so the following scan can still use
+            # the known rows of the other table.
+            self.updated = False
+            if plan.filling and not looped and model.name == "Semantics_3a_update":
+                updated = plan.normal(Term(model.name, (good, *model.args[1:])))
+                if updated.name == good.name:
+                    good, self.updated = updated, True
+            self.good = good
             self.kind, self.bound, self.after, self.binder = "value", bound, after, "S.chain" if left.name[-5:] == "chain" else "S.bind"
             # What the two programs bind, if a loop makes it.
             self.ends, self.value, self.looped = (model, value), value, looped
@@ -2525,9 +2683,30 @@ def parted(plan, name, params, whole, source, branched, proofs):
     run = lambda tree, env: Term("Goose_3a_execute", (tree, env, branched.policy))
     equal = lambda a, b: f"{{{a} == {b} : S.Value}}"
 
-    def passed(steps, to, proof):
-        for word, args in reversed(steps):
-            proof = call("Unfold." + word, *map(show, args), to, *(["{==}"] if word == "let_good" else []), proof)
+    def step_input(word, args):
+        if word == "let_good":
+            return Term(proof_unfolding.LET, args[:3]), args[3]
+        constructor = next(k for k, v in proof_unfolding.INSIDE.items() if v == word)
+        return Term(constructor, args[:-2]), args[-2]
+
+    def passed(part, to):
+        proof = "{==}"
+        continuation = show(part.tree), show(part.env)
+        for word, args in reversed(part.steps):
+            printed = list(map(show, args))
+            if plan.filling:
+                # The next step may use names for the remaining program
+                # and the locals. Compare those before executing anything.
+                if word == "let_good":
+                    slot, _, rest, env, policy, a = printed
+                    here = rest, f"G.Bind{{{slot},S.Good{{{a}}},{env}}}"
+                else:
+                    rest, env, policy = printed[-3:]
+                    here = rest, env
+                proof = call("Unfold.resumed", *here, *continuation, policy, to, "{==}", "{==}", proof)
+                tree, _ = step_input(word, args)
+                continuation = Rounds({}, "", "").plain(tree), env
+            proof = call("Unfold." + word, *printed, to, *(["{==}"] if word == "let_good" else []), proof)
         return proof
 
     def visit(part):
@@ -2557,6 +2736,8 @@ def parted(plan, name, params, whole, source, branched, proofs):
             before.append(f"def {name}_follow{index}({formal}, +{bound}: S.Value) -> S.Value:\n  {show(part.after)}")
             ran = f"+v => G.execute({show(rest)},G.Bind{{{show(slot)},v,{here}}},{policy})"
             again = show(plan.normal(Term("Goose_3a_replaces", (slot, first))))
+            if plan.filling and part.looped:
+                again = call("G.replaces", show(slot), show(first))
             sides = lambda value: (f"{part.binder}({value}, +v => {name}_follow{index}({given}, v))", f"S.stage({again},{value},{ran})")
             value = running = show(part.value)
             if part.looped:
@@ -2567,18 +2748,22 @@ def parted(plan, name, params, whole, source, branched, proofs):
                 before.extend([*laws, f"def {case}_same({formal}) ->\n  {equal(value, running)}:\n  {same}"])
             inside, begun, check = visit(inner)
             atom = inner.atoms[-1]
-            good, (model, _) = sides(f"S.Good{{{atom}}}"), sides(value)
+            good, (model, _) = sides(show(part.good)), sides(value)
             after = sides(running)[1]
+            there, initial = "there", running
+            if part.updated:
+                there = call("S.update", "there", *map(show, part.value.args[1:]))
+                initial = show(part.value.args[0])
             before.append(
-                f"def {name}_there{index}({formal}, +there: S.Value) ->\n  {equal(*sides('there'))}:\n  match there:\n"
+                f"def {name}_there{index}({formal}, +there: S.Value) ->\n  {equal(*sides(there))}:\n  match there:\n"
                 f"    case S.Fault{{}}: {{==}}\n    case S.Good{{+{atom}}}:\n"
-                f"      %Equal.sym(S.Value,{good[1]},{begun},Unfold.bound({again},{atom},{show(slot)},{show(rest)},{here},{policy})) :\n"
+                f"      %Equal.sym(S.Value,{good[1]},{begun},Unfold.bound({again},{show(part.good.args[0])},{show(slot)},{show(rest)},{here},{policy})) :\n"
                 f"        {equal(good[0], '_')}\n"
                 f"      %Equal.sym(S.Value,{good[0]},{inside},{name}_followed{index}({given}, {atom})) :\n        {equal('_', begun)}\n"
                 f"      {check}")
             before.insert(-1, f"def {name}_followed{index}({formal}, +{atom}: S.Atom) ->\n  {equal(good[0], inside)}:\n  {{==}}")
             law = call("Unfold.let_open", *map(show, (slot, first, rest, part.env, part.policy)), running, after, "{==}", "{==}")
-            proof = f"{name}_there{index}({given}, {running})"
+            proof = f"{name}_there{index}({given}, {initial})"
             if part.looped:
                 proof = (f"%Equal.sym(S.Value,{value},{running},{case}_same({given})) :\n"
                          f"    {equal(sides('_')[0], after)}\n  {proof}")
@@ -2610,10 +2795,8 @@ def parted(plan, name, params, whole, source, branched, proofs):
             proof = (f"%Equal.sym(S.Value,{end},{after},{law}) :\n    {equal(model, '_')}\n"
                      f"  {name}_there{index}({given}, {there})")
         if part.steps:
-            word, args = part.steps[0]
-            begun = {"let_good": lambda: show(run(Term(proof_unfolding.LET, args[:3]), args[3]))}.get(
-                word, lambda: show(run(Term(next(k for k, v in proof_unfolding.INSIDE.items() if v == word), args[:-2]), args[-2])))()
-            proof = (f"%Equal.sym(S.Value,{begun},{end},{passed(part.steps, end, '{==}')}) :\n    {equal(model, '_')}\n  {proof}")
+            begun = show(run(*step_input(*part.steps[0])))
+            proof = (f"%Equal.sym(S.Value,{begun},{end},{passed(part, end)}) :\n    {equal(model, '_')}\n  {proof}")
         else:
             begun = end
         before.append(f"def {case}_agrees({formal}) ->\n  {equal(model, begun)}:\n  {proof}")
@@ -2729,9 +2912,13 @@ def statement(plan, lemma, kind, named=False):
     formal = ", ".join(f"+{p}: {t}" for p, t in lemma.params.items())
     if named:
         # The evaluation of the source tree has to reach this very term.
-        right = Rounds({}, "", "").show(lemma.sides[1])
-        whole.definitions.append(f"def {lemma.name}_right(+n: Nat, {formal}) -> {kind}:\n  {right}")
-        goal = f"{{{whole.show(lemma.sides[0])} == {call(lemma.name + '_right', 'n', *lemma.params)} : {kind}}}"
+        loops = lemma.sized.loops if lemma.sized else {}
+        programs = {x.name[1:]: "G.Expr" for x in loops.values()}
+        formals = "".join(f", +{p}: {t}" for p, t in programs.items())
+        scope = {"n": "Nat", **lemma.params, **programs} if programs else {}
+        right = Rounds(scope, "", "").show(lemma.sized.body if loops else lemma.sides[1])
+        whole.definitions.append(f"def {lemma.name}_right(+n: Nat, {formal}{formals}) -> {kind}:\n  {right}")
+        goal = f"{{{whole.show(lemma.sides[0])} == {call(lemma.name + '_right', 'n', *lemma.params, *map(whole.show, loops))} : {kind}}}"
     return "\n\n".join([*whole.definitions, f"def {lemma.name}_goal(+n: Nat, {formal}) -> Data:\n  {goal}"])
 
 
@@ -3196,6 +3383,7 @@ def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
 
 def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False, target_text=""):
     plan = Plan(book, types)
+    plan.filling = any("fill" in item for item in capture.evidence["functions"][0].get("loops", ()))
     Rounds.stepped, Rounds.pieces, Rounds.more = bool(capture.emission), None, {}
     if callee:
         plan.callee = callee
@@ -3226,6 +3414,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # With many locals before and between the loops, what follows a loop is too large to repeat.
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
+    if plan.filling:
+        # Keep the whole scan out of each statement about a value
+        # on the way from the sizing loop to that scan.
+        Rounds.inputs, Rounds.pieces, Rounds.more = params, {}, FILLING
     # A writer gives the values of all loops but its last one a name of their own.
     plan.several = any(t.name == proof_unfolding.LET and t.args[1].name == ".Goose_3a_Share" and any(x.name in (".Goose_3a_LimitedRows", ".Goose_3a_Across") for x in terms(t.args[1]))
                        for t in terms(plan.normal(Term("Capture_3a_tree"))))
@@ -3236,6 +3428,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         plan.alone = plan.long = False
         same = induct(plan, "same", params, model, answer, result, source(exact))
     plan.alone = False
+    if plan.filling:
+        same = Rounds.written() + "\n\n" + same
+        Rounds.pieces, Rounds.more = None, {}
     checked, held = [], []
     if callee:
         entry = plan.normal(Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact))) if condition else None
@@ -3340,6 +3535,14 @@ import ./LAWS.bend as L
             if "known" not in f and words[nodes[f["root"]]["token"]]["text"] == "wb_op":
                 book.instructions.update(proof_digits.instructions(plan.normal(Term("Goose_3a_prepare", (Term("Capture_3a_tree"), inputs))), f["index"]))
         Rounds.more = WRITTEN
+    if plan.filling:
+        # Even the initial size can expand to thousands of equal rows.
+        # Leave this call intact for the kernel to compare on both sides.
+        book.opaque.add("Semantics_3a_repeated__cells")
+        # Keep the guard and row count as parameters of named pieces.
+        # Otherwise the expressions for fetching and hashing a row are
+        # printed anew for each use of either.
+        Rounds.more = FILLING
     runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     runs = "\n\n".join([Rounds.written(), *(text for _, text in plan.digits.values()), runs])
     here = ", ".join(inputs_)

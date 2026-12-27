@@ -1356,6 +1356,28 @@ records, or if the loop returns a value. A `for` loop over a table copies
 its row at the start of each round, so a store to that row does not
 change the copy.
 
+The [read table rebuild](../tests/read_rehash.mjs) first sizes the bucket
+array. Its loop `while 2 * count <= l.reads.len { count <<= 1; }` has no
+moving subscript. Both readers use the number of input rows plus one as
+its limit, as they do for the subsequent scan. The machine also has a
+loop between them to fill the bucket array with -1. The capture marks
+it by the field of the filled array. The kernel checks the position and
+field against the checked statements. `W.Kept` leaves that loop for the
+resize rule to check, without consuming either source limit. When a
+procedure sets a local to an i64 shifted left by one, the machine keeps
+the low 64 bits as a number. The [shift checks](../tests/read_rehash.py)
+prove the result for arbitrary input words and exercise the separate
+shift by 32 used when packing a pointer.
+
+Each round of the scan borrows a row, computes its bucket, then rewrites
+a link in the same row. The [readers](../tests/read_rehash.py) allow this
+only when any use of the borrow is in the next statement, an immutable
+integer or Boolean binding with no effects. Both readers refuse any later
+use, which could read a stale copy. The theorem covers the projected
+fields of the rows. The runtime test compares the whole
+memory, including the answer byte of each row. This rebuild reads the
+original rows directly. Rebuilding through a local array is still open.
+
 A round may also add rows, or call a function that writes to the record, as
 [`cg_branch`](../examples/reported.json) does when it finds its label. The value
 then holds the written records as a whole, and a return in a round leaves with the

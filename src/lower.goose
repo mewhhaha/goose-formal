@@ -10818,6 +10818,26 @@ fn read_cell(f: Node, work: const Work&) -> i64 {
     return if f.left >= 0 { -1 } else { work.written };
 }
 
+// A procedure may choose a table size before it visits the rows.
+// There is no moving subscript here. Bound the doubling by the number
+// of rows in the test, with the usual fault on exhausting the budget.
+fn doubling_table(ir: IR, n: Node) -> i64 {
+    if !ir.steps || !doubles(ir, n) || n.left < 0 { return -1; }
+    let test = ir.nodes[n.left];
+    let step = ir.nodes[ir.nodes[n.right].first];
+    if test.kind != N_BINARY || test.integer != 41 || test.left < 0 || test.right < 0 ||
+       step.integer != 45 || step.right < 0 { return -1; }
+    let mul = ir.nodes[test.left];
+    let len = ir.nodes[test.right];
+    if mul.kind != N_BINARY || mul.integer != 23 || mul.left < 0 || mul.right < 0 ||
+       !length_builtin(ir, len) || ir.nodes[len.first].kind != N_MEMBER { return -1; }
+    let factor = ir.nodes[mul.left];
+    let shift = ir.nodes[step.right];
+    if factor.kind != N_INTEGER || factor.integer != 2 || shift.kind != N_INTEGER || shift.integer != 1 ||
+       !counter(ir.nodes[mul.right], ir.nodes[step.left].symbol) { return -1; }
+    return len.first;
+}
+
 fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Work&, out: u8[>..]&) -> LoopHead {
     let n = ir.nodes[id];
     let count = bs.len;
@@ -10914,11 +10934,13 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             if found < 0 { found = moving_index(ir, n.right, bs, named, false); }
         }
         if ranged { bs.pop(); }
-        if found < 0 { reject(ir, n, "expected a loop that moves through a table"); }
+        let base = if found >= 0 { ir.nodes[found].left } else { doubling_table(ir, n) };
+        if base < 0 { reject(ir, n, "expected a loop that moves through a table"); }
         out.append("S.visits(");
-        let bound = bounding_slice(Context { ir, bs, f, read_cell(f, work) }, ir.nodes[ir.nodes[found].left], work);
+        let bound = bounding_slice(Context { ir, bs, f, read_cell(f, work) }, ir.nodes[base], work);
         if work.first_version >= 0 && bound.kind != N_NAME {
-            // The tables keep their rows, so the record at the start gives the same limit.
+            // Use the entry record for the limit, even after a resize.
+            // A scan that needs more rounds will fault.
             let slot, pos = table_place(Context { ir, bs, f, read_cell(f, work) }, bound, work);
             table_name(if slot == work.written { work.first_version } else { slot }, pos, out);
         } else { loop_table(Context { ir, bs, f, read_cell(f, work) }, bound, work, out); }
@@ -11021,7 +11043,19 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
     }
     // A chain names the value once, so that a proof does not repeat the loop.
     out.append(if place.loop_id < 0 { "S.chain(" } else { "S.bind(" });
+    // In a scan after resizing, the table is a result of a previous
+    // step. Evaluate the range bounds before entering the first round.
+    let strict_range = ir.steps && work.first_version >= 0 && head.names == 2;
+    if strict_range {
+        let span = ir.nodes[n.left];
+        for part in [span.left, span.right] {
+            out.append("S.seq(");
+            expr(Context { ir, bs, f, read_cell(f, work) }, part, work, out);
+            out.append(", ");
+        }
+    }
     loop_call(work.ordinal, number, count, work, head.limit, head.seeds, out);
+    if strict_range { out.append("))"); }
     out.append(str(", +v", count, " => "));
     if returns {
         out.append(str("S.choose(S.first(v", count, "), "));
@@ -11069,6 +11103,22 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
             bs.pop();
             out.push(')');
             return;
+        }
+        // A borrowed row stands for its present value. If the record
+        // changes, first consume the borrow in one read-only scalar binding.
+        if ir.steps && work.written >= 0 && n.ty >= 0 && ir.types[n.ty].kind == 7 {
+            var later = n.next;
+            while later >= 0 {
+                if (loop_targets(ir, later, bs, work.written) & (1 << work.written)) != 0 {
+                    let first = ir.nodes[n.next];
+                    if later == n.next || first.kind != N_VARIABLE || first.ty < BOOL || first.ty > U64 ||
+                       (first.flags & F_VAR) != 0 || has_effects(ir, n.next) || mentions(ir, first.next, n.symbol) {
+                        reject(ir, n, "a row is borrowed beside a record that changes");
+                    }
+                    break;
+                }
+                later = ir.nodes[later].next;
+            }
         }
         if n.ty != ir.nodes[n.right].ty && !widen { reject(ir, n, "converted local"); }
         out.append("S.bind(");
@@ -12516,7 +12566,20 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     bindings.append(c.bindings);
     out.append("  ");
     open_nested(c, work, out);
+    // Keep an entry record for a scan after a sizing loop. Its
+    // budget can be read before the resize.
+    var cursor = if ir.steps && work.ordinal == 0 { start } else { -1 };
+    while cursor >= 0 {
+        if doubling_table(ir, ir.nodes[cursor]) >= 0 {
+            work.first_version = bindings.len;
+            out.append(str("S.bind(v", work.edited, ", +v", bindings.len, " => "));
+            bindings.push(Binding { -1, -1 });
+            break;
+        }
+        cursor = ir.nodes[cursor].next;
+    }
     emit_steps(ir, c.function, bindings, start, -1, true, outside_loops(), work, out);
+    if work.first_version >= 0 { out.push(')'); work.first_version = -1; }
     close_nested(c, work, out);
     out.append("\n\n");
     return true;
@@ -12600,7 +12663,8 @@ recursive fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, f
     if returns { out.push(')'); }
     let done = save_text(start, work, out);
     let none = Text { .. };
-    out.append("S.bind(");
+    // Match on the size once, so the scan doesn't repeat the sizing loop.
+    out.append(if doubling_table(ir, ir.nodes[id]) >= 0 { "S.chain(" } else { "S.bind(" });
     // The statement itself takes the place of an enclosing loop, so that a
     // loop inside it gives its value.
     emit_loop_statements(ir, f, bindings, id, LoopPlace { done, none, none, true, id, returns, id, full }, work, out);

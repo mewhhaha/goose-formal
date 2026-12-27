@@ -4662,6 +4662,9 @@ def agreed(work, index):
             raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in own:
             run("node", ROOT / "tests/wasm.mjs", folder)
+            if name == "life_reads_rehash":
+                import read_rehash
+                read_rehash.check(folder)
     if "cc_run_skip" in own:
         import known_calls
         pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)

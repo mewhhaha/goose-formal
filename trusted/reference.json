@@ -944,9 +944,9 @@
   "wasm": [
     {
       "declarations": 1725,
-      "kernel_sha256": "e98642fe51b1372e7ebd589300c9b6598f8362d2dc0c5a9eba0081321b0de814",
+      "kernel_sha256": "f8955b0d1b13f92b048075de85ad2d5e8dafa6b37a849dd114d373d7b2db7dbe",
       "files": {
-        "Wasm.bend": "03457b03cf9cc5c66b087c6f723753d0cb1febb0c58b82124ebec9a2f449b81c",
+        "Wasm.bend": "4222b21807a4125472d922dfb9cae0787976a74a6cb8a158c52a8d8aa45d50fe",
         "Encode.bend": "2d5971552a774dc1217f22403e59a8edbde8f9d1460820317d820bdf3bc3e9bd"
       }
     }

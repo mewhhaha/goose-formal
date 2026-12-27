@@ -13,7 +13,8 @@ A limit depends only on the inputs. It is one of
     ["sum", limit, limit]
 A wrong limit can only lose an answer. Both the model and the compiled code
 stop with a fault at a loop that needs more rounds, and a compiled loop without
-a limit gets no round at all.
+a limit gets no round at all. In a procedure, {"fill": field} marks a
+compiler-generated loop that runs under the resize plan instead.
 """
 import re
 
@@ -54,7 +55,8 @@ def loop_limits(functions, observed, lengths, texts=()):
     root = functions[0]
     # Loops that only read can also stand in the checked function of a record
     # procedure. Its runner copies them by the same limits.
-    if (root.get("emission") or {}).get("steps") is True:
+    effect = root.get("emission") or {}
+    if effect.get("steps") is True:
         root = {k: v for k, v in root.items() if k != "emission"}
         functions = [root, *({k: v for k, v in f.items() if k != "emission"} for f in functions[1:])]
         # A called function without a loop needs no limit, whatever else it does.
@@ -95,6 +97,12 @@ def loop_limits(functions, observed, lengths, texts=()):
         require(isinstance(items, list) and depth < DEPTH, "invalid list of loops")
         out = []
         for item in items:
+            if isinstance(item, dict) and set(item) == {"fill"}:
+                require(own is None and not depth and out and natural(item["fill"]) and effect.get("steps") is True
+                        and effect.get("fits") == [item["fill"]] and all(k != "fill" for k, _ in out),
+                        "invalid fill loop")
+                out.append(("fill", item["fill"]))
+                continue
             if isinstance(item, dict) and set(item) == {"callee"}:
                 require(item["callee"] in roots, "unknown callee")
                 out.append(("callee", item["callee"]))
@@ -127,6 +135,8 @@ def source_shape(loops, copied):
     for item in loops:
         if "callee" in item:
             out += copied.get(item["callee"], [])
+        elif "fill" in item:
+            out.append([])
         else:
             out.append(source_shape(item["loops"], copied))
     return out
@@ -194,6 +204,8 @@ def write_limits(target, limits, callees, *, call, number, plus):
         if not items:
             return call("W.NoTrips")
         (count, inside), *rest = items
+        if count == "fill":
+            return call("W.Kept", trips(rest))
         if count == "callee":
             if inside not in copied:
                 return trips(rest)

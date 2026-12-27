@@ -10613,7 +10613,12 @@ def held_step(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
     case i s: advance(i,s,ls,st,m,budget)
 
 def held_ordinary(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
-  held_step(~advance_step,i,s,ls,st,m,budget)
+  # A left shift by one is a doubled word, never the high half of
+  # a packed pointer. Keep it numeric across rounds of a sizing loop.
+  match i s:
+    case Set{at} Push{Shifted64{x,1n},t}:
+      advance_step(Set{at},Push{Long{shifted_value(x,1n)},t},ls,st,m,budget)
+    case op stack: held_step(~advance_step,op,stack,ls,st,m,budget)
 
 def held_drop(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   held_step(~drop_advance,i,s,ls,st,m,budget)

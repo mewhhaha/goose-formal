@@ -70,6 +70,53 @@ class PartialProofs(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "missing"):
             check.agreed_parts([{"function": "one", "known": ["+missing"]}], {})
 
+    def test_partial_proofs_and_their_callees_run_once(self):
+        requests = json.loads((check.ROOT / "examples/agreed.json").read_bytes())
+        reported = json.loads((check.ROOT / "examples/reported.json").read_bytes())
+        names = [row["function"] for row in [*requests, *reported]]
+        full = json.loads(check.COMPILER_PLAN.read_bytes())
+        by_name = {r["function"]: r for r in [*requests, *reported, *full]}
+        expected = set(names)
+        pending = list(names)
+        while pending:
+            new = {n.lstrip("+") for n in by_name[pending.pop()].get("known", ())} - expected
+            pending.extend(new)
+            expected.update(new)
+        scheduled = []
+
+        def batch(source, plan, *, options):
+            self.assertEqual(options, ["--check-known"])
+            rows = json.loads(plan.read_bytes())
+            members = {row["function"] for row in rows}
+            for row in rows:
+                self.assertTrue({n.lstrip("+") for n in row.get("known", ())} <= members)
+            scheduled.extend(members)
+            folders = {}
+            for row in rows:
+                name = row["function"]
+                folder = folders[name] = plan.parent / name
+                folder.mkdir()  # a second batch cannot silently repeat a function
+                receipt = {"wasm": {}}
+                if name in names:
+                    receipt["partial"] = True
+                if "assumes" in row:
+                    receipt["assumes"] = row["assumes"].split(",")
+                (folder / "receipt.json").write_text(json.dumps(receipt))
+            return folders
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(check, "SELFHOST", Path(tmp), create=True),
+              patch.object(check, "batch", batch), patch.object(check, "run") as run,
+              patch.object(check, "print", create=True),
+              patch("read_rehash.check") as rehash,
+              patch("known_calls.writers", return_value=(1, 1)) as writers):
+            for group in (check.agreed_1, check.agreed_2, check.agreed_3):
+                group(Path(tmp))
+            rehash.assert_called_once_with(Path(tmp) / "life_reads_rehash")
+            writers.assert_called_once_with(Path(tmp) / "cc_run_skip", Path(tmp) / "cc_number", Path(tmp))
+            self.assertCountEqual([c.args[-1].name for c in run.call_args_list], names)
+        self.assertCountEqual(scheduled, expected)
+
 
 class ExampleRuntime(unittest.TestCase):
     names = ["first", "second", "third"]

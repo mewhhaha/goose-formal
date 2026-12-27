@@ -16,6 +16,7 @@ import { lengthMinimum, lengthQuery } from "./length_le.mjs";
 import { loopFunctions, loopFunction } from "./loop_functions.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { stepWriters, stepWriter } from "./step_writers.mjs";
+import { readRehash } from "./read_rehash.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1760,6 +1761,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (name === "life_reads_rehash") {
+  readRehash(call, instance.exports.memory);
 } else if (stepWriters.includes(name)) {
   stepWriter(name, call, instance, {signature, wasm, partial});
 } else if (name === "cg_value_array_receiver") {

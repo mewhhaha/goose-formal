@@ -4661,7 +4661,17 @@ class Projection(KnownCalls, GeneralLoops):
         self.editable.update(record_slots(entry)[i] for i in written or [record_output(entry)])
         # A callee may be read while its caller evaluates an expression.
         outer, self.lifted, self.spent = (self.lifted, self.spent), {}, set()
+        # A scan after a sizing loop must not need to evaluate the
+        # resize merely to find its loop budget. Keep the entry record.
+        frozen = (self.steps and not entry["index"] and
+                  any(n["kind"] == 28 and self.doubling_table(n, self.node(n["right"])) for n in statements))
+        if frozen:
+            initial = record_slots(entry)[record_output(entry)]
+            start = self.hidden_slot(fn, -1 - fn["right"], fn)
+            self.first_versions[fn["id"]] = initial, start
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
+        if frozen:
+            tree = f"G.Let{{{start}n, G.Name{{{initial}n}}, {tree}}}"
         self.lifted, self.spent = outer
         for key in STEP_EFFECTS:
             if key in effect:
@@ -7843,6 +7853,14 @@ class Projection(KnownCalls, GeneralLoops):
             table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
         if table["row"] == 6:
             table["clear"] = True
+        if fill and entry.get("loops"):
+            # Account separately for the fill loop emitted by the compiler.
+            # It executes under the resize plan, without a source loop budget.
+            require(not entry["index"] and self.open_loops.get(fn["id"]) is entry["loops"]
+                    and not entry["emission"]["fits"]
+                    and call in self.siblings(self.node(fn["right"])["first"]),
+                    "expected one top-level fill after a loop")
+            entry["loops"].append({"fill": shift + ordinal})
         entry["emission"]["fits"].append(shift + ordinal)
         return (f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {ordinal}n, "
                 f"G.Fit{{{tab}, G.Pair{{{length}, {cells}}}}}}}}}, ")

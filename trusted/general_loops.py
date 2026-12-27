@@ -305,7 +305,16 @@ class GeneralLoops:
                 if place.written is not None and (place.results or self.steps) and self.types[n["type_id"]]["kind"] == 7:
                     # A borrow shows later changes of its row, and the value that stands for it doesn't.
                     behind = [m for later in tail for m in self.below(later)]
-                    require(not self.written_parts(behind, place.written)[1], "a row is borrowed beside a record that changes")
+                    if self.written_parts(behind, place.written)[1]:
+                        # In a procedure the next immutable Boolean or integer can consume the borrow.
+                        # It cannot keep the reference or change the record, and no
+                        # statement after it may mention the borrowed row.
+                        first = tail[0]
+                        require(self.steps and first["kind"] == 10 and 1 <= first["type_id"] <= 9
+                                and not first["flags"] & 1 and not self.has_effects(self.below(first))
+                                and not self.written_parts(self.below(first), place.written)[1]
+                                and all(m["symbol"] != n["symbol"] for later in tail[1:] for m in self.below(later)),
+                                "a row is borrowed beside a record that changes")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
         if self.is_push(n):
@@ -424,6 +433,25 @@ class GeneralLoops:
         self.bindings[key] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
         return slot
 
+    def doubling_table(self, loop, body):
+        """The table in a procedure's `while 2 * size <= table.len { size <<= 1; }`."""
+        if not self.steps or loop["kind"] != 28:
+            return None
+        test, actions = self.node(loop["left"]), self.siblings(body["first"])
+        if test["kind"] != 19 or test["integer"] != 41 or len(actions) != 1:
+            return None
+        product, length, step = self.node(test["left"]), self.node(test["right"]), actions[0]
+        if (product["kind"] != 19 or product["integer"] != 23 or length["kind"] != 20
+                or not self.builtin(length, "len") or step["kind"] != 36 or step["integer"] != 45):
+            return None
+        factor, name = self.node(product["left"]), self.node(product["right"])
+        dest, shift, table = self.node(step["left"]), self.node(step["right"]), self.node(length["first"])
+        if (factor["kind"] == shift["kind"] == 12 and factor["integer"] == 2 and shift["integer"] == 1
+                and dest["kind"] == name["kind"] == 17 and dest["symbol"] == name["symbol"] >= 0
+                and name["type_id"] == 5 and table["kind"] == 21):
+            return table
+        return None
+
     def general_loop(self, fn, n, tail, scope, place):
         entry = self.functions[fn["id"]]
         self.record(n)
@@ -478,11 +506,17 @@ class GeneralLoops:
                     if m["kind"] == 10 and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"]))):
                         moving = moving | {m["symbol"]}
                 index = moved(inside)
-            require(index is not None, "expected a loop that moves through a table")
-            # In `roots[alts[i].root]` the loop goes through `alts`.
-            while inner_index := moved(self.below(self.node(index["right"]))):
-                index = inner_index
-            table = self.loop_table(self.node(index["left"]), scope)
+            if index is None:
+                # A doubling loop only reads the length. Use the same
+                # visits budget as an indexed loop. Exhaustion faults.
+                base = self.doubling_table(n, body)
+                require(base is not None, "expected a loop that moves through a table")
+            else:
+                # In `roots[alts[i].root]` the loop goes through `alts`.
+                while inner_index := moved(self.below(self.node(index["right"]))):
+                    index = inner_index
+                base = self.node(index["left"])
+            table = self.loop_table(base, scope)
             # The rows of this table also bound the lists that the loop goes through.
             for m in self.below(self.node(n["left"])) if test is not None else ():
                 if m["kind"] == 17 and m["symbol"] in self.local_lists:

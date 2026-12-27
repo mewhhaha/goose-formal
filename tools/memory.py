@@ -39,6 +39,7 @@ LARGE = {
         life_isl_key_hash_i32 life_isl_key_hash_i64 opt_kill_eq_mutable_only parse_accept ws_pack
     """.split(), 5),
     "life_par_vis_mark": 4,
+    "life_reads_rehash": 4,
     "parse_next": 4,
 }
 
