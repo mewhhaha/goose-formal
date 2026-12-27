@@ -2466,6 +2466,7 @@
   {"function": "cg_resolve_pointer", "module": "codegen.goose", "auto": true, "known": ["wb_u"]},
   {"function": "ws_pack", "module": "codegen.goose", "auto": true, "contracts": "step_writers/ws_pack.json"},
   {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_mark_regions.json"},
+  {"function": "cc_indirect", "module": "codegen_c_storage.goose", "auto": true, "contracts": "known/cc_indirect.json", "known": ["cc_frame_size"]},
   {"function": "cc_run_skip", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_skip.json", "known": ["cc_number"]},
   {"function": "cc_run_writer", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_writer.json", "known": ["cc_number"]},
   {"function": "cc_image_padding", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_image_padding.json", "known": ["cc_number"]},

@@ -208,10 +208,13 @@ function width(p, id, depth = 0) {
   return result;
 }
 
+// A recursive layout beyond this small oracle is distinct from a reached bad read.
+class FrameLimit extends Fault {}
+
 // The nodes of a list, which are linked by numbers.
 function* linked(p, id) {
   for (let turns = 0; id >= 0n; id = at(p.nodes, id).next) {
-    if (++turns > 20) throw new Fault(); // It never ends.
+    if (++turns > 20) throw new FrameLimit(); // It never ends.
     yield at(p.nodes, id);
   }
 }
@@ -279,13 +282,13 @@ function recalled(p, id, shift, compute) {
 // Whether the size of a type is known, but not that of its value.
 function oneImage(p, id) {
   const known = own(p, id) & 3n;
-  if (!known) throw new Fault();
+  if (!known) throw new FrameLimit();
   return known === 2n;
 }
 const imageType = (p, id) => recalled(p, id, 2n, type => {
   if (type.kind === TY_ARRAY) return type.array_kind === A_VAR || type.array_kind === A_LIMITED && type.count < 0n;
   if (type.kind !== TY_STRUCT && type.kind !== TY_ENUM || !oneImage(p, id)) return false;
-  if (type.kind === TY_STRUCT) throw new Fault();
+  if (type.kind === TY_STRUCT) throw new FrameLimit();
   return true;
 });
 function selfRun(p, id) {
@@ -293,15 +296,15 @@ function selfRun(p, id) {
   const type = at(p.types, id);
   return type.kind === TY_ARRAY && type.array_kind === A_GROW && recalled(p, type.element, 4n, element => {
     if (element.kind !== TY_STRUCT || !oneImage(p, type.element)) return false;
-    throw new Fault();
+    throw new FrameLimit();
   });
 }
 const tailStruct = (p, id) => recalled(p, id, 24n, type => {
-  if (type.kind === TY_STRUCT) throw new Fault();
+  if (type.kind === TY_STRUCT) throw new FrameLimit();
   return false;
 });
 function frameSize(p, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (id < 0n || id >= BigInt(p.types.length)) return 0n;
   const type = at(p.types, id), done = 1n << 21n;
   if (own(p, id) & done) return type.cc_frame_size_cache;
@@ -309,7 +312,7 @@ function frameSize(p, id, depth = 0) {
   if (imageType(p, id)) size = 24n;
   else if (selfRun(p, id)) size = 32n;
   else {
-    if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+    if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new FrameLimit();
     if (tailStruct(p, id)) size = word64(8n + frameSize(p, at(p.nodes, type.tail).type_id, depth + 1));
     else if (type.kind !== TY_TUPLE) size = type.size;
     else for (const field of linked(p, type.first)) {
@@ -1296,6 +1299,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
   const epochs = name === "life_bump_gval_cell";
   if (slots || saves || abort || span || serialWriter || epochs) counts.outside = 0;
+  const frameCaller = !partial && name === "cc_indirect";
+  const sizes = [4096n, 4097n, -1n];
+  if (frameCaller) counts.unmodeled = 0;
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
@@ -1388,6 +1394,18 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       const [f, flags] = model;
       f.params = (1n << 31n) - 1n - BigInt(f.locals.length);
       f.record_events = flags.cg_dynamic_heap = 1n;
+    }
+    // Choose the size of a cached frame independently of the size of its type.
+    // The other cache entries rule out a special calling convention.
+    const size = frameCaller && model[0].types.length ? sizes.shift() : undefined;
+    if (size !== undefined) {
+      args ??= draw();
+      args[0] = 0n;
+      Object.assign(model[0].types[0], {
+        kind: TY_TUPLE, first: -1n, size: 8n, length_storage: 0n,
+        cc_memo_id: 0n, cc_memo_flags: 4n | 1n << 10n | 1n << 21n | 1n << 24n,
+        cc_frame_size_cache: size,
+      });
     }
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
@@ -1485,9 +1503,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
+      if (frameCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
+    if (size !== undefined) assert.equal(answer, Number(size > 4096n));
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
@@ -1559,7 +1579,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
   const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
-  const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
+  if (frameCaller) {
+    assert(!sizes.length && counts.unmodeled > 0 && counts.faults > 0);
+  }
+  const least = partial || indexed || total || frameCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {
     assert.equal(pathCases.size, 5);
     assert.equal(counts.returns, 20000);

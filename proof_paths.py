@@ -482,6 +482,7 @@ class Search:
                     "Bits_3a_unsigned__below",
                     "Signed_3a_high",
                     "Signed_3a_fits",
+                    "Semantics_3a_frame__allowed",
                     "Semantics_3a_safe",
                     "Semantics_3a_product__fits",
                     "Semantics_3a_product__fits__at",
@@ -1690,6 +1691,11 @@ import ./Assume.bend as U
 
     actual = evaluate(tree)
     if entry:
+        # A caller can use the same rank as a known callee. Split on the
+        # shared Boolean once and leave the recursive calculation to Bend.
+        if capture.known and any(isinstance(rule["requires"], list) and rule["requires"][:1] == ["ranked-frame"]
+                                 for rule in contracts.scope["calls"]):
+            book.opaque.add("Semantics_3a_frame__allowed")
         guard = evaluate(book.invoke("Requires_3a_entry", ()))
         repeat += f"  +env = C.inputs({args})\n"
 

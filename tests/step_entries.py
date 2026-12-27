@@ -168,6 +168,73 @@ def cases(name):
         yield (table, 0, 2, 1, *value), False, False
 
 
+def frame_cases(book, folder):
+    """Check the caller rank, the signed threshold and the changed type table."""
+    import json
+    from changes import reject_wasm
+
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert "partial" not in receipt and {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
+    rule, = receipt["contracts"]["calls"]
+    assert rule["function"] == "cc_frame_size" and rule["requires"][0] == "ranked-frame"
+    assert receipt["contracts"]["entry"]["requires"][3][2] == rule["requires"]
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    empty = atom("EmptyRecord")
+    nodes = rows()
+    changed = rows(rows(7))
+    fuel, limit = book.fuel, book.nodes
+
+    def program(types):
+        return atom("Field", 4, atom("Table", nodes), atom("Field", 5, atom("Table", types), empty))
+
+    def trial(types, width, allowed, answer, final, index=0, key=0):
+        book.fuel, book.nodes = fuel, limit
+        request = atom("Pair", program(types), atom("Pair", atom("Word", key), empty))
+        reply = atom("Pair", atom("Word", width), program(changed))
+        answers = atom("Pair", atom("Pair", request, reply), empty)
+        args = nodes, types, index, answers
+        gate = outcome(book, args, "Requires_3a_entry")
+        assert gate.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (types, gate.pretty())
+        got = outcome(book, args, "Capture_3a_tree")
+        want = atom("Good", atom("Pair", atom("Bit", wrap(str(answer))), program(final)))
+        assert got == book.quote(want), (types, width, got.pretty())
+
+    # Missing and scalar keys skip the frame call. Even a matching
+    # positive answer must leave their table untouched.
+    scalar = rows(rows(3, 0, 0, 0, 0, 0, 0, MAX_COUNT))
+    for index in (MINUS_ONE, 0, 1):
+        trial(scalar, 4097, True, False, scalar, index, index)
+
+    def array(size):
+        return rows(rows(5, 0, 0, 0, 0, 0, 0, size, 0, 1))
+
+    for width in (4096, 4097, MINUS_ONE):
+        trial(array(8), width, True, width == 4097, changed)
+    # A reply for another type defaults to zero and an empty type table.
+    trial(array(8), 4097, True, False, rows(), key=1)
+    # The rank bounds the magnitude of the signed sum, including 32 bytes
+    # of overhead. A shaped answer by itself cannot justify the call.
+    for overhead in (32, 31):
+        trial(array(MAX_COUNT - overhead), 4097, overhead == 32, True, changed)
+    # A cached minimum i64 also has magnitude one too large.
+    for size in (MAX_COUNT, 1 << 63):
+        cached = rows(rows(5, *([0] * 8), 1, *([0] * 15), 1 << 21, size))
+        trial(cached, 4097, size == MAX_COUNT, True, changed)
+    for kind in (8, 9):
+        trial(rows(rows(kind, 0, 0, 0)), 4097, False, True, changed)
+    for first in (MINUS_ONE, 0):
+        trial(rows(rows(13, 0, 0, 0, first)), 4097, first == MINUS_ONE, True, changed)
+
+    reject_wasm(folder, receipt, [
+        ("include a frame of exactly 4096", "42802055", "42802059"),
+        ("unsigned frame size", "42802055", "42802056"),
+        ("replace the struct kind", "2006420851", "2006420751"),
+    ], goal="BACKEND.compiled")
+
+
 def outcome(book, args, function):
     env = book.invoke("Capture_3a_inputs", args)
     expr = book.invoke(function, ())
@@ -292,9 +359,11 @@ def check(name, folder):
     limit = sys.getrecursionlimit()
     fuel, nodes = book.fuel, book.nodes
     try:
-        sys.setrecursionlimit(max(limit, 20_000))
+        sys.setrecursionlimit(max(limit, 40_000 if name == "cc_indirect" else 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
+        if name == "cc_indirect":
+            return frame_cases(book, folder)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
         for args, allowed, answers in cases(name):
