@@ -4513,24 +4513,34 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
-def agreed_parts(requests):
-    """Divide the partial proofs among AGREED_PARTS jobs by the memory they reserve. A proof
-    stays with those whose own proof it uses, since the two are compared."""
+def proof_callees(requests, plan):
+    """Follow all the links checked by --check-known, including calls from full proofs."""
+    called, pending = set(), list(requests)
+    while pending:
+        new = {name.lstrip("+") for name in pending.pop().get("known", ())} - called
+        called |= new
+        pending.extend(plan[name] for name in new)
+    return called
+
+
+def agreed_parts(requests, compiler):
+    """Keep callers together if their batches need any of the same proofs."""
     from tools import memory
-    known = {request["function"]: {name.lstrip("+") for name in request.get("known", ())} for request in requests}
+    own = {request["function"]: request for request in requests}
+    plan = compiler | own
     groups = []
-    for name, callees in known.items():
-        group = {name} | callees & known.keys()
+    for name, request in own.items():
+        group = {name} | proof_callees([request], plan)
         joined = [other for other in groups if other & group]
         groups = [other for other in groups if not other & group] + [group.union(*joined)]
-    # Follow the order of the plan, so that a request at its end moves no other one.
-    order = {request["function"]: i for i, request in enumerate(requests)}
+    # Visit a group at its first partial proof. Appending an independent request
+    # then leaves all existing assignments intact.
+    order = {name: i for i, name in enumerate(own)}
     parts, loads = [set() for _ in range(AGREED_PARTS)], [0] * AGREED_PARTS
-    for group in sorted(groups, key=lambda group: min(map(order.get, group))):
+    for group in sorted(groups, key=lambda group: min(order[name] for name in group if name in own)):
         i = loads.index(min(loads))
-        parts[i] |= group
-        # The job also proves the functions whose proofs these use.
-        loads[i] += sum(memory.LARGE.get(name, memory.USUAL) for name in group.union(*map(known.get, group)))
+        parts[i] |= group & own.keys()
+        loads[i] += sum(memory.LARGE.get(name, memory.USUAL) for name in group)
     return parts
 
 
@@ -4547,16 +4557,12 @@ def agreed(work, index):
         raise AssertionError("a function is listed twice")
     if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
-    mine = agreed_parts([*requests, *reported])[index]
+    mine = agreed_parts([*requests, *reported], compiler)[index]
     requests, reported = ([r for r in plan if r["function"] in mine] for plan in (requests, reported))
     # Some of them use the own proof of a function that they call, which can be another one of
     # them. Prove those beside them, so that the two can be compared.
     own = {request["function"]: request for request in [*requests, *reported]}
-    called, pending = set(), list(own.values())
-    while pending:
-        new = {name.lstrip("+") for name in pending.pop().get("known", ())} - called
-        called |= new
-        pending += [compiler[name] for name in new - own.keys()]
+    called = proof_callees(own.values(), compiler | own)
     linked = [request for name, request in own.items() if "known" in request or name in called] + [
         {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()}
         for name in sorted(called - own.keys())]
