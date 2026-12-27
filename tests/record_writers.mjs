@@ -330,7 +330,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
   const checked = records.length > 1 ? records : records[0];
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
-  let shared = 0;
+  let shared = 0, validPrefixes = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
     let next = tables;
@@ -402,10 +402,13 @@ export function recordWriter(name, call, instance, signature, wasm) {
     });
     assert.equal(Buffer.compare(memory, before), 0, `${name}(${args}) left other memory`);
     counts.returns++;
+    // Independent draws may also return with a negative count. Only the
+    // coupled draws guarantee that all four prefixes satisfy the guard.
+    if (name === "opt_kill_mutable_arrays" && run % 2 === 0) validPrefixes++;
   }
   if (signature.keyed?.length && layouts.flatMap(l => l.observed).filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
   if (name === "opt_kill_mutable_arrays") {
-    assert(counts.outside && counts.faults && counts.returns >= 9500);
+    assert(counts.outside && counts.faults && validPrefixes >= 9500);
     for (const key of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen", "glen", "alen", "mlen", "elen"]) {
       assert(changed.has(key), key);
     }
