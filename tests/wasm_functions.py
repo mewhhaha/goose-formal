@@ -305,6 +305,10 @@ def report(kind, results, silent_share):
     unknown = [entry for r in results for entry in r["unknown"].items()]
     for name, why in unknown:
         print(f"NOT COMPARED {name}: {why}")
+    # These three used to be hidden by the allowance for new input shapes.
+    covered = {"cc_root_component_size", "cc_frame_size", "life_fpw_field_ord"}
+    missing = {name for name, why in unknown} & covered
+    assert not missing, f"lost interpreter input support for {sorted(missing)}"
     assert len(unknown) <= total["functions"] / 50, "teach tests/wasm_functions.mjs these new kinds of input"
     assert len(silent) <= total["functions"] * silent_share, "too many functions without an answer"
     assert total["high"] >= total["answers"] / 10, "too few answers with inputs above 2^31"

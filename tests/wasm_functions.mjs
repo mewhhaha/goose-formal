@@ -752,6 +752,33 @@ const fromEngine = (x, type) => {
 const counts = { answers: 0, high: 0, refused: 0, long: 0, full: 0, changed: 0, accepted: 0 }
 const answered = new Set()
 
+// FieldJoin.trips reduces the loop bound to the visits of a token's
+// text slice. Like S.column, a missing column reads as zero. A missing
+// row or an invalid subview faults, so S.visits gives it no iterations.
+function fieldTrips({ p0: nodes, p1: tokens, p2: text, p9: index }) {
+  const widen = x => BigInt.asUintN(64, BigInt.asIntN(32, x ?? 0n))
+  const node = items(nodes)[BigInt.asUintN(64, index)]
+  if (!node) return 0n
+  const token = items(tokens)[widen(items(node)[3])]
+  if (!token) return 0n
+  const fields = items(token), lo = widen(fields[1]), hi = widen(fields[2])
+  return lo <= hi && hi <= BigInt(items(text).length) ? 1n + hi - lo : 0n
+}
+
+function checkFieldTrips() {
+  const sample = (lo, hi, token = 1n, index = 0n) => fieldTrips({
+    p0: list([list([0n, 0n, 0n, token])]),
+    p1: list([list([]), list([0n, lo, hi])]), p2: list([1n, 2n, 3n]), p9: index,
+  })
+  assert.equal(sample(1n, 3n), 3n)
+  assert.equal(sample(3n, 3n), 1n)
+  assert.equal(sample(2n, 1n), 0n)
+  assert.equal(sample(0n, 4n), 0n)
+  assert.equal(sample(0xffffffffn, 1n), 0n)
+  assert.equal(sample(0n, 2n, 0xffffffffn), 0n)
+  assert.equal(sample(0n, 2n, 1n, 1n), 0n)
+}
+
 /** Compare one run. Return a difference, or whether the interpreter gave an answer. */
 function compare(f, env, main, what, original) {
   place()
@@ -761,6 +788,7 @@ function compare(f, env, main, what, original) {
   model.reset(steps)
   const inputs = { ...randomInputs(f), ...env, m: 1n << 64n }, layout = new Layout(f, inputs)
   layout.addresses = inputs
+  if (f.name === 'life_fpw_field_ord') inputs['G.trips'] = fieldTrips(inputs)
   f.base = i => inputs[f.records[i].pointer]
   let value
   try {
@@ -886,6 +914,13 @@ function prepare(f) {
   if (f.main === null) adopt(f)
   f.call = f.run
   f.run = parse(f.run)
+  if (f.name === 'life_fpw_field_ord') {
+    // Bind only the expression and parameter order covered by FieldJoin.
+    const trips = []
+    visit(f.run, term => { if (term.call === 'G.trips') trips.push(term) })
+    assert.deepStrictEqual(trips, [parse('G.trips(C.tree(), C.inputs(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9))')])
+    checkFieldTrips()
+  }
   f.inputs = parse(f.inputs)
   f.params = f.params ? f.params.split(/, (?=\+?\w+: )/).map(p => p.replace(/^\+/, '').split(': ')) : [];
   [f.arguments, f.results] = signature(f.main)
@@ -909,7 +944,10 @@ function prepare(f) {
   f.numbers = [1n, ...new Set(Object.values(code).flatMap(constantsOf))]
   f.code = code
   const names = {}
-  for (const [name, body] of Object.entries(f.constants)) if (/^(queries|leaves|recursion|plan|target\d+)$/.test(name)) names[name] = evaluate(parse(body), names)
+  for (const [name, body] of Object.entries(f.constants)) {
+    if (/^(queries|leaves|recursion|helper|plan|target\d+)$/.test(name)) names[name] = evaluate(parse(body), names)
+  }
+  if (Object.hasOwn(names, 'helper')) assert(Object.hasOwn(f.bodies, indexOf(names.helper)), 'unbound frame helper')
   f.constants = names
   const { env, bytes } = assemble(f, code)
   Object.assign(f, { env, bytes, corpus: [] })
