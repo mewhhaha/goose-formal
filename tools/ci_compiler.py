@@ -51,7 +51,6 @@ SLOW = {
     "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
-    "check_binding_at", "check_interval_at",
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
     "wb_u", "same_name", "operation_array_operand", "operation_field_operand", "cache_sp_i64",
     "cache_sp_u8", "cg_terminal", "cg_record_initializer", "cg_hoist_array_types_disjoint",
@@ -61,7 +60,6 @@ IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
 # Seconds of a runtime check whose changed bodies need new verdicts.
 RUNTIME_SECONDS = {
-    "check_binding_at": 60, "check_interval_at": 60,
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
     "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
