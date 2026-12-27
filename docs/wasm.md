@@ -3072,6 +3072,40 @@ the full parent path as a bound even for a successful early return.
 These are statements about finite interpreter runs. The Wasm binary
 has no budget counter.
 
+### Looking for an unconditional push
+
+`opt_for_unconditional_push_sym` keeps the block's statement index in
+local 14 and tests a separate candidate in local 15. When the statement
+is an expression statement, the candidate becomes its left child. The
+kind, symbol, builtin bit, builtin number and first argument tests must
+all refer to the candidate. A failed test advances from the statement.
+
+Run `python3 tests/push_cursor.py path/to/module.json` on an `-O2`
+compiler archive. [The step proofs](../tests/push_cursor) use the checked
+loop body and slices of the linked Wasm. They compare the block check,
+initial index, conditional assignment, short-circuit guard and next link
+for arbitrary node and symbol rows, including bad indices. One prefix
+executes the assignment and all guard tests together. The successful
+guard passes the candidate's first argument to the inlined receiver walk.
+The backedge proof still works after `W.forgotten` erases every local
+assigned earlier in that loop body, including in the inlined receiver
+walk and array fill.
+
+The quoted machine treats the recursive call as a fault. The source
+projection stops at the local `i64[16]` used by
+`opt_for_body_clean_for_push`. There is no whole-function receipt or
+proof of that recursive call.
+
+A witness separates three indices. Statement 1 contains expression 2
+and points to statement 3, while expression 2 points to 0. The Wasm
+backedge normally reuses local 15 for a table header. Moving the header
+to local 16 preserves the result. With that change in place, loading the
+next link via local 15 now reads a valid row and produces the wrong
+answer. [The engine test](../tests/push_cursor.mjs) also runs the complete
+caller, including cases where one candidate fails and a later one wins.
+It checks that unreachable invalid indices are skipped and that reaching
+an invalid index aborts.
+
 ### Searching an updated table
 
 [`type_link`](../examples/tables/type-link/BACKEND.bend) searches a chain
