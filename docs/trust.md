@@ -531,13 +531,25 @@ A function may also search the array before it pushes, as
 [cg_ws_push_unique_res](../examples/lists/push-unique-from/LAWS.bend) do.
 The source projection accepts one such loop, over the elements or over
 `start..array.len`, whose only action is to return at an element that
-passes a test. The interpreter runs the compiled loop only if its body has
-no store, frame, or memory growth. Each visit has to leave the loop, leave
+passes a test. The interpreter forbids stores to the array, frame changes
+and memory growth in the loop. Each visit has to leave the loop, leave
 the function or continue with another cursor. A visit may read the array
 and the read-only records. The visits that go on are at most as many as the
 array has elements, then one more visit may leave the loop. Anything longer
 is a fault. A search that starts at a negative index has no result unless
 it returns early, even if its test reads no element.
+
+[wchk_add_mdep](../examples/lists/push-dependency/LAWS.bend) compares
+two identifiers in the same row. A negative identifier or an existing
+pair leaves the array unchanged. Otherwise the function appends the pair.
+The compiler reserves a 16-byte frame. A visit can copy a single eight-byte
+row into the first half. The interpreter checks the current row index and
+two consecutive four-byte columns. The copy is private to the visit. A
+load at byte zero or four requires the copy, and a call or nested loop
+cannot make the store. A miss builds the pending row in the second half
+at bytes eight and twelve. The append must copy both columns together
+after the pool reservation. These are the only scratch writes admitted
+by this search and append path.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its
@@ -1374,6 +1386,71 @@ records, or if the loop returns a value. A `for` loop over a table copies
 its row at the start of each round, so a store to that row does not
 change the copy.
 
+In [`lin_fresh_remove`](../tests/fresh_remove.mjs) the source scans the
+original rows of `linear_fresh` once. It copies each retained word to
+the write cursor. The limit is the original length plus one, including
+the exit test. The last statement resizes the array only if it got
+shorter. The compiled body of that conditional still contains the fill
+loop for growth. The capture and kernel recognize a single resize call
+inside a final `if` with no `else`, including an implicit return wrapped
+around the `if`. They mark the fill after the scan. The fill has no
+source rounds to spend, even when the conditional is skipped.
+
+The [checks](../tests/fresh_remove.py) reject a wrong limit, a reordered
+fill and changes to the scan, write cursor, resize guard and published
+length. This is a partial agreement proof under the procedure's storage
+assumptions. It does not claim that every input reaches an answer.
+
+The [read table rebuild](../tests/read_rehash.mjs) first sizes the bucket
+array. Its loop `while 2 * count <= l.reads.len { count <<= 1; }` has no
+moving subscript. Both readers use the number of input rows plus one as
+its limit, as they do for the subsequent scan. The machine also has a
+loop between them to fill the bucket array with -1. The capture marks
+it by the field of the filled array. The kernel checks the position and
+field against the checked statements. `W.Kept` leaves that loop for the
+resize rule to check, without consuming either source limit. When a
+procedure sets a local to an i64 shifted left by one, the machine keeps
+the low 64 bits as a number. The [shift checks](../tests/read_rehash.py)
+prove the result for arbitrary input words and exercise the separate
+shift by 32 used when packing a pointer.
+
+Each round of the scan borrows a row, computes its bucket, then rewrites
+a link in the same row. The [readers](../tests/read_rehash.py) allow this
+only when any use of the borrow is in the next statement, an immutable
+integer or Boolean binding with no effects. The sizing loop keeps a
+second version of the record for the scan limit, so both readers apply
+this restriction even to a live index. An ordinary loop with one version
+can save a checked index and use it to read the updated row.
+The theorem covers the projected fields of the rows. The runtime test compares
+the whole memory, including the answer byte of each row. This rebuild reads
+the original rows directly.
+
+The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
+exceeds twice the next list count. It copies the old slots to an empty
+local array, clears the table, fills it and scans the copy. A collision
+starts a second loop that probes the new table. Each of the three source
+loops has a limit of one more than the number of input slots, independently
+of the count or the size of the new table. This is a partial agreement
+theorem. It gives no termination guarantee for arbitrary counts or full
+tables.
+
+Both readers require a single whole-table append into a fresh local and
+a single final scan of that local by value. The checked syntax includes
+the declared element type. The [machine](../src/Wasm.bend) keeps the
+snapshot only after a copy from this table, into a newly opened channel,
+using the byte count for 16-byte rows. It checks publication of the
+cursor and length in that order. The channel must be free, disjoint from
+other storage and large enough for the copy. The kernel checks the
+`table_snapshot` reservation against the opening instruction. Even a
+kernel-only replay rebuilds the caller obligations and checks the
+reservation. The first 24 bytes of the frame hold the local header.
+The next 16 hold one scanned row and the last 16 hold the draft for the
+fill. Each replacement must copy a complete row. A continue may restore
+the current channel depth. At the end the code must restore the incoming
+depth and the frame.
+The [machine checks](../tests/FitCases.bend) distinguish these depths and
+refuse stale cursors, early publication and reads after release.
+
 A round may also add rows, or call a function that writes to the record, as
 [`cg_branch`](../examples/reported.json) does when it finds its label. The value
 then holds the written records as a whole, and a return in a round leaves with the
@@ -1720,8 +1797,11 @@ For a record fill the machine checks every store against the layout of the array
 The draft starts at the frame base and fills consecutive columns in order, without padding. Each loop visit
 copies exactly one whole draft to its own destination. It cannot change the draft, move the frame or replace
 the copy with a single store across several columns. The `coro_path_pop` proof checks the optimized code for
-a four-field draft with three default sentinels. Its guard only permits shortening. `tests/FitCases.bend`
-also checks a growing array, including the contents of two new rows and the old prefix.
+a four-field draft with three default sentinels. Its [entry condition](../examples/step_writers/coro_path_pop.json)
+requires a 32-bit length only when the cursor shortens the path. Negative cursors and cursors at or beyond
+the current end leave the record alone, even for a cursor larger than a Wasm length. The
+[tests](../tests/coro_pop.py) compare the entire retained prefix. `tests/FitCases.bend` also checks a
+growing array, including the contents of two new rows and the old prefix.
 
 The layout `Elastic` in the function's inputs marks the arrays that the source resizes, and `Fitting` faults on any
 other array. The layout audit writes the mark from the checked source. A caller can't use such a function by its own
@@ -2621,7 +2701,27 @@ this reading even if a known shape fits. The automatic proof needs that
 for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
 also fits a shape that has only handwritten proofs.
 
-Every loop runs a limited number of rounds, taken from the inputs: one
+A read-only query may declare several mutable local integer arrays before
+its loops. Both readers require the explicit form
+`var row: i64[N] = [0; N]`, with the same literal length in both places
+and 1 to 65 cells. They check the element type, fixed layout and byte size.
+Each array starts as a table of N singleton rows. `row[j]` reads its
+sole column, and `row[j] = v` replaces that cell and rebinds this array
+alone. A negative or out-of-range index faults. There is no growing,
+aliasing or copying by reference in this rule. Arrays remain local to the
+query.
+
+An integer loop that moves through such an array gets N visits plus a
+final test. `S.allowed` can defer unfolding until an argument is known.
+Every value of that argument still gives N + 1 rounds. The evidence
+also lists a separate loop for each optimized zero initializer. The
+source repeat constructs a table directly. The Wasm theorem has to
+show that the actual filling loop finishes, including its last cell.
+The [small array test](../tests/fixed_rows.py) checks a nested recurrence
+and a changed rotation against optimized executions, including a separate
+out-of-bounds test of both readers.
+
+For loops through input data, the interpreter allows one round
 for each element of the slice or row of the table that it moves through,
 and one for the last test. The capture picks the slice or table that the
 loop runs over, or else the first one read at an index the loop changes, such
@@ -2670,8 +2770,35 @@ The model compares an `i64` with a written `-2^k` in `S.against`, the same
 order as elsewhere, which waits for the other operand so that a checker never
 writes out the constant.
 
-Not covered are writes, table growth, records built by the
-function, and loops that move through nothing the inputs bound.
+This profile excludes writes to caller storage, table growth, records
+built by the function, and loops with no supported bound.
+
+A read-only `while` loop with only 64-bit integer arguments can use
+a fixed bound when its test reads a local that the body assigns. It
+gets 64 body visits and one final test. A further visit faults. The
+first argument delays expansion of the loop, without changing that
+bound. The Wasm statement uses the same 65 visits.
+
+For [opt_add_bits](../examples/loops/carry-addition/LAWS.bend), the
+[carry proof](../src/CarryRounds.bend) shows why the loop finishes.
+With each update, the carry gains another low zero bit. The
+[sum proof](../src/CarrySum.bend) shows that the exclusive bits and
+the shifted carry preserve the sum modulo the word width. Together
+these give totality and the wrapped sum for every pair of inputs.
+The [controls](../tests/word_loops.py) change the bound in both
+directions, the carry, the step and the exit.
+
+A counted walk can return an input row by value. In `check_binding_at`
+and `check_interval_at`, each round follows a link and increments a
+counter. After the loop, the function indexes the table once more and
+returns all columns of that row. Both proofs use one more round than
+there are input rows, including the final test. The requested index
+can exceed that bound, the links can cycle, or the final subscript can
+be invalid. These are [partial proofs](../examples/agreed.json), with
+agreement only where the bounded source gives an answer. The
+[tests](../tests/counting_rows.py) change the limit, step, exit and
+final copy, and [run both bodies](../tests/counting_rows.mjs) with
+cyclic and terminating chains.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
 meaning with native runs, including programs that have to fault and loops
@@ -2691,6 +2818,13 @@ function that writes a field before it reads an input would give another
 answer if the caller passed the input's own address, as in `a = f(a)`. A
 record parameter without `&` is an address as well. The proof of a
 function doesn't check its callers.
+
+For a record built by the function, Wasm receipts must use format 8.
+Both full and kernel-only replay rebuild the caller conditions from the
+checked rows and the verified ABI. The conditions must name the record,
+give its packed size and require the separation above. Regenerate older
+receipts that described such an output as a 16-byte cursor. A function
+that actually returns a cursor keeps its original calling convention.
 
 The proof also assumes that the reserved frame fits above the incoming
 stack pointer. The compiler emits a check for it, but neither the check

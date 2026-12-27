@@ -1,0 +1,8 @@
+[
+  {"function": "diag_tok_err", "requires":
+    ["||", ["||", ["negative", "name_tok"], ["signed>=", "name_tok", ["len", ["field", "p", "tokens"]]]],
+      ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "name_tok", "start"]],
+                    ["widen", ["cell", ["field", "p", "tokens"], "name_tok", "end"]]],
+             ["<=", ["widen", ["cell", ["field", "p", "tokens"], "name_tok", "end"]],
+                    ["len", ["field", "p", "text"]]]]]}
+]

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import ci_regression as ci
 from ci_regression import check
+from tools import ci_agreed
 
 
 class PartialProofs(unittest.TestCase):
@@ -41,32 +42,37 @@ class PartialProofs(unittest.TestCase):
                 self.assertEqual(after, before)
             self.assertEqual(self.owners(list(reversed(agreed + self.reported))), before)
 
+    # Use fixed hints for these small graphs. The real endpoints move
+    # to the full plan as their entry conditions are proved.
+    @patch.object(ci_agreed, "HOMES", (("left",), ("right",), ("other",)))
     def test_bridge_moves_only_one_endpoint(self):
-        left, right = "lin_real_fn", "life_class_slot"
-        before = self.owners(self.agreed + self.reported)
+        left, right = "left", "right"
+        rows = self.agreed + [dict(function=n) for n in (left, right, "other")] + self.reported
+        before = self.owners(rows)
         self.assertNotEqual(before[left], before[right])
         for known in ([left, right], ["+" + right, left]):
             bridge = {"function": "bridge", "known": known}
-            after = self.owners([*self.agreed, bridge, *self.reported])
+            after = self.owners([bridge, *rows])
             self.assertEqual(after["bridge"], after[left])
             self.assertEqual(after[left], after[right])
             moved = {name for name in before if before[name] != after[name]}
             self.assertIn(moved, ({left}, {right}))
 
+    @patch.object(ci_agreed, "HOMES", (("left",), ("right", "peer"), ()))
     def test_majority_and_full_callee_chains(self):
         # A partial reachable via a full dependency also needs its own row
         # in the caller's job. A shared full-only dependency imposes no tie.
-        rows = [dict(function="lin_real_fn", known=["+full"]),
-                dict(function="life_class_slot", known=["+cc_has_capture"]),
-                dict(function="cc_has_capture", known=["life_class_slot"])]
-        self.compiler["full"] = dict(function="full", known=["+middle"])
-        self.compiler["middle"] = dict(function="middle", known=["full"])
+        rows = [dict(function="left", known=["+full"]),
+                dict(function="right", known=["+peer"]),
+                dict(function="peer", known=["right"])]
+        self.compiler = {"full": dict(function="full", known=["+middle"]),
+                         "middle": dict(function="middle", known=["full"])}
         before = self.owners(rows)
-        self.assertNotEqual(before["lin_real_fn"], before["life_class_slot"])
+        self.assertNotEqual(before["left"], before["right"])
         rows[1]["known"].append("full")
         self.assertEqual(self.owners(rows), before)
-        self.compiler["middle"]["known"].append("life_class_slot")
-        self.assertEqual(set(self.owners(rows).values()), {before["life_class_slot"]})
+        self.compiler["middle"]["known"].append("right")
+        self.assertEqual(set(self.owners(rows).values()), {before["right"]})
 
     def test_unlisted_component_keeps_its_leaf(self):
         leaf = dict(function="unlisted_leaf")
@@ -80,7 +86,6 @@ class PartialProofs(unittest.TestCase):
         self.assertEqual({k: other[k] for k in after}, after)
 
     def test_invalid_assignments(self):
-        from tools import ci_agreed
         hints = [name for part in ci_agreed.HOMES for name in part]
         self.assertEqual(len(hints), len(set(hints)))
         with self.assertRaisesRegex(AssertionError, "listed twice"):
@@ -108,7 +113,7 @@ class PartialProofs(unittest.TestCase):
                     self.assertIn(name, self.compiler)
                     dependencies.append(name)
                 folder = work / name
-                folder.mkdir(exist_ok=True)
+                folder.mkdir()  # No later batch may repeat this proof.
                 receipt = dict(partial=row.get("partial"), wasm={}, assumes=row.get("assumes", "").split(","))
                 (folder / "receipt.json").write_text(json.dumps(receipt))
                 output[name] = folder
@@ -116,14 +121,27 @@ class PartialProofs(unittest.TestCase):
 
         with (tempfile.TemporaryDirectory() as tmp, patch.object(check, "SELFHOST", Path(tmp), create=True),
               patch.object(check, "batch", batch), patch.object(check, "run") as node,
+              patch("read_rehash.check") as rehash, patch("list_rehash.check") as rebuild,
+              patch("counting_rows.check") as counted, patch("fresh_remove.check") as fresh,
               patch("known_calls.writers", return_value=(0, 0)) as forged, patch.object(check, "print", create=True)):
             work = Path(tmp)
             for i in range(check.AGREED_PARTS):
                 ci.GROUPS[f"regression-agreed-{i + 1}"][0](work)
             self.assertCountEqual(executed, list(own))
-            # The current hints keep each shared full proof in a single batch.
-            from tools import ci_agreed
-            self.assertCountEqual(dependencies, ci_agreed.callees(own.values(), self.compiler) - own.keys())
+            # Compute the expected closure independently of the scheduler.
+            by_name = {**self.compiler, **own}
+            expected = set(own)
+            pending = list(own)
+            while pending:
+                new = {n.lstrip("+") for n in by_name[pending.pop()].get("known", ())} - expected
+                pending.extend(new)
+                expected.update(new)
+            self.assertCountEqual(dependencies, expected - own.keys())
+            rehash.assert_called_once_with(work / "life_reads_rehash")
+            rebuild.assert_called_once_with(work / "life_list_rehash")
+            self.assertCountEqual([c.args[0].name for c in counted.call_args_list],
+                                  ["check_binding_at", "check_interval_at"])
+            fresh.assert_called_once_with(work / "lin_fresh_remove")
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
             forged.assert_called_once_with(work / "cc_run_skip", work / "cc_number", work)

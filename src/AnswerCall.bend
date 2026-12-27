@@ -25,6 +25,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Plain{_}: match ok:
     case Call{} W.FinalAppend{_,_,_}: match ok:
     case Call{} W.Copying{_,_,_}: match ok:
+    case Call{} W.WordFrame{_,_,_}: match ok:
     case Call{} W.Editing{W.Flag{_},fields}: match ok:
     case Call{} W.Editing{W.Small{_},fields}: match ok:
     case Call{} W.Editing{W.Large{_},fields}: match ok:
@@ -136,6 +137,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Plain{_}: match ok:
     case Member{} W.FinalAppend{_,_,_}: match ok:
     case Member{} W.Copying{_,_,_}: match ok:
+    case Member{} W.WordFrame{_,_,_}: match ok:
     case Member{} W.Editing{W.Flag{_},fields}: match ok:
     case Member{} W.Editing{W.Small{_},fields}: match ok:
     case Member{} W.Editing{W.Large{_},fields}: match ok:

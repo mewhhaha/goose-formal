@@ -1345,6 +1345,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_mul_safe":
         import division
         division.product_guard(folder)
+    elif name == "check_effect_remove":
+        import effect_remove
+        effect_remove.check(folder)
     elif name == "check_align":
         import division
         division.check(folder)
@@ -1415,10 +1418,18 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
+    elif name == "opt_add_bits":
+        import word_loops
+        word_loops.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "validation_c_nested_ref":
+        import nested_ref
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        nested_ref.check(folder)
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
-    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+    elif name in ("expansion_hide", "life_named_result_push", "wchk_add_mdep", "ws_push_unique_i32", "cg_ws_push_unique_res"):
         import array_push
         array_push.check(folder)
     elif name in ("life_paged_set", "life_par_sr_set", "life_par_ss_set"):
@@ -1661,7 +1672,7 @@ def compiler_runtime(name, folder):
         linear_lookup.check(folder)
     elif name in ("life_paged_get", "life_par_sr_get", "life_par_ss_get"):
         paged.check(folder)
-    elif name in known_calls.COMPILER:
+    elif name in known_calls.ENGINE:
         # tests/wasm_functions.py compares these with the engine, with the callees' real code.
         pass
     elif name in word_ops.CASES:
@@ -1713,11 +1724,31 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "life_mod_map_get":
+        import module_map
+        module_map.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name in ("lin_real_fn", "lin_in_trusted"):
+        import stack_scan
+        stack_scan.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name in ("life_class_slot", "life_target_activation"):
+        import lifetime_scan
+        lifetime_scan.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_walk_set_has":
+        import walk_set
+        walk_set.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     else:
-        if name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
+        if name == "coro_path_pop":
+            import coro_pop
+            coro_pop.check(folder)
+        elif name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
-                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "ws_pack", "cg_mark_regions"):
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
+                    "ws_pack", "cg_mark_regions"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
@@ -4497,6 +4528,10 @@ def library_checks(work):
     reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]
     for init in (readers["reader"], verify(LIBRARY, "reader", ROOT / "examples/reader_init", "--wasm", "-O0")):
         run("node", ROOT / "tests/wasm.mjs", init)
+        receipt = json.loads((init / "receipt.json").read_bytes())
+        outputs = [s for s in receipt["assumptions"] if s.startswith("The extra output address")]
+        obligation = "The extra output address denotes a writable 16-byte cursor disjoint from all inputs."
+        assert outputs == ([obligation] if receipt["wasm"]["result_abi"] == "indirect" else [])
     borrow, consume = readers["read_bytes", "const u8[:],i64,i64"], readers["read_bytes", "Reader&,i64"]
     field, name_cursor = readers["read_name", "const u8[:],i64,i64"], readers["read_name", "Reader&,i64"]
     run(CLI, "replay", name_cursor / "receipt.json")
@@ -4578,6 +4613,10 @@ def writer_checks(work):
     loop_calls.verify(GOOSEW)
     import local_lists
     local_lists.fixture(GOOSEW)
+    import fixed_rows
+    fixed_rows.fixture(GOOSEW)
+    import word_loops
+    word_loops.readers(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
@@ -4636,6 +4675,18 @@ def agreed(work, index):
             raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in own:
             run("node", ROOT / "tests/wasm.mjs", folder)
+            if name == "life_reads_rehash":
+                import read_rehash
+                read_rehash.check(folder)
+            elif name == "life_list_rehash":
+                import list_rehash
+                list_rehash.check(folder)
+            elif name in ("check_binding_at", "check_interval_at"):
+                import counting_rows
+                counting_rows.check(folder)
+            elif name == "lin_fresh_remove":
+                import fresh_remove
+                fresh_remove.check(folder)
     if "cc_run_skip" in own:
         import known_calls
         pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)

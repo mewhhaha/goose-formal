@@ -65,6 +65,16 @@ SHARED = {
 }
 
 
+# Literal products need their bit operations shared as well. If a
+# repeated xor contains a product only once, count() sees the product
+# only once regardless of how often the xor is printed.
+PRODUCT = "Semantics_3a_by__literal"
+PRODUCT_PARTS = {
+    PRODUCT: "Nat", "Bits_3a_masked": "Nat", "Bits_3a_exclusive": "Nat",
+    "Semantics_3a_within": "S.Value", "Semantics_3a_checked": "S.Value",
+}
+
+
 # Terms share their parts, so each part is looked at once.
 UNBOUND = {}
 # Source trees and environments. They get a name only in a proof whose goals repeat them many times.
@@ -118,6 +128,7 @@ class Text:
         self.params = params
         self.prefix = prefix
         self.local = local
+        self.product = False
         self.uses = {}
         self.names = {}
         self.definitions = []
@@ -127,6 +138,8 @@ class Text:
     def count(self, term):
         if not term.args or term.name == "#":
             return
+        if term.name == PRODUCT:
+            self.product = True
         self.uses[term] = self.uses.get(term, 0) + 1
         if self.uses[term] == 1:
             for child in term.args:
@@ -185,6 +198,8 @@ class Text:
             return self.names[term]
         text = self.plain(term)
         kind = SHARED.get(head(term))
+        if self.product and not kind:
+            kind = PRODUCT_PARTS.get(head(term))
         often = self.uses.get(term, 0) > 1 and len(text) > 60
         if self.light and len(text) >= self.LONG:
             kind, often = kind or HEAVY.get(term.name), True

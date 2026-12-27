@@ -79,6 +79,23 @@ BODIES = {
         ("a store in the read-only record", [("2001411810fd172103", "200041003602002001411810fd172103")],
          (node(18), array(5), 0), None),
     ],
+    "wchk_add_mdep": [
+        ("empty", [], ([], 1, 2), [[1, 2]]),
+        ("negative source", [], ([], (1 << 32) - 1, 2), []),
+        ("negative module", [], ([[1, 2]], 1, 1 << 31), [[1, 2]]),
+        ("two different rows", [], ([[1, 3], [3, 2]], 1, 2), [[1, 3], [3, 2], [1, 2]]),
+        ("last row", [], ([[2, 1], [1, 2]], 1, 2), [[2, 1], [1, 2]]),
+        ("first row", [], ([[1, 2], [2, 1]], 1, 2), [[1, 2], [2, 1]]),
+        ("miss a duplicate", [("4200210b", "4201210b")], ([[1, 2]], 1, 2), [[1, 2], [1, 2]]),
+        ("read the first field twice", [("1741046a410410", "1741006a410410")], ([[1, 2]], 1, 2), [[1, 2], [1, 2]]),
+        ("bad row stride", [("a741086c6a", "a741046c6a")], ([[1, 2]], 1, 2), None),
+        ("drop the row copy", [("2900003700000240", "2900001a1a0240")], ([[1, 2]], 1, 2), None),
+        ("copy back into the array", [("21072006410810", "21072007410810")], ([[1, 2]], 1, 2), None),
+        ("overlapping temporary rows", [("200341086a2205", "200341046a2205")], ([], 1, 2), None),
+        ("second field offset", [("200541046a2106", "200541026a2106")], ([], 1, 2), None),
+        ("publish the search copy", [("2005410810fd17290000", "2003410810fd17290000")], ([[1, 2]], 2, 1), None),
+        ("write source twice", [("210620022107", "210620012107")], ([], 1, 2), [[1, 1]]),
+    ],
     "ws_push_unique_i32": [
         ("a new value", [], (array(5, 6, 5), 9), array(5, 6, 5, 9)),
         ("a value of the array", [], (array(5, 6, 5), 6), array(5, 6, 5)),
@@ -279,6 +296,7 @@ EXAMPLES = {
         (([], array(5), 0), False, None),
         ((node(18), array(5), -1), False, None),
     ],
+    "wchk_add_mdep": [(args, True, rows) for _, edits, args, rows in BODIES["wchk_add_mdep"] if not edits],
     "ws_push_unique_i32": [(args, True, rows) for _, edits, args, rows in BODIES["ws_push_unique_i32"] if not edits],
     "cg_ws_push_unique_res": [(args, rows is not None, rows) for _, edits, args, rows in BODIES["cg_ws_push_unique_res"]
                               if not edits],
@@ -288,9 +306,19 @@ CHANGES = {
     "expansion_hide": ("Target.execution", "the id", "2001210a2007410810fd17200a370300200641086a2107427f210a",
                        "427f210a2007410810fd17200a370300200641086a21072001210a"),
     "life_named_result_push": ("Target.execution", "the kind of names", "2003ac4211570d01", "2003ac4212570d01"),
+    "wchk_add_mdep": ("visits", "compare the same column twice", "1741046a410410", "1741006a410410"),
     "ws_push_unique_i32": ("Target.execution", "the first element", "42002109", "42012109"),
     "cg_ws_push_unique_res": ("visits", "the test of the value", "0251450d00", "0252450d00"),
 }
+
+
+def check_dependency_push(folder, record):
+    reject_wasm(folder, record, [
+        ("skip source zero", "20014100480d00", "200141004c0d00"),
+        ("overwrite the search copy", "200341086a2205", "200341046a2205"),
+        ("write the source twice", "210620022107", "210620012107"),
+        ("push the search copy", "2005410810fd17290000", "2003410810fd17290000"),
+    ])
 
 
 def check(folder):
@@ -303,6 +331,8 @@ def check(folder):
     check_examples(folder, [(arguments(*args), allowed, result(rows) or "S.Fault{}") for args, allowed, rows in EXAMPLES[name]])
     goal, *change = CHANGES[name]
     reject_wasm(folder, record, [change], goal)
+    if name == "wchk_add_mdep":
+        check_dependency_push(folder, record)
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), folder / "Module.wasm",
                     str(record["wasm"]["function_index"]), name], check=True)
 

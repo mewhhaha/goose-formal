@@ -73,28 +73,32 @@ def tell_apart(ir, root, original, changes):
         node[key] = prior
 
 
-def reject_stale_source(folder, ir, root, original, changes):
-    """A different procedure may be readable, but cannot reuse the original source."""
+def reject_stale_source(folder, ir, root, original, changes, *, reading=None, function=None):
+    """Read the changed program the same way, then check it against the original source."""
     data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
     syntax.check_syntax(original.evidence, original.checked_rows, data)
+    general = original.evidence.get("general", False)
+    expected = reading
+    if expected is None:
+        expected = "+" if general else "$=" if "module_record" in ir else "="
+    name = function or original.evidence["function"]
     saved = original.modules()["Capture.bend"]
     for node, key, wrong in changes:
         prior = node[key]
         assert prior != wrong
         node[key] = wrong
         try:
-            other = capture.capture_root(ir, root)
-            expected = "$=" if "module_record" in ir else "="
+            other = capture.capture_root(ir, root, general=general)
             assert other.reading == expected and other.modules()["Capture.bend"] != saved
             try:
                 syntax.check_syntax(other.evidence, other.checked_rows, data)
             except ValueError as exc:
-                assert f"{original.evidence['function']} differs from checked syntax" in str(exc), exc
+                assert f"{name} differs from checked syntax" in str(exc), exc
             else:
                 raise AssertionError(f"accepted stale source at {node['id']}.{key}")
         finally:
             node[key] = prior
-    print("Rejected stale source for", len(changes), "different procedures")
+    print("Rejected stale source for", len(changes), "changed programs")
 
 
 def reached(proof, names):
@@ -109,18 +113,19 @@ def reached(proof, names):
     return seen
 
 
-def reject_ir(ir, root, changes):
+def reject_ir(ir, root, changes, *, general=False):
     for node, key, wrong in changes:
         prior = node[key]
         assert prior != wrong
         node[key] = wrong
         try:
-            capture.capture_root(ir, root)
+            capture.capture_root(ir, root, general=general)
         except ValueError:
             pass
         else:
             raise AssertionError(f"accepted changed source at {node['id']}.{key}")
-        node[key] = prior
+        finally:
+            node[key] = prior
     print("Rejected", len(changes), "changes to checked IR")
 
 
@@ -313,7 +318,11 @@ def quoting(folder, record, target, callee=None):
                                  variables=variables, copies=bool(copies))
         words = {f["function"] for f in evidence.get("functions", []) if "known" in f and f["params"][-1:] in ([4], [8])}
         last = {e["function_index"] for e in record["wasm"].get("callees", []) if e.get("name") in words}
-        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last).declaration(index)
+        changed = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes, word_last=last,
+                                 local_text=callee is None and "local_text" in evidence["functions"][0])
+        if any("loops" in fn for fn in evidence["functions"]):
+            changed.loop_products()
+        code = changed.declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
 

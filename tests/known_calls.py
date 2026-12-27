@@ -20,10 +20,10 @@ from wasm_functions import load_gooxedo
 
 SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.json"
 PARTIAL = ROOT / "examples/known/partial.goose"
-# The compiler functions that are proved this way. tests/wasm_functions.py
-# runs them in the engine, together with the callees' real code.
-# The collector also has a dedicated full-memory test in step_writers.mjs.
-COMPILER = {"opt_collect_name", "cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
+# tests/wasm_functions.py runs these callers with the callees' real code.
+ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
+# The collector and pointer writer have full-memory checks in step_writers.mjs.
+COMPILER = ENGINE | {"cg_resolve_pointer", "opt_collect_name"}
 
 
 def command(*args):
