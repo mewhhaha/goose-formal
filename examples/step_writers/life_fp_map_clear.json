@@ -1,0 +1,1 @@
+[{"function": "life_fp_map_clear", "requires": ["each", "i", ["field", "m", "touched"], 0, ["field", "m", "touched_len"], ["<", ["widen", ["cell", ["field", "m", "touched"], "i", "value"]], ["len", ["field", "m", "keys"]]]]}]

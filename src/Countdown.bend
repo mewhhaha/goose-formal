@@ -14,6 +14,7 @@ import ./Signed.bend as Z
 import ./Visits.bend as V
 import ./SignedOrder.bend as O
 import ./SignedGroups.bend as G
+import ./Threshold.bend as T
 
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
@@ -88,6 +89,21 @@ def bounded(+size: Nat, small: {Z.high(63n,size) == False{} : Bool}) -> Z.Below(
   P.below(63n,size,
     %Equal.sym(Bool,Z.high(63n,size),False{},small) : {S.bit(Bool.not(_)) == S.bit(True{}) : S.Value}
     {==})
+
+# A lookup returns base plus an index, or base plus the old length
+# after an append. One bound on the mathematical endpoint covers both.
+def endpoint(+base: Nat,+size: Nat,ok: {Bool.not(Z.high(63n,Nat.add(base,size))) == True{} : Bool}) ->
+  {S.safe(S.Plus{},63n,base,size) == True{} : Bool}:
+  +n = Nat.add(base,size)
+  P.safe(63n,base,size,bounded(n,B.low(Z.high(63n,n),ok)))
+
+def offset(+base: Nat,+i: Nat,+size: Nat,at: {Nat.cmp(i,size) == LT{} : Cmp},
+           ok: {Bool.not(Z.high(63n,Nat.add(base,size))) == True{} : Bool}) ->
+  {S.safe(S.Plus{},63n,base,i) == True{} : Bool}:
+  +n = Nat.add(base,size)
+  +h = Z.weight(63n)
+  P.safe(63n,base,i,T.grow(Nat.add(base,i),n,h,A.offset_below(base,i,size,B.under(i,size,at)),
+    A.weaken(n,h,bounded(n,B.low(Z.high(63n,n),ok)))))
 
 def step(+at: Nat, +rest: Nat, +inside: Cmp, fit: Z.Below(Nat.add(at,1n),Z.weight(63n)) & Z.Below(Nat.add(at,1n),Z.weight(63n)),
          left: {Nat.add(Nat.add(at,1n),rest) == Nat.add(at,1n+rest) : Nat}) ->

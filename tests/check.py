@@ -1690,7 +1690,8 @@ def compiler_runtime(name, folder):
     elif name in keywords.NAMES:
         keywords.check(folder)
     else:
-        if name in ("check_binding_push", "check_interval_push", "check_push_type_chain",
+        if name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
+                    "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "ws_pack", "cg_mark_regions"):
             import step_entries

@@ -2493,6 +2493,30 @@ is skipped or the second mark is unused.
 
 ### Appending a row
 
+[`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)
+scans the table for an exact pair of symbol and type. Each checked i64
+increment happens strictly below the length, so the length must be
+nonnegative as a signed i64. A match can stop the scan at any row.
+Only a miss needs space for one more row. No bound on either stored
+word is needed.
+
+[`life_fp_map_clear`](../examples/step_writers/life_fp_map_clear.json)
+uses only the first `touched_len` entries of `touched`. Each must exist
+and name a slot in `keys`. The comparison widens the signed i32 index
+before comparing it as an unsigned word to the length, so a negative
+index fails for every Wasm32 array. Two entries may name the same slot.
+A nonpositive count clears the counters without indexing either table.
+There is no condition on the unused suffix or the old count of live keys.
+
+[`cg_abort_helper`](../examples/step_writers/cg_abort_helper.json) looks
+up an address and length. A match returns `abort_base + i`. Otherwise it
+appends the pair and returns `abort_base` plus the old length. The
+base must be nonnegative, as checked by `cg_abort`. The table
+length must fit a signed i64 and the mathematical sum of the base and
+length must be at most 2⁶³ − 1. This covers any earlier match too, since
+[`Countdown.offset`](../src/Countdown.bend) uses the loop's strict index
+bound. The sum in this condition never wraps.
+
 [`check_binding_push`](../examples/step_writers/check_binding_push.json)
 and [`check_interval_push`](../examples/step_writers/check_interval_push.json)
 increment `list.count` and append to the corresponding work table. The

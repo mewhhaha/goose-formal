@@ -768,6 +768,9 @@ class Loop(Search):
                 return self.bounded(left, right, *tests)
             if self.kind == "Bool" and (found := self.nonnegative(side)):
                 return self.length(left, right, *found)
+            if self.kind == "Bool" and test.name == "Semantics_3a_safe" and (fact := self.offset(test)):
+                return self.rewrite(left, right, test, Term(".True"),
+                                    call("Equal.sym", "Bool", self.text.show(test), "True{}", fact))
             if (self.kind == "Bool" and test.name == "Semantics_3a_safe" and test.args[2] in self.clear
                     and test == self.exact("up", test.args[2])):
                 return self.length(left, right, test, longer(test.args[2]))
@@ -791,6 +794,26 @@ class Loop(Search):
                 return self.rewrite(left, right, fact[0], Term(".True"),
                                     call("Equal.sym", "Bool", self.text.show(fact[0]), "True{}", fact[1]))
         return super().step(left, right)
+
+    def offset(self, test):
+        """Bound base + index by the endpoint of a counted search."""
+        if test.args[:2] != self.exact("up", FUEL).args[:2]:
+            return None
+        base, index = test.args[2:]
+        show = self.text.show
+        offsets = [(order.args[1], at) for order, at in self.there.items()
+                   if order.name == "Nat.cmp" and order.args[0] == index]
+        for size, inside in [(index, None), *offsets]:
+            end = Term("Nat.add", (base, size))
+            bound = Term("Bool.not", (Term("Signed_3a_high", (Term("#", (63,)), end)),))
+            if bound in self.given:
+                fits = call("Equal.sym", "Bool", "True{}", show(bound), self.given[bound])
+                if inside is None:
+                    return call("Count.endpoint", show(base), show(size), fits)
+                return call("Count.offset", show(base), show(index), show(size), inside, fits)
+        if offsets and not self.given and self.prefix.startswith("answers"):
+            raise Later("a checked offset in the loop needs its entry condition")
+        return None
 
     def stored(self, term):
         """An equal form of a store to a table row or of what depends on one, and the proof."""

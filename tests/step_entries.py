@@ -17,7 +17,42 @@ def rows(*items):
 
 
 def cases(name):
-    if name == "ws_pack":
+    if name == "check_note_literal_use":
+        # Stop on the first or the last match, or scan the whole table
+        # when only one field at a time agrees. Both fields are i64.
+        table = rows(rows(3, 5), rows(MINUS_ONE, MAX_COUNT), rows(3, 7))
+        yield (rows(), 0, MINUS_ONE), True, True
+        for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
+                           (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
+            yield (table, symbol, ty), True, True
+    elif name == "life_fp_map_clear":
+        keys = rows(rows(17), rows(23))
+        bad = (1 << 32) - 1
+        # A nonpositive count skips the loop. A repeat is a valid second store.
+        yield (rows(), rows(), 0, MAX_COUNT), True, True
+        yield (rows(), rows(rows(bad)), MINUS_ONE, 7), True, True
+        for touched in ((0,), (1,), (1, 0), (0, 0)):
+            yield (keys, rows(*(rows(i) for i in touched)), len(touched), 0), True, True
+        # Only the used prefix has to name valid keys.
+        for invalid in (2, bad, 1 << 31):
+            touched = rows(rows(0), rows(invalid))
+            yield (keys, touched, 1, MINUS_ONE), True, True
+            yield (keys, touched, 2, 1), False, False
+        # The predicate itself faults when the prefix exceeds the touched table.
+        yield (keys, rows(), 1, 7), None, False
+        yield (keys, rows(rows(1)), MAX_COUNT, 7), None, False
+    elif name == "cg_abort_helper":
+        table = rows(rows(3, 5), rows(3, 7), rows(4, 5))
+        yield (rows(), MAX_COUNT, 0, 0), True, True
+        yield (rows(), MINUS_ONE, 0, 0), False, True
+        # A match at either end or a miss exactly at the signed limit.
+        for address, length in ((3, 5), (4, 5), (4, 7)):
+            yield (table, MAX_COUNT - 3, address, length), True, True
+        # A match can still fit even when the next insertion would not.
+        yield (table, MAX_COUNT - 2, 4, 5), False, True
+        yield (table, MAX_COUNT - 2, 4, 7), False, False
+        yield (table, MAX_COUNT, 3, 7), False, False
+    elif name == "ws_pack":
         # A local already exists. The new slot is params + 1 and the
         # second recording uses that same slot after emitting more bytes.
         for wide in (False, True):
@@ -148,7 +183,8 @@ def check(name, folder):
         for args, allowed, answers in cases(name):
             book.fuel, book.nodes = fuel, nodes
             condition = outcome(book, args, "Requires_3a_entry")
-            assert condition.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (name, args, condition)
+            expected = "S.Fault{}" if allowed is None else f"S.Good{{S.Bit{{{allowed}{{}}}}}}"
+            assert condition.pretty() == expected, (name, args, condition)
             value = outcome(book, args, "Capture_3a_tree")
             assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)
     finally:

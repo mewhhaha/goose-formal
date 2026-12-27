@@ -1092,7 +1092,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const links = {first: 0, previous: 0};
   const slots = {cg_forward_span: 3, cg_sp_slot_addr: 2, cg_sp_load64: 2}[name];
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
-  if (slots || saves) counts.outside = 0;
+  const search = {first: 0, later: 0, appended: 0};
+  const abort = name === "cg_abort_helper";
+  if (slots || saves || abort) counts.outside = 0;
   let secondOnly = 0;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
@@ -1202,7 +1204,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     // The test buffers are short enough for all the recorded positions.
     // Keep checking the complete memory even if a slot is out of range.
     const firstSlot = saves && model[0].params + BigInt(model[0].locals.length);
-    const outside = slots ? args.slice(0, slots).some(x => word(x) !== x) :
+    const outsideSlot = slots ? args.slice(0, slots).some(x => word(x) !== x) :
       saves && (word(firstSlot) !== firstSlot || (saves === 2 && word(firstSlot + 1n) !== firstSlot + 1n));
     if (linked) {
       // The machine can also write a self-link at the newly appended index
@@ -1211,6 +1213,16 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       if (count < (1n << 63n) - 1n && last < BigInt(c[linked].length)) {
         links[last < 0n ? "first" : "previous"]++;
       }
+    }
+    // Keep checking wrapped answers and all memory even when the base
+    // is a sentinel or the index of the next insertion could overflow.
+    const outside = outsideSlot || abort && (model[0].abort_base < 0n ||
+      model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (!outside && (abort || name === "check_note_literal_use")) {
+      const match = abort
+        ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
+        : model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
+      search[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
     }
     let answer, fault = false;
     try {
@@ -1243,7 +1255,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     else counts.returns++;
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
-  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency"].includes(name);
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency", "life_fp_map_clear"].includes(name);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
   if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");
@@ -1251,7 +1263,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);
     assert.equal(counts.faults, 0);
   }
-  const total = ["check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
+  if (abort || name === "check_note_literal_use") {
+    assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
+  }
+  if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
+  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
   assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
