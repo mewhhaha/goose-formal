@@ -100,8 +100,17 @@ def changed(+xs: Rows(), +clock: Nat, +i: Nat, sign: {Z.high(63n,i) == False{} :
     {S.chain(_,+w => store(w,i)) == out : S.Value}
   stored(ys,plus,i,T.bounded(E.zero(),xs,i))
 
-def limits(xs: Rows(), clock: Nat, i: Nat) -> S.Value:
+def limits(xs: Rows(), clock: Nat, +i: Nat) -> S.Value:
   S.choose(S.bit(K.safe(clock)),S.choose(S.bit(K.safe(i)),K.pass(xs,S.word(i)),S.bit(False{})),S.bit(False{}))
+
+def permitted(+xs: Rows(), +clock: Nat, +i: Nat, sign: {Z.high(63n,i) == False{} : Bool},
+              parts: {K.safe(clock) == True{} : Bool} &
+                {S.choose(S.bit(K.safe(i)),K.pass(xs,S.word(i)),S.bit(False{})) == S.bit(True{}) : S.Value}) ->
+  {bump(S.Good{L.record(False{},xs,clock)},i) == S.Good{L.changed(xs,clock,i)} : S.Value}:
+  (safe,rest) = parts
+  +allowed = K.pass(xs,S.word(i))
+  bounds = Pair.snd({K.safe(i) == True{} : Bool},{allowed == S.bit(True{}) : S.Value},K.split(K.safe(i),allowed,rest))
+  changed(xs,clock,i,sign,safe,K.facts(xs,i,bounds))
 
 # Negative cells and discovery skip the increment, the resize and the store.
 def enabled(+xs: Rows(), +clock: Nat, +i: Nat, test: Bool,
@@ -112,10 +121,8 @@ def enabled(+xs: Rows(), +clock: Nat, +i: Nat, test: Bool,
   match test:
     case False{}: {==}
     case True{}:
-      +allowed = K.pass(xs,S.word(i))
-      (safe,rest) = K.split(K.safe(clock),S.choose(S.bit(K.safe(i)),allowed,S.bit(False{})),ok)
-      (step,bounds) = K.split(K.safe(i),allowed,rest)
-      changed(xs,clock,i,K.positive(Z.high(63n,i),i,same),safe,K.facts(xs,i,bounds))
+      +test_cell = S.choose(S.bit(K.safe(i)),K.pass(xs,S.word(i)),S.bit(False{}))
+      permitted(xs,clock,i,K.positive(Z.high(63n,i),i,same),K.split(K.safe(clock),test_cell,ok))
 
 def success(discovery: Bool, +xs: Rows(), +clock: Nat, +cell: Nat,
             ok: {G.eval(Entry.entry(),C.inputs(discovery,xs,clock,cell),S.Exact{}) == S.bit(True{}) : S.Value}) ->

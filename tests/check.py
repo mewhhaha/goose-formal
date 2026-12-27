@@ -1769,7 +1769,7 @@ def compiler_runtime(name, folder):
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
                     "ws_pack", "cg_mark_regions",
                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
-                    "life_bump_gval_cell", "cc_transfer_width", "cc_map_value"):
+                    "cc_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)

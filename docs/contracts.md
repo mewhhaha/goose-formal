@@ -1443,6 +1443,13 @@ must stay below 2^63, so no partial sum overflows. Unlike the other ranked
 conditions this one reads cached frames, because a stale frame can hold
 any number.
 
+The [indirect passing test](../examples/known/cc_indirect.json) requires
+this rank only for arrays, structs, enums and tuples. Missing type IDs
+and other kinds return false without a frame query. For a composite,
+the caller compares the signed answer with 4096 and keeps the returned
+type table on both sides of that threshold. The proof covers arbitrary
+answers for the requested program and type, including stale cache values.
+
 | Step | Proof |
 | --- | --- |
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
