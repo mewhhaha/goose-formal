@@ -1,10 +1,10 @@
 import Base
+import ./Target.bend as T
 import ./FlatScanColdSource.bend as B
 import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Model.bend as M
 import ./Semantics.bend as S
-import ./Target.bend as T
 import ./Wasm.bend as W
 import ./SizeReturn.bend as R
 import ./SelectedFlow.bend as F

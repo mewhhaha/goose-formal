@@ -2289,6 +2289,17 @@ a separate `W.looping` proof on its own code. The kernel checks the
 original instruction spans and call bindings, including the back edges
 of six more recursive queries.
 
+To limit memory use, the test checks byte laws and execution in
+separate BendTT runs. The first run covers all 14 original bodies,
+the call bindings and the loop and scratch bounds. The second covers
+the three edited callers. Two more runs check the concrete cases and
+the general entry proofs. Each verifies the interpreter profiles.
+The test compares the compiled declarations for every executable
+target definition, the capture, the model and all their dependencies.
+It rejects a missing model entry, a changed first block under its
+original name and a change to the code type behind unchanged
+instructions.
+
 The outer loop has two backedges. Padding continues immediately,
 and ordinary fields reach the bottom of the loop. The single-backedge
 unroller used by `W.enter_pair` cannot handle the former. For this
@@ -2299,6 +2310,21 @@ uses the original query descent. The quote and replay both check
 the signed cursor test and assignment, both backedges, the two distinct
 breaks and the single frame call. Nine stack-valid edits test these
 checks, including replacing a break with a return before the setter.
+
+The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
+captured expression, lowered model and linked Wasm on the same signed
+test for arbitrary node and type tables, key and ABI addresses. It uses
+the low 64 bits of the key. A negative key skips the types header load.
+A key at or above the row count takes the other rejecting path. Both
+return false and leave the complete record unchanged, in agreement
+with the checked rule. In-range keys resume at the memo read, with the
+types header in Wasm local 5. The proof identifies each continuation.
+Agreement of those continuations for all in-range keys remains open.
+Changing `>=` to `>` admits the key equal to the row count. The kernel
+rejects that change independently in the captured guard and in a Wasm
+body with its own byte proof. The Wasm edit uses `i64.gt_u` after the
+negative-key test. On an empty table the proof follows the edited
+branch to the memo read at key zero.
 
 The [cached case](../tests/guarded_steps/FlatScanCached.bend) executes
 the full linked body, the captured expression and the lowered model on
@@ -2338,8 +2364,10 @@ the changed one.
 
 The [runtime test](../tests/guarded_layout.py) runs each fixture twice
 at fresh memory addresses. It compares all of memory after each call
-and rejects the same two Wasm edits. Together with its other flat cases
-the test exercises 36 calls and rejects six edits.
+and rejects the two memo edits. Empty tables exercise both early
+returns with keys `-1` and `0`. Changing the early result to true
+fails at the zero boundary. Together with its other flat cases the
+test exercises 40 calls and rejects seven edits.
 
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose
