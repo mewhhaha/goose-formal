@@ -1298,6 +1298,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_mul_safe":
         import division
         division.product_guard(folder)
+    elif name == "check_effect_remove":
+        import effect_remove
+        effect_remove.check(folder)
     elif name == "check_align":
         import division
         division.check(folder)

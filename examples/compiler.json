@@ -1042,6 +1042,8 @@
   {"function": "diag_lower_byte", "module": "checker.goose", "auto": true},
   {"function": "check_effect_key", "module": "checker.goose", "auto": true,
    "contracts": "ready/check-effect-key.json"},
+  {"function": "check_effect_remove", "module": "checker.goose", "auto": true,
+   "contracts": "loops/check_effect_remove.json"},
   {"function": "wchk_decode_tok", "module": "checker.goose", "auto": true,
    "contracts": "ready/wchk-decode-tok.json"},
   {"function": "check_narrowed_add", "module": "checker.goose", "auto": true,

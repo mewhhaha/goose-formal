@@ -13,6 +13,7 @@ import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { lengthMinimum, lengthQuery } from "./length_le.mjs";
+import { effectRemove } from "./effect_remove.mjs";
 import { loopFunctions, loopFunction } from "./loop_functions.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { stepWriters, stepWriter } from "./step_writers.mjs";
@@ -1136,6 +1137,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name === "check_effect_remove") {
+  effectRemove(call, instance.exports.memory);
 } else if (name in loopFunctions) {
   loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {

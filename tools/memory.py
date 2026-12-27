@@ -23,6 +23,7 @@ USUAL = 3
 LARGE = {
     "cg_sroa_has_padding": 11,
     "cg_branch": 10,
+    "check_effect_remove": 6,
     "operation_reject_if": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only

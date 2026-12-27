@@ -2258,7 +2258,7 @@ def induct(plan, name, params, left, right, kind, source=None):
     elif plan.alone:
         goal, before, proof = joined(plan, name, params, whole, right, kind, source, proof)
     elif source:
-        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first)
+        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first, origin=search.text)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
              for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
     return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers, *before,
@@ -2328,7 +2328,33 @@ def unsealed(plan, name, params, outer, given, whole, ends, kind, source, proof)
     return before, f"{{{show(whole[0])} == {show(whole[1])} : {kind}}}", opening.rstrip() + "\n" + "".join(f"  {x}\n" for x in steps) + f"  {end}"
 
 
-def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None, loops=None):
+def started_product(params, machine, first, proof, origin, show):
+    """Compare the two hash computations before running the first probe.
+
+    Keep the number of rounds abstract while connecting the machine's
+    prefix to the induction. Specialize it once both sides name the loop.
+    """
+    if not origin or not origin.product or machine.name != "Wasm_3a_looped":
+        return None
+    lemma, args = first
+    trips = machine.args[4]
+    limit = Term(".Succ", (lemma.size,))
+    if trips != Term(".Wasm_3a_Trip", (limit, Term(".Wasm_3a_NoTrips"), Term(".Wasm_3a_NoTrips"))):
+        return None
+    given = list(map(origin.show, args))
+    if proof != call(lemma.name, origin.show(limit), *given):
+        return None
+    symbolic = Term(trips.name, (var("limit"), *trips.args[1:]))
+    left = show(replace(machine, trips, symbolic))
+    right = call(lemma.name + "_right", "limit", *map(show, args))
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    name = lemma.name + "_started"
+    step = (f"def {name}(+limit: Nat, {formal}) ->\n  {{{left} == {right} : S.Value}}:\n"
+            f"  {call(lemma.name, 'limit', *given)}")
+    return step, call(name, show(limit), *params)
+
+
+def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None, loops=None, origin=None):
     """Reach the first loop of the source tree without running it.
 
     To compare two evaluations of a tree, the kernel runs a round of each loop
@@ -2372,6 +2398,9 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     elif first:
         lemma, args = first
         reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
+        if staged := started_product(params, whole[0], first, proof, origin, show):
+            step, proof = staged
+            before.append(step)
     elif named:
         reached = call(name + "_reached_end0", *map(show, loops), names)
     else:

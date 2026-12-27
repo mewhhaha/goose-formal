@@ -113,3 +113,18 @@ recomputing the hash in every branch of the entry proof. The
 [boundary tests](../tests/walk_set.py) evaluate the checked entry and
 the source on the same inputs, including cycles, wraparound and both
 sides of the signed conversion range.
+
+## Removing a checker effect
+
+The [removal condition](../examples/loops/check_effect_remove.json)
+checks the three inputs to the key, the length of the table and the
+probe itself. The first empty slot leaves the record unchanged. At
+the first matching nonzero key, the compiler writes the tombstone
+`15` and invalidates both cached function identifiers. The
+[tests](../tests/effect_remove.py) include a probe that skips an
+empty slot and cycles.
+
+For a single probe loop, the proof can relate the compiled hash
+prefix to the first step of the induction while the number of rounds
+is still a variable. It then applies that result at the actual bound.
+This avoids unfolding the first probe while comparing the two hashes.
