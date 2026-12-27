@@ -689,6 +689,8 @@ def moved_place(at: Nat, ls: Locals, moved: Flow) -> Flow:
   match at ls:
     case 0n _: moved
     case 1n+n SetAt{i, v, prev}: moved_place(1n+n, prev, moved)
+    case 1n+n ImageAt{a, b, c, ptr, xs, prev}: moved_place(1n+n, prev, moved)
+    case 1n+n AnswersAt{i, answers, prev}: moved_place(1n+n, prev, moved)
     case 1n+n BaseLocals{}: moved
     case _ _: Trap{}
 

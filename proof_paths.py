@@ -1724,6 +1724,9 @@ def answered(book, capture, wasm, machine, names, value):
 
     def agreed(result):
         binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        if sizes := joined_sizes(capture.evidence["functions"][0]):
+            # The machine lists the fields of all written records one after the other.
+            result = Term("Wasm_3a_split__records", (book.quote(naturals(sizes)), result))
         settled = stages.agree(result, value, lambda *sides: machine.obligation("Target.execution", *sides))
         before.append(f"def matched({binders}) ->\n  {{{result.pretty()} ==\n    {value.pretty()} : S.Value}}:\n  {settled}")
         return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n"

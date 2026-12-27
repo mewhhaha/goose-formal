@@ -11,7 +11,7 @@ import re
 
 from . import procedure
 from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
-                      new_columns, offset_base, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
+                      new_columns, offset_base, ordinal_shift, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -826,7 +826,7 @@ class Target:
                         params[i] = "+" + params[i]
                         # Only one byte field of a record is open for writing.
                         written = root.get("emission", {})
-                        fixed = "steps" in written and (index == capture.written or index in joined) and field["ordinal"] != written.get("code")
+                        fixed = "steps" in written and (index == capture.written or index in joined) and ordinal_shift(root, index) + field["ordinal"] != written.get("code")
                         slot = f"W.{'DirectSlice' if fixed else 'Packed'}{{data{i}, S.count(p{i}), p{i}}}"
                     else:
                         slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
