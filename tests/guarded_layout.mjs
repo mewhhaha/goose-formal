@@ -99,7 +99,7 @@ for (const [name, body] of Object.entries(bodies)) {
     exercise(original, body.function_index, {boundary, negative: {...boundary, key: "-1"}}, empty);
     reject("boundary", hex("88590b450d00410021020c01"), hex("88590b450d00410121020c01"),
       /^wrong result boundary/, boundary, empty);
-    // Run the two linked memo fixtures with fresh memory addresses.
+    // Exercise every matching nonzero memo code at fresh memory addresses.
     // FlatScanCached has no nodes. FlatScanColdSource has a struct
     // and a leaf, with two fields in order 1, 0 under declaration 2.
     const warm = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
@@ -119,11 +119,22 @@ for (const [name, body] of Object.entries(bodies)) {
     cold.nodes.writeUInt32LE(1, 128 + 24);
     const hit = {key: "0", result: 1, initial: [[0, 0, 130, 0, 0]], writes: []};
     const miss = {key: "0", result: 0, initial: [[0, 0, 2, 0, 0]], writes: [[0, 0, 66, 0, 0]]};
-    exercise(original, body.function_index, {hit}, warm);
+    // With no node table the struct scan cannot succeed. All three
+    // matching codes must return before scanning and preserve unrelated
+    // flags, the cached frame and region width.
+    const rejected = {key: "0", result: 0, initial: [[0, 0, 0x8000006f, -39, 27]], writes: []};
+    const reserved = {...rejected, initial: [[0, 0, 0x800000ef, -39, 27]]};
+    exercise(original, body.function_index, {hit, rejected, reserved}, warm);
     exercise(original, body.function_index, {miss}, cold);
     reject("hit", hex("200341024621020c01"), hex("200341034621020c01"), /^wrong result hit/, hit, warm);
+    // Reading the pair at bit 4 would select code 2 instead of 1.
+    reject("rejected", hex("4106764103712103"), hex("4104764103712103"),
+      /^wrong result rejected/, rejected, warm);
+    // Widen equality to an unsigned lower bound. Only code 3 changes.
+    reject("reserved", hex("200341024621020c01"), hex("200341024f21020c01"),
+      /^wrong result reserved/, reserved, warm);
     reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
-    console.log(name, "8 Wasm calls on the linked proof fixtures and three rejected edits");
+    console.log(name, "12 Wasm calls on the linked proof fixtures and five rejected edits");
   }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.

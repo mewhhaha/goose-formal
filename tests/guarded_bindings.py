@@ -2,8 +2,8 @@
 
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
-inputs and a memo hit and miss through the complete caller. The general
-execution law remains open.
+inputs, every cache hit and one miss through the complete caller. General
+miss execution remains open.
 """
 from copy import deepcopy
 import gc
@@ -164,6 +164,10 @@ def source_controls(work, defs, cold):
     check("past the end", tree.replace(limit, limit.replace("SignedGe", "SignedGt")),
           "FlatScanEntry_3a_prepare")
 
+    pair = "G.Let{4n, G.Integer{6n}, body1()}"
+    same(tree.count(pair), 1, "flat memo offset")
+    check("other memo pair", tree.replace(pair, pair.replace("6n", "4n")), "FlatScanMemoSource_3a_prepare")
+
     # Both rejecting arms clear ok. Change only the second, non-scalar
     # arm. Its stale flag is invisible in the final answer because
     # relative is still false, so check the intermediate state as well.
@@ -179,6 +183,7 @@ def controls(work, defs, cold):
     # has a separate byte proof in the second kernel run.
     for label, goal, proof in (("past", "FlatScanEntry_3a_check__bound", defs),
                                ("bad", "FlatScanCached_3a_read", cold),
+                               ("bad", "FlatScanMemo_3a_test", defs),
                                ("lost", "check__scan", cold)):
         probe(work, proof, "original", {}, goal, check_encoding=False)
         probe(work, proof, label, {"Target_3a_code__first": f"Target_3a_callee{label}__first"},
@@ -238,7 +243,8 @@ def shared(encoded, execution):
 
 def execute(work, code):
     steps = ROOT / "tests" / "guarded_steps"
-    for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend"):
+    for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend",
+                 "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend"):
         shutil.copy(steps / name, work)
 
     def run(file):
