@@ -617,15 +617,21 @@ Wasm truncations. The four functions have no entry preconditions.
 ### Decimal writers
 
 The optimized `cc_u64` and `cc_number` bodies append exactly the decimal
-text of every 64-bit input. As for other writers, the buffer must have
-free space after its last byte and no active alias list. The proof
-uses 20 free bytes for either direct call. A signed value needs at most
-19 magnitude digits and a sign. [DecimalMagnitude](../src/DecimalMagnitude.bend)
+text of every 64-bit input. With an empty alias list, a direct call
+needs room after the last byte for the actual text, including a minus
+sign when present. The `capacity` theorem checks the emitted body with
+that many bytes plus any extra space, including zero extra bytes.
+The receipt checker reconstructs the theorem from the two parameter
+types. Callers that use a fixed reservation can still rely on the
+execution theorem for 20 bytes.
+
+A signed value needs at most 19 magnitude digits and a sign. [DecimalMagnitude](../src/DecimalMagnitude.bend)
 proves that even the magnitude of the minimum i64 is below `10^19`.
 The [engine checks](../tests/decimal_writer.mjs) also exercise every
 length from one to twenty with exactly that much space. With a byte
-missing the compiled code calls `abort`. These checks do not prove
-growth or recovery from exhaustion. Deferred calls retain their
+missing the compiled code calls `abort`. The output can grow up to
+the region boundary. Extending an exhausted region is outside the
+theorem. Deferred calls retain their
 64-byte reservation. [Three callers](#appends-through-an-output-field)
 of `cc_number` are proved so far. The
 [source proofs](../examples/emission/decimal) and the compiled proofs

@@ -11,23 +11,10 @@ import ./Wasm.bend as W
 
 # Twenty digits leave at least one byte for the minus sign. This is
 # about the scratch frame, independent of capacity in the output.
-def count(k: Nat,x: Nat,+zs: List<&2,Nat>) ->
-  G.Le(S.count(S.decimal(k,x,zs)),Nat.add(k,S.count(zs))):
-  match k x:
-    case +n 0n:
-      %Equal.sym(List<&2,Nat>,S.decimal(n,0n,zs),zs,Text.nothing(n,zs)) :
-        G.Le(S.count(_),Nat.add(n,S.count(zs)))
-      Text.after_prefix(n,S.count(zs))
-    case 0n 1n+y: Text.reflexive(S.count(zs))
-    case 1n++n 1n++y:
-      %A.right_succ(n,S.count(zs)) :
-        G.Le(S.count(S.decimal(n,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)),_)
-      count(n,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
-
 def limit(+x: Nat) -> G.Le(S.count(S.digits_of(20n,x)),20n):
   %Equal.sym(List<&2,Nat>,S.digits_of(20n,x),S.decimal(19n,Nat.div(x,10n),[Nat.add(48n,Nat.mod(x,10n))]),I.first(x)) :
     G.Le(S.count(_),20n)
-  count(19n,Nat.div(x,10n),[Nat.add(48n,Nat.mod(x,10n))])
+  Text.count(19n,Nat.div(x,10n),[Nat.add(48n,Nat.mod(x,10n))])
 
 def full(+n: Nat,+extra: Nat,short: G.Le(n,20n),span: {Nat.add(n,0n) == Nat.add(21n,extra) : Nat}) -> Empty:
   +eq = Equal.trans(Nat,n,Nat.add(n,0n),Nat.add(21n,extra),Equal.sym(Nat,Nat.add(n,0n),n,A.right_zero(n)),span)
