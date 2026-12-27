@@ -1,0 +1,6 @@
+[
+  {"function": "life_mark_root_read", "requires":
+    ["&&", ["<", "root", ["len", ["field", "l", "roots"]]],
+      ["&&", ["<", ["len", ["field", "l", "roots"]], 4294967296],
+             ["<", ["len", ["field", "l", "root_read_act"]], 4294967296]]]}
+]

@@ -94,6 +94,18 @@ def reject_stale_source(folder, ir, root, original, changes):
     print("Rejected stale source for", len(changes), "different procedures")
 
 
+def reached(proof, names):
+    """Keep the named declarations and every type and body they depend on."""
+    seen = set(names)
+    pending = list(names)
+    for name in pending:
+        for dep in reference.TOKEN.findall(proof[name]):
+            if dep in proof and dep not in seen:
+                pending.append(dep)
+                seen.add(dep)
+    return seen
+
+
 def reject_ir(ir, root, changes):
     for node, key, wrong in changes:
         prior = node[key]
@@ -191,19 +203,9 @@ def execution_probe(folder, case, goal, *, group=None):
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
 
-    def reached(names):
-        seen = set(names)
-        pending = list(names)
-        for name in pending:
-            for dep in reference.TOKEN.findall(proof[name]):
-                if dep in proof and dep not in seen:
-                    pending.append(dep)
-                    seen.add(dep)
-        return seen
-
     def executes(name):
         # Long quotes keep code() fixed and split its body across helpers.
-        return any(dep == code or dep.startswith(code + "__") for dep in reached([name]))
+        return any(dep == code or dep.startswith(code + "__") for dep in reached(proof, [name]))
 
     # Bend prints a lemma without its module. Several about this body can share
     # its name, and the first one that fails is reported.
@@ -216,7 +218,7 @@ def execution_probe(folder, case, goal, *, group=None):
     elif targets[0] not in proof:
         targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]
         assert targets, f"no lemma {goal} about this body"
-    seen = reached([*targets, encoding])
+    seen = reached(proof, [*targets, encoding])
     assert code in seen
     # Re-encode every piece of the root, retaining the original callees.
     pieces = {code} | {name for name in seen if name.startswith(code + "__")}

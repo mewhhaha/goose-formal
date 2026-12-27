@@ -368,3 +368,52 @@ class Named(Stages):
         start = self.place(at, more(fuel, stride), walk, frame, code)
         after = {run: self.place(place, fuel, run.args[2], (run.args[0], *run.args[3:]), code) for run, place in following}
         return f"{{{start.pretty()} ==\n   {replaced(value, after).pretty()} : S.Value}}"
+
+
+class Sections(Named):
+    """Split a resize at the stretches of instructions between its branches.
+
+    On each arm a Keep can feed a store into the next Keep. Running them
+    together repeats the earlier computation at each use, while one lemma
+    per turn can take hundreds of lemmas just to discharge the forks.
+    """
+
+    def leap(self, fuel, walk, frame):
+        def starts(run):
+            if run.args[2].name != ".Wasm_3a_Walk":
+                raise Unsupported("a procedure section waits for a walk")
+            state, _, plan, _ = run.args[2].args
+            # A single instruction often just closes a block.
+            return (state.name == ".Wasm_3a_Active" and state.args[0].name == ".Wasm_3a_Run"
+                    and plan.name == ".Wasm_3a_Keep" and plan.args[0] != Term("#", (1,)))
+
+        value = self.turn(walk, frame)
+        for stride in range(1, fuel + 1):
+            runs = self.ahead(value)
+            if not runs or any(map(starts, runs)) or stride == fuel:
+                # All arms stop with the same remaining fuel. The turn
+                # lemma leaves it variable and keeps the code concrete.
+                return stride, value, runs, ({}, [], None)
+            value = replaced(value, {r: self.turn(r.args[2], (r.args[0], *r.args[3:])) for r in runs})
+
+    def stated(self, goal, here, value, following, kept):
+        return super().stated(goal, here, value, following, self.codes)
+
+    def prove(self, fuel, walk, frame):
+        if self.count == 0:
+            self.initial = fuel
+        proof, value = super().prove(fuel, walk, frame)
+        # A later section has already proved its result. Only the name
+        # needs to appear in each arm that leads to it.
+        return proof, self.reached(value)
+
+    def reached(self, value):
+        return value if value in self.results.values() else super().reached(value)
+
+    def fuel(self, count):
+        # The initial fuel also occurs in the final, unabbreviated join.
+        # Keep its spelling identical there and in the first lemma.
+        return super().fuel(count) if count == self.initial else Term("#", (count,))
+
+    def sooner(self, fuel, left, turns):
+        return self.fuel(fuel)
