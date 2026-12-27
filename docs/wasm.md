@@ -1746,8 +1746,13 @@ fields of the records before its own.
 
 A called function can be inlined or stay a call. In a real call the machine
 passes on the address of the record, also when it is a later one of the joined
-records. A function that is known by its own proof can only get the first record, or
-the text of any of them.
+records. A scalar may precede the record that a writer gets. For example,
+`called` passes the new count first and the book second to `save`. Both
+calls to `save` disappear at `-O2`, but the code still saves and restores
+the list of forwarded addresses. The verifier checks that global 11 starts
+at zero and the receipt assumes an empty list on entry. A function that
+is known by its own proof can only get the first record, or the text
+of any of them.
 [Small functions](../examples/two_writers/pairs.goose) let an array of either record
 grow, exchange numbers between two arrays, return a number, call a
 function that is too large to be inlined, and write a text that belongs to the

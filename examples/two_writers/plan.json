@@ -10,5 +10,6 @@
   {"function": "enlist", "auto": true, "partial": true},
   {"function": "add_line", "auto": true, "partial": true},
   {"function": "add_first", "auto": true, "partial": true},
-  {"function": "add_second", "auto": true, "partial": true}
+  {"function": "add_second", "auto": true, "partial": true},
+  {"function": "called", "auto": true, "partial": true}
 ]

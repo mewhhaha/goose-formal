@@ -11,17 +11,23 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from changes import checked_rows, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm
 from trusted import capture, kernel
 from trusted.layout import audit_layout
 
 FOLDER = ROOT / "examples/two_writers"
 # The place of each written record among the records, then the number of fields before it and where its bytes start.
 JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)],
+          "called": [(0, 0, 0), (1, 3, 40)],
           "attach": [(0, 0, 0), (1, 3, 40)], "append_first": [(0, 0, 0), (1, 3, 40)], "seek": [(0, 0, 0), (1, 3, 40)],
           "pass_on": [(0, 0, 0), (1, 3, 24), (2, 5, 56)], "tally": [(0, 0, 0), (1, 3, 40)], "enlist": [(0, 0, 0), (1, 3, 24)],
           "add_line": [(0, 0, 0), (1, 3, 40)], "add_first": [(0, 0, 0), (1, 2, 12)], "add_second": [(0, 0, 0), (1, 2, 12)]}
 WASM = {
+    "called": [
+        ("read the wrong count before the first save", "200129031021062000", "200129030821062000"),
+        ("lose the original count", "200721042009240b", "200621042009240b"),
+        ("write an earlier value in the final save", "2008200437030020062105", "2008200637030020062105"),
+        ("return the original count", "200521030c000b20030b", "200421030c000b20030b")],
     "link": [
         ("store the first number as the last one", "2009210a2003200a3703000c01", "2009210a2003200a3703080c01"),
         ("store the last number in the other record", "2001210320032009370308", "2000210320032009370308"),
@@ -77,6 +83,7 @@ WASM = {
 }
 # The address of an earlier record and the offset that the machine gives to a field of a later one.
 CROSSED = {
+    "called": ("200129031021062000", "200029033821062000"),
     "link": ("2001210320032009370308", "2000210320032009370330"),
     "enter": ("20062005370310", "20012005370330"),
     "trade": ("20012d0008", "20002d0048"),
@@ -104,10 +111,14 @@ fn bytes(b: Book&, g: Log&, i: i64) { b.rows[i].next = g.last; g.bytes.push(i as
 fn turns(b: Book&, e: Ends&, i: i64) { for k in 0..b.rows.len { if k > i { e.last = k; } b.rows[k].next = i; } }
 fn peek(e: Ends&, f: const Ends&) { e.last = f.first; }
 fn lent(b: Book&, e: Ends&) { b.count = 1; peek(e, e); }
+fn add(n: i64, e: Ends&) { e.last = n; }
+fn later(b: Book&, e: Ends&) { b.count = 1; add(b.count, e); }
+fn pick(n: i64, e: Ends&, f: const Ends&) { if n > 0 { e.last = f.first; } }
+fn twice(b: Book&, e: Ends&) { b.count = 1; pick(b.count, e, e); }
 fn held(b: Book&, e: Ends&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].next = e.last; e.last = r.next; b.count = i; }
 """
 WHY = {"fine": None, "alike": "records of different types", "beside": "records of different types",
-       "called": None, "bytes": "", "turns": "", "lent": "",
+       "called": None, "later": None, "twice": "", "bytes": "", "turns": "", "lent": "",
        "held": "borrowed from a table that changes"}
 
 
@@ -117,6 +128,24 @@ def reject(label, action):
     except (ValueError, KeyError):
         return
     raise AssertionError(f"accepted {label}")
+
+
+def check_arguments(ir, root, captured):
+    """Both the saved result and the tail call write the second argument."""
+    nodes = ir["nodes"]
+    save, = [nodes[f["root"]] for f in captured.evidence["functions"] if f["function"] == "save"]
+    book = nodes[nodes[root]["first"]]
+    other = nodes[book["next"]]
+    changes = []
+    calls = [node for node in nodes.values() if node["kind"] == 20 and node["symbol"] == save["symbol"]]
+    assert len(calls) == 2
+    for call in calls:
+        value = nodes[call["first"]]
+        owner = nodes[value["next"]]
+        assert owner["symbol"] == book["symbol"] and owner["next"] == -1
+        changes.extend([(call, "first", owner["id"]), (value, "next", -1),
+                        (owner, "symbol", other["symbol"]), (owner, "type_id", other["type_id"])])
+    reject_ir(ir, root, changes)
 
 
 def forged(folder, receipt):
@@ -136,6 +165,17 @@ def forged(folder, receipt):
         kernel.audit_inputs(text, sig, cap, name, target)
 
     audit()
+    if name == "called":
+        # At -O2 both calls to save are inlined. Each preserves the
+        # forwarding list, even though no runtime resolver is needed.
+        target = receipt["wasm"]
+        assert target["empty_channels"] and not target["calls"]
+        assert [c["fields"] for c in entry["emission"]["calls"]] == [[4, 5], [0], [4, 5], [0]]
+        module = (folder / "Module.wasm").read_bytes()
+        functions = {target["function_index"]: ({"ReadAliases", "RestoreAliases"}, [])}
+        kernel.audit_profile(module, target, functions, signature)
+        reject("missing forwarding assumption", lambda: kernel.audit_profile(
+            module, {**target, "empty_channels": False}, functions, signature))
     others = {"a record less": records[:-1], "another order": records[::-1], "a record twice": [*records, records[-1]],
               "no list": 1, "a missing record": [*records, 9], "one that is only read": sorted({*records, *range(records[-1] + 2)})}
     for label, listed in others.items():
@@ -233,7 +273,9 @@ def verify():
         subprocess.run([ROOT / "gooxedo", "replay", path, "--require-current"], check=True)
         receipt = json.loads((folder / "receipt.json").read_bytes())
         subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
-        checked_rows(folder)
+        checked = checked_rows(folder)
+        if receipt["function"] == "called":
+            check_arguments(*checked)
         forged(folder, receipt)
         crossed(folder, receipt)
         reject_wasm(folder, receipt, WASM[receipt["function"]], "runs*" if receipt["function"] == "seek" else "ran")

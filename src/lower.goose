@@ -412,10 +412,18 @@ fn written_slot(ir: IR, f: Node) -> i64 {
     return if slots.len == 1 { slots[0] } else { -1 };
 }
 
-fn writes_records(ir: IR, f: Node) -> bool {
+// Like record_argument in the independent reader, find the first
+// argument that the call writes, even when a number comes before it.
+fn first_written_argument(ir: IR, call: Node, f: Node) -> i64 {
     var slots: i64[>..] = [];
     written_slots(ir, f, slots);
-    return slots.len > 0;
+    if slots.len == 0 { return -1; }
+    var arg = call.first;
+    for _ in slots[0] {
+        if arg < 0 { return -1; }
+        arg = ir.nodes[arg].next;
+    }
+    return arg;
 }
 
 // The positions of all records that a function writes.
@@ -12119,8 +12127,9 @@ recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
     let root = ir.symbols[call.symbol].declaration;
     if root < 0 || ir.nodes[root].kind != N_FUNCTION || ir.nodes[root].right < 0 { return NOT_EMISSION; }
     if writes_buffer(ir, id) { return TO_BUFFER; }
-    if ir.nodes[call.first].kind != N_NAME || !projected(ir, ir.nodes[call.first].ty) { return NOT_EMISSION; }
-    if ir.steps { return if writes_records(ir, ir.nodes[root]) { PROCEDURE } else { NOT_EMISSION }; }
+    let owner = if ir.steps { first_written_argument(ir, call, ir.nodes[root]) } else { call.first };
+    if owner < 0 || ir.nodes[owner].kind != N_NAME || !projected(ir, ir.nodes[owner].ty) { return NOT_EMISSION; }
+    if ir.steps { return PROCEDURE; }
     let first = ir.nodes[ir.nodes[root].right].first;
     if first < 0 { return NOT_EMISSION; }
     if event_writer(ir, root) >= 0 { return EVENT_AND_CODE; }
