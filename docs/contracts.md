@@ -2254,24 +2254,39 @@ A key at or above the row count takes the other rejecting path. Both
 return false and leave the complete record unchanged, in agreement
 with the checked rule. In-range keys resume at the memo read, with the
 types header in Wasm local 5. The proof identifies each continuation.
-Agreement of those continuations for all in-range keys remains open.
 Changing `>=` to `>` admits the key equal to the row count. The kernel
 rejects that change independently in the captured guard and in a Wasm
 body with its own byte proof. The Wasm edit uses `i64.gt_u` after the
 negative-key test. On an empty table the proof follows the edited
 branch to the memo read at key zero.
 
-The [cached case](../tests/guarded_steps/FlatScanCached.bend) executes
-the full linked body, the captured expression and the lowered model on
-one struct whose key matches and whose memo bits 6 and 7 hold code 2.
-All three must return true without changing the tables. The proof
-splits the linked body at the initial bounds test. The next block
-receives the original locals plus the types header in local 5. The
-proof follows the memo hit to the function exit, then composes the
-two blocks under `W.enter_scan`. A separate mutation changes the
-comparison to code 3 and supplies its own encoding proof. With the
-original dependencies the cached return law passes. With that one
-instruction changed the kernel rejects the same law.
+The [memo proof](../tests/guarded_steps/FlatScanMemoChecks.bend)
+covers arbitrary in-range keys and rows. The getter checks the tag
+against the low 32 bits of the key, then reads bits 6 and 7. A matching
+code 2 returns true. Codes 1 and 3 return false. All three return the
+original record, even when the cached answer is stale. The linked Wasm
+agrees with wrapping evaluation for every modulus. The checked rule
+and lowered model agree with exact evaluation when the key also passes
+the signed 32-bit conversion.
+
+A zero code or a tag mismatch resumes the miss branch. The
+[source proof](../tests/guarded_steps/FlatScanMemoSource.bend)
+retains the original receiver and binds zero to the memo result.
+The [Wasm proof](../tests/guarded_steps/FlatScanMemo.bend) splits the
+actual caller after the two memo blocks and checks that the receiver
+and key remain in locals 0 and 1, the stack is empty and the saved
+state contains the original type rows. This establishes the inputs
+for the next guard. The complete miss computation still needs a
+general proof.
+
+The [cached fixture](../tests/guarded_steps/FlatScanCached.bend) runs
+the full caller on one struct whose key matches and whose code is 2.
+The linked Wasm, captured expression and lowered model all return
+true without changing the tables. The kernel rejects an edit of the
+captured getter to read the pair at bit 4. A separate Wasm edit
+changes the test from code 2 to code 3 and supplies its own encoding
+proof. The same change fails the general memo read and the cached
+fixture.
 
 The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
 a cached size class and an empty flat memo. Declaration 2 names field
@@ -2299,10 +2314,12 @@ the changed one.
 
 The [runtime test](../tests/guarded_layout.py) runs each fixture twice
 at fresh memory addresses. It compares all of memory after each call
-and rejects the two memo edits. Empty tables exercise both early
+and rejects edits to the getter, the comparison and the setter.
+The negative and reserved codes preserve a high flag bit, a negative
+frame and a nonzero region width. Empty tables exercise both early
 returns with keys `-1` and `0`. Changing the early result to true
 fails at the zero boundary. Together with its other flat cases the
-test exercises 40 calls and rejects seven edits.
+test exercises 44 calls and rejects nine edits.
 
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose
