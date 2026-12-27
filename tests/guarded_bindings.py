@@ -2,7 +2,8 @@
 
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
-inputs, every cache hit and one miss through the complete caller. General
+inputs, every cache hit and one miss through the complete caller.
+Check source agreement for misses that skip the field scan. General
 miss execution remains open.
 """
 from copy import deepcopy
@@ -168,6 +169,13 @@ def source_controls(work, defs, cold):
     same(tree.count(pair), 1, "flat memo offset")
     check("other memo pair", tree.replace(pair, pair.replace("6n", "4n")), "FlatScanMemoSource_3a_prepare")
 
+    kind = "G.Constant{0n, 8n}}, G.Let{27n,"
+    same(tree.count(kind), 1, "flat struct kind")
+    check("changed struct kind", tree.replace(kind, kind.replace("8n", "9n")), "FlatScanSize_3a_prepared")
+    current = "G.Let{0n, G.Second{G.Name{28n}},"
+    same(tree.count(current), 1, "flat size receiver")
+    check("stale size receiver", tree.replace(current, "G.Let{0n, G.Name{29n},"), "FlatScanSkip_3a_prepared")
+
     # Both rejecting arms clear ok. Change only the second, non-scalar
     # arm. Its stale flag is invisible in the final answer because
     # relative is still false, so check the intermediate state as well.
@@ -244,8 +252,12 @@ def shared(encoded, execution):
 def execute(work, code):
     steps = ROOT / "tests" / "guarded_steps"
     for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend",
-                 "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend"):
+                 "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend",
+                 "FlatScanSize.bend", "FlatScanWrite.bend", "FlatScanSkip.bend",
+                 "FlatScanSkipChecks.bend", "FlatScanClassify.bend"):
         shutil.copy(steps / name, work)
+
+    shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")
 
     def run(file):
         shutil.copy(steps / file, work / "Verify.bend")

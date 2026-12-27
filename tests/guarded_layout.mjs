@@ -126,6 +126,24 @@ for (const [name, body] of Object.entries(bodies)) {
     const reserved = {...rejected, initial: [[0, 0, 0x800000ef, -39, 27]]};
     exercise(original, body.function_index, {hit, rejected, reserved}, warm);
     exercise(original, body.function_index, {miss}, cold);
+    // With no cached size the recursive query writes class zero for
+    // both types. The flat setter must merge its bit into those rows.
+    const emptySize = {key: "0", result: 0, initial: [[0, 0, 0x80000024, -39, 27]],
+      writes: [[0, 0, 0x80000065, -39, 27], [1, 1, 1, 0, 0]]};
+    const largeSize = {...emptySize, initial: [[0, 0, 0x80000027, -39, 27]],
+      writes: [[0, 0, 0x80000067, -39, 27]]};
+    exercise(original, body.function_index, {emptySize, largeSize}, cold);
+    reject("emptySize", hex("420851047f20002001"), hex("420951047f20002001"),
+      /^wrong write emptySize/, emptySize, cold);
+    // The tag does not match. Ignore the old true code, reset the
+    // flags and publish false for this non-struct row.
+    const scalar = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
+    scalar.types.writeBigInt64LE(4n, 0);
+    const stale = {key: "0", result: 0, initial: [[0, 7, 0x800000af, -39, 27]],
+      writes: [[0, 0, 64, -39, 27]]};
+    exercise(original, body.function_index, {stale}, scalar);
+    reject("stale", hex("200ba747450d0041002103"), hex("200ba746450d0041002103"),
+      /^wrong result stale/, stale, scalar);
     reject("hit", hex("200341024621020c01"), hex("200341034621020c01"), /^wrong result hit/, hit, warm);
     // Reading the pair at bit 4 would select code 2 instead of 1.
     reject("rejected", hex("4106764103712103"), hex("4104764103712103"),
@@ -134,7 +152,7 @@ for (const [name, body] of Object.entries(bodies)) {
     reject("reserved", hex("200341024621020c01"), hex("200341024f21020c01"),
       /^wrong result reserved/, reserved, warm);
     reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
-    console.log(name, "12 Wasm calls on the linked proof fixtures and five rejected edits");
+    console.log(name, "18 Wasm calls on the linked proof fixtures and seven rejected edits");
   }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
