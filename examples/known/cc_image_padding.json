@@ -1,0 +1,4 @@
+[
+  {"function": "cc_image_padding", "requires":
+    ["if", ["signed<=", "bytes", 0], true, ["add-safe", ["field", "f", "serial"], 1]]}
+]

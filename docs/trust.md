@@ -2581,6 +2581,27 @@ the two proofs. The summary doesn't count a caller whose function has no
 proof in the archive, or only a partial one while the caller claims a full
 proof.
 
+The [compiler plan](../examples/compiler.json) uses this rule for writers
+with the following entry conditions.
+
+* [`cc_run_skip`](../examples/known/cc_run_skip.json) reads the element type
+  only at a valid index in the type table. It passes the output including
+  `g_self_skip_` to `cc_number`.
+* [`cc_run_writer`](../examples/known/cc_run_writer.json) needs two signed
+  increments of the serial number. `cc_ref_temp` receives the value after
+  the first increment.
+* [`cc_image_padding`](../examples/known/cc_image_padding.json) needs one
+  increment for positive padding. Zero or negative sizes return without
+  consuming a number.
+* [`cg_emit_in_span`](../examples/known/cg_emit_in_span.json) checks the
+  event position and coroutine slot before `cg_get`. Distinct endpoints
+  also need a signed difference that fits in 64 bits.
+
+The [entry tests](../tests/step_entries.py) evaluate the conditions in the
+exported proofs. The [runtime tests](../tests/step_writers.mjs) compare
+the bytes with the compiled functions and count cases outside the stated
+bounds separately.
+
 A [partial proof](#proofs-without-the-total-statement) can use another
 function's full proof too. That proof shows for all inputs that the code
 gives every answer of its source, also where the entry condition fails, so

@@ -1764,7 +1764,8 @@ def compiler_runtime(name, folder):
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
-                    "ws_pack", "cg_mark_regions"):
+                    "ws_pack", "cg_mark_regions",
+                    "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
@@ -1881,6 +1882,11 @@ def compiler_examples(work, only=None, cost=lambda name: 0):
             with phase("source-predicate" if check is source_predicate else "example-negatives", case=case):
                 check(work, folders[name], *args)
             done.append(case)
+    # CI runs this pair on the assembled compiler. The two proofs may
+    # have different shards. A local full batch already has both.
+    if only is None and "cc_run_skip" in folders:
+        import known_calls
+        known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
     return folders, done
 
@@ -4707,10 +4713,6 @@ def agreed(work, index):
             elif name == "lin_fresh_remove":
                 import fresh_remove
                 fresh_remove.check(folder)
-    if "cc_run_skip" in own:
-        import known_calls
-        pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
-        print(f"Calls of a writer with its own proof: {pairs} mismatched pairs and {receipts} forged receipts refused")
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")

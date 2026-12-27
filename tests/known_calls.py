@@ -22,8 +22,9 @@ SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.
 PARTIAL = ROOT / "examples/known/partial.goose"
 # tests/wasm_functions.py runs these callers with the callees' real code.
 ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
-# The collector and pointer writer have full-memory checks in step_writers.mjs.
-COMPILER = ENGINE | {"cg_resolve_pointer", "opt_collect_name"}
+# These callers have full-memory checks in step_writers.mjs.
+COMPILER = ENGINE | {"cg_resolve_pointer", "opt_collect_name",
+                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span"}
 
 
 def command(*args):
@@ -199,10 +200,12 @@ def writers(caller, callee, work):
     proofs = {load(folder)[1]["root"]: load(folder) for folder in (caller, callee)}
     (outer, inner), differs = proofs, "differs from its proof in"
     assert modulecheck.match_known(proofs) == 1
-    # cc_run_skip only promises agreement when its source gives an answer.
-    # In that case cc_number gave one too, so a partial proof also suffices.
-    assert proofs[outer][0]["partial"] and "partial" not in proofs[inner][0]
+    assert "partial" not in proofs[outer][0] and "partial" not in proofs[inner][0]
+    # The full caller needs a full proof of cc_number. Also check the
+    # weaker pairing rule separately, using copies of both receipts.
     partial = copy.deepcopy(proofs)
+    partial[outer][0].pop("contracts")
+    partial[outer][0]["partial"] = True
     partial[inner][0]["partial"] = True
     assert modulecheck.match_known(partial) == 1
 
@@ -218,9 +221,9 @@ def writers(caller, callee, work):
         "a written module variable": (differs, lambda p: p[inner][1].update(output_globals=[])),
         "another number": (differs, lambda p: entry(p).update(params=[entry(p)["params"][0], 4])),
         "room by a length": ("assumes more than a call can state", lambda p: p[inner][0]["wasm"].update(spare_lengths=[0])),
+        "partial proof for a full caller": ("incomplete proof", lambda p: p[inner][0].update(partial=True)),
     }
     partial_pairs = {
-        "partial proof for a full caller": ("incomplete proof", lambda p: p[outer][0].pop("partial")),
         "hidden error report": ("hides an error report", lambda p: p[inner][0].update(assumes=["diagnose"])),
     }
     for original, edits in ((proofs, pairs), (partial, partial_pairs)):
@@ -255,7 +258,9 @@ def writers(caller, callee, work):
         "a number as the answer": dict(source=("S.Octets{}", "S.Numeral{}")),
         "no number": dict(source=(given, given.replace("G.Whole{9n, G.Complete{}}", "G.Complete{}"))),
     }
-    return len(pairs) + len(partial_pairs), forge(caller, changes, work)
+    receipts = forge(caller, changes, work)
+    print(f"Calls of a writer with its own proof: {len(pairs) + len(partial_pairs)} mismatched pairs "
+          f"and {receipts} forged receipts refused")
 
 
 REFUSED = """struct Row { key: i64 }

@@ -593,7 +593,7 @@ const UPDATES = {
     constant(f, low, false);
     if (low === high) { f.code.push(0x46n); return; }
     f.code.push(0x6bn);
-    constant(f, exact(high - low), false);
+    constant(f, word64(high - low), false);
     f.code.push(0x4dn);
   },
   cg_sp_call_fix([m, f], path, head, length, before, now, guarded, at) {
@@ -1292,7 +1292,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
-  if (slots || saves || abort) counts.outside = 0;
+  const span = name === "cg_emit_in_span";
+  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
+  if (slots || saves || abort || span || serialWriter) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
@@ -1421,8 +1423,19 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     // Keep checking wrapped answers and all memory even when the base
     // is a sentinel or the index of the next insertion could overflow.
-    const outside = outsideSlot || abort && (model[0].abort_base < 0n ||
+    let outside = outsideSlot || abort && (model[0].abort_base < 0n ||
       model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (span) {
+      const diff = args[1] - args[0], slot = model[0].coro_state;
+      if (word(slot) !== slot) outcomes.add("slot");
+      if (word64(diff) !== diff) outcomes.add("overflow");
+      outside ||= word(slot) !== slot || word64(diff) !== diff;
+      if (!outside) outcomes.add(diff === 0n ? "equal" : "range");
+    }
+    if (serialWriter) {
+      const increments = name === "cc_run_writer" ? 2n : args[1] > 0n ? 1n : 0n;
+      outside ||= model[0].serial + increments >= 1n << 63n;
+    }
     if (!outside && (abort || name === "check_note_literal_use")) {
       const match = abort
         ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
@@ -1500,7 +1513,13 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     else counts.returns++;
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
-  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency", "life_fp_map_clear"].includes(name);
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
+                             "life_fp_map_clear", "cc_run_skip"].includes(name);
+  if (span) {
+    assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
+    assert(!counts.faults && counts.returns >= 18000);
+  }
+  if (serialWriter) assert(counts.outside > 0 && !counts.faults && counts.returns >= 19000);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
   if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");

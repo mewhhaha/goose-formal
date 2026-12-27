@@ -123,7 +123,7 @@ class PartialProofs(unittest.TestCase):
               patch.object(check, "batch", batch), patch.object(check, "run") as node,
               patch("read_rehash.check") as rehash, patch("list_rehash.check") as rebuild,
               patch("counting_rows.check") as counted, patch("fresh_remove.check") as fresh,
-              patch("known_calls.writers", return_value=(0, 0)) as forged, patch.object(check, "print", create=True)):
+              patch("known_calls.writers") as forged, patch.object(check, "print", create=True)):
             work = Path(tmp)
             for i in range(check.AGREED_PARTS):
                 ci.GROUPS[f"regression-agreed-{i + 1}"][0](work)
@@ -144,7 +144,16 @@ class PartialProofs(unittest.TestCase):
             fresh.assert_called_once_with(work / "lin_fresh_remove")
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
-            forged.assert_called_once_with(work / "cc_run_skip", work / "cc_number", work)
+            forged.assert_not_called()
+
+    def test_writer_pair_uses_assembled_members(self):
+        import compiler
+        archive = {"functions": [{"function": "cc_number", "root": 3},
+                                 {"function": "cc_run_skip", "root": 7}]}
+        with patch("known_calls.writers") as forged:
+            compiler.writer_pair(Path("joined"), archive)
+        forged.assert_called_once()
+        self.assertEqual(forged.call_args.args[:2], (Path("joined/function-7"), Path("joined/function-3")))
 
     def test_batch_forwards_proof_timings_but_not_other_output(self):
         timing = "case-ns bend proof:fixture 123"

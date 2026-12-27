@@ -82,6 +82,34 @@ def cases(name):
                     # The first addition succeeds but the second overflows.
                     yield (*start, MAX_COUNT - 1, *flags), False, not (record or dynamic)
                     yield (*start, MAX_COUNT, *flags), False, False
+    elif name == "cc_run_skip":
+        empty = wrap("Semantics_3a_EmptyRecord")
+        types = rows(rows(17), rows(23))
+        for table, index, allowed in ((rows(), 0, False), (types, MINUS_ONE, False),
+                                      (types, 0, True), (types, 1, True), (types, 2, False)):
+            yield (table, rows(65), index, empty), allowed, allowed
+    elif name == "cc_run_writer":
+        # The second increment is in cc_ref_temp.
+        for serial in (0, MINUS_ONE, MAX_COUNT - 2, MAX_COUNT - 1, MAX_COUNT):
+            valid = serial not in (MAX_COUNT - 1, MAX_COUNT)
+            yield (rows(65), serial, 1, wrap("Semantics_3a_EmptyRecord")), valid, valid
+    elif name == "cc_image_padding":
+        # An empty or negative run does not consume a serial number.
+        for serial in (0, MAX_COUNT - 1, MAX_COUNT):
+            for size in (MINUS_ONE, 0, 1, 16):
+                valid = size in (MINUS_ONE, 0) or serial != MAX_COUNT
+                yield (rows(65), serial, 1, size, wrap("Semantics_3a_EmptyRecord")), valid, valid
+    elif name == "cg_emit_in_span":
+        # The signed span need only fit when the two endpoints differ.
+        empty = wrap("Semantics_3a_EmptyRecord")
+        start = (rows(), wrap("True"), rows(127), 0, 0)
+        for low, high, valid in ((0, 0, True), (MAX_COUNT, MAX_COUNT, True), (0, MAX_COUNT, True),
+                                 (MINUS_ONE, 0, True), (MINUS_ONE, MAX_COUNT, False),
+                                 (1, 1 << 63, False), (0, 1 << 63, True)):
+            yield (*start, low, high, empty, empty), valid, valid
+        # The answer list models a callee independently of its entry check.
+        for slot in ((1 << 31) - 1, 1 << 31, (1 << 64) - (1 << 31)):
+            yield (rows(), wrap("False"), rows(), slot, 0, 0, 0, empty, empty), slot != 1 << 31, True
     elif name == "cg_forward_span":
         # A skipped helper never records an event. With the helper present,
         # all three operands may enter the signed 32-bit event fields.
