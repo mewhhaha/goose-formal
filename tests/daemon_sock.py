@@ -10,7 +10,7 @@ import tempfile
 from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
-from record_positions import reject
+from record_positions import reject, reject_legacy_slice
 from step_entries import rows
 from tools import extractor
 from trusted import capture, contracts, kernel
@@ -114,7 +114,9 @@ def sources(folder):
 
 
 def borrows(folder, receipt, book):
-    verify = runpy.run_path(str(ROOT / "gooxedo"))["audit_result_scope"]
+    replay = runpy.run_path(str(ROOT / "gooxedo"))
+    reject_legacy_slice(receipt, replay["audit_archive"])
+    verify = replay["audit_result_scope"]
     captured = capture.replay_rows(folder)
     verify(receipt, captured)
     assumptions = receipt["assumptions"]

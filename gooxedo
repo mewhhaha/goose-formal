@@ -1814,6 +1814,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("missing function signature")
     if version < 8 and any("local_text" in (receipt.get(k) or {}) for k in ("signature", "wasm")):
         raise ValueError("a local text requires a format 8 receipt")
+    if version < 8 and {"slice_write", "text_slices"}.intersection(receipt.get("signature") or {}):
+        raise ValueError("a writable slice or byte-slice table requires a format 8 receipt")
     if version < 8 and "table_snapshot" in (receipt.get("wasm") or {}):
         raise ValueError("a table copy requires a format 8 receipt")
     if 4 <= version < 8 and "built" in receipt["signature"] and receipt.get("wasm") is not None:

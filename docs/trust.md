@@ -2884,6 +2884,8 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Formats 4 and 5 include signature and totality checks. Format 5 adds contract checks.
 * Format 6 adds checked rows. Format 7 adds archived source comparison and automatic return claims.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
+  Writable slices and tables of byte slices also require format 8 so replay
+  checks their layout and caller obligations, including in kernel-only mode.
 
 The [reference inventory](../trusted/reference.json) retains earlier
 reviewed profiles of the source, contract and store groups. It holds only
