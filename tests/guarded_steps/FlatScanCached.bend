@@ -47,7 +47,8 @@ def end() -> W.Flow:
 # lengths. No frame call is reached, so the proof can leave the linked
 # frame body arbitrary until the last step.
 def linked(child: W.Code) -> W.Code:
-  W.assisted(W.layered(T.code(),[T.target2816()],T.queries(),2n,1n),T.target2816(),child)
+  caller = W.assisted(W.layered(T.code(),[T.target2816()],T.queries(),2n,1n),T.target2816(),child)
+  W.budgeted(caller,1n,0n,[])
 
 # Split the actual linked control tree at the two enclosing blocks.
 # The selected() proof also checks the reconstruction of the whole code.

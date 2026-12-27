@@ -7,6 +7,7 @@ import ./Wasm.bend as W
 import ./SizeReturn.bend as R
 import ./SelectedFlow.bend as F
 import ./FlatScanCached.bend as A
+import ./FlatScanBudget.bend as B
 import ./FlatScanEntry.bend as E
 import ./FlatScanMemoChecks.bend as V
 import ./FlatScanWrapped.bend as L

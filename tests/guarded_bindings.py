@@ -203,6 +203,15 @@ def controls(work, defs, cold):
         probe(work, proof, "original", {}, goal, check_encoding=False)
         probe(work, proof, label, {"Target_3a_code__first": f"Target_3a_callee{label}__first"},
               goal, check_encoding=False)
+    # Without the copies, the caller's loop routes the inner scan
+    # through W.nested. Check both boundaries separately.
+    for label, goal, old, new in (
+        ("missing outer visits", "shape", "FlatScanEntry_3a_attach", "FlatScanBudget_3a_direct"),
+        ("missing inner visits", "empty", "Wasm_3a_bounded", "Wasm_3a_nested"),
+    ):
+        theorem = "FlatScanBudget_3a_" + goal
+        probe(work, defs, "original", {}, theorem, check_encoding=False)
+        probe(work, defs, label, {old: new}, theorem, check_encoding=False)
     source_controls(work, defs, cold)
 
 
@@ -264,7 +273,8 @@ def execute(work, code):
                  "FlatScanSyntax.bend", "FlatScanFold.bend", "FlatScanField.bend", "FlatScanVisit.bend",
                  "FlatScanWalk.bend", "FlatScanRegion.bend", "FlatScanPlain.bend",
                  "FlatScanWrap.bend", "FlatScanStable.bend", "FlatScanPlainWrap.bend",
-                 "FlatScanWrapped.bend", "FlatScanSkipChecks.bend", "FlatScanClassify.bend"):
+                 "FlatScanWrapped.bend", "FlatScanSkipChecks.bend", "FlatScanClassify.bend",
+                 "FlatScanBudget.bend"):
         shutil.copy(steps / name, work)
 
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")

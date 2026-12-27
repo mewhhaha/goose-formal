@@ -85,7 +85,8 @@ def bound(+j: Nat) -> W.Locals:
 # Leave the frame body arbitrary until compiled(). At these inputs
 # neither the frame nor the image child may be called.
 def link(child: W.Code) -> W.Code:
-  W.assisted(W.layered(T.code(),[T.target2816()],T.queries(),3n,4n),T.target2816(),child)
+  caller = W.assisted(W.layered(T.code(),[T.target2816()],T.queries(),3n,4n),T.target2816(),child)
+  W.budgeted(caller,4n,0n,[])
 
 def first(c: W.Code) -> W.Code:
   match c:

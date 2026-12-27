@@ -461,7 +461,7 @@ def aggregate_loops(data, index, *, require_array, loops=3):
 
 
 def updating_scan(data, frame):
-    """Check the caller loop kept by W.enter_scan, after Wasm validation.
+    """Check the caller loop before W.enter_scan budgets its visits.
 
     Count jumps by target label. A jump to a block inside the loop is
     neither a continue nor an exit. Only the frame call in this loop can
@@ -477,7 +477,7 @@ def updating_scan(data, frame):
         if op in (2, 3, 4):  # block, loop, if
             depth += 1
             if op == 3:
-                # The signed cursor test selects W.bounded's rounds case.
+                # Pin the signed cursor test and its exit label.
                 expect(loop is None and not sites and data[i + 1] == 0x40
                        and k + 5 < len(starts) and data[starts[k + 1]] == 0x20
                        and data[starts[k + 2]:starts[k + 5]] == b"\x41\x00\x48\x0d\x01",
