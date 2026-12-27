@@ -2123,8 +2123,11 @@ to the header before the final backedge. The decoder and replay check
 the signed cursor test, assignment and branch labels against instruction
 boundaries. `Wasm.bounded` runs the loop for at most one more visit than
 the number of link rows. An extra backedge traps. These structural checks
-bind the execution to the quoted code. The current proofs cover a memo hit
-and one miss that breaks before the reference queries.
+bind the execution to the quoted code. The entry proof covers arbitrary
+tables and keys through the signed bounds check. It closes both rejecting
+paths and identifies the state entering the memo read. For in-range keys
+the complete proofs cover a memo hit and one miss that breaks before the
+reference queries.
 
 ### Callers of a recursive query
 

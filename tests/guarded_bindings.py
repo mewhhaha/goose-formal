@@ -1,8 +1,9 @@
 """Audit both guarded loops in the -O2 quote of cc_flat_relative_image.
 
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
-quoted bytes, traversal bounds and links, then check a memo hit and a
-miss through the complete caller. The general execution law remains open.
+quoted bytes, traversal bounds and links, then check entry for arbitrary
+inputs and a memo hit and miss through the complete caller. The general
+execution law remains open.
 """
 from copy import deepcopy
 import gc
@@ -133,44 +134,134 @@ def edited(target, module, label, old, new, before, after):
 
 
 def variants(target, module):
-    # First accept reserved memo code 3 instead of 2. Then, separately,
-    # mask out the new answer and unrelated bits instead of merging them.
+    # Each edit gets its own byte proof. Admit the index at the end of
+    # the table, accept reserved code 3, or mask out the new answer.
+    limit = "W.Step{W.Shr64{},\n    W.Step{W.GeS64{}"
     cmp = "W.Step{W.Get{3n},\n    W.Step{W.Small32{2n},\n    W.Step{W.Eq32{}"
     store = "W.Step{W.Shl32{},\n    W.Step{W.Or32{},\n    W.Step{W.Set{4n}"
+    # The earlier signed test has already excluded negative keys. The
+    # unsigned strict comparison handles the zero-extended table length.
+    yield edited(target, module, "past", "88 59 0b 45 0d 00 41 00 21 02 0c 01",
+                 "88 56 0b 45 0d 00 41 00 21 02 0c 01", limit, limit.replace("GeS64", "Gt64"))
     yield edited(target, module, "bad", "20 03 41 02 46 21 02 0c 01", "20 03 41 03 46 21 02 0c 01",
                  cmp, cmp.replace("Small32{2n}", "Small32{3n}"))
     yield edited(target, module, "lost", "20 04 41 06 74 72 21 04", "20 04 41 06 74 71 21 04",
                  store, store.replace("Or32", "And32"))
 
 
-def stale_flag(work, defs):
+def source_controls(work, defs, cold):
+    tree = (work / "Capture.bend").read_text().split("def tree() -> G.Expr:\n  ")[1].split("\n\ndef inputs(")[0]
+    source, changed = "Capture_3a_tree", "Capture_3a_changed"
+
+    def check(label, edited, goal, proof=defs):
+        term = kernel.capture_term(edited, len(proof[source]))
+        proof[changed] = f"{changed} : Goose_3a_Expr =\n  {term}"
+        probe(work, proof, "original", {}, goal, check_encoding=False)
+        probe(work, proof, label, {source: changed}, goal, check_encoding=False)
+
+    limit = "G.Binary{S.SignedGe{}, G.Name{1n}, G.Length{G.Member{0n, 5n}}}"
+    same(tree.count(limit), 1, "type index guard")
+    check("past the end", tree.replace(limit, limit.replace("SignedGe", "SignedGt")),
+          "FlatScanEntry_3a_prepare")
+
     # Both rejecting arms clear ok. Change only the second, non-scalar
     # arm. Its stale flag is invisible in the final answer because
     # relative is still false, so check the intermediate state as well.
-    tree = (work / "Capture.bend").read_text().split("def tree() -> G.Expr:\n  ")[1].split("\n\ndef inputs(")[0]
     clear = "G.Let{32n, G.Boolean{False{}}, G.Pair{G.Pair{G.Boolean{True{}},"
     same(tree.count(clear), 2, "guarded breaks")
     head, _, tail = tree.rpartition(clear)
     edited = head + clear.replace("G.Boolean{False{}}", "G.Name{32n}") + tail
-    source, stale = "Capture_3a_tree", "Capture_3a_stale"
-    term = kernel.capture_term(edited, len(defs[source]))
-    defs[stale] = f"{stale} : Goose_3a_Expr =\n  {term}"
-    goal = "FlatScanColdSource_3a_scalar"
-    probe(work, defs, "original", {}, goal, check_encoding=False)
-    probe(work, defs, "stale ok flag", {source: stale}, goal, check_encoding=False)
+    check("stale ok flag", edited, "FlatScanColdSource_3a_scalar", cold)
 
 
-def controls(work, book, target, changed, lost):
-    # The independent kernel first checks all three byte laws. Replacing
-    # just the prefix of the complete body must change the observed answer.
-    defs = reference.declarations(book)
-    for label, module, goal in (("bad", changed, "FlatScanCached_3a_read"), ("lost", lost, "check__scan")):
-        kernel.audit_encoding(book, module, target, label)
-        reject("Wasm instructions differ", kernel.audit_encoding, book, module, target)
-        probe(work, defs, "original", {}, goal, check_encoding=False)
-        probe(work, defs, label, {"Target_3a_code__first": f"Target_3a_callee{label}__first"},
+def controls(work, defs, cold):
+    # Change just the prefix of the complete body. Each changed body
+    # has a separate byte proof in the second kernel run.
+    for label, goal, proof in (("past", "FlatScanEntry_3a_check__bound", defs),
+                               ("bad", "FlatScanCached_3a_read", cold),
+                               ("lost", "check__scan", cold)):
+        probe(work, proof, "original", {}, goal, check_encoding=False)
+        probe(work, proof, label, {"Target_3a_code__first": f"Target_3a_callee{label}__first"},
               goal, check_encoding=False)
-    stale_flag(work, defs)
+    source_controls(work, defs, cold)
+
+
+def verify(work, quote):
+    (work / "Target.bend").write_text(quote)
+    env = os.environ.copy()
+    command = bend.command("bend", work, env)
+    subprocess.run([*command, "Verify.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
+    kernel.kernel_check(work)
+    book = (work / "Proof.bendtt").read_text()
+    reference.audit(work, book, target=True, contracts=False)
+    return book
+
+
+def executable(quote):
+    # Keep every code definition, including the split continuation
+    # helpers, and the ABI and link parameters. Check the encoding and
+    # structural laws separately so Bend can release their byte lists.
+    types = (" -> W.Code:", " -> W.Locals:", " -> W.Immediate:", " -> List<&2,W.Immediate>:")
+    parts = (part.strip() for part in quote.split("\n\n"))
+    return "\n\n".join(part for part in parts
+                       if part.startswith("import ") or part.partition("\n")[0].endswith(types)) + "\n"
+
+
+def quotes(laws, edits):
+    # Both byte checks retain every executable entry. Compare the
+    # extracted sources first and the compiled terms after checking.
+    original = laws + "\n" + executable(edits)
+    changed = executable(laws) + "\n" + edits
+    code = executable(original)
+    same(executable(changed), code, "flat executable declarations")
+    return original, changed, code
+
+
+def shared(encoded, execution):
+    # Check the kernel terms, including their types, opaque flags and
+    # all transitive dependencies. The execution must use the very same
+    # original and edited bodies, capture and model as the byte proofs.
+    pending = [name for name in execution if name.startswith(("Target_3a_", "Capture_3a_", "Model_3a_"))]
+    seen = set(pending)
+    for root in ("Target_3a_code", "Capture_3a_tree", "Model_3a_run"):
+        if root not in seen:
+            raise ValueError(f"missing executable declaration {root}")
+    for name in pending:
+        if encoded.get(name) != execution[name]:
+            raise ValueError(f"recompiled declaration differs at {name}")
+        for word in reference.TOKEN.findall(execution[name]):
+            if word in execution and word not in seen:
+                pending.append(word)
+                seen.add(word)
+    print("Matched", len(seen), "kernel declarations across the two proofs", flush=True)
+
+
+def execute(work, code):
+    steps = ROOT / "tests" / "guarded_steps"
+    for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend"):
+        shutil.copy(steps / name, work)
+
+    def run(file):
+        shutil.copy(steps / file, work / "Verify.bend")
+        proof = reference.declarations(verify(work, code))
+        for name in ("Bindings.bendtt", "Edits.bendtt"):
+            shared(reference.declarations((work / name).read_text()), proof)
+        return proof
+
+    cold = run("FlatScanCold.bend")
+    execution = run("FlatScanEntryChecks.bend")
+    encoded = reference.declarations((work / "Bindings.bendtt").read_text())
+    name, edit = "Target_3a_code__first", "Target_3a_calleebad__first"
+    wrong = {**execution, name: execution[edit].replace(edit, name)}
+    reject("recompiled declaration differs at " + name, shared, encoded, wrong)
+    # A dependency changed behind an unchanged target term.
+    name = "Wasm_3a_Code"
+    wrong = {**execution, name: "opaque " + execution[name]}
+    reject("recompiled declaration differs at " + name, shared, encoded, wrong)
+    wrong = execution.copy()
+    del wrong["Model_3a_run"]
+    reject("missing executable declaration Model_3a_run", shared, encoded, wrong)
+    controls(work, execution, cold)
 
 
 def check(path):
@@ -182,24 +273,27 @@ def check(path):
         # Drop cycles from the full checked IR before elaborating the quote.
         gc.collect()
         quote, finish = target.modules(projected, manual=True)
-        (bad, changed), (lost, missing) = variants(target, module)
+        (limit, past), (bad, changed), (lost, missing) = variants(target, module)
         laws, goals = quote.split("law execution:", 1)
         execution, compiled = goals.split("law compiled:", 1)
         for goal in (execution, compiled, finish):
             same(goal.count("W.enter_scan("), 1, "updating scan runner")
-        (work / "Target.bend").write_text(laws + bad + "\n\n" + lost + "\n")
-        steps = ROOT / "tests" / "guarded_steps"
-        for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend"):
-            shutil.copy(steps / name, work)
-        shutil.copy(steps / "FlatScanCold.bend", work / "Verify.bend")
-        env = os.environ.copy()
-        command = bend.command("bend", work, env)
-        subprocess.run([*command, "Verify.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
-        kernel.kernel_check(work)
-        book = (work / "Proof.bendtt").read_text()
-        reference.audit(work, book, target=True, contracts=False)
+        edits = "\n\n".join((limit, bad, lost)) + "\n"
+        original, mutations, code = quotes(laws, edits)
+        (work / "Verify.bend").write_text("import Base\nimport ./Target.bend as T\n")
+        book = verify(work, original)
         audit(work, projected, target.metadata, module, book)
-        controls(work, book, target.metadata, changed, missing)
+        variants_by_name = (("past", past), ("bad", changed), ("lost", missing))
+        for _, edited in variants_by_name:
+            reject("Wasm instructions differ", kernel.audit_encoding, book, edited, target.metadata)
+        (work / "Proof.bendtt").rename(work / "Bindings.bendtt")
+        del book
+        book = verify(work, mutations)
+        for label, edited in variants_by_name:
+            kernel.audit_encoding(book, edited, target.metadata, label)
+        (work / "Proof.bendtt").rename(work / "Edits.bendtt")
+        del book
+        execute(work, code)
 
 
 if __name__ == "__main__":

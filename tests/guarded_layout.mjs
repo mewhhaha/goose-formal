@@ -93,7 +93,13 @@ for (const [name, body] of Object.entries(bodies)) {
   }
   const hex = x => Buffer.from(x, "hex");
   if (name === "cc_flat_relative_image") {
-    // Run the two linked proof fixtures with fresh memory addresses.
+    // Both branches reject on an empty table, even when the key is 0.
+    const empty = {types: Buffer.alloc(0), nodes: Buffer.alloc(0)};
+    const boundary = {key: "0", result: 0, initial: [], writes: []};
+    exercise(original, body.function_index, {boundary, negative: {...boundary, key: "-1"}}, empty);
+    reject("boundary", hex("88590b450d00410021020c01"), hex("88590b450d00410121020c01"),
+      /^wrong result boundary/, boundary, empty);
+    // Run the two linked memo fixtures with fresh memory addresses.
     // FlatScanCached has no nodes. FlatScanColdSource has a struct
     // and a leaf, with two fields in order 1, 0 under declaration 2.
     const warm = {types: Buffer.alloc(180), nodes: Buffer.alloc(0)};
@@ -117,7 +123,7 @@ for (const [name, body] of Object.entries(bodies)) {
     exercise(original, body.function_index, {miss}, cold);
     reject("hit", hex("200341024621020c01"), hex("200341034621020c01"), /^wrong result hit/, hit, warm);
     reject("miss", hex("2004410674722104"), hex("2004410674712104"), /^wrong write miss/, miss, cold);
-    console.log(name, "4 Wasm calls on the linked proof fixtures and two rejected edits");
+    console.log(name, "8 Wasm calls on the linked proof fixtures and three rejected edits");
   }
   if (name === "cc_self_run") {
     // Drop the computed element address and pass the caller's key.
