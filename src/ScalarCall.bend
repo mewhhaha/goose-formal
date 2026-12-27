@@ -117,7 +117,6 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Entry{_,_,_,_}: {==}
     case W.Written{_,_,_}: {==}
     case W.Dest{_,_}: {==}
-    case W.ScratchWords{_}: {==}
     case W.Frame{_}: {==}
     case W.Ceiling{}: {==}
     case W.PageEnd{}: {==}
@@ -216,6 +215,7 @@ def resume(+f: W.Flow, +ls: W.Locals, +s: W.Stack) ->
     case W.Run{_,_,W.Revising{_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Linking{_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Copying{_,_,_}}: Unit{}
+    case W.Run{_,_,W.WordFrame{_,_,_}}: Unit{}
     case W.Run{_,_,W.Editing{_,_}}: Unit{}
     case W.Run{_,_,W.Writing{_,_,_,_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Borrowed{_,_,_}}: Unit{}

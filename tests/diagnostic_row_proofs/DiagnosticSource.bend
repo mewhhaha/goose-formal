@@ -205,7 +205,7 @@ def unpack(x: Maybe<&2,W.WordWrites>) -> S.Value:
 
 def view(at: Nat,x: Maybe<&2,W.State>) -> S.Value:
   match x:
-    case Some{W.Copying{W.Saved{},size,W.ScratchWords{rows}}}:
+    case Some{W.WordFrame{W.Saved{},size,rows}}:
       Bool.pick(S.Value,Nat.is_eq(size,3120n),
         unpack(W.snapshot_span(at,520n,rows)),S.Fault{})
     case _: S.Fault{}

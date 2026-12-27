@@ -56,7 +56,7 @@ def checked(+k: Nat,+i: Nat,+spare: Nat,fit: Z.Below(i,65n) & Z.Below(i,65n)) ->
   room(k,i,spare,b)
 
 def live(size: Nat,rows: W.WordSpans) -> W.State:
-  W.Copying{W.Saved{},size,W.ScratchWords{rows}}
+  W.WordFrame{W.Saved{},size,rows}
 
 def indexed(base: Nat,i: Nat,size: Nat,rows: W.WordSpans,ls: W.Locals,m: Nat) -> W.Flow:
   +args : W.Stack = W.Push{W.Scaled{i,8n},W.Push{W.Frame{base},W.EmptyStack{}}}

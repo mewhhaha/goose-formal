@@ -28,7 +28,7 @@ def start() -> W.State:
   W.Copying{W.Saved{},3120n,W.Unknown{}}
 
 def live(rows: W.WordSpans) -> W.State:
-  W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}
+  W.WordFrame{W.Saved{},3120n,rows}
 
 def bases(ls: W.Locals) -> W.Locals:
   W.SetAt{25n,W.Frame{1040n},W.SetAt{24n,W.Frame{520n},W.SetAt{23n,W.Frame{0n},

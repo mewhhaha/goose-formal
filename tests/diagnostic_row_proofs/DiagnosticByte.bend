@@ -78,7 +78,7 @@ def args(+s: Site,j: Nat,p: Nat,+xs: List<&2,Nat>,ls: W.Locals) -> W.Locals:
     W.SetAt{length(s),W.Long{S.count(xs)},W.SetAt{ptr(s),W.Pointer{p,xs},ls}}}
 
 def state(rows: W.WordSpans) -> W.State:
-  W.Copying{W.Saved{},3120n,W.ScratchWords{rows}}
+  W.WordFrame{W.Saved{},3120n,rows}
 
 def done(+s: Site,+j: Nat,xs: List<&2,Nat>,ls: W.Locals,rows: W.WordSpans) -> W.Flow:
   W.Run{W.SetAt{register(s),W.Small{W.byte(xs,j)},W.SetAt{sub(s),W.Long{j},ls}},W.EmptyStack{},state(rows)}

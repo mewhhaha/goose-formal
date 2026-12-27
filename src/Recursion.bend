@@ -563,6 +563,7 @@ def outside(f: W.Flow,+r: Reply,ok: {Out.exact(f) == of(r) : S.Value}) -> {W.obs
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Revising{+a,+b,+c,+d}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Revising{a,b,c,d}},r,ok)
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Linking{+a,+b,+c,+d}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Linking{a,b,c,d}},r,ok)
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Copying{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Copying{a,b,c}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.WordFrame{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.WordFrame{a,b,c}},r,ok)
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Editing{+a,+b}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Editing{a,b}},r,ok)
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Writing{+a,+b,+c,+d,+e,+g,+h}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Writing{a,b,c,d,e,g,h}},r,ok)
     case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Borrowed{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Borrowed{a,b,c}},r,ok)

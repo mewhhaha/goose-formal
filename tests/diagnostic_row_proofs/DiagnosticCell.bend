@@ -7,7 +7,7 @@ import ./DiagnosticGrid.bend as D
 
 def word(+local: Nat,f: W.Flow) -> S.Value:
   match f:
-    case W.Run{ls,W.EmptyStack{},W.Copying{W.Saved{},top,W.ScratchWords{rows}}}:
+    case W.Run{ls,W.EmptyStack{},W.WordFrame{W.Saved{},top,rows}}:
       Bool.pick(S.Value,Nat.is_eq(top,3120n),W.result(W.Push{W.get(ls,local),W.EmptyStack{}}),S.Fault{})
     case W.Fork{bit,left,right}: S.choose(S.bit(bit),word(local,left),word(local,right))
     case _: S.Fault{}
