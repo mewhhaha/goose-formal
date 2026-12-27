@@ -1,0 +1,27 @@
+[
+  {"function": "cc_map_value", "requires":
+    ["&&",
+      ["ranked-region",
+          ["field", "p", "types"],
+          ["field", "p", "nodes"],
+          "type_id",
+          ["containers", "kind", 8, 9, "declaration"],
+          ["links", "first", "next", "type_id"],
+          ["bit-set", "flags", 19],
+          ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+          ["tuple", 13, "first"],
+          ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"]],
+      ["if", ["==", ["answer", ["cc_region_width", "p", "type_id"]], 0], true,
+        ["add-safe", ["field", "f", "serial"], 1]]]},
+  {"function": "cc_region_width", "requires":
+    ["ranked-region",
+      ["field", "p", "types"],
+      ["field", "p", "nodes"],
+      "type_id",
+      ["containers", "kind", 8, 9, "declaration"],
+      ["links", "first", "next", "type_id"],
+      ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+      ["tuple", 13, "first"],
+      ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"]]}
+]

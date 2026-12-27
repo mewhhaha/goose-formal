@@ -2473,5 +2473,7 @@
   {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark-cell-read", "contracts": "lifetimes/mark-cell-read/conditions.json"},
   {"function": "life_bump_gval_cell", "module": "checker_lifetimes.goose", "proofs": "lifetimes/bump-gval-cell", "contracts": "lifetimes/bump-gval-cell/conditions.json"},
   {"function": "check_binding_at", "module": "checker.goose", "auto": true, "general": true, "contracts": "loops/check_binding_at.json"},
-  {"function": "check_interval_at", "module": "checker.goose", "auto": true, "general": true, "contracts": "loops/check_interval_at.json"}
+  {"function": "check_interval_at", "module": "checker.goose", "auto": true, "general": true, "contracts": "loops/check_interval_at.json"},
+  {"function": "cc_transfer_width", "module": "codegen_c_threads.goose", "auto": true, "contracts": "known/cc_transfer_width.json", "known": ["cc_region_width"]},
+  {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_map_value.json", "known": ["cc_number", "cc_region_width"]}
 ]

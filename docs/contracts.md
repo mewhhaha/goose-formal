@@ -1550,6 +1550,15 @@ A direct hit can return −2³¹. The graph checks still apply on hits.
 The contract describes existing cache contents. A caller relying on
 agreement with a fresh computation must separately establish validity.
 
+Two callers require this same rank before asking for a width. Their
+conditions use the answer for the actual program tables and type ID.
+The [transfer width](../examples/known/cc_transfer_width.json) adds one,
+so the answer must permit that signed addition. A real admitted width
+fits an i32, but the caller's proof ranges over arbitrary answer lists.
+The [map writer](../examples/known/cc_map_value.json) needs a spare serial
+number only when the width is nonzero. A zero width leaves the output
+and serial unchanged, even if the serial has reached 2⁶³−1.
+
 From the repository root with the [pinned tools](../README.md#prove-a-standard-library-function)
 and `SELFHOST` set to the compiler's selfhost directory, run
 

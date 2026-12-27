@@ -176,12 +176,13 @@ function append(p, parent, child) {
   owner.last = word(last);
 }
 // The width of a region. A struct or an enum needs the layout of all its fields and is left out.
+class WidthLimit extends Fault {}
 function width(p, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new WidthLimit(); // The type contains itself.
   if (id < 0n || id >= BigInt(p.types.length)) return 0n;
   const type = p.types[Number(id)], done = 1n << 20n;
   if (type.cc_memo_id === id && type.cc_memo_flags & done) return type.cc_region_width_cache;
-  if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+  if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new WidthLimit();
   // Whether the type is an image is kept in two bits.
   const memo = (keep, bits) => {
     if (type.cc_memo_id !== id) Object.assign(type, {cc_memo_id: id, cc_memo_flags: 0n});
@@ -198,7 +199,7 @@ function width(p, id, depth = 0) {
   else if (type.kind === TY_TUPLE) {
     let turns = 0;
     for (let field = type.first; field >= 0n; field = at(p.nodes, field).next) {
-      if (++turns > 20) throw new Fault(); // It never ends.
+      if (++turns > 20) throw new WidthLimit(); // It never ends.
       result += width(p, at(p.nodes, field).type_id, depth + 1);
     }
   }
@@ -1295,7 +1296,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const span = name === "cg_emit_in_span";
   const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
   const epochs = name === "life_bump_gval_cell";
-  if (slots || saves || abort || span || serialWriter || epochs) counts.outside = 0;
+  const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
+  if (widthCaller) counts.unmodeled = 0;
+  if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
@@ -1481,10 +1484,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       else if (c.dep_used === BigInt(c.dep_edges.length)) outcomes.add("overflow");
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
     }
+    const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
     let answer, fault = false;
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
+      // Omitted layouts and the width model's traversal limits say
+      // nothing about Wasm. A dangling tuple link must still trap.
+      if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
@@ -1506,6 +1513,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
+    if (widthCaller) {
+      const zero = name === "cc_transfer_width" ? answer === 1n : model[1].serial === priorSerial;
+      outcomes.add(zero ? "zero" : "nonzero");
+      // A checked increment would overflow. Wasm must still match the wrapped result.
+      outside ||= !zero && priorSerial === (1n << 63n) - 1n;
+    }
     if (oldCells !== undefined) {
       const [l] = model, [cell] = args;
       if (l.cell_read_act.length > oldCells) {
@@ -1559,7 +1572,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
   const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
-  const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
+  if (widthCaller) {
+    assert.deepEqual(outcomes, new Set(["zero", "nonzero"]));
+    assert(counts.unmodeled > 0 && counts.faults > 0);
+  }
+  const least = partial || indexed || total || widthCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {
     assert.equal(pathCases.size, 5);
     assert.equal(counts.returns, 20000);

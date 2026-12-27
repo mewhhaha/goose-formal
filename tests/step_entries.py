@@ -1,4 +1,5 @@
 """Check entry conditions and exact source outcomes in the exported proof."""
+import json
 import sys
 
 from closed_terms import ClosedBook
@@ -168,6 +169,67 @@ def cases(name):
         yield (table, 0, 2, 1, *value), False, False
 
 
+def width_cases(name, folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert "partial" not in receipt and {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
+    rule, = receipt["contracts"]["calls"]
+    assert rule["function"] == "cc_region_width" and rule["requires"][0] == "ranked-region"
+    assert receipt["contracts"]["entry"]["requires"][:2] == ["&&", rule["requires"]]
+    capture = json.loads((folder / "capture.json").read_bytes())
+    roots = {f["root"]: f["function"] for f in capture["functions"] if "known" in f}
+    order = [roots[root] for root, _, _ in capture["known"]]
+    assert order.count("cc_region_width") == 1
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    empty = atom("EmptyRecord")
+
+    def program(nodes, types):
+        return atom("Field", 4, atom("Table", nodes), atom("Field", 5, atom("Table", types), empty))
+
+    def inputs(width, serial=0, key=0, stale=False, nodes=None, types=None):
+        nodes, types = nodes or rows(), types or rows()
+        record = program(rows(rows()) if stale else nodes, types)
+        question = atom("Pair", record, atom("Pair", atom("Word", key), empty))
+        response = atom("Pair", atom("Word", width), record)
+        answers = atom("Pair", atom("Pair", question, response), empty)
+        lists = tuple(answers if callee == "cc_region_width" else empty for callee in order)
+        if name == "cc_transfer_width":
+            return nodes, types, 0, *lists
+        return nodes, types, rows(65), wrap("False"), serial, 0, 1, 2, *lists
+
+    # A tuple's first node must exist unless it is the negative sentinel.
+    # An arbitrary answer can still let the source finish when the rank fails.
+    for first in (0, MINUS_ONE):
+        yield inputs(0, types=rows(rows(13, 0, 0, 0, first))), first == MINUS_ONE, True
+
+    # A direct hit admits INT32_MIN. A cold tuple must cover the
+    # magnitude of a cached child in its signed 32-bit budget.
+    def hit(index, raw):
+        return rows(3, *([0] * 23), index, 1 << 20, 0, raw)
+
+    yield inputs(0, types=rows(hit(0, 1 << 31))), True, True
+    link = rows(rows(*([0] * 6), (1 << 32) - 1, 0, 0, 0, 1))
+    for raw in ((1 << 31) - 1, 1 << 31):
+        types = rows(rows(13, 0, 0, 0, 0), hit(1, raw))
+        yield inputs(0, nodes=link, types=types), raw < 1 << 31, True
+
+    if name == "cc_transfer_width":
+        for width in (0, 1, MAX_COUNT - 1, MAX_COUNT, MINUS_ONE):
+            yield inputs(width), width != MAX_COUNT, width != MAX_COUNT
+        bad = MAX_COUNT
+    else:
+        for serial in (MAX_COUNT - 1, MAX_COUNT):
+            for width in (0, 1, MINUS_ONE):
+                allowed = width == 0 or serial != MAX_COUNT
+                yield inputs(width, serial), allowed, allowed
+        bad = 1
+    # Replies for a different type or table leave the default width zero.
+    yield inputs(bad, MAX_COUNT, key=1), True, True
+    yield inputs(bad, MAX_COUNT, stale=True), True, True
+
+
 def outcome(book, args, function):
     env = book.invoke("Capture_3a_inputs", args)
     expr = book.invoke(function, ())
@@ -275,7 +337,6 @@ def check(name, folder):
         from emission_calls import long_sequence
         long_sequence(folder)
     if name == "cg_resolve_pointer":
-        import json
         from changes import reject_wasm
         reject_wasm(folder, json.loads((folder / "receipt.json").read_text()), [
             ("skip resolver zero", "420053", "420153"),
@@ -292,12 +353,14 @@ def check(name, folder):
     limit = sys.getrecursionlimit()
     fuel, nodes = book.fuel, book.nodes
     try:
-        sys.setrecursionlimit(max(limit, 20_000))
+        width = name in ("cc_transfer_width", "cc_map_value")
+        sys.setrecursionlimit(max(limit, 40_000 if width else 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
-        for args, allowed, answers in cases(name):
+        trials = width_cases(name, folder) if width else cases(name)
+        for args, allowed, answers in trials:
             book.fuel, book.nodes = fuel, nodes
             condition = outcome(book, args, "Requires_3a_entry")
             expected = "S.Fault{}" if allowed is None else f"S.Good{{S.Bit{{{allowed}{{}}}}}}"
