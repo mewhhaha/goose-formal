@@ -1417,11 +1417,11 @@ shift by 32 used when packing a pointer.
 Each round of the scan borrows a row, computes its bucket, then rewrites
 a link in the same row. The [readers](../tests/read_rehash.py) allow this
 only when any use of the borrow is in the next statement, an immutable
-integer or Boolean binding with no effects. Both readers refuse any later
-use, which could read a stale copy. The theorem covers the projected
-fields of the rows. The runtime test compares the whole
-memory, including the answer byte of each row. This rebuild reads the
-original rows directly.
+integer or Boolean binding with no effects. Both readers apply this loop
+restriction even when the statement rule keeps the row index live. The
+theorem covers the projected fields of the rows. The runtime test compares
+the whole memory, including the answer byte of each row. This rebuild reads
+the original rows directly.
 
 The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
 exceeds twice the next list count. It copies the old slots to an empty

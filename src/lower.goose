@@ -11431,8 +11431,8 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
             out.push(')');
             return;
         }
-        // A borrowed row stands for its present value. If the record
-        // changes, first consume the borrow in one read-only scalar binding.
+        // Consume a loop borrow before the record changes, even when
+        // the statement rule would keep the index live.
         if ir.steps && work.written >= 0 && n.ty >= 0 && ir.types[n.ty].kind == 7 {
             var later = n.next;
             while later >= 0 {
