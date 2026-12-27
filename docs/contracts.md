@@ -2294,8 +2294,9 @@ of six more recursive queries.
 To limit memory use, the test checks byte laws and execution in
 separate BendTT runs. The first run covers all 14 original bodies,
 the call bindings and the loop and scratch bounds. The second covers
-the three edited callers. Two more runs check the concrete cases and
-the general entry proofs. Each verifies the interpreter profiles.
+the three edited callers. Three more runs check the concrete cases,
+the general entry proofs and the full source proof. Each verifies
+the interpreter profiles.
 The test compares the compiled declarations for every executable
 target definition, the capture, the model and all their dependencies.
 It rejects a missing model entry, a changed first block under its
@@ -2413,8 +2414,7 @@ faults from bad indices or exhausted fuel. It imposes no conditions on
 an unvisited suffix after a break. The [source block](../tests/guarded_steps/FlatScanRegion.bend)
 checks the captured loop, including the first field lookup and both
 exits. Changing the padding bit or the column holding the next link
-fails a kernel check. The general reference arm still needs proofs of
-the selected child calls and the rows returned by each.
+fails a kernel check.
 
 Under wrapping arithmetic, the [size case split](../tests/guarded_steps/FlatScanWrap.bend)
 checks the same captured calls, including the setter on a negative
@@ -2426,6 +2426,40 @@ propagates without running the setter. These proofs establish
 [agreement with the plain rule](../tests/guarded_steps/FlatScanWrapped.bend)
 for every modulus. The wrapping rule does not need the checked
 rule's size-graph condition or the exact signed conversion bound.
+
+The [source proof](../tests/guarded_steps/FlatScanSource.bend) compares
+the lowered model and the captured caller under exact evaluation for all
+node rows, type rows and keys. Under wrapping arithmetic the plain flat
+rule agrees with the captured caller for every modulus. Both statements
+include faults. The [case split](../tests/guarded_steps/FlatScanPlainCases.bend)
+checks the signed guard, the cast for the memo key, the cache and the
+size reply. A missing declaration prevents the first field visit. A
+failed child call or an exhausted visit budget prevents the final write.
+
+For every successful reply of the checked flat rule, a [separate proof](../tests/guarded_steps/FlatScanAccepted.bend)
+recovers the active conditions and relates both exact readers to that
+reply. Both true and false answers count as success. The rule checks
+the graph before each selected query. Failure of a graph check alone
+does not imply a fault in the unguarded program.
+
+On a [reference](../tests/guarded_steps/FlatScanArm.bend), the first
+query asks if the element is an image. A true answer sets `relative`
+and continues. Otherwise, lack of fixed storage or a nonzero region
+width breaks the loop. A zero width leads to a comparison between
+the frame size and column 7 of the element. The [trace](../tests/guarded_steps/FlatScanArmTrace.bend)
+recovers each selected reply and preserves the number of rows. The
+next call reads its element from the preceding call's returned rows.
+A mismatch breaks the loop with `ok` false. Every completed path uses
+the latest rows for the final cache write.
+
+The [frame proof](../tests/guarded_steps/FlatScanFrame.bend) identifies
+the captured call and the model's schedule. The checked rule tests the
+frame graph at the call site. The test projects the frame example's
+contracts onto the flat capture and checks the 14 nested call predicates
+inside the frame body. It verifies the compiled predicates independently.
+Substituting the complete list, including the frame call itself, must
+fail. The kernel also rejects restoring the receiver from the earlier
+size check and reversing the comparison with the frame result.
 
 The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
 a cached size class and an empty flat memo. Declaration 2 names field
@@ -2481,8 +2515,8 @@ on the raw `-O2` archive gave one Python projection, one Goose
 projection and one decoded target. All three are `cc_flat_relative_image`.
 Neither source reader projects any of the other seven. The quote ends
 before the general execution claim, so there are **zero new receipts**
-in this group. General source and Wasm correspondence is still open,
-including the linked reference paths through the child queries.
+in this group. General linked Wasm correspondence on misses remains
+open, including the reference paths through the child queries.
 
 To repeat the projection count, use a raw directory with `Checked.json`,
 `Stats.json` and `Module.wasm` from the same optimized archive.
