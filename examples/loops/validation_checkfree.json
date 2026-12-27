@@ -1,0 +1,17 @@
+[
+  {"function": "validation_checkfree", "requires":
+    ["while", ["current", "depth"], ["field", "p", "nodes"],
+      ["function", 0],
+      ["&&",
+        ["&&", ["signed>=", "current", 0], ["signed<", "depth", 64]],
+        ["&&", ["<", "current", ["len", ["field", "p", "nodes"]]],
+          ["if", ["!=", ["i64.and", ["cell", ["field", "p", "nodes"], "current", "flags"], 1048576], 0],
+            false, ["!", ["negative", ["cell", ["field", "p", "nodes"], "current", "symbol"]]]]]],
+      [["cell", ["field", "p", "symbols"], ["cell", ["field", "p", "nodes"], "current", "symbol"], "owner"],
+       ["i64.add", "depth", 1]],
+      ["&&", ["<", ["widen", ["cell", ["field", "p", "nodes"], "current", "symbol"]],
+                    ["len", ["field", "p", "symbols"]]],
+             ["add-safe", "depth", 1]],
+      ["if", ["&&", ["signed>=", "current", 0], ["signed<", "depth", 64]],
+        ["<", "current", ["len", ["field", "p", "nodes"]]], true]]}
+]

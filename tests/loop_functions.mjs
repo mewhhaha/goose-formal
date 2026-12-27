@@ -324,6 +324,28 @@ export const loopFunctions = {
     },
   },
   cc_place_type: {columns: placeColumns, answer: place},
+  cc_queue_type: {
+    columns: {"nodes.kind": [CALL, CALL, CALL, NAME], "types.kind": [REF, REF, STRUCT, ENUM],
+              flags: [0, S_BUILTIN, S_BUILTIN | S_FUNCTION], index: [9, 10, 10, 10, 11, 12, 13, 14]},
+    answer({nodes, symbols, types}, node) {
+      const n = at(nodes, node);
+      if (n.kind !== CALL || n.symbol < 0) return -1;
+      const {flags, index} = at(symbols, n.symbol);
+      if (!(flags & S_BUILTIN) || index < 10 || index > 13) return -1;
+      if (index === 10) {
+        if (n.first < 0) return -1;
+        const step = limited();
+        let type = at(nodes, n.first).type_id;
+        while (type >= 0 && at(types, type).kind === REF) {
+          step();
+          type = types[type].element;
+        }
+        return type;
+      }
+      const first = n.left < 0 ? -1 : at(nodes, n.left).first;
+      return first < 0 ? -1 : at(nodes, first).type_id;
+    },
+  },
   cache_is_hex64: {
     text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
     answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
