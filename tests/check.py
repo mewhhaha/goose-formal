@@ -1736,6 +1736,10 @@ def compiler_runtime(name, folder):
         import module_map
         module_map.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "validation_checkfree":
+        import checkfree
+        checkfree.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("lin_real_fn", "lin_in_trusted"):
         import stack_scan
         stack_scan.check(folder)

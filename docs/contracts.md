@@ -1692,13 +1692,22 @@ follows a list of fields and counts them at the same time.
 
 `table` is an observed table, an observed text or the name of a slice
 parameter. Its number of rows bounds the rounds, with one more for the
-final test. A longer run makes the condition a fault, so neither a cycle
-nor a table that is too short for the loop is ever accepted. `each` is a
+final test. A longer run makes the condition a fault. A loop with a
+counter can revisit a row if it stops within this budget. `each` is a
 short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
 both repeat their rounds in the way a
 [general loop](trust.md#read-only-functions-with-any-loops) does, so the
 automatic proof can follow the condition and the function together. The
 [tests](../tests/each_condition.py) compare them with a plain reading.
+
+[`validation_checkfree`](../examples/loops/validation_checkfree.json)
+follows at most 64 owners. A negative node or a depth of 64 stops
+the walk before the next node lookup. A set flag stops it before the
+symbol lookup, as does a negative symbol. Only a step that actually
+follows an owner needs a valid symbol index. The final condition
+distinguishes a node that ends the walk from a missing node. The
+[closed cases](../tests/checkfree.py) exercise the independent limit
+on visits imposed by the size of the node table.
 
 ### A search of hash slots
 

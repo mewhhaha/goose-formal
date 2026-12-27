@@ -265,6 +265,7 @@
   {"function": "check_list_count", "module": "checker.goose", "contracts": "loops/check_list_count.json", "auto": true},
   {"function": "cg_sroa_field_index", "module": "codegen.goose", "contracts": "loops/cg_sroa_field_index.json", "auto": true},
   {"function": "cg_sroa_field_type", "module": "codegen.goose", "contracts": "loops/cg_sroa_field_type.json", "auto": true},
+  {"function": "validation_checkfree", "module": "checker_validation.goose", "auto": true, "general": true, "contracts": "loops/validation_checkfree.json"},
   {"function": "validation_temporary_write", "module": "checker_validation.goose", "contracts": "loops/validation_temporary_write.json", "auto": true},
   {"function": "life_isl_find_cal_slot", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_find_cal_slot.json", "auto": true},
   {"function": "life_isl_find_lsym_ord", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_find_lsym_ord.json", "auto": true},

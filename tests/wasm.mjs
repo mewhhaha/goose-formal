@@ -1788,6 +1788,30 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (name === "validation_checkfree") {
+  const checkfree = 1n << 20n;
+  const node = (flags, symbol = -1) => ({flags: BigInt.asIntN(64, flags), symbol});
+  const run = (nodes, owners, start, want) => {
+    const {p, readOnly} = programTables(nodes, [], owners.map(owner => ({owner})));
+    readOnly(() => assert.equal(call(p, BigInt(start)), +want));
+  };
+  run([], [], -1, false);
+  run([node(0n, -2147483648)], [], 0, false);
+  // A set flag takes precedence over the symbol, even an invalid one.
+  for (let bit = 0n; bit < 64n; bit++) {
+    const flag = 1n << bit;
+    run([node(flag)], [], 0, flag === checkfree);
+    run([node(~flag, -1)], [], 0, flag !== checkfree);
+  }
+  run([node(checkfree, 2147483647)], [], 0, true);
+  run([node(0n, 0)], [-1], 0, false);
+  run([node(0n, 0)], [0], 0, false);
+  // Node 64 is just beyond the walk from zero and is last from one.
+  const path = Array.from({length: 64}, (_, i) => node(0n, i));
+  const owners = path.map((_, i) => i + 1);
+  run([...path, node(checkfree, 129)], owners, 0, false);
+  run([...path, node(checkfree, 129)], owners, 1, true);
+  run(path, owners, 0, false);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
 } else if (name === "driver_daemon_sock") {
