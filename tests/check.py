@@ -1774,7 +1774,7 @@ def compiler_runtime(name, folder):
         elif name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
-                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer", "cg_vector_memory",
                     "ws_pack", "cg_mark_regions",
                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
                     "life_bump_gval_cell"):

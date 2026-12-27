@@ -2466,6 +2466,7 @@
   {"function": "cg_sp_slot_addr", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_slot_addr.json"},
   {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_load64.json"},
   {"function": "cg_resolve_pointer", "module": "codegen.goose", "auto": true, "known": ["wb_u"]},
+  {"function": "cg_vector_memory", "module": "codegen.goose", "auto": true, "known": ["wb_u"]},
   {"function": "ws_pack", "module": "codegen.goose", "auto": true, "contracts": "step_writers/ws_pack.json"},
   {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_mark_regions.json"},
   {"function": "cc_run_skip", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_skip.json", "known": ["cc_number"]},

@@ -211,6 +211,58 @@ def pointer(book):
                 assert got == book.quote(miss), (x, prefix, got.pretty())
 
 
+def vector_memory(book, folder, fuel, nodes):
+    """Each of the three calls asks about the buffer left by the preceding one."""
+    import json
+    from changes import reject_wasm
+
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    plan = receipt["wasm"]["procedure"]
+    assert receipt["known"] == ["wb_u"] and "total" in receipt["checks"]
+    assert plan["room"] == 31 and plan["plan"].count("W.LendAnswer{10n,") == 3
+
+    def pair(a, b):
+        return wrap("Semantics_3a_Pair", a, b)
+
+    def buffer(data):
+        return wrap("Semantics_3a_Buffer", rows(*data), rows())
+
+    empty = wrap("Semantics_3a_EmptyRecord")
+    for prefix in ((), (3, 5)):
+        for opcode, offset, first, last in (
+            (0, 0, (0,), (0,)),
+            (127, 128, (127,), (128, 1)),
+            (16384, MINUS_ONE, (128, 128, 1), (255,) * 9 + (1,)),
+            (1 << 63, 16383, (128,) * 9 + (1,), (255, 127)),
+        ):
+            start = prefix + (0xfd,)
+            # Ask about the buffer before the preceding write. When the
+            # operands coincide, change the prefix instead to avoid giving
+            # two different answers to the very same question.
+            for stale in (None, 0, 1, 2):
+                data = start
+                previous = prefix
+                replies = empty
+                for i, (n, digits) in enumerate(((opcode, first), (0, (0,)), (offset, last))):
+                    wrong = previous if opcode and offset else prefix + (0xfc,)
+                    key = buffer(wrong if stale == i else data)
+                    question = pair(key, pair(wrap("Semantics_3a_Word", n), empty))
+                    previous = data
+                    data += digits
+                    replies = pair(pair(question, buffer(data)), replies)
+                book.fuel, book.nodes = fuel, nodes
+                got = outcome(book, (rows(*prefix), opcode, offset, replies), "Capture_3a_tree")
+                want = buffer(data if stale is None else ())
+                expected = wrap("Semantics_3a_Good", wrap("Semantics_3a_Field", 2, want, empty))
+                assert got == book.quote(expected), (opcode, offset, prefix, stale, got.pretty())
+    reject_wasm(folder, receipt, [
+        ("change the vector prefix", "41fd012104", "41fc012104"),
+        ("use the offset as the opcode", "200110c913", "200210c913"),
+        ("use nonzero alignment", "420010c913", "420110c913"),
+        ("reuse the opcode", "200210c913", "200110c913"),
+    ], goal="BACKEND.ran")
+
+
 def bump_cells(book, fuel, nodes):
     """Check both fields of the update and the unsigned resize boundary."""
     def atom(key, *args):
@@ -295,6 +347,8 @@ def check(name, folder):
         sys.setrecursionlimit(max(limit, 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
+        if name == "cg_vector_memory":
+            return vector_memory(book, folder, fuel, nodes)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
         for args, allowed, answers in cases(name):
