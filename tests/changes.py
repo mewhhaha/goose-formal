@@ -13,6 +13,8 @@ from trusted.layout import Reader
 
 # The characters of changed bodies that Bend elaborates in one run.
 BODIES = 2_000_000
+# Smaller prefixes fit comfortably beside their variants.
+SHARE_AT = 256_000
 
 
 def shaped_model(ir, name, root):
@@ -107,16 +109,49 @@ def reject_ir(ir, root, changes):
     print("Rejected", len(changes), "changes to checked IR")
 
 
+def callee_prefix(text):
+    """Stop before the first fragment of the root, even for split quotations."""
+    if len(text) < SHARE_AT:
+        return ""
+    root = re.search(r"^def code(?:_\w+)?\(", text, re.M)
+    return text[:root.start()] if root and root.start() >= SHARE_AT else ""
+
+
+def share_callees(case, prefixes):
+    """Keep long, byte-identical callee declarations in a single module."""
+    if len(prefixes) < 2:
+        return prefixes
+    shared = callee_prefix(prefixes[0])
+    if not shared or not all(text.startswith(shared) for text in prefixes):
+        return prefixes
+    names = set(re.findall(r"^def (\w+)\(", shared, re.M))
+    imports = "".join(line for line in shared.splitlines(keepends=True) if line.startswith("import "))
+    (case / "SharedQuote.bend").write_text(shared)
+
+    def qualify(match):
+        name = match[1]
+        return ("SharedQuote." if name in names else "") + name
+
+    def body(text):
+        # Calls into the unchanged prefix acquire a module qualifier.
+        # Each copy still defines the entire root and its encoding proof.
+        rest = re.sub(r"(?<![.\w])(\w+)(?=\()", qualify, text[len(shared):])
+        return imports + "import ./SharedQuote.bend as SharedQuote\n\n" + rest
+
+    return [body(text) for text in prefixes]
+
+
 def elaborate_bodies(case, sources):
     """Elaborate changed bodies in one run, since loading the machine takes most of it."""
     env = os.environ.copy()
     command = elaborator.command("bend", case, env)
     modules = [f"Changed{i}" for i in range(len(sources))]
-    for module, source in zip(modules, sources):
-        # The program and encoding precede linkage. All callee bodies,
-        # inputs and interpreter definitions stay fixed in the proof.
+    prefixes = []
+    for source in sources:
         prefix, sep, _ = source.partition("law linkage:")
         assert sep
+        prefixes.append(prefix)
+    for module, prefix in zip(modules, share_callees(case, prefixes), strict=True):
         (case / f"{module}.bend").write_text(prefix)
     (case / "Check.bend").write_text(
         "import Base\n" + "".join(f"import ./{module}.bend as {module}\n" for module in modules)
@@ -126,12 +161,21 @@ def elaborate_bodies(case, sources):
                    check=True, stdout=subprocess.DEVNULL)
     book = reference.declarations((case / "Body.bendtt").read_text())
     found = [{} for _ in modules]
+    shared = {}
     for name, text in book.items():
         module, sep, rest = name.partition("_3a_")
+        # Check dependencies from the shared module against the original
+        # target just like those from the interpreter.
+        if "SharedQuote_3a_" in text:
+            text = re.sub(r"(?<!\w)SharedQuote_3a_", "Target_3a_", text)
+        if sep and module == "SharedQuote":
+            shared["Target_3a_" + rest] = text
         if sep and module in modules:
             original = re.sub(rf"(?<!\w){module}_3a_", "Target_3a_", text)
             assert not re.search(r"(?<!\w)Changed\d+_3a_", original), name
             found[modules.index(module)]["Target_3a_" + rest] = original
+    assert not shared.keys() & book.keys()
+    book.update(shared)
     return book, dict(zip(sources, found, strict=True))
 
 
@@ -219,11 +263,13 @@ def execution_probe(folder, case, goal, *, group=None):
         """Refuse each (source, label), after accepting the original in the same run of Bend."""
         original = ((case / "Target.bend").read_text(), None)
         rows = list(changes)
+        common = callee_prefix(original[0])
+        extra = len(common) if all(text.startswith(common) for text, _ in rows) else 0
         while rows:
-            size = len(original[0]) + len(rows[0][0])
+            size = len(original[0]) + len(rows[0][0]) - extra
             count = 1
-            while count < len(rows) and size + len(rows[count][0]) <= BODIES:
-                size += len(rows[count][0])
+            while count < len(rows) and size + len(rows[count][0]) - extra <= BODIES:
+                size += len(rows[count][0]) - extra
                 count += 1
             batch, rows = [original, *rows[:count]], rows[count:]
             for changed, (_, label) in zip(elaborate([source for source, _ in batch]), batch, strict=True):
