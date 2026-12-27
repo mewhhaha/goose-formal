@@ -168,7 +168,9 @@ def params(+a: R.ABI,xs: K.Rows(),ys: K.Rows(),id: Nat) -> W.Locals:
   T.inputs(xs,ys,id,R.addr(a,0n),R.addr(a,1n),R.addr(a,2n),R.addr(a,3n),R.addr(a,4n))
 
 def attach(xs: K.Rows(),ys: K.Rows(),code: W.Code,+target: W.Immediate,ids: List<&2,W.Immediate>,child: W.Code) -> W.Code:
-  W.assisted(W.layered(code,[target],ids,1n+S.rows(ys),1n+S.rows(xs)),target,child)
+  +visits : Nat = 1n+S.rows(xs)
+  caller = W.assisted(W.layered(code,[target],ids,1n+S.rows(ys),visits),target,child)
+  W.budgeted(caller,visits,0n,[])
 
 def link(xs: K.Rows(),ys: K.Rows(),child: W.Code) -> W.Code:
   attach(xs,ys,T.code(),T.target2816(),T.queries(),child)

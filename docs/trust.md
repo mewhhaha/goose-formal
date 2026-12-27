@@ -2118,17 +2118,22 @@ the revised table and the read-only link table. The frame query and helper
 still return integers and must differ from both scans.
 
 `Wasm.enter_scan` substitutes the linked query at the one direct frame
-call in the caller's loop. It retains the loop because padding can jump
-to the header before the final backedge. The decoder and replay check
-the signed cursor test, assignment and branch labels against instruction
-boundaries. `Wasm.bounded` runs the loop for at most one more visit than
-the number of link rows. An extra backedge traps. These structural checks
-bind the execution to the quoted code. The entry proof covers arbitrary
-tables and keys through the signed bounds check. It closes both rejecting
-paths and identifies the state entering the memo read. The memo proof
-covers all three matching nonzero codes for in-range keys. It checks
-the tag, bits 6 and 7, and the complete unchanged record. A miss
-preserves the receiver and key through the start of the size guard.
+call in the caller's loop. Padding can jump to the header before the
+final backedge. The decoder and replay check the signed cursor test,
+assignment and branch labels against instruction boundaries.
+`Wasm.budgeted` gives the caller one more copy of the loop body than
+there are link rows. Both backedges consume a visit. An extra backedge
+traps. Calls retain their original linked bodies, so the self-relative
+scan inside the frame query runs under `Wasm.bounded` with its own
+visit count. The binding proof checks the copied code and the empty
+inner scan against the quoted instructions.
+
+The entry proof covers arbitrary tables and keys through the signed
+bounds check. It closes both rejecting paths and identifies the state
+entering the memo read. The memo proof covers all three matching
+nonzero codes for in-range keys. It checks the tag, bits 6 and 7,
+and the complete unchanged record. A miss preserves the receiver
+and key through the start of the size guard.
 The source proofs follow a false guard to the final write, including
 the rows returned by the recursive size query. One complete linked
 Wasm miss proof covers a break before the reference queries.

@@ -2149,10 +2149,12 @@ without looking up a type. Invalid fields break with `ok` cleared, so
 the outer predicate can still write the negative result.
 
 The [induction](../tests/guarded_steps/FlatScanRounds.bend) proves the
-loop part for any fuel using `W.rounds`. Its conclusion retains the
-owner, key, advanced cursor, relative flag, ok flag, saved alias and
-complete mutable state. A further backedge at zero fuel traps. Only
-the selected path needs [child execution premises](../tests/guarded_steps/FlatScanCalls.bend).
+isolated loop for any fuel using `W.rounds`. The [linked caller](#two-guarded-loops-in-one-wasm-quote)
+uses `W.budgeted` so a frame query can itself execute a signed loop.
+The induction's conclusion retains the owner, key, advanced cursor,
+relative flag, ok flag, saved alias and complete mutable state. A
+further backedge at zero fuel traps. Only the selected path needs
+[child execution premises](../tests/guarded_steps/FlatScanCalls.bend).
 These require the actual interpreter result and returned rows for each
 reached child, and the same table extent at each turn and the frame
 comparison. The [result proof](../tests/guarded_steps/FlatScanFinish.bend)
@@ -2239,9 +2241,19 @@ The outer loop has two backedges. Padding continues immediately,
 and ordinary fields reach the bottom of the loop. The single-backedge
 unroller used by `W.enter_pair` cannot handle the former. For this
 caller, `W.enter_scan` substitutes the linked pair at the frame call
-and keeps the original loop. `W.bounded` charges a visit for each
-iteration, with one more visit than there are nodes. The pair still
-uses the original query descent. The quote and replay both check
+and applies `W.budgeted` to the caller. It allows one more visit
+than there are nodes. Each visit uses a copy of the loop body.
+A branch to its header advances to the next copy with the updated
+locals and machine state. A deeper branch exits through one label
+and skips the later copies. A backedge from the last copy traps.
+The [budget proof](../tests/guarded_steps/FlatScanBudget.bend) checks
+the visit count on the linked quote for arbitrary tables.
+
+The copies leave every callee intact. A frame query can itself reach
+the self-relative scan. That loop still needs `W.bounded` and a fresh
+visit count, even when its first cursor is negative. The kernel rejects
+both omitting the copies and replacing the inner loop handler with
+`W.nested` on this empty scan. The quote and replay both check
 the signed cursor test and assignment, both backedges, the two distinct
 breaks and the single frame call. Nine stack-valid edits test these
 checks, including replacing a break with a return before the setter.
