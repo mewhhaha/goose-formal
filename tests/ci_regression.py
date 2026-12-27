@@ -17,13 +17,16 @@ from trusted.contracts import unique_keys
 
 
 GROUPS = {
+    # These take longest, so they are first in line for a runner.
+    "regression-agreed-1": (check.agreed_1,),
+    "regression-agreed-2": (check.agreed_2,),
+    "regression-agreed-3": (check.agreed_3,),
     "regression-core": (check.core_checks, check.final_checks),
     "regression-arithmetic": (check.arithmetic_checks,),
     "regression-library": (check.library_checks, check.wasm_functions),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
-    "regression-agreed": (check.agreed,),
 }
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")
