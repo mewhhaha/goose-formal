@@ -4215,6 +4215,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         joined = {0: 0, 1: records[0]["bytes"]}
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
+        # A pair of resized arrays shares a layout without emitting bytes.
+        code_field = emission.get("code") if written or (procedure and position in joined) else None
         beside = procedure and position not in joined
         mutable = ((not root["results"] or receiver is not None or rebuild or placed is not None) and report is None and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
@@ -4230,7 +4232,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         for i, field in reversed(list(enumerate(observed, first))):
             offset = nat(moved[field["offset"]] if moved and position == 0 else joined.get(position, 0) + field["offset"], 8191)
             table = field.get("table")
-            tag = ("buffer" if (written or position in joined) and emission.get("code") == shifts.get(position, 0) + field["ordinal"] else
+            tag = ("buffer" if code_field == shifts.get(position, 0) + field["ordinal"] else
                    "view" if table and packed_bytes(table) else
                    "table" if table else "bit" if field["type"] == 1 else "word")
             # An i64 field of a sequence of appends is its 64-bit pattern.

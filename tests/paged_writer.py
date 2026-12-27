@@ -71,6 +71,21 @@ def check_pair(folder, record):
     assert set(record["claims"]) == {"stored", "others"} and "partial" not in record
     assert {"satisfiable", "total", "execution"} <= record["checks"].keys()
     assert any("two exclusive 24-byte array headers" in a for a in record["assumptions"])
+    # The two headers share a logical layout. Neither the header nor
+    # its data pointer can be taken from the other argument.
+    proof = (folder / "Proof.bendtt").read_text()
+    archived = json.loads((folder / "capture.json").read_bytes())
+    args = record["signature"], archived, record["function"], record["wasm"]
+    kernel.audit_inputs(proof, *args)
+    for slot, old, new in (("Mutable", "x5", "x4"), ("Rows", "x7", "x6")):
+        text = f"(.Wasm_3a_{slot}, ("
+        altered = proof.replace(text + old + ",", text + new + ",")
+        try:
+            kernel.audit_inputs(altered, *args)
+        except ValueError as exc:
+            assert "unexpected Target.inputs" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted the wrong address for {slot}")
     nodes = ir["nodes"]
     directory = nodes[nodes[root]["first"]]
     pool = nodes[directory["next"]]
@@ -144,7 +159,15 @@ def check_pair(folder, record):
 
 def check(folder):
     # A new page is a term with 1024 nested rows.
-    sys.setrecursionlimit(max(sys.getrecursionlimit(), 100_000))
+    previous = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(previous, 100_000))
+        check_pages(folder)
+    finally:
+        sys.setrecursionlimit(previous)
+
+
+def check_pages(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     direct = record["function"] == "life_paged_set"
     if direct:

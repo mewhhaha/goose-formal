@@ -23,7 +23,10 @@ def moved(+code: W.Code,+from: W.Locals,+to: W.Locals,+m: Nat,+room: Nat,+out: S
 
 def number(+x: Nat,+ptr: Nat,+m: Nat) ->
   {W.run_with(T.writer0(),F.frame(x,ptr),m,10n) == P.result(Nil{},S.signed_digits(S.bits64(x))) : S.Value}:
-  same(T.writer0(),F.frame(x,ptr),Loop.frame(Nil{},x,ptr),m,P.result(Nil{},S.signed_digits(S.bits64(x))),{==},Number.correct(Nil{},x,ptr,m))
+  # Match Number.correct before comparing the two frames. Unfolding
+  # W.run on a concrete caller here would execute the full digit loop.
+  same(T.writer0(),F.frame(x,ptr),Loop.params(T.writer_room0(),Nil{},x,ptr),m,
+    P.result(Nil{},S.signed_digits(S.bits64(x))),{==},Number.correct(Nil{},x,ptr,m))
 
 # A caller holds the same body of cc_number, so every call is proved.
 def written(calls: F.Calls,+m: Nat) -> F.Written(T.writer0(),m,calls):
