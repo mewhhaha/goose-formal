@@ -4,10 +4,12 @@ import ./Bits.bend as B
 import ./Complement.bend as C
 import ./Decimal.bend as N
 import ./DecimalCall.bend as Loop
+import ./DecimalMagnitude.bend as Mag
 import ./DecimalMinus.bend as M
 import ./DecimalSite.bend as H
 import ./DecimalSigned.bend as Source
 import ./DecimalWrite.bend as D
+import ./Refine.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Target.bend as T
@@ -110,9 +112,6 @@ def positive(+z: Bool,+t: Cmp,+h: Cmp,+x: Nat,+xs: List<&2,Nat>,+slow: S.Value,+
         clear)
     case False{}: natural(t,h,x,xs,slow,plain,p,q,r,done)
 
-def Magnitude(+k: Nat,+v: Nat) -> Type:
-  {Nat.is_eq(v,0n) == False{} : Bool} & Z.Below(v,Z.weight(k))
-
 def nonzero(a: Nat,b: Nat,fit: Z.Below(a,b)) -> {Nat.is_eq(Nat.sub(b,a),0n) == False{} : Bool}:
   match a b:
     case 0n 0n: match fit:
@@ -122,22 +121,28 @@ def nonzero(a: Nat,b: Nat,fit: Z.Below(a,b)) -> {Nat.is_eq(Nat.sub(b,a),0n) == F
 
 # Subtracting a word with its sign bit set from zero is never zero.
 # This includes the signed minimum, which is its own magnitude.
-def magnitude(+k: Nat,+x: Nat,sign: {Z.high(63n,x) == True{} : Bool},fit: Z.Below(x,Z.weight(k))) -> Magnitude(k,S.difference(k,0n,x)):
+def magnitude(+k: Nat,+x: Nat,sign: {Z.high(63n,x) == True{} : Bool},fit: Z.Below(x,Z.weight(k))) ->
+  {Nat.is_eq(S.difference(k,0n,x),0n) == False{} : Bool}:
   match x:
-    case 0n: I.impossible(Magnitude(k,0n),Equal.sym(Bool,False{},True{},sign))
-    case 1n++y: (nonzero(1n+y,Z.weight(k),fit),Source.strict(k,y))
+    case 0n: I.impossible({Nat.is_eq(0n,0n) == False{} : Bool},Equal.sym(Bool,False{},True{},sign))
+    case 1n++y: nonzero(1n+y,Z.weight(k),fit)
 
-def opposite(+n: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+v: Nat,+m: Nat,+limit: Nat,rounds: {21n == n : Nat},both: Magnitude(64n,v)) ->
-  {M.section(n,M.ready(True{},ptr,xs,x,v),ptr,xs,v,m,limit) == Loop.result(xs,45n <> D.text(v)) : S.Value}:
-  (full,fit) = both
-  M.negative(n,ptr,xs,x,v,m,limit,rounds,full,fit)
+def opposite(+n: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat,+limit: Nat,rounds: {21n == n : Nat},
+             fit: Z.Below(x,Z.weight(64n)),
+             both: {Z.high(63n,x) == True{} : Bool} & {Z.high(63n,x) == True{} : Bool}) ->
+  {M.section(n,M.ready(True{},ptr,xs,x,S.difference(64n,0n,x)),ptr,xs,S.difference(64n,0n,x),m,limit) ==
+   Loop.result(xs,45n <> D.text(S.difference(64n,0n,x))) : S.Value}:
+  (negative,high) = both
+  M.negative(n,ptr,xs,x,S.difference(64n,0n,x),m,limit,rounds,
+    magnitude(64n,x,negative,fit),Mag.fits(x,high))
 
 def route(+s: Bool,+limit: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat,rounds: {21n == Nat.add(limit,11n) : Nat},
           sign: {Z.high(63n,x) == s : Bool},fit: Z.Below(x,Z.weight(64n))) ->
   {signed(s,limit,ptr,xs,x,m) ==
    Loop.result(xs,Bool.pick(List<&2,Nat>,s,45n <> D.text(S.difference(64n,0n,x)),D.text(x))) : S.Value}:
   match s:
-    case True{}: opposite(Nat.add(limit,11n),ptr,xs,x,S.difference(64n,0n,x),m,limit,rounds,magnitude(64n,x,sign,fit))
+    case True{}:
+      opposite(Nat.add(limit,11n),ptr,xs,x,m,limit,rounds,fit,R.duplicate(Bool,Z.high(63n,x),True{},sign))
     case False{}:
       +n = Nat.add(limit,11n)
       +z = Cmp.is_lt(Nat.cmp(x,0n))

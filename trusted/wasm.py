@@ -1033,11 +1033,18 @@ class Target:
                     definitions += f"\n\ndef growth_offset() -> Nat:\n  {field['offset']}n"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if any(f.get("writer", {}).get(k) for k in ("loop_bound", "scratch_loops"))}
-            candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
-                          if b["name"] in loops]
-            for k, index in enumerate(candidates):
+            decimal = {f["function"] for f in capture.evidence["functions"]
+                       if f.get("writer", {}).get("scratch_loops")}
+            candidates = [b for b in (self.metadata, *self.metadata["callees"]) if b["name"] in loops]
+            for k, body in enumerate(candidates):
+                index = body["function_index"]
                 label = "code" if index == main else f"callee{index}"
                 definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
+                # Direct calls use the bound in the audited input. A deferred
+                # writer is run in its own 64-byte region by W.called_texts.
+                if body["name"] in decimal:
+                    room = self.metadata["spare_bytes"] if index == main else 64
+                    definitions += f"\n\ndef writer_room{k}() -> Nat:\n  {room}n"
         # A query that calls itself up to a depth has its own arity.
         limited = self.metadata.get("limited", [])
         nested = self.metadata.get("nested", []) + limited
@@ -1439,6 +1446,11 @@ def writer_space(ir, functions, index=0, rooms=None):
                     ty = ir["types"][arg["type_id"]]
                     if ty["kind"] == 6:
                         fixed, lengths = lengths_of([arg])
+                    elif suffixes and len(functions) == 1 and ty["id"] in (5, 9):
+                        # A direct decimal writer with its own digit loop.
+                        # The proof checks this smaller bound against every
+                        # write, including the sign of the minimum i64.
+                        fixed, lengths = 20, []
                     else:
                         # For format this is the width of its integer in
                         # bits. No decimal text is longer.

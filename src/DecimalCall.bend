@@ -20,7 +20,7 @@ def ops() -> W.Code:
   H.turns(T.writer0())
 
 def site() -> H.Site:
-  H.site(T.writer0())
+  H.site(T.writer0(),T.writer_room0())
 
 # Appends the finished suffix, then restores the frame.
 def rest() -> H.Rest:
