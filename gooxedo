@@ -754,9 +754,9 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-# The 1.92 MB stack-address proof keeps over 3 GB live during BendTT
-# if both programs run together. Release the elaborator before the kernel.
-LARGE_PROOF = 1_800_000
+# The 1.08 MB effect-table proof keeps 3.5 GB live during BendTT if
+# the programs run together. Release the elaborator before the kernel.
+LARGE_PROOF = 1_000_000
 
 
 def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):

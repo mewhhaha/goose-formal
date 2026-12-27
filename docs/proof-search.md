@@ -115,3 +115,35 @@ A zero means no script bytes were observed. The `large` flag uses
 [Gooxedo's threshold](../gooxedo) for running Bend and BendTT separately.
 It measures generated text only. It cannot diagnose an out-of-memory
 failure or measure the size of the elaborated proof.
+
+## The walk-set probe
+
+The [entry condition](../examples/loops/life_walk_set_has.json) for
+`life_walk_set_has` returns immediately for an empty table. Otherwise
+it checks the three i32 conversions and follows the masked probe until
+the generation changes or the pair matches. A full table can cycle.
+Even a non-full table can cycle if masking skips an empty slot. The
+condition must reach its answer within the loop budget.
+
+The proof search shares repeated products of the two unsigned hash
+constants. It also checks the guard with the loop abstracted, then
+connects the loop to its actual body. This keeps the kernel from
+recomputing the hash in every branch of the entry proof. The
+[boundary tests](../tests/walk_set.py) evaluate the checked entry and
+the source on the same inputs, including cycles, wraparound and both
+sides of the signed conversion range.
+
+## Removing a checker effect
+
+The [removal condition](../examples/loops/check_effect_remove.json)
+checks the three inputs to the key, the length of the table and the
+probe itself. The first empty slot leaves the record unchanged. At
+the first matching nonzero key, the compiler writes the tombstone
+`15` and invalidates both cached function identifiers. The
+[tests](../tests/effect_remove.py) include a probe that skips an
+empty slot and cycles.
+
+For a single probe loop, the proof can relate the compiled hash
+prefix to the first step of the induction while the number of rounds
+is still a variable. It then applies that result at the actual bound.
+This avoids unfolding the first probe while comparing the two hashes.

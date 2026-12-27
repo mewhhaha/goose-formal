@@ -29,7 +29,7 @@ SHARDS = 12
 VERY_SLOW = {
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
     "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
-    "cg_mark_regions", "cg_sp_load64",
+    "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_walk_set_has",
 }
 SLOW = {
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",

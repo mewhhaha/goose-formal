@@ -1345,6 +1345,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_mul_safe":
         import division
         division.product_guard(folder)
+    elif name == "check_effect_remove":
+        import effect_remove
+        effect_remove.check(folder)
     elif name == "check_align":
         import division
         division.check(folder)
@@ -1713,6 +1716,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "life_walk_set_has":
+        import walk_set
+        walk_set.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     else:
         if name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",

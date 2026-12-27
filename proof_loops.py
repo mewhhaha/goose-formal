@@ -29,7 +29,7 @@ import proof_guards
 import proof_search
 from proof_export import exported
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
-from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, var, variables
+from proof_recursion import ALIASES, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
 from proof_stages import more
@@ -2381,7 +2381,7 @@ def induct(plan, name, params, left, right, kind, source=None):
         if (plan.filling and first and whole[0].name == "Wasm_3a_run__looped"
                 and whole[0].args[-2].name == ".Wasm_3a_Trip"):
             search, helper, proof = first_budget(plan, name, params, whole[0], first, lemmas)
-        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first)
+        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first, origin=search.text)
         if helper:
             before.append(helper)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
@@ -2540,20 +2540,52 @@ def {name}_entered({formal}) ->
     return search, helper, call(name + "_entered", *params, show(trip.args[0]))
 
 
-def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None, loops=None):
+def started_product(params, machine, first, proof, origin, show):
+    """Compare the two hash computations before running the first probe.
+
+    Keep the number of rounds abstract while connecting the machine's
+    prefix to the induction. Specialize it once both sides name the loop.
+    """
+    if not origin or not origin.product or machine.name != "Wasm_3a_looped":
+        return None
+    lemma, args = first
+    trips = machine.args[4]
+    limit = Term(".Succ", (lemma.size,))
+    if trips != Term(".Wasm_3a_Trip", (limit, Term(".Wasm_3a_NoTrips"), Term(".Wasm_3a_NoTrips"))):
+        return None
+    given = list(map(origin.show, args))
+    if proof != call(lemma.name, origin.show(limit), *given):
+        return None
+    symbolic = Term(trips.name, (var("limit"), *trips.args[1:]))
+    left = show(replace(machine, trips, symbolic))
+    right = call(lemma.name + "_right", "limit", *map(show, args))
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    name = lemma.name + "_started"
+    step = (f"def {name}(+limit: Nat, {formal}) ->\n  {{{left} == {right} : S.Value}}:\n"
+            f"  {call(lemma.name, 'limit', *given)}")
+    return step, call(name, show(limit), *params)
+
+
+def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None, loops=None, origin=None):
     """Reach the first loop of the source tree without running it.
 
     To compare two evaluations of a tree, the kernel runs a round of each loop
     and copies its value to every use. So the loops of the tree are variables
     while the kernel evaluates what is before them.
     """
-    show = Rounds({}, "", "").show
+    text = Rounds(params, name + "_input", "")
+    show = text.show
     tree, inputs, policy = source.args
     prepared = Term("Goose_3a_prepare", (tree, inputs))
     expanded = plan.normal(prepared)
     loops = {} if loops is None else loops
 
     end = close_loops(right, loops, plan.hidden.values())
+    # Share products in the environments before and after the loops are abstracted.
+    for value in (right, end):
+        for part in terms(value):
+            if part.name == PRODUCT:
+                text.count(part)
     count_ = len(loops)
     start = close_loops(expanded, loops, plan.hidden.values())
     if len(loops) != count_:
@@ -2576,6 +2608,9 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     elif first:
         lemma, args = first
         reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
+        if staged := started_product(params, whole[0], first, proof, origin, show):
+            step, proof = staged
+            before.append(step)
     elif named:
         reached = call(name + "_reached_end0", *map(show, loops), names)
     else:
@@ -2618,7 +2653,7 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
         f"{opening}  {call(name + '_reached', *map(show, loops), names)}"]
     proof = (f"%Equal.sym({kind},{show(whole[side])},{reached},{name}_source({names})) :\n"
              f"    {goal('_')}\n  {proof}")
-    return goal(show(whole[side])), before, proof
+    return goal(show(whole[side])), [*text.definitions, *before], proof
 
 
 def found_value(value):
@@ -3190,15 +3225,24 @@ class Opened:
         return ["\n\n".join(out)]
 
 
+def literal_product(term):
+    """Multiplication by the bits of a large unsigned literal."""
+    return (term.name == ".Goose_3a_Binary" and term.args[0].name == ".Semantics_3a_Multiply"
+            and term.args[2].name == ".Goose_3a_Magnitude")
+
+
 def guards(plan, params, source, present, allowed):
     """Prove that every call meets the condition of its function."""
     exact = Term(".Semantics_3a_Exact")
     inputs = Term("Capture_3a_inputs", tuple(map(var, params)))
     tree = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
     checked, plain = Term("Goose_3a_eval", (tree, inputs, exact)), source(exact)
-    # The kernel would run a round of every loop at each comparison. Behind
-    # several loops that takes too much memory, so there a loop is a variable.
-    opened = plan.several and Opened(plan, "closed", params, (tree, Term("Capture_3a_tree")), inputs, exact)
+    # Splitting guards runs one round of every loop at each comparison.
+    # This repeats the work on a hash even for a single loop. In either
+    # case first prove agreement with the loops as variables.
+    plain_tree = Term("Capture_3a_tree")
+    abstract = plan.several or any(map(literal_product, terms(plan.normal(plain_tree))))
+    opened = abstract and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
     wanted = proof_guards.questions(plan.normal(opened.programs[0] if opened else checked))
     there = Term("reached", (wanted,))
     total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
