@@ -7,8 +7,11 @@ import ./Requires.bend as Entry
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 
+def mark_key() -> Nat:
+  255n
+
 def record(xs: List<&2,List<&2,Nat>>, island: Nat, marks: List<&2,List<&2,Nat>>, act: Nat, dirty: Bool) -> S.Atom:
-  S.Field{1n,S.Table{xs},S.Field{155n,S.Word{island},S.Field{255n,S.Table{marks},
+  S.Field{1n,S.Table{xs},S.Field{155n,S.Word{island},S.Field{mark_key(),S.Table{marks},
     S.Field{257n,S.Word{act},S.Field{258n,S.Bit{dirty},S.EmptyRecord{}}}}}}
 
 def current(+xs: List<&2,List<&2,Nat>>, +island: Nat, +i: Nat) -> Bool:

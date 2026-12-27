@@ -1298,7 +1298,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
-  const rootMarks = new Set();
+  const rootMarks = new Set(), cellMarks = new Set();
   const contentsPaths = new Set();
   const outcomes = new Set();
   // The compiled code names a module variable by its address.
@@ -1449,6 +1449,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const opCount = name === "wchk_note_op_fn" ? model[0].watch_chk_op_recs.length : undefined;
     const oldIds = name === "wchk_note_op_fn" ? model[0].watch_chk_op_by_sym.length : undefined;
     const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
+    const oldCells = name === "life_mark_cell_read" ? model[0].cell_read_act.length : undefined;
     const before = name === "life_set_contents" && {
       epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
       published: model[0].dirty_groots.length, stamps: model[0].root_stamps.length,
@@ -1489,6 +1490,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
+    if (oldCells !== undefined) {
+      const [l] = model, [cell] = args;
+      if (l.cell_read_act.length > oldCells) {
+        cellMarks.add(cell === 0n ? "zero" : "grow");
+      } else if (l.cls_act > 0n && !l.cls_self_dirty && cell >= 0n && l.cells[cell].frame === l.island) {
+        cellMarks.add("in place");
+      }
+    }
     if (oldMarks !== undefined && model[0].root_read_act.length > oldMarks) {
       const {roots, island} = model[0];
       const {frame, class_frame} = roots[Number(args[0])];
@@ -1514,7 +1523,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
-                             "life_fp_map_clear", "cc_run_skip"].includes(name);
+                             "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read"].includes(name);
   if (span) {
     assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
     assert(!counts.faults && counts.returns >= 18000);
@@ -1541,6 +1550,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "wchk_note_op_fn") {
     assert.deepEqual(notes, new Set(["inactive", "negative", "duplicate", "vacant", "end", "gap"]));
     assert(counts.faults > 100 && counts.returns > 18000);
+  }
+  if (name === "life_mark_cell_read") {
+    assert.deepEqual(cellMarks, new Set(["zero", "grow", "in place"]));
   }
   if (name === "life_mark_root_read") {
     assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");

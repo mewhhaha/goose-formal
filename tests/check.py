@@ -1290,7 +1290,7 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
-    elif name == "life_mark_root_read":
+    elif name in ("life_mark_root_read", "life_mark_cell_read"):
         import root_read
         root_read.check(folder)
     elif name == "life_set_contents":

@@ -1866,6 +1866,14 @@ in the new rows. The update then stores the activity at the selected index. Ever
 mark is preserved. The witness for the entry conditions starts with two roots and no marks
 and takes the growth path.
 
+[`life_mark_cell_read`](../examples/lifetimes/mark-cell-read) permits cell zero.
+The cell index must be in bounds and both tables must have fewer than 2³² rows.
+Only the cell's own frame is compared with the island. With a matching frame,
+a positive activity and a clear dirty flag, a missing mark grows the table to
+the cell count. The update stores the activity at that cell and preserves
+every other existing mark. Both proofs use the same
+[growth and store lemmas](../src/ReadMarks.bend).
+
 [`life_set_contents`](../examples/lifetimes/set-contents) takes a nonnegative root
 index in bounds. Both the index and the new contents must fit signed 32 bits.
 The read and stamp lengths must fit signed 64 bits, the incremented index must

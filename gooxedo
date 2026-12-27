@@ -241,6 +241,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
                      "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "RootMachine.bend", "RootKeys.bend",
+                     "ReadMarks.bend",
                      "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
                      "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
                      "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",

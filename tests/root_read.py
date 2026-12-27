@@ -1,4 +1,4 @@
-"""The root mark can use the class frame and can enlarge its table before the store."""
+"""Read marks grow on demand. Only roots can also match the class frame."""
 import json
 from pathlib import Path
 import runpy
@@ -12,7 +12,7 @@ from trusted import kernel, reference
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def changed_source(folder):
+def changed_source(folder, cell):
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
     by_text = {}
@@ -21,9 +21,14 @@ def changed_source(folder):
             continue
         word = ir["tokens"][shown["token"]]["text"]
         by_text.setdefault(word, []).append(nodes[shown["id"]])
-    frame, = by_text["frame"]
-    second, = by_text["class_frame"]
-    either, = by_text["||"]
+    if cell:
+        nonnegative, = by_text[">="]
+        changed_guard = [(nonnegative, "integer", 40)]
+    else:
+        frame, = by_text["frame"]
+        second, = by_text["class_frame"]
+        either, = by_text["||"]
+        changed_guard = [(second, "symbol", frame["symbol"]), (either, "integer", 52)]
     limit, = by_text["<="]
     resize, = by_text["resize"]
     assignment, = by_text["="]
@@ -31,11 +36,11 @@ def changed_source(folder):
     block, = [n for n in by_text["{"] if n["first"] == guard["id"]]
     before, = [n for n in by_text["len"] if n["next"] != -1]
     fill = nodes[before["next"]]
-    table, = [n for n in by_text["root_read_act"] if n["next"] == before["id"]]
-    target, = [n for n in by_text["roots"] if n["id"] > limit["id"]]
+    table, = [n for n in by_text["cell_read_act" if cell else "root_read_act"] if n["next"] == before["id"]]
+    target, = [n for n in by_text["cells" if cell else "roots"] if n["id"] > limit["id"]]
     index = nodes[assignment["left"]]
     reject_ir(ir, root, [
-        (second, "symbol", frame["symbol"]), (either, "integer", 52),
+        *changed_guard,
         (limit, "integer", 39), (resize, "symbol", -1),
         (target, "symbol", table["symbol"]), (fill, "integer", 1),
         (nodes[table["symbol"]], "integer", 0), (index, "right", limit["right"]),
@@ -100,15 +105,74 @@ def wrong_result(folder, old, new):
             raise AssertionError("accepted the wrong result after growth")
 
 
+def cell_cases(folder):
+    """Check the complete returned record, including old and new marks."""
+    from closed_terms import ClosedBook
+    from proof_terms import wrap
+    from step_entries import outcome, rows
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    book = ClosedBook((folder / "Proof.bendtt").read_text())
+    fuel, nodes = book.fuel, book.nodes
+    table = rows(rows(10, 7), rows(20, 8), rows(30, 7))
+    empty = atom("EmptyRecord")
+    for data in ([], [15, 16], [15, 16, 17, 18]):
+        marks = rows(*(rows(x) for x in data))
+        for index in (0, 1, 2, 3, (1 << 64) - 1):
+            for activity, dirty in ((3, False), (0, False), (0xffffffff, False), (3, True)):
+                bit = wrap(str(dirty))
+                args = table, 7, marks, activity, bit, index
+                book.fuel, book.nodes = fuel, nodes
+                entry = outcome(book, args, "Requires_3a_entry")
+                assert entry == book.quote(atom("Good", atom("Bit", wrap(str(index < 3)))))
+                if index >= 3:
+                    continue
+                final = data.copy()
+                if activity == 3 and not dirty and index != 1:
+                    if index >= len(final):
+                        final.extend([0] * (3 - len(final)))
+                    final[index] = activity
+                values = rows(*(rows(x) for x in final))
+                fields = [(7, atom("Table", table)), (155, atom("Word", 7)), (256, atom("Table", values)),
+                          (257, atom("Word", activity)), (258, atom("Bit", bit))]
+                want = empty
+                for key, value in reversed(fields):
+                    want = atom("Field", key, value, want)
+                book.fuel, book.nodes = fuel, nodes
+                got = outcome(book, args, "Capture_3a_tree")
+                assert got == book.quote(atom("Good", want)), (index, data, activity, dirty)
+
+
+def cell_stores(folder, receipt):
+    """Change one offset each in the table header and the last i32 store."""
+    target = receipt["wasm"]
+    data = (folder / "Module.wasm").read_bytes()
+    body = data[target["instruction_offset"]:target["end_offset"]]
+    edits = []
+    for label, offset in (("overwrite the base instead of the count", 4), ("write the next cell", 0)):
+        at = body.rindex(bytes((0x36, 2, offset)))
+        altered = bytearray(body)
+        altered[at + 2] ^= 4
+        edits.append((label, body.hex(), altered.hex()))
+    reject_wasm(folder, receipt, edits, "same")
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     assert set(receipt["claims"]) == {"marked"} and "partial" not in receipt
     assert receipt["contracts"]["entry"] and {"satisfiable", "total", "execution"} <= receipt["checks"].keys()
     backend_choice(folder, receipt)
-    changed_source(folder)
+    cell = receipt["function"] == "life_mark_cell_read"
+    changed_source(folder, cell)
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
-    # Store the root index in place of its mark.
+    # Store the index in place of its mark.
     wrong_result(folder, " x5 (.Zero, ()) x3)", " x5 (.Zero, ()) x5)")
+    if cell:
+        cell_cases(folder)
+        cell_stores(folder, receipt)
+        return
     # Keep the staged code and re-encode each new executable body.
     reject_wasm(folder, receipt, [
         ("mark root zero", "200142005505", "200142005905"),

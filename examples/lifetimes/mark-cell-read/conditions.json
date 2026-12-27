@@ -1,0 +1,6 @@
+[
+  {"function": "life_mark_cell_read", "requires":
+    ["&&", ["<", "cell", ["len", ["field", "l", "cells"]]],
+      ["&&", ["<", ["len", ["field", "l", "cells"]], 4294967296],
+             ["<", ["len", ["field", "l", "cell_read_act"]], 4294967296]]]}
+]
