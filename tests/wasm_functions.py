@@ -153,7 +153,11 @@ def decoded_functions(cli, source, requests, folder, partial=False):
                 fields = [dict(ordinal=f["ordinal"], offset=moved[f["offset"]]) for f in leaves(record)]
             records.append(dict(pointer=pointer, fields=fields))
         answers = re.findall(r"(\w+): S\.Atom", found["inputs"][0])
-        return dict(name=entry["function"], run=re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1],
+        run = re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1]
+        event_fields = None
+        if run.startswith("W.emit(") and not capture.emission["allocates"]:
+            event_fields = [capture.emission[k] for k in ("events", "code")]
+        return dict(name=entry["function"], run=run, eventFields=event_fields,
                     params=found["inputs"][0], inputs=found["inputs"][1], records=records,
                     ownerBytes=(capture.writer or {}).get("growth_field", {}).get("bytes", 0),
                     main=target.metadata["function_index"],
@@ -305,9 +309,9 @@ def report(kind, results, silent_share):
     unknown = [entry for r in results for entry in r["unknown"].items()]
     for name, why in unknown:
         print(f"NOT COMPARED {name}: {why}")
-    # Keep the frame queries, token walk and both indirect whole-row results covered.
+    # Keep the frame queries, token walk, whole-row returns and known event writer covered.
     covered = {"cc_root_component_size", "cc_frame_size", "life_fpw_field_ord",
-               "check_binding_at", "check_interval_at"}
+               "check_binding_at", "check_interval_at", "cg_emit_in_span"}
     missing = {name for name, why in unknown} & covered
     assert not missing, f"lost interpreter input support for {sorted(missing)}"
     assert len(unknown) <= total["functions"] / 50, "teach tests/wasm_functions.mjs these new kinds of input"

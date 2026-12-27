@@ -903,6 +903,18 @@ function answersOf(callee) {
     env.inputs = evaluate(callee.inputs, env)
     const answer = evaluate(callee.run, env)
     if (answer.$ === 'Fault') throw new Unanswered(callee.name)
+    // W.emit returns an event table and a byte buffer as a pair. A
+    // Known call selects the two updated fields by their source ordinals.
+    // Leaving the pair here would silently select two empty defaults.
+    if (/^W\.emit\(/.test(callee.call) && callee.eventFields) {
+      const [events, code] = callee.eventFields.map(BigInt)
+      const { first, second } = answer.value
+      assert.equal(answer.value.$, 'Pair')
+      assert.equal(first.$, 'Table')
+      assert.equal(second.$, 'Buffer')
+      assert.notEqual(events, code)
+      return build('S.Field', events, first, build('S.Field', code, second, build('S.EmptyRecord')))
+    }
     return answer.value
   } }
 }
