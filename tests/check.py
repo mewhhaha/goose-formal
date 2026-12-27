@@ -1716,6 +1716,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name in ("lin_real_fn", "lin_in_trusted"):
+        import stack_scan
+        stack_scan.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "life_walk_set_has":
         import walk_set
         walk_set.check(folder)

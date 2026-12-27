@@ -1646,6 +1646,8 @@ class Loop(Search):
                         return None
                     return test, f"Falling.live(r{i},{x},{show(lemma.size)},{self.sign(lemma.size)},b{i})"
                 if x not in lemma.rooms:
+                    if lemma.way == "guarded":
+                        return None
                     raise Roomy(lemma, x)
                 return test, f"Falling.safe(r{i},{x},d{i}{x})"
             if (test.name == "Cmp.is__lt" and test.args[0].name == "Nat.cmp" and self.passed
@@ -2139,6 +2141,11 @@ class Loop(Search):
             if start and self.limit(at, lemma.size) and self.sign(at):
                 return [call("Falling.start", show(lemma.size), show(at), self.sign(lemma.size), self.sign(at),
                              self.limit(at, lemma.size))]
+            if start and not again:
+                # A reverse scan can start at count - 1, including -1.
+                # Retry without a relation to the remaining rounds. The
+                # entry condition must justify every decrement instead.
+                raise Counted(lemma, False, "guarded", None)
             raise Unsupported(f"no relation between the index and the rounds of a loop: {at.pretty()[:200]}")
         if again and at == var(f"y{i}"):
             return [f"b{i}"]
@@ -3364,8 +3371,37 @@ def witness(plan, capture, condition):
     # Then rows of negative links beside one column of zeros, such as the kind of a node.
     links = [pack([pack([zero if n == column else var("low") for n in range(width)])]) for column in range(min(width, 32))]
     beside = [[x if c is rows else c[0] for c in choices] for x in links]
+    # An empty reverse walk starts at 0 - 1. Expanding that word
+    # inside every guard can exhaust the checker. Try one-row hits
+    # with a literal tag and a zero link before the empty walk.
+    def reverse(expr):
+        if not isinstance(expr, list):
+            return False
+        if len(expr) == 8 and expr[0] == "while" and isinstance(expr[3], list):
+            start = expr[3]
+            if len(start) == 3 and start[0] == "i64.sub" and start[2] == 1:
+                return True
+        return any(reverse(arg) for arg in expr[1:])
+
+    def hits():
+        columns = [x["ordinal"] for t in capture.tables.values() for x in t["columns"]]
+        count = 1 + max(columns, default=0)
+        empty = pack([pack([zero] * count)])
+        zeroes = [empty if c is rows else c[0] for c in choices]
+        for tag in reversed(limits):
+            if tag:
+                row = pack([pack([Term("#", (tag,))] * count)])
+                for i, j in product(range(len(choices)), repeat=2):
+                    if choices[i] is numbers and choices[j] is rows:
+                        sample = zeroes.copy()
+                        sample[i], sample[j] = Term("#", (1,)), row
+                        yield sample
+
+    positive = list(islice(hits(), 64)) if reverse(condition) and capture.tables else []
     tried = set()
-    for sample in (*same, *one, *islice(product(*choices), 400), *islice(product(*wider), 400 if ones else 0), *beside):
+    samples = (*positive, *same, *one, *islice(product(*choices), 400),
+               *islice(product(*wider), 400 if ones else 0), *beside)
+    for index, sample in enumerate(samples):
         sample = tuple(sample)
         if sample in tried:
             continue
@@ -3380,6 +3416,9 @@ def witness(plan, capture, condition):
             left = search.simplify(term)
             # The value 0 - 1 after a loop that counts down is open too.
             minus = Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1)))
+            if index < len(positive) and minus in terms(left):
+                tried.remove(sample)
+                continue
             left = search.simplify(replace(left, minus, var("below")))
             # A small number is above a constant such as -2.
             steps, clear = "", {}

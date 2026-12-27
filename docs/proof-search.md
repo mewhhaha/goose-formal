@@ -147,3 +147,26 @@ For a single probe loop, the proof can relate the compiled hash
 prefix to the first step of the induction while the number of rounds
 is still a variable. It then applies that result at the actual bound.
 This avoids unfolding the first probe while comparing the two hashes.
+
+### Scanning a stack backwards
+
+[lin_real_fn](../examples/loops/lin_real_fn.json) starts at
+`checking_count - 1`. On an empty stack this is already negative. A
+proof that assumes a nonnegative starting index would lose the ordinary
+empty-stack case. When proof search cannot relate that index to the
+remaining rounds at entry, it tries the scan again without the countdown
+invariant. The generated proof must then justify the subtraction in the
+initial state and in every round that continues.
+
+For the separate proof that the entry condition can hold, search first
+tries one row with a matching tag. Starting that proof with an empty
+stack can make the checker expand the 64-bit value of `0 - 1` in
+every comparison. The totality proof still quantifies over all inputs
+that meet the condition, including empty stacks.
+
+The entry check only visits rows up to the first matching function. It
+checks the fallback index if the search reaches it. The caller
+[lin_in_trusted](../examples/loops/lin_in_trusted.json) proves the same
+entry condition for its call and checks the flag of the selected node.
+[Regression cases](../tests/stack_scan.py) distinguish out-of-range rows
+that the scan visits from rows that it skips.
