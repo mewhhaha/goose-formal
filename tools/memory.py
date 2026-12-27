@@ -45,6 +45,7 @@ LARGE = {
     "life_reads_rehash": 4,
     "opt_add_bits": 4,
     "parse_next": 4,
+    "validation_c_nested_ref": 5,
     "wchk_add_mdep": 4,
 }
 

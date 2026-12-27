@@ -259,6 +259,28 @@ export const loopFunctions = {
       return count;
     },
   },
+  validation_c_nested_ref: {
+    list: true,
+    columns: {"nodes.kind": [38, 38, 40, 40, 9, 17], "types.kind": [REF, REF, 4], symbol: [0, 1, 2, -1]},
+    answer({nodes, types, symbols}, syntax) {
+      const seen = new Set();
+      for (let current = syntax; current >= 0;) {
+        if (seen.has(current)) return false;
+        seen.add(current);
+        const n = at(nodes, current);
+        if (n.kind === 40) {
+          if (n.left < 0) return false;
+          const type = at(nodes, n.left).type_id;
+          return type >= 0 && at(types, type).kind === REF;
+        }
+        if (n.kind !== 38 || n.symbol < 0) return false;
+        const decl = at(symbols, n.symbol).node;
+        if (decl < 0 || at(nodes, decl).kind !== 9) return false;
+        current = nodes[decl].left;
+      }
+      return false;
+    },
+  },
   validation_temporary_write: {
     columns: {"nodes.kind": nodeKinds, "types.kind": typeKinds, flags: [0, CONTEXT, CONTEXT + 3]},
     answer({nodes, types}, node, rebind) {

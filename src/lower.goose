@@ -11207,7 +11207,12 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
         } else { loop_table(Context { ir, bs, f, read_cell(f, work) }, bound, work, out); }
         out.push(')');
         limit = save_text(start, work, out);
-        if n.kind == N_WHILE && reads_local_array(ir, n.left) { work.list_limit = limit; }
+        // An inner scan of a local array can use the enclosing while
+        // loop's row budget. Exhaustion still faults.
+        if n.kind == N_WHILE && (reads_local_array(ir, n.left) ||
+           (work.list_limit.end == 0 && reads_local_array(ir, n.right))) {
+            work.list_limit = limit;
+        }
     }
     return LoopHead { seeds, steps, test, load, limit, names };
 }

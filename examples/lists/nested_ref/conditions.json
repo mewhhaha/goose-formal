@@ -1,0 +1,13 @@
+[
+  {"function": "validation_c_nested_ref", "requires":
+    ["&&", ["signed>=", ["len", ["field", "p", "nodes"]], 0],
+     ["&&", ["||", ["negative", "syntax"], ["<", "syntax", ["len", ["field", "p", "nodes"]]]],
+      ["&&", ["rows-within", ["field", "p", "nodes"], "left", ["field", "p", "nodes"]],
+       ["&&", ["rows-within", ["field", "p", "nodes"], "type_id", ["field", "p", "types"]],
+        ["&&", ["rows-within", ["field", "p", "symbols"], "node", ["field", "p", "nodes"]],
+         ["each", "i", ["field", "p", "nodes"], 0, ["len", ["field", "p", "nodes"]],
+           ["if", ["==", ["widen", ["cell", ["field", "p", "nodes"], "i", "kind"]], 38],
+            ["||", ["negative", ["widen", ["cell", ["field", "p", "nodes"], "i", "symbol"]]],
+             ["<", ["widen", ["cell", ["field", "p", "nodes"], "i", "symbol"]], ["len", ["field", "p", "symbols"]]]],
+            true]]]]]]]}
+]

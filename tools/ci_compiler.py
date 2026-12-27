@@ -29,6 +29,7 @@ SHARDS = 12
 VERY_SLOW = {
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
     "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
+    "validation_c_nested_ref",
     "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
 }
 SLOW = {
@@ -56,6 +57,7 @@ RUNTIME_SECONDS = {
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
     "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
+    "validation_c_nested_ref": 150,
     "life_mod_map_get": 150,
     "cg_normalize": 170, "cache_sp_bytes": 160, "cc_stage_kind": 160, "check_bottom": 160,
     "life_fpw_field_ord": 160, "cg_hoist_array_types_disjoint": 150, "cc_relative_fields": 140,
