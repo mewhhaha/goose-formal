@@ -769,3 +769,8 @@ def frame_model_width(+r: S.Value,+i: S.Value) -> S.Value:
 
 def frame_model_prepare(+r: S.Value,+i: S.Value) -> S.Value:
   M.fn712235(r,i)
+
+# The caller enters the frame query. Its root-component search is
+# the mutually recursive callee.
+def helper_checked() -> Bool:
+  False{}

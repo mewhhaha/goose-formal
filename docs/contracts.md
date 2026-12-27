@@ -2211,9 +2211,11 @@ the guard answer as a parameter. The test checks the original proofs
 before dropping the updated receiver in each tree or leaving the
 relative flag stale in the lowered step.
 
-These are concrete cases. The loop theorem still needs proofs of the
-actual linked child bodies in this execution mode, and of the surrounding
-entry and writeback code. No new function receipt follows from this test.
+These reader examples cover concrete misses. The isolated `W.rounds`
+proof takes the selected child results as premises. The [linked loop
+proof](#two-guarded-loops-in-one-wasm-quote) establishes those results
+under `W.budgeted`. Joining that loop to the entry and final write on
+every miss remains open. This test adds no function receipt.
 
 ### Two guarded loops in one Wasm quote
 
@@ -2229,14 +2231,16 @@ of six more recursive queries.
 To limit memory use, the test checks byte laws and execution in
 separate BendTT runs. The first run covers all 14 original bodies,
 the call bindings and the loop and scratch bounds. The second covers
-the three edited callers. Three more runs check the concrete cases,
-the general entry proofs and the full source proof. Each verifies
-the interpreter profiles.
+the three edited callers. Four more runs check the concrete cases,
+the general entry proofs, the full source proof and the linked
+query proofs. Each verifies the interpreter profiles.
+
 The test compares the compiled declarations for every executable
 target definition, the capture, the model and all their dependencies.
-It rejects a missing model entry, a changed first block under its
-original name and a change to the code type behind unchanged
-instructions.
+These include the flag that tells the image query to use the current
+receiver. The test rejects a missing model entry, a changed first block
+under its original name, a change to the code type behind unchanged
+instructions and a change to the receiver flag.
 
 The outer loop has two backedges. Padding continues immediately,
 and ordinary fields reach the bottom of the loop. The single-backedge
@@ -2286,12 +2290,24 @@ using the table returned by the final query. A failed query traps.
 The kernel rejects redirecting the image substitution to the fixed
 storage call and reversing the quoted frame comparison.
 
+The [linked query proof](../tests/guarded_steps/FlatScanRawMachine.bend)
+discharges all four contracts using the image, fixed storage, region
+width and frame search proofs. Every call starts with the argument
+locals of a callee and the latest table. Its length determines the
+same recursion depth as the original input. The [frame link](../tests/guarded_steps/FlatScanRawKit.bend)
+checks the named frame and root-component bodies and their two
+distinct indices. The kernel rejects substituting the frame index
+for the helper index. A second check rejects marking the helper
+as the caller instead of a callee.
+
 The [restart proof](../tests/guarded_steps/FlatScanRestarted.bend)
 carries the returned locals and revised table into the next visit.
 It checks the receiver, key, cursor, relative and success flags, alias
 flag and shared base. There is no premise for a field after a break
-or fault. Connecting the four contracts to the compiled query proofs
-and joining the loop to the rest of the caller remain open.
+or fault. The [loop theorem](../tests/guarded_steps/FlatScanRawServed.bend)
+requires the field-entry locals and the original row count. The
+remaining caller proof must establish these at the first visit and
+join the loop result to the final write on every memo miss.
 
 The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
 captured expression, lowered model and linked Wasm on the same signed
