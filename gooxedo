@@ -1612,9 +1612,10 @@ def state_scope(receipt, captured):
 
 
 def audit_growth_scope(receipt, captured):
-    # This profile first appeared with an inclusive guard and an owner.
-    # Older direct-array receipts retain their original replay rules.
-    if captured.writer and captured.writer.get("growth_field"):
+    # Reconstruct the conditions on an inclusive owner push or a writer
+    # with a proved output length. Older receipts retain their replay rules.
+    owner = captured.writer and captured.writer.get("growth_field")
+    if owner or "capacity" in receipt["checks"]:
         rebuilt = receipt.copy()
         state_scope(rebuilt, captured)
         for key in ("assumptions", "excluded"):
