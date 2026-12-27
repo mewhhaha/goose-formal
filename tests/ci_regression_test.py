@@ -1,5 +1,6 @@
 """Exercise only regression scheduling and reporting, without generating proof results."""
 
+import io
 import json
 import multiprocessing
 import os
@@ -17,33 +18,139 @@ from ci_regression import check
 
 
 class PartialProofs(unittest.TestCase):
+    def setUp(self):
+        self.agreed, self.reported = [json.loads((check.ROOT / "examples" / name).read_text())
+                                      for name in ("agreed.json", "reported.json")]
+        self.compiler = {r["function"]: r for r in json.loads(check.COMPILER_PLAN.read_text())}
+
+    def owners(self, requests):
+        parts = check.agreed_parts(requests, self.compiler)
+        self.assertCountEqual([n for part in parts for n in part], [r["function"] for r in requests])
+        return {name: i for i, part in enumerate(parts) for name in part}
+
+    def test_append_to_either_file_and_reorder(self):
+        # The end of agreed.json is in the middle of the combined list.
+        for extra in ([], [{"function": "unlisted"}, {"function": "also_unlisted"}]):
+            agreed = self.agreed + extra
+            before = self.owners(agreed + self.reported)
+            for i in (0, len(agreed), len(before)):
+                rows = agreed + self.reported
+                rows.insert(i, {"function": "one_more"})
+                after = self.owners(rows)
+                after.pop("one_more")
+                self.assertEqual(after, before)
+            self.assertEqual(self.owners(list(reversed(agreed + self.reported))), before)
+
+    def test_bridge_moves_only_one_endpoint(self):
+        left, right = "lin_real_fn", "life_class_slot"
+        before = self.owners(self.agreed + self.reported)
+        self.assertNotEqual(before[left], before[right])
+        for known in ([left, right], ["+" + right, left]):
+            bridge = {"function": "bridge", "known": known}
+            after = self.owners([*self.agreed, bridge, *self.reported])
+            self.assertEqual(after["bridge"], after[left])
+            self.assertEqual(after[left], after[right])
+            moved = {name for name in before if before[name] != after[name]}
+            self.assertIn(moved, ({left}, {right}))
+
+    def test_majority_and_full_callee_chains(self):
+        # A partial reachable via a full dependency also needs its own row
+        # in the caller's job. A shared full-only dependency imposes no tie.
+        rows = [dict(function="lin_real_fn", known=["+full"]),
+                dict(function="life_class_slot", known=["+cc_has_capture"]),
+                dict(function="cc_has_capture", known=["life_class_slot"])]
+        self.compiler["full"] = dict(function="full", known=["+middle"])
+        self.compiler["middle"] = dict(function="middle", known=["full"])
+        before = self.owners(rows)
+        self.assertNotEqual(before["lin_real_fn"], before["life_class_slot"])
+        rows[1]["known"].append("full")
+        self.assertEqual(self.owners(rows), before)
+        self.compiler["middle"]["known"].append("life_class_slot")
+        self.assertEqual(set(self.owners(rows).values()), {before["life_class_slot"]})
+
+    def test_unlisted_component_keeps_its_leaf(self):
+        leaf = dict(function="unlisted_leaf")
+        caller = dict(function="a_caller", known=["+unlisted_leaf"])
+        outer = dict(function="another", known=["a_caller"])
+        before = self.owners([leaf])
+        after = self.owners([outer, caller, leaf])
+        self.assertEqual(set(after.values()), {before["unlisted_leaf"]})
+        self.assertEqual(self.owners([leaf, outer, caller]), after)
+        other = self.owners([leaf, dict(function="separate"), caller, outer])
+        self.assertEqual({k: other[k] for k in after}, after)
+
+    def test_invalid_assignments(self):
+        from tools import ci_agreed
+        hints = [name for part in ci_agreed.HOMES for name in part]
+        self.assertEqual(len(hints), len(set(hints)))
+        with self.assertRaisesRegex(AssertionError, "listed twice"):
+            self.owners([*self.agreed, *self.reported, self.agreed[0]])
+        with self.assertRaisesRegex(AssertionError, "proved in full"):
+            self.owners([next(iter(self.compiler.values()))])
+
+    def test_all_shards_dispatch_their_checks(self):
+        own = {r["function"]: r for r in self.agreed + self.reported}
+        executed = []
+        dependencies = []
+
+        def batch(source, plan, options):
+            self.assertEqual(options, ["--check-known"])
+            output = {}
+            rows = json.loads(plan.read_text())
+            names = {r["function"] for r in rows}
+            for row in rows:
+                name = row["function"]
+                self.assertLessEqual({n.lstrip("+") for n in row.get("known", [])}, names)
+                if name in own:
+                    self.assertEqual(row, own[name])
+                    executed.append(name)
+                else:
+                    self.assertIn(name, self.compiler)
+                    dependencies.append(name)
+                folder = work / name
+                folder.mkdir(exist_ok=True)
+                receipt = dict(partial=row.get("partial"), wasm={}, assumes=row.get("assumes", "").split(","))
+                (folder / "receipt.json").write_text(json.dumps(receipt))
+                output[name] = folder
+            return output
+
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(check, "SELFHOST", Path(tmp), create=True),
+              patch.object(check, "batch", batch), patch.object(check, "run") as node,
+              patch("known_calls.writers", return_value=(0, 0)) as forged, patch.object(check, "print", create=True)):
+            work = Path(tmp)
+            for i in range(check.AGREED_PARTS):
+                ci.GROUPS[f"regression-agreed-{i + 1}"][0](work)
+            self.assertCountEqual(executed, list(own))
+            # The current hints keep each shared full proof in a single batch.
+            from tools import ci_agreed
+            self.assertCountEqual(dependencies, ci_agreed.callees(own.values(), self.compiler) - own.keys())
+            self.assertCountEqual([call.args for call in node.call_args_list],
+                                  [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
+            forged.assert_called_once_with(work / "cc_run_skip", work / "cc_number", work)
+
+    def test_batch_forwards_proof_timings_but_not_other_output(self):
+        timing = "case-ns bend proof:fixture 123"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            plan = folder / "plan.json"
+            plan.write_text(json.dumps([dict(function="fixture")]))
+            receipt = folder / "receipt.json"
+            receipt.write_text(json.dumps(dict(params=None, ir_sha256="ir", artifacts_sha256={"Module.wasm": "wasm"})))
+            result = subprocess.CompletedProcess([], 0, f"{receipt}\n", f"{timing}\nother output\n")
+            with (patch.object(subprocess, "run", return_value=result),
+                  patch.object(check, "checked_folder", return_value=folder),
+                  patch.object(sys, "stderr", new_callable=io.StringIO) as log):
+                check.batch(folder / "main.goose", plan)
+                self.assertEqual(log.getvalue(), timing + "\n")
+
     def test_parts(self):
-        requests = [r for name in ("agreed.json", "reported.json")
-                    for r in json.loads((check.ROOT / "examples" / name).read_text())]
-        compiler = {r["function"]: r for r in json.loads(check.COMPILER_PLAN.read_text())}
-        parts = check.agreed_parts(requests, compiler)
+        requests = self.agreed + self.reported
+        parts = check.agreed_parts(requests, self.compiler)
         self.assertEqual(len(parts), check.AGREED_PARTS)
         self.assertEqual(sum(ci.GROUPS[f"regression-agreed-{i + 1}"] == (getattr(check, f"agreed_{i + 1}"),)
                              for i in range(len(parts))), len(parts))
         self.assertCountEqual([name for part in parts for name in part], [r["function"] for r in requests])
         self.assertTrue(all(parts))
-        # No full proof is regenerated by a second partial-proof job.
-        plan = compiler | {r["function"]: r for r in requests}
-        seen = set()
-        for part in parts:
-            needed = set(part)
-            pending = list(part)
-            while pending:
-                for callee in plan[pending.pop()].get("known", ()):
-                    name = callee.lstrip("+")
-                    if name not in needed:
-                        pending.append(name)
-                        needed.add(name)
-            self.assertTrue(needed.isdisjoint(seen), sorted(needed & seen))
-            seen.update(needed)
-        # One more request at the end moves no other function.
-        more = check.agreed_parts([*requests, {"function": "one_more"}], compiler)
-        self.assertEqual([part - {"one_more"} for part in more], parts)
 
     def test_known_functions_have_their_own_entry(self):
         plans = [json.loads((check.ROOT / "examples" / f"{name}.json").read_text()) for name in ("compiler", "agreed", "reported")]
@@ -61,19 +168,6 @@ class PartialProofs(unittest.TestCase):
         parts = check.agreed_parts(requests, {"elsewhere": {"function": "elsewhere"}})
         self.assertIn({"b", "e", "f"}, [part & {"b", "e", "f"} for part in parts])
         self.assertCountEqual([name for part in parts for name in part], "abcdef")
-
-    def test_shared_full_proof_joins_callers_through_different_paths(self):
-        requests = [{"function": name} for name in "abcdef"]
-        requests[0]["known"] = ["+left"]
-        requests[2]["known"] = ["right"]
-        requests[5]["known"] = ["a"]
-        full = {"left": {"function": "left", "known": ["common"]},
-                "right": {"function": "right", "known": ["+common"]},
-                "common": {"function": "common"}}
-        parts = check.agreed_parts(requests, full)
-        self.assertTrue(any({"a", "c", "f"} <= part for part in parts))
-        self.assertCountEqual([name for part in parts for name in part], "abcdef")
-        self.assertEqual(check.proof_callees(requests[:3], full), set(full))
 
     def test_missing_dependency_is_not_dropped(self):
         with self.assertRaisesRegex(KeyError, "missing"):

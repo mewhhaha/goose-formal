@@ -88,9 +88,9 @@ def batch(source, plan, only=None, options=(), jobs=None, *, optimization=2):
     result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
-    # Keep the sizes of the proofs in the job's log, for tools/memory.py.
+    # Keep proof sizes and per-proof phase times for scheduling reviews.
     for line in result.stderr.splitlines():
-        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ")):
+        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ", "case-ns bend proof:")):
             print(line, file=sys.stderr)
     output = result.stdout
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
@@ -4580,35 +4580,9 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
-def proof_callees(requests, plan):
-    """Follow all the links checked by --check-known, including calls from full proofs."""
-    called, pending = set(), list(requests)
-    while pending:
-        new = {name.lstrip("+") for name in pending.pop().get("known", ())} - called
-        called |= new
-        pending.extend(plan[name] for name in new)
-    return called
-
-
-def agreed_parts(requests, compiler):
-    """Keep callers together if their batches need any of the same proofs."""
-    from tools import memory
-    own = {request["function"]: request for request in requests}
-    plan = compiler | own
-    groups = []
-    for name, request in own.items():
-        group = {name} | proof_callees([request], plan)
-        joined = [other for other in groups if other & group]
-        groups = [other for other in groups if not other & group] + [group.union(*joined)]
-    # Visit a group at its first partial proof. Appending an independent request
-    # then leaves all existing assignments intact.
-    order = {name: i for i, name in enumerate(own)}
-    parts, loads = [set() for _ in range(AGREED_PARTS)], [0] * AGREED_PARTS
-    for group in sorted(groups, key=lambda group: min(order[name] for name in group if name in own)):
-        i = loads.index(min(loads))
-        parts[i] |= group & own.keys()
-        loads[i] += sum(memory.LARGE.get(name, memory.USUAL) for name in group)
-    return parts
+def agreed_parts(requests, compiler=None):
+    from tools import ci_agreed
+    return ci_agreed.partition(requests, compiler if compiler is not None else {})
 
 
 def agreed(work, index):
@@ -4616,20 +4590,16 @@ def agreed(work, index):
     that the source reaches within its loop limits. Nothing says when there is one. The
     theorems about those of examples/reported.json also leave out each input that leads to
     an error report."""
+    from tools import ci_agreed
     requests = json.loads((ROOT / "examples/agreed.json").read_text())
     reported = json.loads((ROOT / "examples/reported.json").read_text())
-    names = [request["function"] for request in [*requests, *reported]]
     compiler = {request["function"]: request for request in json.loads(COMPILER_PLAN.read_text())}
-    if len(set(names)) != len(names):
-        raise AssertionError("a function is listed twice")
-    if repeated := compiler.keys() & set(names):
-        raise AssertionError(f"proved in full too: {sorted(repeated)}")
     mine = agreed_parts([*requests, *reported], compiler)[index]
     requests, reported = ([r for r in plan if r["function"] in mine] for plan in (requests, reported))
     # Some of them use the own proof of a function that they call, which can be another one of
     # them. Prove those beside them, so that the two can be compared.
     own = {request["function"]: request for request in [*requests, *reported]}
-    called = proof_callees(own.values(), compiler | own)
+    called = ci_agreed.callees(own.values(), compiler)
     linked = [request for name, request in own.items() if "known" in request or name in called] + [
         {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()}
         for name in sorted(called - own.keys())]
