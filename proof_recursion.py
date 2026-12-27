@@ -65,6 +65,10 @@ SHARED = {
 }
 
 
+# Source trees and environments. They get a name only in a proof whose goals repeat them many times.
+HEAVY = {**dict.fromkeys((".Goose_3a_Let", ".Goose_3a_If", ".Goose_3a_Block", ".Goose_3a_Step"), "G.Expr"), ".Goose_3a_Bind": "G.Env"}
+
+
 def var(name):
     return Term("$" + name)
 
@@ -72,6 +76,16 @@ def var(name):
 def variables(term):
     """Every variable in a term, also in a continuation that waits for a value."""
     return {name[1:] for name in all_variables(term)}
+
+
+def unbound(term):
+    """The variables of a term without those that its own functions bind."""
+    if term.name == FUNCTION:
+        return unbound(term.args[1]) - {term.args[0].name[1:]}
+    if term.name == "#":
+        return frozenset()
+    own = {term.name[1:]} if term.name.startswith("$") else ()
+    return frozenset(own).union(*map(unbound, term.args))
 
 
 def head(term):
@@ -86,6 +100,9 @@ class Text:
     """Print terms, with a definition for each large part that recurs."""
 
     aliases = ALIASES
+    # Whether every source tree with a text of this length gets a name.
+    light = False
+    LONG = 600
 
     def __init__(self, params, prefix, local="", types=(), framed=None):
         self.types = types
@@ -149,13 +166,21 @@ class Text:
     def nameable(self, term):
         return True
 
+    def lighten(self):
+        """Name every long source tree from now on, and write what holds one again."""
+        self.light = True
+        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG}
+
     def show(self, term):
         if term in self.names:
             return self.names[term]
         text = self.plain(term)
         kind = SHARED.get(head(term))
-        if kind and self.uses.get(term, 0) > 1 and len(text) > 60 and self.nameable(term):
-            free = variables(term)
+        often = self.uses.get(term, 0) > 1 and len(text) > 60
+        if self.light and len(text) >= self.LONG:
+            kind, often = kind or HEAVY.get(term.name), True
+        if kind and often and self.nameable(term):
+            free = unbound(term) if self.light else variables(term)
             if free <= set(self.params):
                 args = [p for p in self.params if p in free]
                 fn = f"{self.prefix}_part{len(self.definitions)}"
@@ -215,6 +240,9 @@ def rests(middle, show):
 class Search:
     """Split the tests that block an equality until both sides agree."""
 
+    # A longer goal names its source trees.
+    HEAVIEST = 300_000
+
     def __init__(self, plan, params, prefix, kind="S.Value", local=""):
         self.plan = plan
         self.book = plan.book
@@ -252,7 +280,11 @@ class Search:
         return self.reduced[term]
 
     def goal(self, left, right):
-        return f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
+        text = f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
+        if len(text) > self.HEAVIEST and not self.text.light:
+            self.text.lighten()
+            return self.goal(left, right)
+        return text
 
     def chain(self, term):
         """Follow a blocked term to the open test inside it."""

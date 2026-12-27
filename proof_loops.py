@@ -29,7 +29,7 @@ import proof_guards
 import proof_search
 from proof_export import exported
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
-from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, var, variables
+from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
 from proof_stages import more
@@ -62,16 +62,6 @@ HOLES = {"Bits_3a_fill": "Nat", "Bits_3a_low": "Nat", "Signed_3a_high": "Bool", 
 
 
 @cache
-def unbound(term):
-    """The variables of a term without those that its own functions bind."""
-    if term.name == FUNCTION:
-        return unbound(term.args[1]) - {term.args[0].name[1:]}
-    if term.name == "#":
-        return frozenset()
-    own = {term.name[1:]} if term.name.startswith("$") else ()
-    return frozenset(own).union(*map(unbound, term.args))
-
-
 def is_loop(term):
     return term.name in EXPANDED or term.name.startswith("Model_3a_loop")
 
@@ -661,7 +651,7 @@ class Loop(Search):
         return term
 
     def is_test(self, term):
-        return super().is_test(term) or term.name == "Semantics_3a_seen"
+        return super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
 
     def prove(self, left, right):
         """Go on after a goal without a proof, because another one can show that the statement is too narrow."""

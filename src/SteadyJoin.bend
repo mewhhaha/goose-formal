@@ -184,6 +184,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Building{_,_,_,_,_,_,_,_}: reject(t,m,limit)
     case W.RefWord{_,_,_}: reject(t,m,limit)
     case W.Existing{_,_,_}: reject(t,m,limit)
+    case W.Lasting{_}: reject(t,m,limit)
     case W.Changed{_,_,_}: reject(t,m,limit)
     case W.Column{_,_,_,_}: reject(t,m,limit)
     case W.RowBase{_,_,_,_}: reject(t,m,limit)

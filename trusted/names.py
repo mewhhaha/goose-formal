@@ -16,9 +16,8 @@ ASSIGNMENT, MULTIPLE = 36, 51  # kinds of nodes
 REFERENCE, RECORD = 7, 8  # kinds of types
 
 
-def bodies(ir, root):
+def bodies(nodes, symbols, root):
     """The nodes of the body of each function that root can reach, itself included."""
-    nodes, symbols = ir["nodes"], ir["symbols"]
     found, todo = {}, [root]
     while todo:
         f = todo.pop()
@@ -33,6 +32,23 @@ def bodies(ir, root):
             target = symbols[n["symbol"]]["node"] if n["kind"] == 20 and n["symbol"] >= 0 else -1
             if target >= 0 and nodes[target]["kind"] == 3 and nodes[target]["right"] >= 0:
                 todo.append(target)
+    return found
+
+
+def stored_records(nodes, symbols, types, root):
+    """The record types that hold what root, or a function that it reaches, assigns to."""
+    found = set()
+    for body in bodies(nodes, symbols, root).values():
+        for n in (nodes[i] for i in body):
+            at = n["left"] if n["kind"] == ASSIGNMENT else -1
+            while at >= 0:
+                stored = types[nodes[at]["type_id"]]
+                if stored["kind"] == REFERENCE:
+                    stored = types[stored["element"]]
+                if stored["kind"] == RECORD:
+                    found.add(stored["id"])
+                # A field, an element or what a reference leads to is part of what stands left of it.
+                at = nodes[at]["left"] if nodes[at]["kind"] in (18, 21, 22) else -1
     return found
 
 
@@ -53,7 +69,7 @@ def names_field(ir, d):
 
 def with_fields(ir, root):
     """The IR in which each such name is the field, or None if root reaches no such name."""
-    nodes, tokens, found = ir["nodes"], ir["tokens"], bodies(ir, root)
+    nodes, tokens, found = ir["nodes"], ir["tokens"], bodies(ir["nodes"], ir["symbols"], root)
     types, fields, behind = ir["types"], set(), set()
     for body in found.values():
         for n in (nodes[i] for i in body):

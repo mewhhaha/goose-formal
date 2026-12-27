@@ -105,6 +105,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Building{_,_,_,_,_,_,_,_},fields}: match ok:
     case Call{} W.Editing{W.RefWord{_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Existing{_,_,_},fields}: match ok:
+    case Call{} W.Editing{W.Lasting{_},fields}: match ok:
     case Call{} W.Editing{W.Changed{_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Column{_,_,_,_},fields}: match ok:
     case Call{} W.Editing{W.RowBase{_,_,_,_},fields}: match ok:
@@ -215,6 +216,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Building{_,_,_,_,_,_,_,_},fields}: match ok:
     case Member{} W.Editing{W.RefWord{_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Existing{_,_,_},fields}: match ok:
+    case Member{} W.Editing{W.Lasting{_},fields}: match ok:
     case Member{} W.Editing{W.Changed{_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Column{_,_,_,_},fields}: match ok:
     case Member{} W.Editing{W.RowBase{_,_,_,_},fields}: match ok:
@@ -324,6 +326,7 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Building{_,_,_,_,_,_,_,_}: match ok:
     case W.RefWord{_,_,_}: match ok:
     case W.Existing{_,_,_}: match ok:
+    case W.Lasting{_}: match ok:
     case W.Changed{_,_,_}: match ok:
     case W.Column{_,_,_,_}: match ok:
     case W.RowBase{_,_,_,_}: match ok:
