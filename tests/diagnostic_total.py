@@ -124,6 +124,10 @@ def reject_changes(work, book):
     # Cut off on a tie, changing the result at an equal row minimum.
     reject("Guard", symbol("DistanceGuard", "exact"), symbol("DistanceGuard", "reject"),
            "Cmp.is__gt", "Cmp.is__ge")
+    # Rescan the row using len(a) as the last column instead of len(b).
+    before = f"({symbol('DistanceMinimum', 'least')} (Semantics_3a_count x2) +x9)"
+    reject("WrongWidth", symbol("DistanceResult", "formula"), symbol("DistanceSpec", "walk"),
+           before, before.replace("count x2", "count x1"))
     # Feed the previous row to the second sweep in place of curr.
     before = f"({symbol('DistanceSweep', 'second')} x8 +(.Zero, ()) x5 +x6)"
     reject("OldRow", symbol("DistanceResult", "formula"), symbol("DistanceSpec", "continued"),

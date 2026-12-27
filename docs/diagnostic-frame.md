@@ -124,9 +124,10 @@ placement, indexing, rotation, cutoff and the final read.
 The regular interpreter admits a positive aligned displacement from
 `Frame(0)` in a live `Copying` frame only if an entire eight-byte word
 fits at that offset. A fresh frame still requires the separate allocation
-rule. A zero fill establishes an aligned, disjoint region of complete
-words. A copy takes a snapshot of a whole initialized region into fresh
-space. Each write updates just the addressed word. Restoring the frame
+rule. The first zero fill switches to a `WordFrame` containing an
+aligned, disjoint region of complete words. A copy takes a snapshot of
+a whole initialized region into fresh space. Each write updates just the
+addressed word. Restoring the frame
 forgets all these regions.
 
 The [word checks](../tests/WordSpans.bend) cover the first and last
@@ -351,14 +352,19 @@ takes the minimum of the applicable costs.
 
 The [inner induction](../tests/diagnostic_query_proofs/DistanceTrace.bend)
 starts with `curr[0] = i` and folds the cells together with their
-minimum. The [outer induction](../tests/diagnostic_query_proofs/DistanceResult.bend)
+minimum. The specification rescans the written columns from zero
+through `len(b)`. The [minimum proof](../tests/diagnostic_query_proofs/DistanceMinimum.bend)
+establishes that every new cell preserves all earlier cells, so the
+rescan and the running minimum agree. The
+[outer induction](../tests/diagnostic_query_proofs/DistanceResult.bend)
 returns `limit + 1` when that minimum exceeds the limit. Otherwise it
 rotates the rows before the next iteration. The last read is
 `prev[len(b)]`. The bounds track every cell through the row updates,
 including the untouched suffix of each 65-cell array.
 
-Three controls replay the original dependencies before changing the
-uppercase bound from 90 to 91, taking the cutoff on equality, or
+Four controls replay the original dependencies before changing the
+uppercase bound from 90 to 91, taking the cutoff on equality,
+scanning through `len(a)` instead of `len(b)`, or
 feeding the previous row to the second sweep in place of the current
 one. BendTT must reject each change at its corresponding proof.
 
@@ -452,13 +458,56 @@ The three controls change the seed destination index to the exclusive
 end, substitute the old previous row for the current row in the second
 copy, or save the first pointer in place of the second.
 
+## Scheduled inner loop
+
+The [column check](../tests/diagnostic_trip_columns.py) relates the
+optimized inner loop to the modular recurrence for arbitrary fuel,
+pointers, input slices, row histories, row index and folded row bytes.
+The entry hypothesis fixes the [live registers](../tests/diagnostic_row_proofs/TripBank.bend)
+to their initial values at the first column. It leaves the scratch
+registers free.
+
+```sh
+make extractor
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --columns
+```
+
+The [clock](../tests/diagnostic_row_proofs/TripInnerState.bend) returns a
+fault or the last tested column, minimum, current row and local history.
+The [source](../tests/diagnostic_row_proofs/TripInnerSource.bend) and
+[machine](../tests/diagnostic_row_proofs/TripInnerMachine.bend) proofs
+reach that same result. Both check the byte and cell bounds before
+advancing. The [machine result](../tests/diagnostic_row_proofs/TripInnerRelation.bend)
+retains both previous rows and all temporary rows while updating the
+current row. The minimum starts at the outer row index and decreases
+only on a strict signed improvement.
+
+For `prev[j]`, the [address proof](../tests/diagnostic_row_proofs/TripUp.bend)
+follows both reads of local 13. The first tests the unsigned bound.
+The second supplies the index for the scaled address. The
+[store proof](../tests/diagnostic_row_proofs/TripSave.bend) shows that
+the machine saves the destination in local 30 before it reuses local
+13 for the winning cost. The [transposition proof](../tests/diagnostic_row_proofs/TripSwap.bend)
+accounts for the short-circuit tests before the optional read of
+`prev2[j-2]`.
+
+This stage regenerates the same modular model as `--modular` from the
+checked archive. It checks the standalone capture and encoding of
+`diag_lower_byte` and uses its [execution theorem](../tests/diagnostic_row_proofs/TripLower.bend)
+for the ordinary and transposition reads. The kernel checks the original
+equations and rejects a model reading `curr[j]` in place of `prev[j]`
+and a current-row write using a four-byte stride.
+
 ## Remaining work
 
 The source receipt establishes the result and totality under the entry
-condition. A whole-function optimized receipt still needs to connect the
-machine operations to the modular evaluation of each loop, including
-executions outside that condition. The operation checks and runtime
-cases issue no optimized `diag_edit_distance` receipt.
+condition. A whole-function optimized receipt still needs to join
+the initializers, seeding, column loop, cutoff, rotation and return
+under the outer loop schedule, including executions outside that
+condition. The operation checks and runtime cases issue no optimized
+`diag_edit_distance` receipt.
 
 `diag_lower_byte` has a separate whole-function proof in
 [the compiler plan](../examples/compiler.json). To check and replay

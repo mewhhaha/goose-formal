@@ -16,6 +16,7 @@ import ./DistanceShape.bend as V
 import ./DistanceSpec.bend as Q
 import ./DistanceGuard.bend as G
 import ./DistanceTrace.bend as T
+import ./DistanceMinimum.bend as N
 import ./DistanceCandidate.bend as U
 
 # After any row, the remaining rows are correct for every table with
@@ -252,10 +253,16 @@ def placed(+c:List<&2,List<&2,Nat>>,+i:Nat,wc:{S.rows(c) == 65n : Nat}) ->
   C.replace(c,0n,i,%Equal.sym(Nat,S.rows(c),65n,wc) : {Nat.is_lt(0n,_) == True{} : Bool} {==})
 
 def formula(+left:Nat,+xs:List<&2,Nat>,+ys:List<&2,Nat>,+limit:Nat,
-            +a:List<&2,List<&2,Nat>>,+b:List<&2,List<&2,Nat>>,+c:List<&2,List<&2,Nat>>,+i:Nat) ->
+            +a:List<&2,List<&2,Nat>>,+b:List<&2,List<&2,Nat>>,+c:List<&2,List<&2,Nat>>,+i:Nat,
+            bound:{Nat.is_lt(S.count(ys),65n) == True{} : Bool},width:{S.rows(c) == 65n : Nat}) ->
   {Q.walk(1n+left,xs,ys,limit,a,b,c,i) ==
    Q.score(left,xs,ys,limit,a,b,i,T.measured(ys,i,L.at(xs,i),L.previous(xs,i),a,b,C.put(c,0n,1n+i))) : Nat}:
-  {==}
+  +ca = L.at(xs,i)
+  +prior = L.previous(xs,i)
+  +m = T.measured(ys,i,ca,prior,a,b,C.put(c,0n,1n+i))
+  +next = Q.continued(left,xs,ys,limit,a,b,T.values(m),i)
+  Equal.sym(Nat,G.choose(T.best(m),limit,next),G.choose(N.least(S.count(ys),T.values(m)),limit,next),
+    N.branch(S.count(ys),m,limit,next,N.measured(ys,i,ca,prior,a,b,c,bound,width)))
 
 # At entry to row i+1 every stored value is at most 64+i. The new
 # first cell i+1 satisfies that bound as well. Each selected predecessor
@@ -265,7 +272,7 @@ def cap(i: Nat) -> Nat: Nat.add(i,64n)
 def step(+left: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+limit: Nat,+diff: S.Value,
          +a: List<&2,List<&2,Nat>>,+b: List<&2,List<&2,Nat>>,+c: List<&2,List<&2,Nat>>,+i: Nat,
          +more: {Nat.is_lt(i,S.count(xs)) == True{} : Bool},+rows: {Nat.is_lt(S.count(xs),65n) == True{} : Bool},
-         cols: {Nat.is_lt(S.count(ys),65n) == True{} : Bool},wa: {S.rows(a) == 65n : Nat},
+         +cols: {Nat.is_lt(S.count(ys),65n) == True{} : Bool},wa: {S.rows(a) == 65n : Nat},
          wb: {S.rows(b) == 65n : Nat},+wc: {S.rows(c) == 65n : Nat},
          va: {C.valid(cap(i),a) == True{} : Bool},vb: {C.valid(cap(i),b) == True{} : Bool},
          vc: {C.valid(cap(i),c) == True{} : Bool},go: Continue(left,xs,ys,limit,diff,i,cap(i))) ->
@@ -289,7 +296,7 @@ def step(+left: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+limit: Nat,+diff: S.Val
       pull(ctx,xs,1n+i,1n,{==}),L.here(xs,i,more,fit)),
     Equal.trans(S.Value,F.old(ctx,1n+i),S.choose(L.test(1n+i),L.read(xs,L.subtract(1n+i,2n)),S.word(0n)),S.word(prior),
       older(ctx,xs,1n+i,{==}),L.prior(xs,i,more,fit)),
-    convert(scan,target,Q.score(left,xs,ys,limit,a,b,i,m),formula(left,xs,ys,limit,a,b,c,i),
+    convert(scan,target,Q.score(left,xs,ys,limit,a,b,i,m),formula(left,xs,ys,limit,a,b,c,i,cols,wc),
       start(left,xs,ys,limit,diff,a,b,first,i,n,ca,prior,fit,cols,small,wa,wb,
         D.retains(0n,1n+i,c,wc),va,vb,C.weaker(n,first,C.changed(n,c,0n,1n+i,vc,B.more(i,63n))),go)))
 

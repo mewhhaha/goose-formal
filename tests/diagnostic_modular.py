@@ -23,13 +23,17 @@ def parameterize(text, names):
     return text.replace("S.Exact{}", "S.Modulo{m}")
 
 
-def generate(work):
-    diagnostic_translation.generate(work)
+def model(work):
     text = (work / "Model.bend").read_text()
     functions = re.findall(r"^def (\w+)\(", text, re.M)
     assert set(functions) == {"run", "callee0", "fn89451", "fn89472", *(f"loop0_{i}" for i in range(4))}
     (work / "Modular.bend").write_text(parameterize(text, functions))
+    return functions
 
+
+def generate(work):
+    diagnostic_translation.generate(work)
+    functions = model(work)
     helpers = ["alias", "branch", "assign", "tick", "nested", "conclude"]
     reader = work / "DistanceReaders.bend"
     reader.write_text(parameterize(reader.read_text(), helpers))
