@@ -53,7 +53,8 @@ three waves, since at most 20 jobs run at once:
 1. Readiness checks the plan and publishes the tools. It takes no proof
    work, because every other job waits for it.
 2. Twelve compiler shards cover the planned functions. Beside them run the
-   regression shards that need none of those proofs.
+   regression shards that need none of those proofs. Three of them divide the
+   partial proofs of examples/agreed.json and examples/reported.json.
 3. The final Compiler job, and twelve example shards with the runtime checks
    of the planned functions. Each example shard has the functions of one
    compiler shard and can download its verdicts. If a function needs a
@@ -154,7 +155,7 @@ checks everything.
   program, coverage and rejection checks.
 * The example shard requires an unchanged function's runtime and all its
   mutation checks together. The final Regression job still checks the
-  complete assignment against a fresh compilation. The eight other
+  complete assignment against a fresh compilation. The ten other
   regression shards run in full.
 
 Every shard emits a new result bound to this run and attempt. The job
