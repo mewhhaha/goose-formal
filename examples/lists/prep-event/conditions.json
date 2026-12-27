@@ -1,0 +1,7 @@
+[
+  {"function": "life_prep_ev", "requires":
+    ["if", ["signed<", ["field", "out", "ev_count"], ["len", "events"]],
+      ["&&", ["<", ["field", "out", "ev_count"], ["len", "events"]],
+        ["add-safe", ["field", "out", "ev_count"], 1]],
+      true]}
+]

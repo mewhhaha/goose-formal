@@ -1059,6 +1059,30 @@ separation: the records, their table headers and all live payloads must
 occupy disjoint regions. `checkStores` in
 [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
 
+### An exclusive slice next to a record
+
+A function can take a mutable record first and an `i64[:]` second,
+followed by scalar `i64` inputs. The record's observed fields must be
+scalars. Both arguments must be written, but any one path may leave
+either untouched. The two readers bind each indexed assignment to the
+same slice slot. A subsequent read therefore sees the revised row.
+The result pairs the record projection with the final table. Only
+column zero is used, and the length never changes.
+
+The [event preparation proof](../examples/lists/prep-event/LAWS.bend)
+checks the source's signed comparison before imposing the bounds and
+increment checks. A full slice sets `overflow` even if the old count is
+the largest signed word. An attempted store needs an in-range index.
+On that path the high and low halves of the event come from the low
+32 bits of the tag and identifier respectively. Every other row and
+the previous overflow bit are preserved.
+
+The two arguments must use disjoint storage. The receipt records the
+required ranges. Replay reconstructs the slice role from checked rows
+and checks its caller obligations again, including in kernel-only mode.
+See the [machine check](wasm.md#an-exclusive-record-and-an-i64-slice)
+for a way to test those ranges on a live instance.
+
 ### Read-only slices of records
 
 A `const T[:]` parameter whose element is a packed struct is a table on
