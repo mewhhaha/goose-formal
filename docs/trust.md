@@ -2873,6 +2873,14 @@ function. The [tests](../tests/counting_rows.py) check both admitted and
 rejected inputs and change the limit, step, exit and final copy. They
 [run both bodies](../tests/counting_rows.mjs) on cyclic and terminating chains.
 
+[`check_mark_literal_binding`](../examples/loops/check_mark_literal_binding.json)
+walks the same binding table but stops at the first matching parameter.
+It sets the literal flag only if the matching row lies at or beyond the
+typed prefix. The walk can end at a negative link. A missing row on the
+path fails the condition, but a bad link after a match is never followed.
+The [tests](../tests/literal_binding.py) check every row on return, including
+unchanged flags on other matches.
+
 [Generated programs](../tests/loop_sources.py) compare the captured
 meaning with native runs, including programs that have to fault and loops
 over texts.

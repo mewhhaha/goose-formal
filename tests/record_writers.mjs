@@ -117,8 +117,10 @@ const UPDATES = {
   check_mark_literal_binding(c, list, parameter, typed) {
     let at_ = 0n;
     for (let item = list.first; item >= 0n; item = at(c.binding_work, item).next, at_++) {
-      if (at_ > 9n) throw new Outside(); // The chain never ends.
       const row = at(c.binding_work, item);
+      // The table is unchanged until the first match. A repeated row
+      // before a match therefore means the chain never terminates.
+      if (at_ >= BigInt(c.binding_work.length)) throw new Outside();
       if (row.parameter !== parameter) continue;
       if (at_ >= typed) row.literal = 1n;
       return;
@@ -394,6 +396,10 @@ export function recordWriter(name, call, instance, signature, wasm) {
     counts.returns++;
   }
   if (signature.keyed?.length && layouts.flatMap(l => l.observed).filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
+  if (name === "check_mark_literal_binding") {
+    assert(counts.outside && counts.faults && counts.returns >= 5000);
+    assert.deepEqual(changed, new Set(["binding_work.literal"]));
+  }
   assert(counts.returns >= 500, `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts, "and changed", [...changed].sort().join(", "));
 }

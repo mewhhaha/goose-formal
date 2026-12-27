@@ -1760,6 +1760,9 @@ def compiler_runtime(name, folder):
         if name in ("check_binding_at", "check_interval_at"):
             import counting_rows
             counting_rows.check(folder)
+        elif name == "check_mark_literal_binding":
+            import literal_binding
+            literal_binding.check(folder)
         elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)
