@@ -23,6 +23,7 @@
   {"function": "gp_grow_nodes", "module": "parallel.goose", "proofs": "grow_record"},
   {"function": "gp_grow_parse_idents", "module": "sources.goose", "proofs": "grow_record"},
   {"function": "gp_grow_parse_imports", "module": "sources.goose", "proofs": "grow_record"},
+  {"function": "opt_fact", "module": "optimizer.goose", "proofs": "grow_through"},
   {"function": "gp_grow_opt_fact_deltas", "module": "optimizer.goose", "proofs": "grow_record"},
   {"function": "gp_grow_opt_body_results", "module": "optimizer.goose", "proofs": "grow_record"},
   {"function": "gp_grow_cg_scan_results", "module": "codegen.goose", "proofs": "grow_record"},

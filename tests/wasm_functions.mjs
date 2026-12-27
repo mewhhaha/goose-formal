@@ -508,6 +508,7 @@ class Layout {
     const scalar = { Long: [8, slot.word], Full32: [4, slot.bits], Small: [1, slot.byte], Flag: [1, slot.bit ? 1n : 0n] }[slot.$]
     if (scalar) { put(before, at, ...scalar); return { at, size: scalar[0] } }
     if (slot.$ === 'Header') { put(before, at, 4, slot.address); return { table: this.header(Number(slot.address), slot.slice) } }
+    if (this.f.owned && slot.$ === 'Rows') { put(before, at, 4, this.argument(slot)); return { table: this.output } }
     if (slot.$ === 'Record') { put(before, at, 4, slot.address); this.fields(slot); return {} }
     // A new record. The function sets this field.
     if (slot.$ === 'Column') return { at, size: WIDTH[slot.width.$] }
@@ -578,7 +579,7 @@ class Answer {
     // These return the address of the record that they fill.
     if (/^W\.run_(built|drafted)\(/.test(f.call) && f.results.length) this.results.push({ $: 'Word', value: layout.addresses.dest })
     if (/^W\.slice_groups\(/.test(f.call)) this.rows(layout.tables[0], items(this.results.shift().buffer).map(b => [b]))
-    if (/^W\.grow_record\(/.test(f.call)) this.grown(...states.map(s => items(s.rows).map(items)))
+    if (/^W\.grow_(record|through)\(/.test(f.call)) this.grown(...states.map(s => items(s.rows).map(items)))
     else this.apply(states)
     // Words behind the results are the cells that the caller passed.
     const cells = layout.cells.length ? layout.cells : layout.records.filter(r => r.writable).flatMap(r => [...r.fields.values()]).filter(x => x.size === 8).map(x => x.at)
@@ -845,14 +846,14 @@ function prepare(f) {
   f.list = Object.values(f.bodies).some(code => code.includes('W.OpenList{'))
   f.roles = rolesOf(f)
   // Some writers take an array itself, by the address of its header.
-  if (/^W\.grow_record\(/.test(f.call)) Object.assign(f, { ownedAt: 'ptr0', owned: f.roles.p0.stride })
+  if (/^W\.grow_(record|through)\(/.test(f.call)) Object.assign(f, { ownedAt: 'ptr0', owned: f.roles.p0.stride })
   visit(f.inputs, ({ tag, parts: p }) => {
     if (tag === 'W.Output') Object.assign(f, { ownedAt: p[0].name, owned: f.roles[p[1].name].bytes / 8, spare: /^W\.grow/.test(f.call) ? undefined : p[2] })
   })
   if (f.rowSize) f.rowColumns = Object.values(f.roles).find(r => r.rows && r.stride === f.rowSize).rows
   const offsets = f.records.flatMap(r => r.fields.map(x => x.offset))
   visit(f.inputs, ({ tag, parts: p }) => { if (tag === 'W.Entry' || tag === 'W.Cell') offsets.push(Number(p[0].number)) })
-  f.recordSize = 32 + Math.max(0, ...offsets)
+  f.recordSize = Math.max(f.ownerBytes ?? 0, 32 + Math.max(0, ...offsets))
   const code = Object.fromEntries(Object.entries(f.bodies).map(([i, text]) => [i, codeOf(parse(text))]))
   f.numbers = [1n, ...new Set(Object.values(code).flatMap(constantsOf))]
   f.code = code

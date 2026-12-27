@@ -156,6 +156,7 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.SliceGroups{+a,+b,+c,+d}: {==}
     case G.GrowScalar{+a,+b}: {==}
     case G.GrowRecord{+a,+b,+c}: {==}
+    case G.GrowThrough{+a,+b,+c}: {==}
     case G.Each{+a,+b,+c,+d,+e,+f}: {==}
     case G.Step{+a,+b,+c,+d}: {==}
     case G.Pair{+a,+b}:
@@ -381,6 +382,7 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.SliceGroups{+a,+b,+c,+d}: U.impossible(Holds(R.good(G.plug(G.SliceGroups{a,b,c,d},links,child),m)),ok)
     case G.GrowScalar{+a,+b}: U.impossible(Holds(R.good(G.plug(G.GrowScalar{a,b},links,child),m)),ok)
     case G.GrowRecord{+a,+b,+c}: U.impossible(Holds(R.good(G.plug(G.GrowRecord{a,b,c},links,child),m)),ok)
+    case G.GrowThrough{+a,+b,+c}: U.impossible(Holds(R.good(G.plug(G.GrowThrough{a,b,c},links,child),m)),ok)
     case G.Each{+a,+b,+c,+d,+e,+f}: U.impossible(Holds(R.good(G.plug(G.Each{a,b,c,d,e,f},links,child),m)),ok)
     case G.Step{+a,+b,+c,+d}: U.impossible(Holds(R.good(G.plug(G.Step{a,b,c,d},links,child),m)),ok)
     case G.Pair{+a,+b}: both(R.good(G.plug(a,links,child),m),R.good(G.plug(b,links,child),m),kept(a,m,links,child,U.left(R.good(a,m),R.good(b,m),ok),sub),kept(b,m,links,child,U.right(R.good(a,m),R.good(b,m),ok),sub))

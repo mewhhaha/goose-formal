@@ -256,6 +256,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.SliceGroups{+a,+b,+c,+d}: refuse(G.SliceGroups{a,b,c,d},m,new,old,p,ok)
     case G.GrowScalar{+a,+b}: refuse(G.GrowScalar{a,b},m,new,old,p,ok)
     case G.GrowRecord{+a,+b,+c}: refuse(G.GrowRecord{a,b,c},m,new,old,p,ok)
+    case G.GrowThrough{+a,+b,+c}: refuse(G.GrowThrough{a,b,c},m,new,old,p,ok)
     case G.Each{+a,+b,+c,+d,+e,+f}: refuse(G.Each{a,b,c,d,e,f},m,new,old,p,ok)
     case G.Step{+a,+b,+c,+d}: refuse(G.Step{a,b,c,d},m,new,old,p,ok)
     case G.From32{+a}: refuse(G.From32{a},m,new,old,p,ok)

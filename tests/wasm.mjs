@@ -717,6 +717,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     gp_grow_nodes: [64, [20, 64, 255]],
     gp_grow_parse_idents: [20],
     gp_grow_parse_imports: [21],
+    opt_fact: [16, [8, 16, 255]],
     gp_grow_opt_fact_deltas: [16, [0, 8, 255]],
     gp_grow_opt_body_results: [17, [16, 17, 1]],
     gp_grow_cg_scan_results: [76, [19, 27, 255], [67, 68, 1]],
@@ -729,6 +730,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     gp_grow_cc_edges: [40, [24, 40, 255]],
   };
   const record = layouts[name];
+  const field = name === "opt_fact";
+  assert.equal(Boolean(signature.writer.growth_field), field);
   assert.equal(Boolean(signature.writer.record), Boolean(record));
   const row = Buffer.alloc(width);
   if (record) {
@@ -746,17 +749,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
   const bytes = Buffer.from(memory.buffer);
   const header = start + 3;
+  const owner = start + 64;
   const base = start + 257;
   let cases = 0;
   for (const [used, target] of [[0, 0n], [3, -(1n << 63n)], [4, -1n], [2, 1n],
                                 [5, 5n], [0, 1n], [7, 10n], [3, 260n], [1, 8193n]]) {
     for (const spare of [0, 3, 32]) {
-      const length = Math.max(used, Number(target));
+      const length = Math.max(used, Number(target) + Number(field));
       const cursor = base + width * used;
       const end = base + width * length;
       const pool = end + spare;
       bytes.fill(0xa5, start);
       bytes.fill(0, header, header + 24);
+      if (field) bytes.writeUInt32LE(header, owner + 10);
       tableHeader(bytes, header, base, used);
       bytes.writeUInt32LE(pool, header + 8);
       bytes.writeUInt32LE(cursor, pool);
@@ -767,7 +772,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
       if (record && end > cursor) expected.set(row, frame - start);
       expected.writeUInt32LE(length, header + 4 - start);
       expected.writeUInt32LE(end, pool - start);
-      assert.equal(call(header, target), undefined);
+      assert.equal(call(field ? owner : header, target), undefined);
       if (record) assert.equal(s.value, frame);
       assert.equal(memory.buffer, bytes.buffer);
       assert.ok(bytes.subarray(start).equals(expected), name + " target " + target);

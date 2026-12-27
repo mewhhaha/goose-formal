@@ -155,6 +155,7 @@ def decoded_functions(cli, source, requests, folder, partial=False):
         answers = re.findall(r"(\w+): S\.Atom", found["inputs"][0])
         return dict(name=entry["function"], run=re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1],
                     params=found["inputs"][0], inputs=found["inputs"][1], records=records,
+                    ownerBytes=(capture.writer or {}).get("growth_field", {}).get("bytes", 0),
                     main=target.metadata["function_index"],
                     bodies={i: " ".join(body.code.split()) for i, body in target.bodies.items()},
                     constants={name: body for name, (params, body) in found.items()

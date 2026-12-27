@@ -1043,6 +1043,17 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         "format": version, "verdict": VERDICT, "bend": tool, "bendtt": bendtt,
         "proofs": str(proofs) if proofs else None, "claims": claims, "checks": checks,
         "artifacts_sha256": hashes(folder, target, version, contracts),
+    })
+    state_scope(receipt, captured)
+    if progress and keys:
+        progress.publish(keys[0], proof, receipt["artifacts_sha256"]["Proof.bendtt"])
+    return receipt
+
+
+def state_scope(receipt, captured):
+    """Derive caller obligations and exclusions from the checked input and ABI."""
+    target = receipt.get("wasm")
+    receipt.update({
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
             "The IR projection and the Bend reference interpreter faithfully represent Goose.",
@@ -1060,7 +1071,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "returns normally and leaves module state unchanged.")
         else:
             receipt["assumptions"].append(f"The source intrinsic {link['text']} preserves all payload bits.")
-    if contracts and contracts.entry:
+    if receipt.get("contracts", {}).get("entry") is not None:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
     for key, _, _ in captured.known:
         name = next(fn["function"] for fn in captured.evidence["functions"] if fn["root"] == key)
@@ -1080,7 +1091,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "which has no proof here. They count as having no answer.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
-        if captured.writer.get("record"):
+        if field := captured.writer.get("growth_field"):
+            receipt["assumptions"].append(
+                f"The live {field['bytes']}-byte {captured.writer['name']} holds an exclusive array reference "
+                f"in {field['name']} at offset {field['offset']}. The owner is disjoint from the header, payload, "
+                f"allocator metadata and scratch. The result pairs its original {stride}-byte rows with the "
+                "rows appended through the requested signed i64 index.")
+        elif captured.writer.get("record"):
             receipt["assumptions"].append(
                 f"The exclusive {captured.writer['name']} supplies one {stride}-byte packed row per element. "
                 "The result pairs the original rows with the appended rows. The request is a signed i64.")
@@ -1412,10 +1429,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
                 "Rows are packed, and each observed column holds an in-range bit pattern at its offset.")
         if captured.writer and captured.writer.get("growth"):
+            demand = "signed(request) + 1" if captured.writer.get("growth_field") else "signed(request)"
             receipt["assumptions"].append(
                 "The exclusive 24-byte array header has no extension and global 11 is zero. "
                 "The fixed-base pool cursor starts at the array end, at or above the floor, with "
-                f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
+                f"{stride} * max(0, {demand} - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
         elif "steps" in (captured.emission or {}) and "code" not in captured.emission:
@@ -1567,9 +1585,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Its packed slice and i64 position are at byte offsets 0 and 8.")
         receipt["excluded"] = ["callers", "functions outside the proof", "compiler correctness in general",
                                "runtime and host", "native code"]
-    if progress and keys:
-        progress.publish(keys[0], proof, receipt["artifacts_sha256"]["Proof.bendtt"])
-    return receipt
+
+
+def audit_growth_scope(receipt, captured):
+    # This profile first appeared with an inclusive guard and an owner.
+    # Older direct-array receipts retain their original replay rules.
+    if captured.writer and captured.writer.get("growth_field"):
+        rebuilt = receipt.copy()
+        state_scope(rebuilt, captured)
+        for key in ("assumptions", "excluded"):
+            compare(rebuilt[key], receipt.get(key), f"growth {key}")
 
 
 def automatic_claims(claims, checks, post):
@@ -1684,6 +1709,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("unsupported receipt format")
     if version >= 4 and (not isinstance(receipt["signature"], dict) or not receipt["signature"]):
         raise ValueError("missing function signature")
+    if 4 <= version < 8 and "growth_field" in (receipt["signature"].get("writer") or {}):
+        raise ValueError("field growth requires a format 8 receipt")
     if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):
         raise ValueError("invalid automatic postcondition")
     if "partial" in receipt and (receipt["partial"] is not True or receipt.keys() & {"contracts", "returns"}):
@@ -1699,7 +1726,8 @@ def audit_archive(path, kernel_only, current):
                            receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8,
                            partial="partial" in receipt)
     if version >= 6:
-        replay_rows(folder)
+        captured = replay_rows(folder)
+        audit_growth_scope(receipt, captured)
     if version >= 7:
         syntax.replay_sources(folder, receipt)
     if receipt.get("proofs") is None and version >= 7:

@@ -136,6 +136,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
       G.GrowRecord{array,target,bytes}
+    case G.GrowThrough{array,last,bytes}:
+      G.GrowThrough{array,last,bytes}
     case G.ScratchByte{byte,padding}:
       G.ScratchByte{byte,padding}
     case G.CursorPrefix{result}:

@@ -126,6 +126,7 @@ type Expr is Data:
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
+  GrowThrough{array: Nat, last: Nat, bytes: List<&2,Nat>}
   # Iterate over a slice parameter. A fall-through step supplies the
   # next accumulator and index. Other results leave the function.
   Each{source: Nat, item: Nat, index: Nat, acc: Nat, body: Expr, finish: Expr}
@@ -438,6 +439,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
     case GrowRecord{array, target, bytes}:
       S.grow_record(lookup(env,array),lookup(env,target),bytes)
+    case GrowThrough{array, last, bytes}:
+      S.grow_through(lookup(env,array),lookup(env,last),bytes)
     case ScratchByte{byte,padding}:
       S.scratch_byte(lookup(env,byte),padding)
     case CursorPrefix{result}:

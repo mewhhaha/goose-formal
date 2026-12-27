@@ -502,6 +502,17 @@ def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
       Good{Pair{Table{xs},Table{repeated_rows(shortfall(rows(xs),requested(t)),row)}}}
     case _ _: Fault{}
 
+# For len <= last, the required length is one beyond the signed
+# index. Count the rows in Nat, even for the largest positive i64.
+def through(+last: Nat) -> Nat:
+  Bool.pick(Nat,Z.high(63n,last),0n,1n+last)
+
+def grow_through(array: Value, last: Value, row: List<&2,Nat>) -> Value:
+  match array last:
+    case Good{Table{+xs}} Good{Word{i}}:
+      Good{Pair{Table{xs},Table{repeated_rows(shortfall(rows(xs),through(i)),row)}}}
+    case _ _: Fault{}
+
 def row_at(data: List<&2, List<&2, Nat>>, index: Nat) -> List<&2, Nat>:
   match data index:
     case Nil{} _:
