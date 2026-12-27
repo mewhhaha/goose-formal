@@ -55,6 +55,9 @@ three waves, since at most 20 jobs run at once:
 2. Twelve compiler shards cover the planned functions. Beside them run the
    regression shards that need none of those proofs. Three of them divide the
    partial proofs of examples/agreed.json and examples/reported.json.
+   Callers that need the same proof stay together, even when they reach
+   it through different full proofs. Each of these jobs checks its own
+   calls and proves each dependency once in the same batch.
 3. The final Compiler job, and twelve example shards with the runtime checks
    of the planned functions. Each example shard has the functions of one
    compiler shard and can download its verdicts. If a function needs a
