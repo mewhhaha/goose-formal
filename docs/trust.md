@@ -1385,8 +1385,8 @@ A round may also add rows, or call a function that writes to the record, as
 then holds the written records as a whole, and a return in a round leaves with the
 flag, the answer and the records. The evidence says -1 where a loop can add any
 number of rows. The theorem still names the free rows that it assumes, so it says
-nothing about a run that adds more. A called function that is known by its own proof
-must add a fixed number of rows.
+nothing about a run that finds fewer of them at the start of some round. A called
+function that is known by its own proof must add a fixed number of rows.
 
 A compiled round can need several parts of the record, one after the other. The plan
 step `Turns` runs such a loop. It takes the copies of the body apart one by one and
@@ -1399,7 +1399,8 @@ or a plan that doesn't fit the code fault.
 
 Each round of such a loop starts with the free bytes and the free rows that were there
 when the loop began. So the theorem assumes that room for every round, and it says
-nothing about a run where a later round has to make room first. A table that got a new
+nothing about a run where a later round has to make room first. The receipt lists
+this assumption, also where only a called function has such a loop. A table that got a new
 length since then is left out: it only has the rows of its new array.
 
 If the function pushed rows before the loop, as `life_depth_note` does, the
@@ -2461,6 +2462,8 @@ same call:
   needs, and `compare_known` derives them again from the other receipt.
 - If the function's own proof takes texts of its error reports as fixed bytes
   of the module, the caller's receipt has to list the same bytes.
+- If the function's own proof takes its free space to be there again in every
+  round of a loop, the caller's receipt says so too (`restocked`).
 - The caller proves the function's entry condition at every call, also
   behind a query that returns a row.
 - `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a

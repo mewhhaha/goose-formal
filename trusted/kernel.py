@@ -286,7 +286,8 @@ def audit_known_code(kernel, capture, entry):
     """Rebuild the term that stands for the body of such a function in the compiled code."""
     matches = [fn for fn in capture["functions"][1:] if describe(fn) == {k: entry[k] for k in ("name", "parameters", "results")}]
     needs = entry["known"]
-    if (len(matches) != 1 or "known" not in matches[0] or set(needs) - {"views"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
+    if (len(matches) != 1 or "known" not in matches[0] or set(needs) - {"views", "restocked"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
+            or needs.get("restocked", True) is not True
             or not len(needs["offsets"]) == len(needs["keys"]) == len(needs["rows"])):
         raise ValueError("invalid binding of a function with its own proof")
     fn, = matches

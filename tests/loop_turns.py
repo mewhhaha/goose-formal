@@ -213,6 +213,9 @@ def verify():
         subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
         checked_rows(folder)
         forged(folder, receipt)
+        # These add a row in a round, which takes the free row to be there again in the next one.
+        stated = any("Every round of a loop starts with all the free bytes" in x for x in receipt["assumptions"])
+        assert stated == (receipt["function"] in ("find", "chase", "paces")), "a receipt hides what its loop assumes"
         reject_wasm(folder, receipt, WASM[receipt["function"]], "runs*")
 
 

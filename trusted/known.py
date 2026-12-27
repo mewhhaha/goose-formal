@@ -52,12 +52,23 @@ BINDINGS = {"body_offset", "callees", "calls", "cursor", "cursors", "descent", "
             "spare_bytes", "variable_step", "wrappers"}
 
 
+def restocked(target):
+    """Whether a proof takes its free bytes and rows to be there again in every round of a loop.
+
+    The plan step `Turns` does, and so does a call of a function whose own proof does.
+    """
+    plan = target.get("procedure")
+    return bool(plan and "Turns{" in plan["plan"] and (plan["room"] or plan["rows"])
+                or any(c.get("known", {}).get("restocked") for c in target.get("callees", ())))
+
+
 def known_needs(entry, own, target):
     """What the function's own proof assumes about memory.
 
     These are the fields of its written record with their free rows, the
-    free bytes, the stack, whether the runtime may forward addresses and
-    the bytes that the module sets at its start.
+    free bytes, the stack, whether the runtime may forward addresses,
+    whether every round of a loop finds that space again and the bytes that
+    the module sets at its start.
     `own` and `target` are the evidence and the compiled facts of that proof.
     """
     # A push to the array of local types needs one free row there, like any other table.
@@ -73,6 +84,8 @@ def known_needs(entry, own, target):
         # The texts of its error reports, which no write reaches. The caller's proof has to assume them too.
         require("procedure" in target, f"the proof of {entry['function']} reads fixed bytes that a call can't state")
         needs["views"] = target["static_views"]
+    if restocked(target):
+        needs["restocked"] = True
     if "writer" in entry:
         # A writer of one buffer lends nothing but its free bytes.
         require(not target.get("spare_lengths"), f"the proof of {entry['function']} needs an unknown number of free bytes")
@@ -269,8 +282,11 @@ class KnownCalls:
         """The slot of the answers. No numbering of the other slots reaches it."""
         slot = ANSWERS_FROM + sum("known" in f for f in self.functions.values())
         self.bindings[-1 - fn["id"]] = {"slot": slot, "type": "answers", "owner": fn["id"], "name": None, "node": fn["id"]}
-        require(len(self.bindings) < ANSWERS_FROM, "too many slots")
         return slot
+
+    def check_slots(self):
+        """No other slot may be the one of the answers, also none that came after them."""
+        require(all((b["type"] == "answers") == (b["slot"] >= ANSWERS_FROM) for b in self.bindings.values()), "too many slots")
 
     def known_slot(self, node, fn):
         slot = self.next_slot()

@@ -87,6 +87,7 @@ def pairs(members):
         "more room": (differs, put(needs, "room", 10)),
         "more stack": (differs, put(needs, "stack", 40)),
         "another channel": (differs, put(needs, "channels", True)),
+        "free space in every round": (differs, lambda p: code(p)["callees"].append({"known": {"restocked": True}})),
         "a field less": (differs, put(needs, "keys", [0, 1, 2])),
         "another place": (differs, put(needs, "offsets", [0, 8, 16, 24])),
         "more rows": (differs, put(needs, "rows", [0, 0, 0, 1])),

@@ -13816,6 +13816,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         # A loop kept the names of answers that nobody gives.
         return project_root(ir, root, specialization=specialization, separate_masks=separate_masks, general=general, steps=steps,
                             storing=storing, known=known, called=calls)
+    if known:
+        project.check_slots()
     name = fn["function"]
     if any("frame" in f for f in project.functions.values()):
         frame_queries(list(project.functions.values()))
