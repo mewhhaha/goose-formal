@@ -23,7 +23,7 @@ import private_loops
 import table_budgets
 import wasm_rules
 from trusted.capture import places
-from trusted.wasm import leaves
+from trusted.wasm import leaves, own_proof
 
 SHARES = 4
 FORK = '{$: "Fork", "condition": '
@@ -160,8 +160,8 @@ def decoded_functions(cli, source, requests, folder, partial=False):
                     bodies={i: " ".join(body.code.split()) for i, body in target.bodies.items()},
                     constants={name: body for name, (params, body) in found.items()
                                if not params and name not in ("code", "inputs") and not name.startswith("callee")},
-                    known={name: program(cli.capture_root(tables, root, general=general))
-                           for name, (root, general, _) in zip(answers, capture.known, strict=True)})
+                    known={name: program(own_proof(tables, root, dict(capture.order)))
+                           for name, (root, _, _) in zip(answers, capture.known, strict=True)})
 
     out = []
     for request in requests:

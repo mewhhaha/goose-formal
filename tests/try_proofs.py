@@ -6,11 +6,11 @@ import io
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
 import tempfile
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -142,6 +142,8 @@ class Attempts(unittest.TestCase):
         os.mkfifo(file)
 
         started = self.directory / "started"
+        context = tries.get_context("fork")
+        ready = context.Event()
 
         def hang():
             with file.open("wb") as stream:
@@ -149,18 +151,24 @@ class Attempts(unittest.TestCase):
                 path = Path(tempfile.mkdtemp())
                 self.assertEqual(os.environ["TMPDIR"], str(path.parent))
                 started.write_text(str(path))
+                ready.set()
                 child.wait()
 
-        # EOF arrives only after both the worker and its subprocess close the pipe.
+        # Expire the real deadline only after a descendant holds the pipe.
+        # A loaded runner can take longer to start the child than to time out.
+        class Worker(context.Process):
+            def join(self, timeout=None):
+                if timeout is not None and not ready.wait(15):
+                    raise TimeoutError("worker did not launch its child")
+                return super().join(timeout)
+
         with open(os.open(file, os.O_RDONLY | os.O_NONBLOCK), "rb") as reader:
-            self.assertIsNone(tries.run(hang, 1))
+            with patch.object(context, "Process", Worker):
+                self.assertIsNone(tries.run(hang, 0))
             self.assertFalse(Path(started.read_text()).exists())
-            for _ in range(50):
-                if reader.read(1) == b"":
-                    break
-                time.sleep(0.01)
-            else:
-                self.fail("a child process still holds the pipe")
+            # EOF arrives only after both processes close the pipe.
+            self.assertTrue(select.select([reader], [], [], 5)[0], "a child process still holds the pipe")
+            self.assertEqual(reader.read(1), b"")
 
     def test_killed_worker_is_not_a_timeout(self):
         self.assertEqual(tries.run(lambda: os.kill(os.getpid(), signal.SIGKILL), 3), -signal.SIGKILL)

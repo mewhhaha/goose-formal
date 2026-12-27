@@ -37,7 +37,7 @@ COPIES = {
     "let old = b.rows[i]; let r: Row& = old; r.key = 3; b.count = old.key;": "expected",
     "var old = b.rows[i]; let r: Row& = old; r.key = 3; b.count = old.key;": "expected",
     "var old = b.rows[i]; swap(b, old); b.count = old.key;": "expected",
-    "let old: const Row& = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": "borrowed from a table that changes",
+    "let old: const Row& = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": None,
 }
 HELPERS = """
 fn poke(r: Row&) { r.key = 7; }
@@ -45,12 +45,14 @@ fn swap(b: Book&, r: Row&) { r.key = b.count; b.count = 3; }
 """
 
 
-# A `var` holds a copy too, so it keeps the key that the row had before.
-KEPT = "var old = b.rows[i]; b.rows[i].key = 0; b.count = old.key;"
-KEPT_KEY = """
-def kept_key() -> {run(1n, [[5n, 7n, 1n], [6n, 8n, 0n]], 1n)
-    == S.Good{S.Field{0n, S.Word{6n}, S.Field{2n, S.Table{[[5n, 7n, 1n], [0n, 8n, 0n]]}, S.EmptyRecord{}}}} : S.Value}:
-  {==}
+# A `var` holds a copy too, so it keeps the key that the row had before. The name of a row leads to the new one.
+KEYS = {"var old = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": 6,
+        "let old: const Row& = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": 0,
+        "let old: Row& = b.rows[i]; let new: const Row& = b.rows[i]; old.key = 9; b.rows[i].key = new.key - 9; b.count = old.key;": 0}
+KEY = """
+def key() -> {{run(1n, [[5n, 7n, 1n], [6n, 8n, 0n]], 1n)
+    == S.Good{{S.Field{{0n, S.Word{{{}n}}, S.Field{{2n, S.Table{{[[5n, 7n, 1n], [0n, 8n, 0n]]}}, S.EmptyRecord{{}}}}}}}} : S.Value}}:
+  {{==}}
 """
 
 
@@ -73,14 +75,15 @@ def copies(source):
                 error = str(refusal)
             assert (error is None) == (why is None) == (second.returncode == 0), (change, error, second.stderr)
             assert why is None or why in error, (change, error)
-        path.write_text(f"{head}fn hand_over(b: Book&, i: i64) {{ {KEPT} }}\n")
-        model = subprocess.check_output([ROOT / "gooxedo", "model", "--library", path, "hand_over"], text=True)
         for file in (ROOT / "src").glob("*.bend"):
             shutil.copyfile(file, Path(work) / file.name)
-        (Path(work) / "Kept.bend").write_text(model + KEPT_KEY)
-        result = subprocess.run(["bend", "Kept.bend"], cwd=work, capture_output=True, text=True)
-        assert "ALL PROOFS CHECK" in result.stdout, result.stdout + result.stderr
-    print("Refused", len(COPIES) - 1, "copies of a row that can change, and a kept copy has the key from before")
+        for change, key in KEYS.items():
+            path.write_text(f"{head}fn hand_over(b: Book&, i: i64) {{ {change} }}\n")
+            model = subprocess.check_output([ROOT / "gooxedo", "model", "--library", path, "hand_over"], text=True)
+            (Path(work) / "Key.bend").write_text(model + KEY.format(key))
+            result = subprocess.run(["bend", "Key.bend"], cwd=work, capture_output=True, text=True)
+            assert "ALL PROOFS CHECK" in result.stdout, change + result.stdout + result.stderr
+    print("Refused", sum(map(bool, COPIES.values())), "copies of a row that can change, and ran", len(KEYS), "bodies that read one")
 
 
 def verify():

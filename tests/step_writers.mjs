@@ -78,7 +78,8 @@ const N_BLOCK = 11n, N_NAME = 17n, N_IF = 27n, N_ARM = 32n, N_RETURN = 33n, N_BI
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
-const S_FUNCTION = 1n, F_THREAD = 65536n;
+const S_FUNCTION = 1n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISPATCH = 1n << 33n;
+const N_CALL = 20n, N_WHILE = 28n, N_LOOP = 30n, N_MATCH = 31n, N_GUARD = 44n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
@@ -320,23 +321,65 @@ function frameSize(p, id, depth = 0) {
   mark(p, id, -1n, done);
   return size;
 }
-// Whether a value holds a reference that is relative to its own place.
-const ownRelative = (p, id, depth = 0) => recalled(p, id, 10n, type => {
+// Whether a value holds a reference that is relative to a place, or only one that is relative to its own.
+const relative = (p, id, own = false, depth = 0) => recalled(p, id, own ? 10n : 8n, type => {
   if (depth > 20) throw new Fault(); // The type contains itself.
-  if (type.kind === TY_REF) return type.length_storage >= 0n && type.pool < 0n;
+  if (type.kind === TY_REF) return type.length_storage >= 0n && (!own || type.pool < 0n);
   if (type.kind === TY_ARRAY)
-    return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && ownRelative(p, type.element, depth + 1);
-  let field = -1n;
-  if ((type.kind === TY_STRUCT || type.kind === TY_ENUM) && type.declaration >= 0n) field = at(p.nodes, type.declaration).first;
-  else if (type.kind === TY_TUPLE) field = type.first;
-  for (const {flags, type_id} of linked(p, field)) {
+    return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && relative(p, type.element, own, depth + 1);
+  for (const {flags, type_id} of parts(p, type)) {
     if (flags & F_PAD || type.kind === TY_TUPLE && kind(p, type_id) === TY_REF) continue;
-    if (ownRelative(p, type_id, depth + 1)) return true;
+    if (relative(p, type_id, own, depth + 1)) return true;
   }
   return false;
 });
+// The fields of a struct or a tuple, or the variants of an enum.
+function parts(p, type) {
+  if ((type.kind === TY_STRUCT || type.kind === TY_ENUM) && type.declaration >= 0n) return linked(p, at(p.nodes, type.declaration).first);
+  return linked(p, type.kind === TY_TUPLE ? type.first : -1n);
+}
+// Whether every value of a type takes the same number of bytes.
+const fixed = (p, id, depth = 0) => id < 0n || id >= BigInt(p.types.length) || recalled(p, id, 12n, type => {
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (type.kind === TY_INT) return type.storage === 0n;
+  if (type.kind === TY_REF) return type.length_storage !== 0n;
+  if (type.kind === TY_ARRAY)
+    return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && fixed(p, type.element, depth + 1);
+  if (type.kind === TY_ENUM && type.flags & F_VARIABLE_MODE) return false;
+  for (const {flags, type_id} of parts(p, type)) if (!(flags & F_PAD) && !fixed(p, type_id, depth + 1)) return false;
+  return true;
+});
 const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(kind(p, id));
 const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
+// Whether the caller gives the place for a result.
+const placed = (p, id) => recalled(p, id, 16n, type => {
+  if (imageType(p, id) || selfRun(p, id)) return true;
+  if (type.kind !== TY_TUPLE) return [TY_ARRAY, TY_STRUCT, TY_ENUM].includes(type.kind) && fixed(p, id) && relative(p, id);
+  for (const {type_id} of linked(p, type.first))
+    if (kind(p, type_id) !== TY_REF && relative(p, type_id) && !fixed(p, type_id)) return false;
+  return relative(p, id);
+});
+function channels(p, id) {
+  if (kind(p, id) !== TY_TUPLE) return false;
+  if (indirect(p, id)) return true;
+  for (const {type_id} of linked(p, at(p.types, id).first)) if (composite(p, type_id)) return true;
+  return false;
+}
+const resultIndirect = (p, id) => channels(p, id) || indirect(p, id) || placed(p, id);
+const regionValue = (p, frozen, id) => owner(p, id) || frameOwner(p, frozen, id) || imageOwner(p, frozen, id) || enumImage(p, id);
+// Whether a node hands on the memory of its result.
+function forwards(p, id) {
+  const {kind, flags, symbol} = at(p.nodes, id);
+  if (kind === N_CALL) return !(flags & F_DISPATCH) && (symbol < 0n || !(at(p.symbols, symbol).flags & S_BUILTIN));
+  return [N_BLOCK, N_IF, N_GUARD, N_MATCH, N_LOOP, N_WHILE].includes(kind);
+}
+// The type of one result of a function.
+function resultAt(p, id, index) {
+  if (id > -2n && kind(p, id) !== TY_TUPLE) return id;
+  let ordinal = 0n;
+  for (const part of linked(p, id <= -2n ? -2n - id : at(p.types, id).first)) if (ordinal++ === index) return part.type_id;
+  return -1n;
+}
 
 // The C code that is written behind `out`, one byte in each row.
 function print(out, text) { for (const byte of Buffer.from(text, "ascii")) out.push(BigInt(byte)); }
@@ -431,12 +474,19 @@ const UPDATES = {
   },
   cg_image_owner([p, {cg_type_memos_frozen: frozen}], id) { return Number(imageOwner(p, frozen, id)); },
   cg_region_value([p, {cg_type_memos_frozen: frozen}], id) {
-    return Number(owner(p, id) || frameOwner(p, frozen, id) || imageOwner(p, frozen, id) || enumImage(p, id));
+    return Number(regionValue(p, frozen, id));
+  },
+  cc_result_indirect([p], id) { return Number(resultIndirect(p, id)); },
+  cc_receives([p], id) { return Number(width(p, id) > 0n || resultIndirect(p, id)); },
+  cg_forward_result_channel([p, {cg_type_memos_frozen: frozen}], id, ordinal) {
+    if (!forwards(p, id)) return 0;
+    const {kind, type_id} = at(p.nodes, id);
+    return Number(kind === N_CALL || regionValue(p, frozen, resultAt(p, type_id, ordinal)));
   },
   cc_indirect([p], id) { return Number(indirect(p, id)); },
   cc_helper_indirect([p], id) {
     if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
-    return Number(indirect(p, id) || composite(p, id) && ownRelative(p, id));
+    return Number(indirect(p, id) || composite(p, id) && relative(p, id, true));
   },
   // The place where a library node was inlined, found by a binary search.
   location_token([p], node) {
@@ -727,6 +777,22 @@ const UPDATES = {
     if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: depth, opcode});
     f.code.push(opcode, depth);
   },
+  // The functions of examples/live_rows. A name leads to the row as it is now.
+  follow([b], i, key) {
+    const row = at(b.rows, i);
+    b.last = row.key;
+    at(b.rows, row.next).key = key;
+    b.notes.push(key);
+    b.count = word64(row.key + key);
+    return row.next;
+  },
+  share([b], i, j, n) {
+    const row = at(b.rows, i), other = at(b.rows, j);
+    if (row.on) { other.key = n; b.notes.push(n); }
+    other.on = row.key === n ? 1n : 0n;
+    b.last = other.next;
+    return row.key;
+  },
   // The functions of examples/two_writers.
   link([b, e, v]) {
     const id = BigInt(b.rows.length);
@@ -983,6 +1049,10 @@ const FRAMES = {
   cc_frame_size_cache: [24n, 4096n, 4097n, 70000n], cc_memo_id: [0n, 1n, 2n, 3n], next: [-1n, -1n, 1n, 2n], flags: [0n, 0n, F_PAD],
   cc_memo_flags: [0n, 4n, 5n, 6n, 1n << 24n | 5n, 1n << 24n | 20n | 1n << 21n, 1n << 24n | 5n | 1n << 21n, 1n << 24n | 21n | 2n << 10n | 1n << 21n],
 };
+const RESULTS = {
+  ...FRAMES, storage: [0n, 1n], length_storage: [-1n, 0n, 4n],
+  cc_memo_flags: [...FRAMES.cc_memo_flags, 1n << 8n, 2n << 8n, 2n << 8n | 2n << 12n, 1n << 12n, 1n << 16n, 2n << 16n, 1n << 20n],
+};
 // Values that a table field often has, so that many calls get past the tests.
 // A cursor of the parser in a list of up to four tokens.
 const TOKENS = {at: [0n, 0n, 1n, 2n, 3n], end: [0n, 1n, 2n, 3n, 4n], kind: [0n, 1n, 40n, 255n, 255n], arguments: [0n, 1n, 40n, 255n]};
@@ -1032,6 +1102,13 @@ const COMMON = {
   cg_image_owner: IMAGES,
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
+  cc_result_indirect: RESULTS,
+  cc_receives: RESULTS,
+  cg_forward_result_channel: {
+    ...IMAGES, kind: [...IMAGES.kind, TY_TUPLE, N_CALL, N_CALL, N_BLOCK, N_IF, N_GUARD, N_MATCH, N_LOOP, N_WHILE], first: [-1n, 0n, 1n, 2n],
+    type_id: [-3n, -2n, ...IMAGES.type_id], symbol: [-1n, 0n, 1n], flags: [...IMAGES.flags, 0n, F_DISPATCH, S_BUILTIN],
+    arguments: [0n, 1n, 2n, 13n, 14n, 17n],
+  },
   cc_helper_indirect: FRAMES,
   validation_thread_call_target: {flags: [0n, 1n, F_THREAD, F_THREAD + 1n], node: [-1n, 0n, 1n, 2n, 3n], arguments: [-1n, 0n, 1n, 2n]},
   validation_value_type: {kind: [TY_INT, TY_INT, TY_BOOL], storage: [0n, 1n, 2n], arguments: [-1n, 0n, 1n, 2n]},
@@ -1063,7 +1140,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500};
+const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {

@@ -452,6 +452,9 @@ type Slot is Data:
   Building{stride: Nat, limit: Nat, layout: Slot, columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, copied: Bool, added: List<&2,List<&2,S.Cell>>}
   RefWord{address: Nat, key: Nat, value: Nat}
   Existing{index: Nat, columns: Slot, offset: Nat}
+  # The address of such a row while its table is not open. A part that is
+  # Borrowing gives it back once it has checked the index again.
+  Lasting{address: Slot}
   # Part of a growing local array.
   Listed{list: ListPart}
   # Part of a push into an embedded array of integers.
@@ -9720,6 +9723,8 @@ type Section is Data:
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
+  # The same, for code that kept the address of a row from an earlier part.
+  Borrowing{}
   # Nothing of the record is written. A copy of a row in the frame is
   # known until the part is closed.
   Reading{}
@@ -9732,6 +9737,8 @@ type Plan is Data:
   # Run the next nodes with the part that is open.
   Keep{count: Nat, rest: Plan}
   Switch{part: Section, rest: Plan}
+  # The same, but the locals that hold the address of a row keep it.
+  Retain{part: Section, rest: Plan}
   # The same, for code that got the address of the header of the table at
   # `at` in a parameter. The address has to be the one in the record. The
   # parameter then sees the header as the new part shows it.
@@ -10568,6 +10575,25 @@ def held_place_step(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: N
 def held_hold(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   held_step(~hold_advance,i,s,ls,st,m,budget)
 
+# The receipt assumes that the base of a table stays where it is, so an address
+# of a row stays the address of the row with that index. The table can have lost
+# rows since then. The index is checked against its present length whenever a kept
+# address is taken from a local.
+def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow:
+  match v:
+    case Lasting{Existing{+i,RowData{stride,SliceAt{+key,cols}},at}}:
+      Fork{Nat.is_lt(i,S.rows(rows_in(field(fields,key)))),
+        Run{ls,Push{Existing{i,RowData{stride,SliceAt{key,cols}},at},s},Editing{sp,fields}},Trap{}}
+    case v: push(v,ls,s,Editing{sp,fields})
+
+def borrowed_local(n: Nat, s: Stack, +ls: Locals, sp: Slot, fields: Slot) -> Flow:
+  borrowed_row(get(ls,n),ls,s,sp,fields)
+
+def held_borrow(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+  match i st:
+    case Get{n} Editing{sp,fields}: borrowed_local(n,s,ls,sp,fields)
+    case i st: held_step(~advance_step,i,s,ls,st,m,budget)
+
 # A frame can be larger than the scratch size if a known prologue in
 # these nodes opens it. stack_use counts the same prologue. A frame that
 # is already open keeps its size.
@@ -10577,6 +10603,7 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
     case Clearing{at}: drive(~held_clear,~link_loop,code,f,m,10n,10n,scratch())
     case Fitting{at}: drive(~fit_advance,~fit_loop,code,f,m,10n,10n,scratch())
     case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
+    case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     # Outside a function with limits no loop has the form of a round mark:
     # its body would leave a value behind, which no valid module does.
@@ -10594,6 +10621,7 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Fitting{at}: Mutable{r,0n,fitting_entries(fields,at)}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
+    case Borrowing{}: Mutable{r,0n,open_cells(fields)}
     case Reading{}: Record{r,0n,viewed_fields(fields)}
     case Holding{}: Record{r,0n,viewed_fields(fields)}
 
@@ -10612,6 +10640,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Fitting{at}: Editing{Enlarge{Draft{top,Nil{}}},fitting_entries(fields,at)}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
+    case Borrowing{}: Editing{Saved{},open_cells(fields)}
     case Reading{}: reading_state(top)
     case Holding{}: reading_state(top)
 
@@ -10680,6 +10709,20 @@ def opened_stack(s: Stack) -> Stack:
     case Push{v,rest}: Push{stacked_slot(v),opened_stack(rest)}
     case EmptyStack{}: EmptyStack{}
 
+# The same for a part that opens with Retain. Only rows of the written record
+# have an address of this form.
+def retained_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
+  match v:
+    case Existing{i,RowData{stride,SliceAt{key,cols}},at}: Lasting{Existing{i,RowData{stride,SliceAt{key,cols}},at}}
+    case Lasting{address}: Lasting{address}
+    case other: opened_slot(other,record,out)
+
+def retained_locals(ls: Locals, +record: Slot, +out: Slot) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,retained_slot(v,record,out),retained_locals(old,record,out)}
+    case VariablesAt{places,v,old}: VariablesAt{places,opened_slot(v,record,out),retained_locals(old,record,out)}
+    case other: other
+
 # What the open part holds once every write is complete.
 type Settled is Data:
   Contents{value: S.Value, top: Nat, room: Nat}
@@ -10718,6 +10761,7 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Fitting{at} Editing{Enlarge{Draft{size,cells}},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    case Borrowing{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     # A store to anything but the frame would have left another state.
     case Reading{} Plain{Saved{}}: Unchanged{0n,room}
     case Reading{} Copying{Saved{},now,_}: Unchanged{now,room}
@@ -10742,6 +10786,7 @@ def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
 def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
   match part:
     case Cells{}: close_cells(fields,entries)
+    case Borrowing{}: close_cells(fields,entries)
     case Fitting{at}: close_fitting(fields,entries,at)
     case _: from_entries(fields,entries)
 
@@ -10893,6 +10938,7 @@ def pops(code: Code) -> Bool:
 def spares(plan: Plan, +code: Code, +calm: Bool) -> Bool:
   match plan code:
     case Switch{part,rest} code: spares(rest,code,calm)
+    case Retain{part,rest} code: spares(rest,code,calm)
     case Rebind{part,i,at,rest} code: spares(rest,code,calm)
     case Keep{+n,rest} code:
       +now = first_nodes(n,code)
@@ -11239,6 +11285,10 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
       record = open_record(part,r,fields,room)
       f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
       Walk{Active{f,part,top,room},code,rest,more}
+    case Retain{+part,rest} code more:
+      record = open_record(part,r,fields,room)
+      f : Flow = Run{retained_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
+      Walk{Active{f,part,top,room},code,rest,more}
     case Rebind{+part,+i,+at,rest} code more:
       +record = open_record(part,r,fields,room)
       +st = open_state(part,fields,top,room)
@@ -11296,6 +11346,7 @@ def plan_size(plan: Plan) -> Nat:
     case Arrived{}: 4n
     case Keep{n,rest}: 1n+plan_size(rest)
     case Switch{part,rest}: 3n+plan_size(rest)
+    case Retain{part,rest}: 3n+plan_size(rest)
     case Rebind{part,i,at,rest}: 4n+plan_size(rest)
     case LendSlices{slices,call}: plan_size(call)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
@@ -11359,6 +11410,7 @@ def without_rounds(plan: Plan) -> Bool:
     case Round{inside}: False{}
     case Keep{n,rest}: without_rounds(rest)
     case Switch{part,rest}: without_rounds(rest)
+    case Retain{part,rest}: without_rounds(rest)
     case Rebind{part,i,at,rest}: without_rounds(rest)
     case Within{inside,rest}: Bool.and(without_rounds(inside),without_rounds(rest))
     case Turns{inside}: without_rounds(inside)
