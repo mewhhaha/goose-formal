@@ -339,6 +339,63 @@ def pointer(book):
                 assert got == book.quote(miss), (x, prefix, got.pretty())
 
 
+def mutable_arrays(book, folder, fuel, nodes):
+    """The callee can change four used prefixes, but none of the generations."""
+    from changes import reject_wasm
+
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    rule, = receipt["contracts"]["calls"]
+    assert rule["function"] == "opt_kill_mutable_arrays_only"
+    assert {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    empty = atom("EmptyRecord")
+
+    def record(values):
+        fields = empty
+        for key, x in reversed(list(zip((0, 2, 3, 4, 13, 15, 16, 17, 26, 27, 28, 29), values))):
+            fields = atom("Field", key, atom("Table" if key < 5 else "Word", x), fields)
+        return fields
+
+    def test(tables, counts, generations, allowed, after=None):
+        before = (*tables, *counts)
+        question = atom("Pair", record(before), empty)
+        replies = atom("Pair", atom("Pair", question, record(after or before)), empty)
+        args = *before, *generations, replies
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        assert entry == book.quote(atom("Good", atom("Bit", wrap(str(allowed))))), args
+        if allowed:
+            book.fuel, book.nodes = fuel, nodes
+            got = outcome(book, args, "Capture_3a_tree")
+            final = record([*(after or before), *((v + 1) & MINUS_ONE for v in generations)])
+            assert got == book.quote(atom("Good", final)), got.pretty()
+
+    zero = [0] * 4
+    generations = [MINUS_ONE, 1 << 63, MAX_COUNT - 1, 21]
+    test([rows()] * 4, zero, generations, True)
+    # Supply different answers for the four tables. An unused suffix
+    # stays present even when the answer carries a zero count.
+    elements = [(rows(i, *([0] * n)), rows(i + 10, *([0] * n)))
+                for i, n in enumerate((6, 5, 3, 7))]
+    tables = [rows(first, last) for first, last in elements]
+    updated = [rows(last, last) for _, last in elements]
+    test(tables, [2] * 4, generations, True, (*updated, 1, 0, 1, 1))
+    for i in range(4):
+        test(tables, zero, [*generations[:i], MAX_COUNT, *generations[i + 1:]], False)
+        for bad in (MINUS_ONE, 3):
+            test(tables, [*zero[:i], bad, *zero[i + 1:]], generations, False)
+
+    reject_wasm(folder, receipt, [
+        ("change the general generation", "41b4016a", "419c016a"),
+        ("change the arrays generation", "419c016a", "41a4016a"),
+        ("change the references generation", "41a4016a", "41ac016a"),
+        ("change the growth generation", "41ac016a", "41b4016a"),
+    ], goal="ran")
+
+
 def bump_cells(book, fuel, nodes):
     """Check both fields of the update and the unsigned resize boundary."""
     def atom(key, *args):
@@ -425,6 +482,8 @@ def check(name, folder):
             return pointer(book)
         if name == "cc_indirect":
             return frame_cases(book, folder)
+        if name == "opt_kill_mutable_arrays":
+            return mutable_arrays(book, folder, fuel, nodes)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
         trials = width_cases(name, folder) if width else cases(name)

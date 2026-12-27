@@ -111,7 +111,7 @@ const UPDATES = {
     UPDATES.opt_kill_eq_mutable_only(bs);
   },
   opt_kill_mutable_arrays(bs) {
-    for (const name of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen"]) bs[name] = BigInt.asIntN(64, bs[name] + 1n);
+    more(bs, "mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen");
     UPDATES.opt_kill_mutable_arrays_only(bs);
   },
   check_mark_literal_binding(c, list, parameter, typed) {
@@ -365,6 +365,14 @@ export function recordWriter(name, call, instance, signature, wasm) {
       });
       next += rows * stride + 13;
     }
+    if (name === "opt_kill_mutable_arrays" && run % 2 === 0) {
+      // Draw a valid prefix in each table together. Keep the independent
+      // draws for invalid counts and signed overflow on any generation.
+      const [bs] = models;
+      for (const [length, table] of [["glen", "guards"], ["alen", "aliases"], ["mlen", "mins"], ["elen", "eqs"]]) {
+        bs[length] = BigInt(pick(1 + bs[table].length));
+      }
+    }
     assert(next < tables + 9000 && next < memory.length);
     for (const [type, pos, read] of places) store(memory, type, pos, read());
     if (signature.keyed?.length) {
@@ -396,6 +404,12 @@ export function recordWriter(name, call, instance, signature, wasm) {
     counts.returns++;
   }
   if (signature.keyed?.length && layouts.flatMap(l => l.observed).filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
+  if (name === "opt_kill_mutable_arrays") {
+    assert(counts.outside && counts.faults && counts.returns >= 9500);
+    for (const key of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen", "glen", "alen", "mlen", "elen"]) {
+      assert(changed.has(key), key);
+    }
+  }
   if (name === "check_mark_literal_binding") {
     assert(counts.outside && counts.faults && counts.returns >= 5000);
     assert.deepEqual(changed, new Set(["binding_work.literal"]));
