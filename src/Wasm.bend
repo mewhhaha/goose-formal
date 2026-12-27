@@ -10560,9 +10560,20 @@ def free_held(v: Slot) -> Slot:
     case Record{p,at,Held{fields}}: Unknown{}
     case other: other
 
+# The address of the written record stays an address, for a call that takes
+# it later. Without fields nothing can be loaded through it.
+def stacked_slot(v: Slot) -> Slot:
+  match v:
+    case Mutable{r,at,_}: Record{r,at,Unknown{}}
+    case Record{r,at,RowData{_,_}}: Unknown{}
+    case Record{r,at,ReadOnly{fields}}: opened_slot(Record{r,at,ReadOnly{fields}},Unknown{},Unknown{})
+    case Record{r,at,Held{_}}: Unknown{}
+    case Record{r,at,_}: Record{r,at,Unknown{}}
+    case other: opened_slot(other,Unknown{},Unknown{})
+
 def opened_stack(s: Stack) -> Stack:
   match s:
-    case Push{v,rest}: Push{opened_slot(free_held(v),Unknown{},Unknown{}),opened_stack(rest)}
+    case Push{v,rest}: Push{stacked_slot(v),opened_stack(rest)}
     case EmptyStack{}: EmptyStack{}
 
 # What the open part holds once every write is complete.
