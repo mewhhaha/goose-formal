@@ -4517,10 +4517,10 @@ def agreed_parts(requests):
     """Divide the partial proofs among AGREED_PARTS jobs by the memory they reserve. A proof
     stays with those whose own proof it uses, since the two are compared."""
     from tools import memory
-    names = {request["function"] for request in requests}
+    known = {request["function"]: {name.lstrip("+") for name in request.get("known", ())} for request in requests}
     groups = []
-    for request in requests:
-        group = {request["function"], *(name.lstrip("+") for name in request.get("known", ()))} & names
+    for name, callees in known.items():
+        group = {name} | callees & known.keys()
         joined = [other for other in groups if other & group]
         groups = [other for other in groups if not other & group] + [group.union(*joined)]
     # Follow the order of the plan, so that a request at its end moves no other one.
@@ -4529,7 +4529,8 @@ def agreed_parts(requests):
     for group in sorted(groups, key=lambda group: min(map(order.get, group))):
         i = loads.index(min(loads))
         parts[i] |= group
-        loads[i] += sum(memory.LARGE.get(name, memory.USUAL) for name in group)
+        # The job also proves the functions whose proofs these use.
+        loads[i] += sum(memory.LARGE.get(name, memory.USUAL) for name in group.union(*map(known.get, group)))
     return parts
 
 
@@ -4549,8 +4550,7 @@ def agreed(work, index):
     mine = agreed_parts([*requests, *reported])[index]
     requests, reported = ([r for r in plan if r["function"] in mine] for plan in (requests, reported))
     # Some of them use the own proof of a function that they call, which can be another one of
-    # them. Prove those beside them, so that the two can be compared. Four such proofs at once
-    # need more than the 16 GB of a hosted runner, and then the machine only swaps.
+    # them. Prove those beside them, so that the two can be compared.
     own = {request["function"]: request for request in [*requests, *reported]}
     called, pending = set(), list(own.values())
     while pending:
@@ -4561,12 +4561,12 @@ def agreed(work, index):
         {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()}
         for name in sorted(called - own.keys())]
     folders = {}
-    for part, jobs in (([request for name, request in own.items() if "known" not in request and name not in called], None), (linked, 2)):
+    for part in ([request for name, request in own.items() if "known" not in request and name not in called], linked):
         if not part:
             continue
         plan = work / "agreed.json"
         plan.write_text(json.dumps(part))
-        folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
+        folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"])
     for name, folder in folders.items():
         if json.loads((folder / "receipt.json").read_text()).get("partial") is not (True if name in own else None):
             raise AssertionError(f"{name}: a full and a partial proof took each other's place")
