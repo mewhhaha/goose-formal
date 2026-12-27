@@ -74,10 +74,11 @@ function put(rows, used, row) {
 // Declared in selfhost/model.goose.
 const TY_ARRAY = 5n, TY_REF = 7n, TY_STRUCT = 8n, TY_ENUM = 9n, TY_TUPLE = 13n;
 const N_STRUCT = 5n, F_PAD = 1n << 19n, F_VARIABLE_MODE = 1n << 31n, F_ROOT = 1n << 43n;
-const N_BLOCK = 11n, N_IF = 27n, N_RETURN = 33n;
+const N_BLOCK = 11n, N_NAME = 17n, N_IF = 27n, N_ARM = 32n, N_RETURN = 33n, N_BINDING = 48n, N_PATTERN = 52n, F_REFERENCE = 32n;
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
+const S_FUNCTION = 1n, F_THREAD = 65536n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
@@ -459,6 +460,28 @@ const UPDATES = {
     UPDATES.operation_return([p], rejected, node(p, N_BOOL, word(token)), token);
     append(p, body, branch);
   },
+  operation_variant_arm([p], token, name, shared, right) {
+    const arm = node(p, N_ARM, word(token)), pattern = node(p, N_PATTERN, word(token));
+    at(p.nodes, arm).left = word(pattern);
+    append(p, pattern, node(p, N_NAME, word(token)));
+    if (name >= 0n) {
+      const binding = node(p, N_BINDING, word(name));
+      if (shared) at(p.nodes, binding).flags |= F_REFERENCE;
+      at(p.nodes, pattern).left = word(binding);
+    }
+    at(p.nodes, arm).right = word(right);
+    return arm;
+  },
+  validation_thread_call_target([p], call, symbol) {
+    if (symbol < 0n || !(at(p.symbols, symbol).flags & S_FUNCTION)) return;
+    const {node: target} = at(p.symbols, symbol);
+    if (target >= 0n && at(p.nodes, target).flags & F_THREAD) report(at(p.nodes, call));
+  },
+  validation_value_type([p], id) {
+    if (id < 0n) return;
+    const {kind, storage} = at(p.types, id);
+    if (kind === TY_INT && storage === 1n) report();
+  },
   cc_transfer_width([p], id) { return width(p, id) + 1n; },
   check_binding_push([c, list, value]) { link(c.binding_work, list, value); },
   check_interval_push([c, list, value]) { link(c.interval_work, list, value); },
@@ -509,6 +532,12 @@ const UPDATES = {
     op(f, 0x10n, guarded ? m.spc_fix : m.spans_fix);
   },
   cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
+  cg_resolve_location([m, f, {cg_wide: wide}], location) {
+    if (m.resolver < 0n) return location;
+    get(f, location);
+    op(f, 0x10n, m.resolver);
+    return save(f, ADDRESS(wide));
+  },
   cg_forward_span([, m, f], original, bytes, replacement) {
     if (m.forward_helper < 0n) return;
     for (const slot of [original, bytes, replacement]) get(f, slot);
@@ -899,6 +928,8 @@ const COMMON = {
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
   cc_helper_indirect: FRAMES,
+  validation_thread_call_target: {flags: [0n, 1n, F_THREAD, F_THREAD + 1n], node: [-1n, 0n, 1n, 2n, 3n], arguments: [-1n, 0n, 1n, 2n]},
+  validation_value_type: {kind: [TY_INT, TY_INT, TY_BOOL], storage: [0n, 1n, 2n], arguments: [-1n, 0n, 1n, 2n]},
   cc_transfer_width: {
     kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
     count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],
@@ -924,7 +955,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, validation_thread_call_target: 11000, validation_value_type: 11500, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
