@@ -13,7 +13,8 @@ import re
 
 # The input type of a list of answers. It is no Goose type.
 ANSWERS = -1
-ANSWERS_FROM = 8000
+# Above every local. The kernel counts such numbers out, so a small one keeps proofs short.
+ANSWERS_FROM = 512
 # What says how a function's own proof reads it. The answer has the same form.
 READING = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
            "walk", "walks", "traversal", "loops", "descent", "deep", "nest", "guarded_scan", "row_walk", "span",
@@ -23,7 +24,7 @@ READING = {"root", "function", "source", "index", "params", "slots", "results", 
 WRITING = {"emission", "revision", "append_field", "append_count", "keyed", "receiver", "rewrites", "guarded_push", "link"}
 NUMBERS = (1, 4, 5, 6, 7, 8, 9)
 # What says how a writer of one byte buffer fills it.
-BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "loop_bound", "deferred"}
+BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "scratch_call", "loop_bound", "deferred"}
 UPDATE = re.compile(r"G\.Update\{\d+n, (\d+)n")
 
 
@@ -55,11 +56,12 @@ def known_needs(entry, own, target):
     """What the function's own proof assumes about memory.
 
     These are the fields of its written record with their free rows, the
-    free bytes, the stack and whether the runtime may forward addresses.
+    free bytes, the stack, whether the runtime may forward addresses and
+    the bytes that the module sets at its start.
     `own` and `target` are the evidence and the compiled facts of that proof.
     """
     # A push to the array of local types needs one free row there, like any other table.
-    extra = target.keys() - BINDINGS - {"reserved_local_bytes"}
+    extra = target.keys() - BINDINGS - {"reserved_local_bytes", "static_views"}
     require(not extra, f"the proof of {entry['function']} assumes more than a call can state ({', '.join(sorted(extra))})")
     # Its stack has one size, and only global 10 limits it.
     require("scratch_bytes" not in target or not target.get("recursive") and target.get("frame_limits", 1) == 1,
@@ -67,6 +69,10 @@ def known_needs(entry, own, target):
     needs = {"offsets": [], "keys": [], "rows": [], "room": 0,
              "stack": max(target.get("scratch_bytes", 0), target.get("procedure", {}).get("stack", 0)),
              "channels": bool(target.get("empty_channels"))}
+    if target.get("static_views"):
+        # The texts of its error reports, which no write reaches. The caller's proof has to assume them too.
+        require("procedure" in target, f"the proof of {entry['function']} reads fixed bytes that a call can't state")
+        needs["views"] = target["static_views"]
     if "writer" in entry:
         # A writer of one buffer lends nothing but its free bytes.
         require(not target.get("spare_lengths"), f"the proof of {entry['function']} needs an unknown number of free bytes")
@@ -129,6 +135,10 @@ class KnownCalls:
 
     known: dict
     own_readings: dict
+    # The functions in `known` that this one calls itself, once a first reading has found them. The others only stand in their proofs.
+    called: set | None = None
+    # Whether a loop keeps the names of the answers.
+    kept: bool = False
 
     def links(self, first):
         found = []
@@ -157,7 +167,7 @@ class KnownCalls:
         writer = root.get("writer")
         # A writer of one buffer, whose answer is the whole buffer.
         require(writer is None or root["params"][:1] == [writer["id"]] and not records_of(root) and not root["results"]
-                and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS and not own.evidence.get("globals"),
+                and all(t in NUMBERS for t in root["params"][1:]) and not writer.keys() - BUFFERS,
                 "a called function has a form without an answer")
         # Where its proof ends at an error report, this one does too.
         self.stopped |= set(own.evidence.get("stops", ()))
@@ -245,12 +255,15 @@ class KnownCalls:
 
     def constant_slots(self, read):
         """What the calls of such functions read besides their arguments. A loop round keeps these names."""
-        flags = []
+        flags, called = [], self.known.keys() if self.called is None else self.called
+        self.kept = True
         for key, general in self.known.items():
+            if key not in called:
+                continue
             if key not in self.own_readings:
                 self.own_readings[key] = read(key, general)
             flags += self.known_flags(self.own_readings[key])
-        return [*range(ANSWERS_FROM, ANSWERS_FROM + len(self.known)), *(self.globals[symbol]["slot"] for symbol in flags)]
+        return [*range(ANSWERS_FROM, ANSWERS_FROM + len(called)), *(self.globals[symbol]["slot"] for symbol in flags)]
 
     def answers_slot(self, fn):
         """The slot of the answers. No numbering of the other slots reaches it."""
