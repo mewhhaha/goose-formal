@@ -2508,7 +2508,9 @@ The [reference inventory](../trusted/reference.json) retains earlier
 reviewed profiles of the source, contract and store groups. It holds only
 the current Wasm profile. Earlier Wasm interpreters ran some counted loops
 in a separate state without checking that every instruction in the loop
-could be repeated there. A receipt that uses one of them needs a new proof.
+could be repeated there. An earlier result check could also read a table
+address as a numeric answer. Receipts that use a retired Wasm profile need
+a new proof.
 Review changes using `python3 -m trusted.reference` before adding an
 entry. Preserve earlier entries for historical replay unless a flaw in
 them lets a proof describe other behavior. To select a specific historical
