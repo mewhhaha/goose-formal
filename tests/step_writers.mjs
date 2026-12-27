@@ -1294,7 +1294,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const abort = name === "cg_abort_helper";
   const span = name === "cg_emit_in_span";
   const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
-  if (slots || saves || abort || span || serialWriter) counts.outside = 0;
+  const epochs = name === "life_bump_gval_cell";
+  if (slots || saves || abort || span || serialWriter || epochs) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
@@ -1436,6 +1437,21 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       const increments = name === "cc_run_writer" ? 2n : args[1] > 0n ? 1n : 0n;
       outside ||= model[0].serial + increments >= 1n << 63n;
     }
+    if (epochs) {
+      const [{discovery, gcell_val_epoch, gcell_any_val_epoch}] = model;
+      if (discovery) outcomes.add("discovery");
+      else if (args[0] < 0n) outcomes.add("negative");
+      else {
+        // Only the active branch needs space. Keep the extreme indices on skipped calls.
+        if (args[0] >= BigInt(ROOM)) args[0] = BigInt(ROOM - 1);
+        outside ||= gcell_any_val_epoch === (1n << 63n) - 1n;
+        const i = Number(args[0]);
+        if (!outside) {
+          outcomes.add(i < gcell_val_epoch.length ? "overwrite" : i === gcell_val_epoch.length ? "append" : "gap");
+          if (i === ROOM - 1) outcomes.add("last");
+        }
+      }
+    }
     if (!outside && (abort || name === "check_note_literal_use")) {
       const match = abort
         ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
@@ -1528,7 +1544,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
     assert(!counts.faults && counts.returns >= 18000);
   }
-  if (serialWriter) assert(counts.outside > 0 && !counts.faults && counts.returns >= 19000);
+  if (epochs) assert.deepEqual(outcomes, new Set(["discovery", "negative", "overwrite", "append", "gap", "last"]));
+  if (serialWriter || epochs) assert(counts.outside > 0 && !counts.faults && counts.returns >= 19000);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
   if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");

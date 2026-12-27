@@ -164,28 +164,6 @@ def assigned(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch
     {S.update(_,v,1n) == out : S.Value}
   {==}
 
-def zero() -> List<&2,S.Cell>:
-  [S.Scalar{0n}]
-
-def extend(+ys: List<&2,List<&2,Nat>>, n: Nat) -> List<&2,List<&2,Nat>>:
-  S.join_rows(ys,S.repeated_cells(S.shortfall(S.rows(ys),n),zero()))
-
-def filled(+ys: List<&2,List<&2,Nat>>, +n: Nat,
-           +small: {Z.high(32n,n) == False{} : Bool}, more: {Nat.is_lt(S.rows(ys),n) == True{} : Bool}) ->
-  {S.fit_rows(ys,n,zero()) == S.table(extend(ys,n)) : S.Value}:
-  +out = S.table(extend(ys,n))
-  +fit = B.low(32n,n)
-  +end = S.choose(S.bit(Nat.is_gt(fit,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),fit),zero()),S.table(S.kept_rows(fit,ys)))
-  %Equal.sym(Bool,Z.high(63n,n),False{},E.above(31n,32n,n,small)) :
-    {S.within(Bool.not(_),S.within(Bool.not(Z.high(32n,n)),end)) == out : S.Value}
-  %Equal.sym(Bool,Z.high(32n,n),False{},small) : {S.within(Bool.not(_),end) == out : S.Value}
-  %Equal.sym(Nat,fit,n,E.bits(32n,n,small)) :
-    {S.choose(S.bit(Nat.is_gt(_,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),_),zero()),S.table(S.kept_rows(_,ys))) == out : S.Value}
-  %Equal.sym(Bool,Nat.is_gt(n,S.rows(ys)),True{},
-    Equal.trans(Bool,Nat.is_gt(n,S.rows(ys)),Nat.is_lt(S.rows(ys),n),True{},E.flipped(S.rows(ys),n),more)) :
-    {S.choose(S.bit(_),out,S.table(S.kept_rows(n,ys))) == out : S.Value}
-  {==}
-
 def ensure(+old: S.Value, grown: S.Value, need: Bool) -> S.Value:
   S.choose(S.bit(need),again(S.update(grown,old,67n)),old)
 
@@ -193,34 +171,34 @@ def resized(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch:
             +reads: Rows(), +act: Nat, +dirty: Bool, +i: Nat, here: Bool,
             same: {Nat.is_lt(i,S.rows(stamps)) == here : Bool},
             low: {Z.high(32n,1n+i) == False{} : Bool}) ->
-  {ensure(S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)},S.fit_rows(stamps,1n+i,zero()),Bool.not(here)) ==
-   S.Good{L.record(xs,clock,Bool.pick(Rows(),here,stamps,extend(stamps,1n+i)),discovery,epoch,list,reads,act,dirty)} : S.Value}:
+  {ensure(S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)},S.fit_rows(stamps,1n+i,E.zero()),Bool.not(here)) ==
+   S.Good{L.record(xs,clock,Bool.pick(Rows(),here,stamps,E.zero_rows(stamps,1n+i)),discovery,epoch,list,reads,act,dirty)} : S.Value}:
   match here:
     case True{}: {==}
     case False{}:
       +v : S.Value = S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)}
-      +zs = extend(stamps,1n+i)
+      +zs = E.zero_rows(stamps,1n+i)
       +out : S.Value = S.Good{L.record(xs,clock,zs,discovery,epoch,list,reads,act,dirty)}
-      %Equal.sym(S.Value,S.fit_rows(stamps,1n+i,zero()),S.table(zs),filled(stamps,1n+i,low,E.beyond(S.rows(stamps),i,same))) :
+      %Equal.sym(S.Value,S.fit_rows(stamps,1n+i,E.zero()),S.table(zs),E.fit_zero(stamps,1n+i,low,E.beyond(S.rows(stamps),i,same))) :
         {ensure(v,_,True{}) == out : S.Value}
       {==}
 
 def enough(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch: Nat, +list: Rows(),
            +reads: Rows(), +act: Nat, +dirty: Bool, +i: Nat, +sign: {Z.high(63n,i) == False{} : Bool}, allowed: K.Facts(stamps,i)) ->
   {grow(S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)},i) ==
-   S.Good{L.record(xs,clock,T.extended(zero(),stamps,i),discovery,epoch,list,reads,act,dirty)} : S.Value}:
+   S.Good{L.record(xs,clock,T.extended(E.zero(),stamps,i),discovery,epoch,list,reads,act,dirty)} : S.Value}:
   (long,limits) = allowed
   (safe,low) = limits
   +v : S.Value = S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)}
-  +out : S.Value = S.Good{L.record(xs,clock,T.extended(zero(),stamps,i),discovery,epoch,list,reads,act,dirty)}
+  +out : S.Value = S.Good{L.record(xs,clock,T.extended(E.zero(),stamps,i),discovery,epoch,list,reads,act,dirty)}
   +n = S.rows(stamps)
   +need = Cmp.is_le(Z.compare(n,i))
   +next = L.next(i)
   +same = E.successor(63n,i,sign)
-  +request = S.fit_rows(stamps,1n+i,zero())
+  +request = S.fit_rows(stamps,1n+i,E.zero())
   %Equal.sym(S.Value,K.next(S.word(i)),S.word(next),increment(i,safe)) :
     {ensure(v,S.apply(~S.fit,S.table(stamps),S.apply(~S.pair,_,R.cons(S.word(0n),R.empty()))),need) == out : S.Value}
-  %Equal.sym(Nat,next,1n+i,same) : {ensure(v,S.fit_rows(stamps,_,zero()),need) == out : S.Value}
+  %Equal.sym(Nat,next,1n+i,same) : {ensure(v,S.fit_rows(stamps,_,E.zero()),need) == out : S.Value}
   %Equal.sym(Bool,Z.high(63n,n),False{},long) : {ensure(v,request,Cmp.is_le(Z.order(_,Z.high(63n,i),n,i))) == out : S.Value}
   %Equal.sym(Bool,Z.high(63n,i),False{},sign) : {ensure(v,request,Cmp.is_le(Z.order(False{},_,n,i))) == out : S.Value}
   %Equal.sym(Bool,Nat.is_le(n,i),Bool.not(Nat.is_lt(i,n)),E.reversed(n,i)) : {ensure(v,request,_) == out : S.Value}
@@ -247,14 +225,14 @@ def finished(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch
              +reads: Rows(), +act: Nat, +dirty: Bool, +i: Nat, sign: {Z.high(63n,i) == False{} : Bool},
              allowed: K.Facts(stamps,i), safe: {K.safe(clock) == True{} : Bool}) ->
   {last(S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)},i) ==
-   S.Good{L.record(xs,L.next(clock),T.written(zero(),stamps,i,L.next(clock)),discovery,epoch,list,reads,act,dirty)} : S.Value}:
-  +zs = T.extended(zero(),stamps,i)
+   S.Good{L.record(xs,L.next(clock),T.written(E.zero(),stamps,i,L.next(clock)),discovery,epoch,list,reads,act,dirty)} : S.Value}:
+  +zs = T.extended(E.zero(),stamps,i)
   +v : S.Value = S.Good{L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty)}
   +w : S.Value = S.Good{L.record(xs,clock,zs,discovery,epoch,list,reads,act,dirty)}
-  +out : S.Value = S.Good{L.record(xs,L.next(clock),T.written(zero(),stamps,i,L.next(clock)),discovery,epoch,list,reads,act,dirty)}
+  +out : S.Value = S.Good{L.record(xs,L.next(clock),T.written(E.zero(),stamps,i,L.next(clock)),discovery,epoch,list,reads,act,dirty)}
   %Equal.sym(S.Value,grow(v,i),w,enough(xs,clock,stamps,discovery,epoch,list,reads,act,dirty,i,sign,allowed)) :
     {S.chain(_,+r => stamp(r,i)) == out : S.Value}
-  stamped(xs,clock,zs,discovery,epoch,list,reads,act,dirty,i,safe,T.bounded(zero(),stamps,i))
+  stamped(xs,clock,zs,discovery,epoch,list,reads,act,dirty,i,safe,T.bounded(E.zero(),stamps,i))
 
 # The call receives the revised roots, but the edit cannot invalidate
 # its index. Check the inserted guard as well as the ordinary call.
@@ -315,7 +293,7 @@ def chosen(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch: 
   {last(S.Good{Bool.pick(S.Atom,add,
      L.record(L.flagged(xs,i),clock,stamps,discovery,epoch,I.appended(list,i),reads,act,dirty),
      L.record(xs,clock,stamps,discovery,epoch,list,reads,act,dirty))},i) ==
-   S.Good{L.record(Bool.pick(Rows(),add,L.flagged(xs,i),xs),L.next(clock),T.written(zero(),stamps,i,L.next(clock)),
+   S.Good{L.record(Bool.pick(Rows(),add,L.flagged(xs,i),xs),L.next(clock),T.written(E.zero(),stamps,i,L.next(clock)),
      discovery,epoch,Bool.pick(Rows(),add,I.appended(list,i),list),reads,act,dirty)} : S.Value}:
   match add:
     case True{}: finished(L.flagged(xs,i),clock,stamps,discovery,epoch,I.appended(list,i),reads,act,dirty,i,sign,allowed,safe)

@@ -1765,7 +1765,8 @@ def compiler_runtime(name, folder):
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
                     "ws_pack", "cg_mark_regions",
-                    "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span"):
+                    "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
+                    "life_bump_gval_cell"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)

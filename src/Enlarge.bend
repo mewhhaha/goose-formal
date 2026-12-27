@@ -108,3 +108,26 @@ def successor(+k: Nat, +i: Nat, +sign: {Z.high(k,i) == False{} : Bool}) ->
   %Equal.sym(Nat,Nat.add(i,1n),1n+Nat.add(i,0n),A.right_succ(i,0n)) : {Nat.mod(_,Z.weight(1n+k)) == 1n+i : Nat}
   %Equal.sym(Nat,Nat.add(i,0n),i,A.right_zero(i)) : {Nat.mod(1n+_,Z.weight(1n+k)) == 1n+i : Nat}
     R.exact(Z.mask(1n+k),1n+i,%O.halves(k) : Z.Below(1n+i,_) room)
+
+# A resize with zero fill leaves the prefix intact and supplies the missing rows.
+def zero() -> List<&2,S.Cell>:
+  [S.Scalar{0n}]
+
+def zero_rows(+ys: List<&2,List<&2,Nat>>, n: Nat) -> List<&2,List<&2,Nat>>:
+  S.join_rows(ys,S.repeated_cells(S.shortfall(S.rows(ys),n),zero()))
+
+def fit_zero(+ys: List<&2,List<&2,Nat>>, +n: Nat,
+           +small: {Z.high(32n,n) == False{} : Bool}, more: {Nat.is_lt(S.rows(ys),n) == True{} : Bool}) ->
+  {S.fit_rows(ys,n,zero()) == S.table(zero_rows(ys,n)) : S.Value}:
+  +out = S.table(zero_rows(ys,n))
+  +fit = B.low(32n,n)
+  +end = S.choose(S.bit(Nat.is_gt(fit,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),fit),zero()),S.table(S.kept_rows(fit,ys)))
+  %Equal.sym(Bool,Z.high(63n,n),False{},above(31n,32n,n,small)) :
+    {S.within(Bool.not(_),S.within(Bool.not(Z.high(32n,n)),end)) == out : S.Value}
+  %Equal.sym(Bool,Z.high(32n,n),False{},small) : {S.within(Bool.not(_),end) == out : S.Value}
+  %Equal.sym(Nat,fit,n,bits(32n,n,small)) :
+    {S.choose(S.bit(Nat.is_gt(_,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),_),zero()),S.table(S.kept_rows(_,ys))) == out : S.Value}
+  %Equal.sym(Bool,Nat.is_gt(n,S.rows(ys)),True{},
+    Equal.trans(Bool,Nat.is_gt(n,S.rows(ys)),Nat.is_lt(S.rows(ys),n),True{},flipped(S.rows(ys),n),more)) :
+    {S.choose(S.bit(_),out,S.table(S.kept_rows(n,ys))) == out : S.Value}
+  {==}

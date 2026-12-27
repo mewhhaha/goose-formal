@@ -2470,5 +2470,6 @@
   {"function": "cc_run_writer", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_writer.json", "known": ["cc_number"]},
   {"function": "cc_image_padding", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_image_padding.json", "known": ["cc_number"]},
   {"function": "cg_emit_in_span", "module": "codegen.goose", "auto": true, "contracts": "known/cg_emit_in_span.json", "known": ["cg_get", "wb_signed_op"]},
-  {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark-cell-read", "contracts": "lifetimes/mark-cell-read/conditions.json"}
+  {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark-cell-read", "contracts": "lifetimes/mark-cell-read/conditions.json"},
+  {"function": "life_bump_gval_cell", "module": "checker_lifetimes.goose", "proofs": "lifetimes/bump-gval-cell", "contracts": "lifetimes/bump-gval-cell/conditions.json"}
 ]

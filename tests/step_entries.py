@@ -211,6 +211,44 @@ def pointer(book):
                 assert got == book.quote(miss), (x, prefix, got.pretty())
 
 
+def bump_cells(book, fuel, nodes):
+    """Check both fields of the update and the unsigned resize boundary."""
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    def test(discovery, data, epoch, cell, allowed, final, clock):
+        bit = wrap(str(discovery))
+        table = rows(*(rows(x) for x in data))
+        args = bit, table, epoch, cell
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        assert entry == book.quote(atom("Good", atom("Bit", wrap(str(allowed))))), args
+        if final is None and allowed:
+            # Checking this valid resize in the interpreter would allocate 2**32-1 rows.
+            return
+        book.fuel, book.nodes = fuel, nodes
+        got = outcome(book, args, "Capture_3a_tree")
+        if not allowed:
+            assert got == book.quote(atom("Fault")), args
+            return
+        stamps = rows(*(rows(x) for x in final))
+        old = atom("Field", 254, atom("Word", clock), atom("EmptyRecord"))
+        updated = atom("Field", 253, atom("Table", stamps), old)
+        want = atom("Field", 143, atom("Bit", bit), updated)
+        assert got == book.quote(atom("Good", want)), args
+
+    test(True, [2], MAX_COUNT, MAX_COUNT, True, [2], MAX_COUNT)
+    test(False, [2], MAX_COUNT, MINUS_ONE, True, [2], MAX_COUNT)
+    test(False, [2], MAX_COUNT, 0, False, None, None)
+    test(False, [], 0, MAX_COUNT, False, None, None)
+    test(False, [], 0, (1 << 32) - 1, False, None, None)
+    test(False, [], 0, (1 << 32) - 2, True, None, None)
+    test(False, [], 0, 0, True, [1], 1)
+    test(False, [3, 5, 7], MAX_COUNT - 1, 1, True, [3, MAX_COUNT, 7], MAX_COUNT)
+    test(False, [2], MINUS_ONE, 1, True, [2, 0], 0)
+    test(False, [9], 7, 4, True, [9, 0, 0, 0, 8], 8)
+
+
 def adaptation(book):
     # Columns 0, 9 and 11 hold the type kind, array kind and length storage.
     def array(kind, storage):
@@ -257,6 +295,8 @@ def check(name, folder):
         sys.setrecursionlimit(max(limit, 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
+        if name == "life_bump_gval_cell":
+            return bump_cells(book, fuel, nodes)
         for args, allowed, answers in cases(name):
             book.fuel, book.nodes = fuel, nodes
             condition = outcome(book, args, "Requires_3a_entry")

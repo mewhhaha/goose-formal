@@ -1874,6 +1874,14 @@ the cell count. The update stores the activity at that cell and preserves
 every other existing mark. Both proofs use the same
 [growth and store lemmas](../src/ReadMarks.bend).
 
+[`life_bump_gval_cell`](../examples/lifetimes/bump-gval-cell) leaves the record
+unchanged during discovery and for a negative cell. Otherwise the global
+epoch and the selected cell both receive the incremented epoch. Only a
+missing cell causes growth, with zeroes in any gap. Both additions must be
+safe, the old row count must be nonnegative as an i64 and the requested
+length must fit in a u32. These bounds apply only to the updating branch.
+The runtime comparison supplies space for the new length.
+
 [`life_set_contents`](../examples/lifetimes/set-contents) takes a nonnegative root
 index in bounds. Both the index and the new contents must fit signed 32 bits.
 The read and stamp lengths must fit signed 64 bits, the incremented index must

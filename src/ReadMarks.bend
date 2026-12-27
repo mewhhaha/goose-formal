@@ -1,7 +1,6 @@
 # Common growth and store proof for the cell and root read marks.
 # Each statement supplies its own record layout and mark field.
 import Base
-import ./Bits.bend as B
 import ./Enlarge.bend as E
 import ./LAWS.bend as L
 import ./ListLinks.bend as Links
@@ -42,28 +41,6 @@ def low(+i: Nat, +n: Nat, inside: {Nat.is_lt(i,n) == True{} : Bool},
         Equal.trans(Bool,Nat.is_lt(n,Z.weight(32n)),Bool.not(Z.high(32n,n)),True{},
           Equal.sym(Bool,Bool.not(Z.high(32n,n)),Nat.is_lt(n,Z.weight(32n)),Z.within(32n,n)),small)))))
 
-def zero() -> List<&2,S.Cell>:
-  [S.Scalar{0n}]
-
-def extend(+ys: List<&2,List<&2,Nat>>, n: Nat) -> List<&2,List<&2,Nat>>:
-  S.join_rows(ys,S.repeated_cells(S.shortfall(S.rows(ys),n),zero()))
-
-def filled(+ys: List<&2,List<&2,Nat>>, +n: Nat,
-           +small: {Z.high(32n,n) == False{} : Bool}, more: {Nat.is_lt(S.rows(ys),n) == True{} : Bool}) ->
-  {S.fit_rows(ys,n,zero()) == S.table(extend(ys,n)) : S.Value}:
-  +out = S.table(extend(ys,n))
-  +fit = B.low(32n,n)
-  +end = S.choose(S.bit(Nat.is_gt(fit,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),fit),zero()),S.table(S.kept_rows(fit,ys)))
-  %Equal.sym(Bool,Z.high(63n,n),False{},E.above(31n,32n,n,small)) :
-    {S.within(Bool.not(_),S.within(Bool.not(Z.high(32n,n)),end)) == out : S.Value}
-  %Equal.sym(Bool,Z.high(32n,n),False{},small) : {S.within(Bool.not(_),end) == out : S.Value}
-  %Equal.sym(Nat,fit,n,E.bits(32n,n,small)) :
-    {S.choose(S.bit(Nat.is_gt(_,S.rows(ys))),S.longer_rows(ys,S.shortfall(S.rows(ys),_),zero()),S.table(S.kept_rows(_,ys))) == out : S.Value}
-  %Equal.sym(Bool,Nat.is_gt(n,S.rows(ys)),True{},
-    Equal.trans(Bool,Nat.is_gt(n,S.rows(ys)),Nat.is_lt(S.rows(ys),n),True{},E.flipped(S.rows(ys),n),more)) :
-    {S.choose(S.bit(_),out,S.table(S.kept_rows(n,ys))) == out : S.Value}
-  {==}
-
 def again(v: S.Value) -> S.Value:
   S.chain(v,+x => x)
 
@@ -89,23 +66,23 @@ def saved(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, 
 def updated(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, +act: Nat, +dirty: Bool, +i: Nat,
             +in_range: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool}, +small: {Z.high(32n,S.rows(xs)) == False{} : Bool},
             has: Bool, +same: {Nat.is_lt(i,S.rows(ys)) == has : Bool}) ->
-  {store(ensure(S.Good{L.record(xs,island,ys,act,dirty)},S.fit_rows(ys,S.rows(xs),zero()),Bool.not(has)),i) ==
-   S.Good{L.record(xs,island,S.replaced(Bool.pick(List<&2,List<&2,Nat>>,has,ys,extend(ys,S.rows(xs))),i,0n,act),act,dirty)} : S.Value}:
+  {store(ensure(S.Good{L.record(xs,island,ys,act,dirty)},S.fit_rows(ys,S.rows(xs),E.zero()),Bool.not(has)),i) ==
+   S.Good{L.record(xs,island,S.replaced(Bool.pick(List<&2,List<&2,Nat>>,has,ys,E.zero_rows(ys,S.rows(xs))),i,0n,act),act,dirty)} : S.Value}:
   match has:
     case True{}: saved(xs,island,ys,act,dirty,i,same)
     case False{}:
       +n = S.rows(xs)
-      +zs = extend(ys,n)
+      +zs = E.zero_rows(ys,n)
       +old : S.Value = S.Good{L.record(xs,island,ys,act,dirty)}
       +out : S.Value = S.Good{L.record(xs,island,S.replaced(zs,i,0n,act),act,dirty)}
       +more = larger(S.rows(ys),i,n,same,in_range)
-      %Equal.sym(S.Value,S.fit_rows(ys,n,zero()),S.table(zs),filled(ys,n,small,more)) : {store(ensure(old,_,True{}),i) == out : S.Value}
+      %Equal.sym(S.Value,S.fit_rows(ys,n,E.zero()),S.table(zs),E.fit_zero(ys,n,small,more)) : {store(ensure(old,_,True{}),i) == out : S.Value}
       saved(xs,island,zs,act,dirty,i,
-        %Equal.sym(Nat,S.rows(zs),n,Tables.size(zero(),ys,n,more)) : {Nat.is_lt(i,_) == True{} : Bool}
+        %Equal.sym(Nat,S.rows(zs),n,Tables.size(E.zero(),ys,n,more)) : {Nat.is_lt(i,_) == True{} : Bool}
         in_range)
 
 def write(+old: S.Value, +ys: List<&2,List<&2,Nat>>, n: Nat, +i: Nat) -> S.Value:
-  store(ensure(old,S.fit_rows(ys,n,zero()),Cmp.is_le(Z.compare(S.rows(ys),i))),i)
+  store(ensure(old,S.fit_rows(ys,n,E.zero()),Cmp.is_le(Z.compare(S.rows(ys),i))),i)
 
 def wrote(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, +act: Nat, +dirty: Bool, +i: Nat,
           +valid: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool},
@@ -116,7 +93,7 @@ def wrote(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, 
   +n = S.rows(xs)
   +size = S.rows(ys)
   +old : S.Value = S.Good{L.record(xs,island,ys,act,dirty)}
-  +request = S.fit_rows(ys,n,zero())
+  +request = S.fit_rows(ys,n,E.zero())
   +out : S.Value = S.Good{L.record(xs,island,S.replaced(L.ready(ys,n,i),i,0n,act),act,dirty)}
   %Equal.sym(Bool,Z.high(63n,size),False{},E.above(31n,32n,size,clear(Z.high(32n,size),marks))) :
     {store(ensure(old,request,Cmp.is_le(Z.order(_,Z.high(63n,i),size,i))),i) == out : S.Value}
