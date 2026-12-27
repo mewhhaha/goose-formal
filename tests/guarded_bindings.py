@@ -4,7 +4,9 @@ Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
 Check exact and wrapping source agreement for misses that skip the
-field scan or reach only non-reference fields. General miss execution remains open.
+field scan or reach only non-reference fields. Check signed loop exits
+and restarts given the result of each reached field. General miss
+execution remains open.
 """
 from copy import deepcopy
 import gc
@@ -212,6 +214,15 @@ def controls(work, defs, cold):
         theorem = "FlatScanBudget_3a_" + goal
         probe(work, defs, "original", {}, theorem, check_encoding=False)
         probe(work, defs, label, {old: new}, theorem, check_encoding=False)
+    # A signed <= at the loop header loses field zero. Change only
+    # the quoted instruction in the kernel input. The schedule and
+    # the proof of the signed test stay fixed.
+    second, changed = "Target_3a_code__second", "Target_3a_early__exit"
+    same(defs[second].count("Wasm_3a_LtS32"), 1, "flat cursor test")
+    edited = defs[second].replace(second, changed).replace("Wasm_3a_LtS32", "Wasm_3a_LeS32")
+    theorem = "FlatScanReach_3a_actual"
+    probe(work, defs, "original", {}, theorem, check_encoding=False)
+    probe(work, {**defs, changed: edited}, "skip field zero", {second: changed}, theorem, check_encoding=False)
     source_controls(work, defs, cold)
 
 
@@ -274,7 +285,8 @@ def execute(work, code):
                  "FlatScanWalk.bend", "FlatScanRegion.bend", "FlatScanPlain.bend",
                  "FlatScanWrap.bend", "FlatScanStable.bend", "FlatScanPlainWrap.bend",
                  "FlatScanWrapped.bend", "FlatScanSkipChecks.bend", "FlatScanClassify.bend",
-                 "FlatScanBudget.bend"):
+                 "FlatScanBudget.bend", "FlatScanOuter.bend", "FlatScanRestarted.bend",
+                 "FlatScanSignedGate.bend", "FlatScanReach.bend"):
         shutil.copy(steps / name, work)
 
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")

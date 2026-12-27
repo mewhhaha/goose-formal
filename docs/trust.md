@@ -2438,7 +2438,11 @@ there are link rows. Both backedges consume a visit. An extra backedge
 traps. Calls retain their original linked bodies, so the self-relative
 scan inside the frame query runs under `Wasm.bounded` with its own
 visit count. The binding proof checks the copied code and the empty
-inner scan against the quoted instructions.
+inner scan against the quoted instructions. A separate induction over
+the copies checks the signed cursor test each time and passes the
+actual local stack and revised table along a backedge. It assumes
+the outcome of each reached field after the sign test. A negative
+cursor needs no such assumption.
 
 The entry proof covers arbitrary tables and keys through the signed
 bounds check. It closes both rejecting paths and identifies the state
