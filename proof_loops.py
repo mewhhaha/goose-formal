@@ -194,6 +194,8 @@ class Rounds(Text):
     inline = ()
     # Whether the runs belong to a record procedure, which steps with W.held_ordinary. Set for each function.
     stepped = False
+    # Local work lists use the frame and pool operations of W.listing.
+    listed = False
     # The names of the pieces that no step changes, one for each in the whole proof, or None without such names.
     # The kernel runs two programs that are the same but for the names in them.
     pieces = None
@@ -208,6 +210,8 @@ class Rounds(Text):
             if limit != inner or limit != Term("#", (10,)):
                 raise Unsupported("a loop inside a run with other limits")
             code, flow, m, budget = map(self.show, (code, flow, m, budget))
+            if self.listed:
+                return f"W.listed_within({code}, {flow}, {m}, {budget})"
             if self.stepped:
                 return f"W.drive(~W.held_ordinary,~W.round_start,{code},{flow},{m},10n,10n,{budget})"
             return f"W.looped_within({code}, {flow}, {m}, {budget})"
@@ -3233,8 +3237,15 @@ def eligible(capture):
     return "loops" in capture.evidence["functions"][0]
 
 
+def requests_agreement(capture, source):
+    """A manual total proof can import just the induction for a query with a local list."""
+    return (eligible(capture) and "work_list" in capture.evidence["functions"][0] and not capture.emission
+            and not proof_calls.eligible(capture)
+            and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
+
+
 def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False, target=None,
-            partial=False):
+            partial=False, *, agreement_only=False):
     """Write PROOF.bend and BACKEND.bend for a query with loops."""
     recursive = proof_calls.eligible(capture)
     if recursive and supplied_laws or expected is not None:
@@ -3245,7 +3256,8 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
         try:
             sys.setrecursionlimit(max(limit, 80000))
             callee = recursive and proof_calls.Callee(bend, run, source_folder, modules, model, capture, contracts)
-            return proof(book, types, capture, contracts, supplied_laws, target, target_names(modules), callee, partial, modules.get("Target.bend", ""))
+            return proof(book, types, capture, contracts, supplied_laws, target, target_names(modules),
+                         callee, partial or agreement_only, modules.get("Target.bend", ""), agreement_only)
         except RecursionError as error:
             raise Unsupported("the search for a loop proof reached the recursion limit") from error
         except (IndexError, KeyError, StopIteration, Neutral) as error:
@@ -3538,12 +3550,14 @@ def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
 """
 
 
-def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False, target_text=""):
+def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False,
+          target_text="", agreement_only=False):
     plan = Plan(book, types)
     loops = capture.evidence["functions"][0].get("loops", ())
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
     Rounds.inline = ()
+    Rounds.listed = any("work_list" in fn for fn in capture.evidence["functions"])
     Rounds.stepped, Rounds.pieces, Rounds.more = bool(capture.emission), None, {}
     if callee:
         plan.callee = callee
@@ -3646,6 +3660,10 @@ def initial_allowed({formal}, ok: {{{entry} == S.bit(True{{}}) : S.Value}}) ->
     laws = f"def {law}({given}):\n{repeat}  {defined}\n\n{alias}"
     if partial:
         checked = []
+    # In a helper module, translation is the only source theorem. The
+    # importing proof must supply its own totality and all other laws.
+    law_imports = "" if agreement_only else "import ./Safety.bend as Safety\nimport ./LAWS.bend as L\n"
+    partial_law = f"\ndef L.defined({names}):\n{repeat}  translation({names})\n" if partial and not agreement_only else ""
     script = "\n".join([
         IMPORTS + """import ./Query.bend as Q
 import ./Guard.bend as H
@@ -3655,14 +3673,12 @@ import ./RowEdit.bend as E
 import ./Trailing.bend as Trailing
 import ./Model.bend as M
 import ./Capture.bend as C
-import ./Safety.bend as Safety
-import ./LAWS.bend as L
-""" + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
+""" + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),
         *([opening] if opening else []), *([premise] if premise else []), same, *checked, answers, f"""
 {"" if partial else laws}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   {translate}same({names})
-""" + (f"\ndef L.defined({names}):\n{repeat}  translation({names})\n" if partial else ""), *([witness(plan, capture, condition)] if condition else [])])
+""" + partial_law, *([witness(plan, capture, condition)] if condition else [])])
     if "Unfold." in script:
         script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Unfolding.bend as Unfold\n")
     if "Midway." in script:
@@ -3690,7 +3706,7 @@ import ./LAWS.bend as L
         elif capture.results and capture.receiver is not None:
             runner = "Wasm_3a_looped__answer"
         else:
-            runner = "Wasm_3a_looped"
+            runner = "Wasm_3a_listing" if Rounds.listed else "Wasm_3a_looped"
         machine = Term(runner, (
             Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
     code, execution = loop_literal(plan, literal, Term("Target_3a_code"), "initial_code", True)

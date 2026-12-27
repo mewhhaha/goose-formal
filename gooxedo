@@ -724,7 +724,7 @@ def hashes(folder, target, version, contracts):
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
-    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend"):
+    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend", "LoopAgreement.bend"):
         if (folder / name).exists():
             helpers.append(name)
     if target and (folder / "BACKEND.bend").exists():
@@ -756,7 +756,7 @@ def proof_file(directory, name, function):
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend",
-                                         "MachineTrace.bend", "Verify.bend", "Model.bend")
+                                         "MachineTrace.bend", "LoopAgreement.bend", "Verify.bend", "Model.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -864,7 +864,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     # Some straight-line bodies also need a staged proof. The translation
     # statement is unchanged and is checked independently in the kernel.
     proof = (proofs / "PROOF.bend") if proofs is not None else None
-    manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
+    source = proof.read_text() if proof and proof.is_file() else ""
+    manual = re.search(r"^def\s+translation\s*\(", source, re.M)
+    agreement = bool(manual) and proof_loops.requests_agreement(captured, source)
     # A recursive query has a generated proof by induction on its calls.
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
     # A loop over the rows of a table has one by induction on its rounds.
@@ -899,6 +901,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     expected = render(return_value(post, captured.evidence)) if post is not None else None
     split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
     formatted = None
+    supplied_backend = not generate and (proofs / "BACKEND.bend").is_file()
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -933,8 +936,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # A manual source proof can leave a report or stepwise resize to
         # the same execution search as an automatic proof.
         derived = (not generate and (captured.report is not None or proof_paths.fits_table(captured.emission))
-                   and not (proofs / "BACKEND.bend").is_file())
-        external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
+                   and not supplied_backend)
+        external = split or derived or backend is not None or supplied_backend or agreement
         modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts, captured.placed))
         imports = "import ./Target.bend as Target\n"
         if external:
@@ -942,7 +945,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 modules["BACKEND.bend"] = backend
             elif derived:
                 modules["BACKEND.bend"] = proof_paths.backend(bend, run, ROOT / "src", modules, captured, quoted.metadata)
-            elif not generate:
+            elif supplied_backend:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
@@ -994,7 +997,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     elif formatted:
         proof = formatted[0]
     elif not generate:
-        proof = (proofs / "PROOF.bend").read_text()
+        proof = source
+        if agreement:
+            # Search only for agreement. A supplied machine proof takes
+            # precedence. The ordinary total obligations remain in force.
+            machine = target[0].metadata if target and not supplied_backend else None
+            helper, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                  None, None, target=machine, agreement_only=True)
+            modules["LoopAgreement.bend"] = helper
+            if machine is not None:
+                modules["BACKEND.bend"] = backend
     else:
         proof = proof_search.script(captured, contracts, post, supplied_laws)
     if supplied_laws:
@@ -1827,8 +1839,9 @@ def original_request(receipt):
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
                 if (name == "BACKEND.bend" and not (proofs / name).is_file()
-                        and ("assumes" in receipt or proof_paths.fits_table(receipt["signature"].get("emission")))):
-                    # Derived by the path search. reproduce() derives it again
+                        and ("assumes" in receipt or proof_paths.fits_table(receipt["signature"].get("emission"))
+                             or "LoopAgreement.bend" in receipt["artifacts_sha256"])):
+                    # Derived by proof search. reproduce() derives it again
                     # and compares the hash, so a deleted file still fails.
                     continue
                 actual = proof_file(proofs, name, receipt["function"])

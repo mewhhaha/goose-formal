@@ -690,10 +690,16 @@ class GeneralLoops:
                 base = self.node(index["left"])
             if base is not None:
                 table = self.loop_table(base, scope)
-                # The rows of this table also bound the lists that the loop goes through.
-                for m in self.below(self.node(n["left"])) if test is not None else ():
-                    if m["kind"] == 17 and m["symbol"] in self.local_lists:
-                        self.local_lists[m["symbol"]]["limit"] = table
+                # Give a scan of a local array the budget of the enclosing
+                # while loop when no list limit was selected by its test.
+                if test is not None:
+                    for m in self.below(self.node(n["left"])):
+                        if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                            self.local_lists[m["symbol"]]["limit"] = table
+                    if n["kind"] == 28:
+                        for m in inside:
+                            if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                                self.local_lists[m["symbol"]].setdefault("limit", table)
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
             require(table is not None, "expected a table to bound the local list")

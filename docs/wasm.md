@@ -1687,6 +1687,25 @@ at the end of such an array: its elements are different rows of a table, so
 it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
 describes a loop that looks for a number in the array.
 
+The [nested reference query](../examples/lists/nested_ref) starts with
+an empty list of syntax nodes. Its outer loop follows aliases. Each round
+first scans the list, returning false on a repeated node, then pushes the
+fresh node. When the test of the outer loop does not read the list, the
+two readers can still give the scan the same limit as the outer loop.
+Both limits count one more round than the number of nodes. Exhaustion
+faults. The proof shows that each miss consumes one unused node, so even
+a cyclic chain finishes. The [entry condition](../examples/lists/nested_ref/conditions.json)
+bounds the starting index and links through nodes, types and symbols,
+allowing negative sentinels. Only type names need a valid symbol index.
+
+A manual proof for a query with a local list can import
+`./LoopAgreement.bend` and forward `translation` to it. The
+[generator](../proof_loops.py) supplies the induction for agreement of
+the source and model, and the machine proof if no `BACKEND.bend` was
+provided. The manual proof still supplies totality and an input
+satisfying the entry condition. Full replay regenerates the helper and
+any derived backend, and compares their hashes.
+
 ### Loops that write a record
 
 A record that a loop writes is one more value that changes from round to

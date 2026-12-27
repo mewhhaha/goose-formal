@@ -1422,6 +1422,10 @@ def compiler_runtime(name, folder):
         import word_loops
         word_loops.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "validation_c_nested_ref":
+        import nested_ref
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        nested_ref.check(folder)
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
