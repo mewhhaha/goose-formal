@@ -2306,7 +2306,7 @@ The functions that write a number into code have a loop too. It shifts a
 is always enough.
 A called function with a proof of its own has the limits of that proof.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
-that are proved this way. Eleven of them use the own proof of a function that they
+that are proved this way. Some of them use the own proof of a function that they
 call. Their test proves these functions again and compares the two. They are not in the compiler plan and not in its
 count. The module check refuses such a proof in a check of calls, and
 counts it apart elsewhere.
