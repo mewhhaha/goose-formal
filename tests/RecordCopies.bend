@@ -63,3 +63,33 @@ def other_copies() -> {[out(record(number(7n)),unset(W.Dword{}),3n), out(record(
                         out(W.Record{0n,1n,number(7n)},unset(W.Dword{}),4n), out(record(unset(W.Dword{})),unset(W.Dword{}),4n)]
                     == [S.Fault{},S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
   {==}
+
+# A writer can load the word it copied or a full set of replacement
+# bytes. One overlapping byte invalidates the projected word.
+def scratch(mem: W.Locals, top: Nat) -> W.State:
+  W.Writing{W.Saved{},[],[],0n,0n,8n,W.Area{top,mem,W.Unknown{}}}
+
+def read_scratch(mem: W.Locals, top: Nat) -> W.Flow:
+  W.literal_step(W.Load64{},W.Push{W.Frame{0n},W.EmptyStack{}},W.BaseLocals{},scratch(mem,top),0n,8n)
+
+def loaded(mem: W.Locals, x: Nat) -> W.Flow:
+  W.Run{W.BaseLocals{},W.Push{W.Long{x},W.EmptyStack{}},scratch(mem,16n)}
+
+def saved() -> W.Locals:
+  W.SetAt{0n,W.RowData{8n,W.Cell{0n,W.Long{7n},W.Unknown{}}},W.BaseLocals{}}
+
+def written(mem: W.Locals) -> W.Locals:
+  W.put_bytes([3n,0n,0n,0n,0n,0n,0n,0n],0n,mem)
+
+def scratch_words() ->
+  {[read_scratch(written(W.BaseLocals{}),16n),read_scratch(written(saved()),16n),
+    read_scratch(W.SetAt{8n,W.Small{4n},saved()},16n)] ==
+   [loaded(written(W.BaseLocals{}),3n),loaded(written(saved()),3n),
+    loaded(W.SetAt{8n,W.Small{4n},saved()},7n)] : List<&2,W.Flow>}:
+  {==}
+
+def partial_words() ->
+  {[read_scratch(W.SetAt{0n,W.Small{4n},saved()},16n),read_scratch(W.SetAt{7n,W.Small{4n},saved()},16n),
+    read_scratch(written(W.BaseLocals{}),7n)] ==
+   [W.Trap{},W.Trap{},W.Trap{}] : List<&2,W.Flow>}:
+  {==}

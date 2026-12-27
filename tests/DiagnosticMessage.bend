@@ -166,13 +166,17 @@ def passed(+s: V.Site,+d: Nat,+q: Nat,+m: Nat,ok: {Cmp.is_le(Z.compare(d,0n)) ==
 
 # Pop all seven operands. Only a view of the current revision can
 # supply the packed message, with exactly its bytes at the fresh address.
-def handoff(f: W.Flow,+fresh: Nat) -> W.Locals:
+def handoff_at(+version: Nat,f: W.Flow,+fresh: Nat) -> W.Locals:
   match f:
-    case W.Run{_,W.Push{level,W.Push{W.Listed{W.TextView{1n}},W.Push{hi,W.Push{lo,W.Push{src,W.Push{table,W.Push{p,W.EmptyStack{}}}}}}}},
-               W.Stores{W.Revising{W.Listed{W.TextOpen{S.Good{S.Buffer{Nil{},xs}}}},Nil{},1n,W.Frame{0n}},W.Copying{W.Saved{},72n,W.Unknown{}}}}:
-      W.SetAt{6n,level,W.SetAt{5n,view(fresh,xs),W.SetAt{4n,hi,W.SetAt{3n,lo,W.SetAt{2n,src,
+    case W.Run{_,W.Push{level,W.Push{W.Listed{W.TextView{seen}},W.Push{hi,W.Push{lo,W.Push{src,W.Push{table,W.Push{p,W.EmptyStack{}}}}}}}},
+               W.Stores{W.Revising{W.Listed{W.TextOpen{S.Good{S.Buffer{Nil{},xs}}}},Nil{},current,W.Frame{0n}},W.Copying{W.Saved{},72n,W.Unknown{}}}}:
+      args : W.Locals = W.SetAt{6n,level,W.SetAt{5n,view(fresh,xs),W.SetAt{4n,hi,W.SetAt{3n,lo,W.SetAt{2n,src,
         W.SetAt{1n,table,W.SetAt{0n,p,W.BaseLocals{}}}}}}}}
+      Bool.pick(W.Locals,Bool.and(Nat.is_eq(seen,version),Nat.is_eq(current,version)),args,W.BaseLocals{})
     case _: W.BaseLocals{}
+
+def handoff(f: W.Flow,fresh: Nat) -> W.Locals:
+  handoff_at(1n,f,fresh)
 
 def entered(+s: V.Site,+d: Nat,+q: Nat,+m: Nat,ok: {Cmp.is_le(Z.compare(d,0n)) == True{} : Bool}) ->
   {handoff(reached(s,d,q,m),V.message_at(s)) == R.inputs(site(s,d)) : W.Locals}:

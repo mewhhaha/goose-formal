@@ -32,7 +32,7 @@ function setup(at, field, contents, count, spare = 0) {
   return { header, data, end };
 }
 let runs = 0;
-function run(depth, message, token, frames = [], notes = 0, located = false) {
+function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
   const buffer = setup(1, 4, initial, initial.length, 6144);
@@ -54,7 +54,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false) {
   const dest = setup(4, 52, Buffer.alloc(0), 0, 64);
   const stack = Buffer.alloc(frames.length * 16);
   frames.forEach((value, i) => {
-    stack.writeBigInt64LE(-1n, i * 16);
+    stack.writeBigInt64LE(decl, i * 16);
     stack.writeBigInt64LE(BigInt(value), i * 16 + 8);
   });
   setup(5, 217, stack, frames.length);
@@ -99,10 +99,14 @@ for (const token of [undefined, 0n]) {
   run(6n, Buffer.alloc(0), token, [0, 3, -(1n << 63n), -1, (1n << 63n) - 1n, 0, 2]);
   run(10n, Buffer.alloc(4097, 0x7f), token, [0, -2, 0, 0, -1, 3, 5, 0, 0, 0]);
 }
-// Controls outside the theorem exercise actual note construction,
-// skipped and repeated sites, and the eight-note limit.
+// One emitted note, using the negative-declaration fallback. The
+// second case differs from the main diagnostic in the start alone.
 run(1n, binary, undefined, [1], 1);
 run(1n, binary, undefined, [1], 1, true);
+run(1n, Buffer.alloc(0), undefined, [1], 1, true, -(1n << 63n));
+run(1n, Buffer.alloc(4097, 0x7f), 0n, [1], 1, false, -2n);
+// Repetition, multiple active frames and the eight-note limit remain
+// runtime controls outside the single-note theorem.
 run(2n, binary, 0n, [1, 1], 1, true);
 run(6n, binary, 0n, [2, 1, 1, -1, 4, 0], 2);
 run(10n, binary, 0n, [1, 2, 1, 2, 1, 2, 1, 2, 1, 2], 8);

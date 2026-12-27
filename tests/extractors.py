@@ -1,4 +1,5 @@
 """Compare both native extractors on one compiler dump. This does not prove a body."""
+import gc
 from hashlib import sha256
 import json
 import os
@@ -58,10 +59,16 @@ def main(tree):
     for item in requests:
         index = paths.index((item.module or source).resolve())
         root = lookup.select(item.function, item.params, index)
-        # A mark before the root selects one of the two general readings.
-        mark = lookup.read(item.function, item.params, index, item.general).reading
-        args.extend([item.function, mark + str(root["id"])])
-    del lookup, tables
+        # Use the same entry and callee readings as the compiler proof.
+        # A known callee need not be readable inline in its caller.
+        known = cli["known_roots"](tables, item.known)
+        captured = lookup.read(item.function, item.params, index, item.general, known)
+        parts = cli["known_parts"](tables, captured)
+        args.extend([item.function, captured.reading + str(root["id"]) + "".join(parts)])
+    # A refused reading may still have the checked tables in its traceback.
+    # Release them before another reader allocates its copy of the input.
+    del captured, lookup, tables
+    gc.collect()
     compare(data, args, len(requests))
     print(f"All {len(requests)} planned models matched byte for byte.")
     _, _, sample = cli["checked_ir"](compiler, compiler.parent / "stdlib/binary.goose", 2)

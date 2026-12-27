@@ -2086,7 +2086,9 @@ def copied(+at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
     case Writing{sp,xs,ys,n,pos,cap,Area{+top,+mem,Unknown{}}}:
       +at = at
       st : State = Writing{sp,xs,ys,n,pos,cap,Area{top,mem,Unknown{}}}
-      Fork{Bool.and(wide,room(at,8n,top)),saved_load(saved_word(at,mem),ls,s,st),Trap{}}
+      # Reject an absent snapshot directly. The literal writer can then
+      # try an ordinary eight-byte load from its own scratch space.
+      Bool.pick(Flow,Bool.and(wide,room(at,8n,top)),saved_load(saved_word(at,mem),ls,s,st),Trap{})
     case _:
       Trap{}
 
