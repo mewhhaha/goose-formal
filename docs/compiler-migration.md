@@ -13,20 +13,20 @@ original module. The proofs still use `2ac9298`.
 ## What needs work
 
 The [per-function comparison](compiler-migration.csv) covers the plans at
-[`cb81071`](https://github.com/mewhhaha/goose-formal/tree/cb81071b16790ff9e2de082af4942dedd12ac3ea/examples).
-They contain 693 full proofs, 48 partial proofs and 4 proofs up to an
+[`558c744`](https://github.com/mewhhaha/goose-formal/tree/558c7448c324472144dfc06c83638c8051025292/examples).
+They contain 693 full proofs, 53 partial proofs and 4 proofs up to an
 error report. Each row has one outcome in the following table.
 
 | Outcome | v2026.6-25 | v2026.6-31 |
 | --- | ---: | ---: |
-| Same declaration and Wasm signature, changed body | 349 | 340 |
+| Same declaration and Wasm signature, changed body | 353 | 344 |
 | Changed declaration and body, same signature | 68 | 76 |
 | Changed declaration, signature and body | 2 | 2 |
 | Declaration found, body absent | 273 | 272 |
 | Declaration found, body identity ambiguous | 12 | 13 |
 | Multiple declarations in the same module | 19 | 19 |
-| Missing from the original module | 22 | 23 |
-| **Total** | **745** | **745** |
+| Missing from the original module | 23 | 24 |
+| **Total** | **750** | **750** |
 
 Every body that could be identified changed. For example, the body of
 `check_align` in the optimized library shrank from 104 to 86 bytes in
@@ -108,7 +108,7 @@ checked out and built alongside it, run
 mkdir -p build/plans-411
 for plan in compiler agreed reported
 do
-  git show "cb81071b16790ff9e2de082af4942dedd12ac3ea:examples/$plan.json" > "build/plans-411/$plan.json"
+  git show "558c7448c324472144dfc06c83638c8051025292:examples/$plan.json" > "build/plans-411/$plan.json"
 done
 python3 tools/compare_compilers.py ../goose-to-wasm ../candidate --plans build/plans-411 --helpers > build/release.csv
 diff -u docs/compiler-migration.csv build/release.csv
