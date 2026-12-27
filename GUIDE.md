@@ -1196,7 +1196,7 @@ A renumbered call can change the bytes without changing the result.
 Conversely, an unchanged body can call a changed function or use a new
 record layout. Use the report to plan proof repairs. Changing the pin
 still needs a full run with fresh proofs. See the [release comparison for
-issue #411](docs/compiler-migration.md) for the 759 entries at `64b3484`.
+issue #411](docs/compiler-migration.md) for the 760 entries at `51356b0`.
 
 ### Measure the compiler plan separately
 

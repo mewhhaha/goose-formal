@@ -16,7 +16,7 @@ from .general_loops import GeneralLoops
 from .known import ANSWERS, KnownCalls, before
 from .loops import loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
-from .names import with_fields
+from .names import dropped_records, stored_records, with_fields
 from .variables import with_record
 
 
@@ -1786,6 +1786,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.local_lists = {}
         self.stopping, self.stopped = {}, set()
         self.live_rows = {}
+        self.stored_rows = {}
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
         self.lifted = {}
@@ -2845,7 +2846,7 @@ class Projection(KnownCalls, GeneralLoops):
         if borrowed:
             self.record(value)
             self.components[typ["id"]] = typ
-            require(typ["flags"] == 4 and typ["size"] == 4 and typ["storage"] == 0
+            require((typ["flags"] == 4 or self.steps and typ["flags"] == 0) and typ["size"] == 4 and typ["storage"] == 0
                     and typ["tail"] == typ["length_storage"] == -1
                     and value["kind"] == 18 and value["integer"] == 49
                     and value["symbol"] == -1, "expected a const row borrow")
@@ -2859,19 +2860,47 @@ class Projection(KnownCalls, GeneralLoops):
         key = self.row_key(index, scope)
         item = row(self.types, table["row"])
         name = self.record(row(self.nodes, item["declaration"]))["text"]
-        info = {"name": f"const {name}&" if borrowed else name}
+        info = {"name": ("const " if typ["flags"] == 4 else "") + f"{name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
+        if self.lives(fn, n):
+            # Every use reads the row as it is by then, so the name holds the
+            # checked index and no values.
+            self.live_rows[n["symbol"]] = index
+            return slot, self.checked_index(slot, tab, key)
         if update and borrowed and "position" not in self.functions[fn["id"]].get("writer", {}):
             self.borrowed_rows.setdefault(fn["id"], []).append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
             # index, not a row snapshot or an expression to evaluate again.
             self.live_rows[n["symbol"]] = tab
-            saved = f"G.Name{{{slot}n}}"
-            checked = f"G.Second{{G.Pair{{G.Index{{{tab}, {saved}}}, {saved}}}}}"
-            return slot, f"G.Let{{{slot}n, {key}, {checked}}}"
+            return slot, self.checked_index(slot, tab, key)
         return slot, f"G.Index{{{tab}, {key}}}"
+
+    @staticmethod
+    def checked_index(slot, tab, key):
+        saved = f"G.Name{{{slot}n}}"
+        checked = f"G.Second{{G.Pair{{G.Index{{{tab}, {saved}}}, {saved}}}}}"
+        return f"G.Let{{{slot}n, {key}, {checked}}}"
+
+    def lives(self, fn, n):
+        """Whether a borrowed row can change while the statement rule uses its name.
+
+        That is so for every reference that the function could write through,
+        and for the others if the function or one that it calls assigns to a
+        row of this type.
+        """
+        typ = row(self.types, n["type_id"])
+        if not self.steps or typ["kind"] != 7:
+            return False
+        if fn["id"] not in self.stored_rows:
+            self.stored_rows[fn["id"]] = stored_records(self.nodes, self.symbols, self.types, fn["id"])
+        if typ["flags"] != 0 and typ["element"] not in self.stored_rows[fn["id"]]:
+            return False
+        # Without its row, a name has no value in the model, and a proof would say nothing about what follows.
+        require(typ["element"] not in dropped_records(self.nodes, self.symbols, self.types, self.tokens, fn["id"]),
+                "a row is borrowed from a table that can lose it")
+        return True
 
     def local_column(self, access, base, scope):
         indirect = base["kind"] == 18
@@ -2892,7 +2921,10 @@ class Projection(KnownCalls, GeneralLoops):
         ordinal = self.observe_column(access, table)
         if sym in self.live_rows:
             index = f"G.Pair{{G.Name{{{binding['slot']}n}}, G.Integer{{{ordinal}n}}}}"
-            return self.column_value(access["type_id"], f"G.Column{{{self.live_rows[sym]}, {index}}}")
+            tab = self.live_rows[sym]
+            if not isinstance(tab, str):
+                tab, _ = self.row_index(tab, scope)
+            return self.column_value(access["type_id"], f"G.Column{{{tab}, {index}}}")
         return self.column_value(access["type_id"], f"G.Member{{{binding['slot']}n, {ordinal}n}}")
 
     def parameter_default(self, ty, index):
@@ -4834,11 +4866,12 @@ class Projection(KnownCalls, GeneralLoops):
                 if len(receivers) > 1:
                     steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(receivers, f"G.Name{{{slot}n}}"))
                 continue
+            named = self.named_row(n) if n["kind"] == 36 else None
             if n["kind"] == 36 and self.steps and row(self.nodes, n["left"])["kind"] in (21, 22) \
-                    and 22 in (row(self.nodes, n["left"])["kind"], row(self.nodes, row(self.nodes, n["left"])["left"])["kind"]):
+                    and (named or 22 in (row(self.nodes, n["left"])["kind"], row(self.nodes, row(self.nodes, n["left"])["left"])["kind"])):
                 # The address of the row is taken before the right side runs.
                 require(n["right"] < 0 or not self.emits(row(self.nodes, n["right"])), "effect in an assignment to a row")
-                _, receiver, shift = self.written_place(entry, row(self.nodes, n["left"]))
+                _, receiver, shift = self.written_place(entry, named or row(self.nodes, n["left"]))
                 action = self.edit_action(n, scope, receiver)
                 key = re.match(rf"G\.Update\{{{receiver}n, (\d+)n, G\.Revise\{{", action)
                 require(key, "expected an assignment to a row of the record")
@@ -4951,9 +4984,10 @@ class Projection(KnownCalls, GeneralLoops):
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
                 slot, line = self.bind_row(fn, n, scope)
                 table = self.local_rows[n["symbol"]][0]
-                entry["emission"]["held"] += [
-                    ordinal_shift(entry, i) + f["ordinal"] for i in joined_records(entry) or [record_output(entry)]
-                    for f in projected_records(entry)[i]["observed"] if f.get("table") is table]
+                if n["symbol"] not in self.live_rows:
+                    entry["emission"]["held"] += [
+                        ordinal_shift(entry, i) + f["ordinal"] for i in joined_records(entry) or [record_output(entry)]
+                        for f in projected_records(entry)[i]["observed"] if f.get("table") is table]
                 steps.append(f"G.Let{{{slot}n, G.Share{{{line}}}, ")
                 continue
             if n["kind"] == 10:
@@ -7435,7 +7469,7 @@ class Projection(KnownCalls, GeneralLoops):
             return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
-        if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
+        if field["kind"] == 21 and (row(self.nodes, field["left"])["kind"] == 22 or self.named_row(n)):
             return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
         if field["kind"] == 22 and (row(self.nodes, n["right"])["kind"] == 26
                                     or row(self.nodes, n["right"])["kind"] == 22 and row(self.types, field["type_id"])["kind"] == 8
@@ -8266,10 +8300,30 @@ class Projection(KnownCalls, GeneralLoops):
         self.arithmetic = True
         return f"G.Compute{{S.{sign}{{}}, False{{}}, {old}, {amount}}}"
 
+    def named_row(self, action):
+        """The row behind a name that a statement assigns to."""
+        field = row(self.nodes, action["left"])
+        base = row(self.nodes, field["left"]) if self.steps and field["kind"] == 21 else field
+        if base["kind"] != 18 or base["integer"] != 23:
+            return None
+        name = row(self.nodes, base["left"])
+        found = self.live_rows.get(name["symbol"]) if name["kind"] == 17 and name["coerced_type"] == name["captures"] == -1 else None
+        return None if isinstance(found, str) else found
+
     def edit_column(self, action, token, field, index, scope, slot):
         """A store through the unique mutable borrow changes one existing row.
         The element of an integer table is its own row."""
         element = field["id"] == index["id"]
+        # A name for a row stands for the index that its declaration checked.
+        named = self.named_row(action)
+        if named is not None:
+            require(index["kind"] == 18 and index["coerced_type"] == index["captures"] == -1, "expected a row in scope")
+            self.record(index)
+            name = row(self.nodes, index["left"])
+            self.record(name)
+            require(name["symbol"] in scope and name["type_id"] == row(self.nodes, self.bindings[name["symbol"]]["node"])["type_id"],
+                    "expected a row in scope")
+            index = named
         value = row(self.nodes, action["right"])
         merge = action["integer"] == 32 and token["text"] == "|="
         mark = merge and field["type_id"] == 8
@@ -8311,9 +8365,9 @@ class Projection(KnownCalls, GeneralLoops):
             table["columns"] = [{"name": "value", "type": field["type_id"], "offset": 0, "ordinal": 0}]
         else:
             column = self.observe_column(field, table)
-        i = self.row_key(index, scope)
+        i = self.row_key(index, scope) if named is None else f"G.Name{{{self.bindings[name['symbol']]['slot']}n}}"
         if mark or union or total:
-            require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
+            require(named is not None or row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
         if mark:
             old = self.term(field["id"], scope)
             other = self.term(value["id"], scope) if mask else self.flag_mask(value)

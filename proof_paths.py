@@ -22,7 +22,7 @@ import proof_digits
 import proof_search
 from proof_export import exported
 from proof_stages import Named, Sections, Stages
-from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
+from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, rebuilt, variables, wrap
 from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, vector_probe, walk_parameter
 from trusted.contracts import shape_term
 
@@ -47,17 +47,7 @@ def terms(t):
 
 
 def replace(t, pivot, value):
-    done = {pivot: value}
-
-    def visit(t):
-        if not t.args or t.name == "#":
-            return done.get(t, t)
-        if t not in done:
-            args = tuple(map(visit, t.args))
-            done[t] = t if all(a is b for a, b in zip(args, t.args)) else Term(t.name, args)
-        return done[t]
-
-    return visit(t)
+    return rebuilt(t, stop=lambda part: value if part == pivot else None)
 
 
 def closed_bits(t):
@@ -1340,7 +1330,7 @@ class Search:
                 specialized = tuple(
                     self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
                 )
-                self.path.append(f"{pivot.pretty()[:160]} = {ctor}")
+                self.path.append(f"{pivot.brief()[:160]} = {ctor}")
                 self.decided[pivot] = ctor
                 if kept:
                     self.facts[pivot] = fact, ctor, kind

@@ -1207,10 +1207,24 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=Fal
     return found
 
 
+def stored_row(member, nodes):
+    """What a stored field belongs to: a row at an index, also behind a name for it, or a record."""
+    base = nodes[member["left"]]
+    if base["kind"] != 18 or base["integer"] != 23 or nodes[base["left"]]["kind"] != 17:
+        return base
+    symbol = nodes[base["left"]]["symbol"]
+    for local in nodes.values():
+        if local["kind"] == 10 and local["symbol"] == symbol and local["right"] >= 0:
+            borrow = nodes[local["right"]]
+            if (borrow["kind"], borrow["integer"]) == (18, 49) and nodes[borrow["left"]]["kind"] == 22:
+                return nodes[borrow["left"]]
+    return base
+
+
 def stores_column(action, field, nodes):
     """Test whether an assignment changes a column or an element of the given table."""
     member = nodes[action["left"]]
-    index = nodes[member["left"]] if member["kind"] == 21 else member
+    index = stored_row(member, nodes) if member["kind"] == 21 else member
     ref = nodes[index["left"]] if index["kind"] == 22 else index
     header = nodes[ref["left"]] if ref is not index and ref["kind"] == 18 else ref
     return header is not index and header["kind"] == 21 and header["symbol"] == field
@@ -1955,7 +1969,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("inconsistent table iteration item")
             used.add(node["symbol"])
             continue
-        index = indexed_base(node, nodes, bindings, types, None if node["id"] in known else writable, stepped)
+        index = indexed_base(node, nodes, bindings, types, None if stepped or node["id"] in known else writable, stepped)
         if index is None:
             continue
         ref = nodes[index["left"]]
@@ -2009,7 +2023,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 changed = True
                 continue
             member = nodes[action["left"]]
-            index = nodes[member["left"]]
+            index = stored_row(member, nodes) if stepped else nodes[member["left"]]
             if rebuild and member["symbol"] == rebuild:
                 one = nodes[action["right"]]
                 if (not receiver_member(member, nodes, record_owner, owners) or action["symbol"] != -1
