@@ -29,3 +29,23 @@ def Safety.total(xs,pre,id,ok):
 
 def Safety.satisfiable():
   ([[6n,0n,3n,0n,0n,0n,0n,0n,0n,2n,0n,1n]],([],(0n,{==})))
+
+# Both helpers read the same row as the caller. An invalid index
+# faults at the initial copy, before either guarded call can run.
+def guarded(+negative: Bool,+past: Bool,+inside: Bool,+row: List<&2,Nat>,pre: List<&2,Nat>) -> S.Value:
+  +v = S.within(inside,S.Good{S.Row{row}})
+  kind = T.read_kind(negative,past,inside,S.cell(row,0n),S.cell(row,9n))
+  S.bind(v,+copy => T.format(pre,S.choose(S.bit(inside),kind,S.Fault{}),
+    S.member(copy,2n),S.choose(S.bit(inside),T.read_prefix(v),S.Fault{})))
+
+def calls(+negative: Bool,+past: Bool,+inside: Bool,+row: List<&2,Nat>,+pre: List<&2,Nat>) ->
+  {guarded(negative,past,inside,row,pre) == T.raw(negative,past,inside,row,pre) : S.Value}:
+  match inside:
+    case True{}: {==}
+    case False{}: {==}
+
+def Safety.calls(xs,pre,id,allowed):
+  +xs = xs
+  +id = id
+  calls(Cmp.is_lt(Z.compare(id,0n)),Cmp.is_ge(Z.compare(id,S.rows(xs))),
+    Nat.is_lt(id,S.rows(xs)),S.row_at(xs,id),pre)

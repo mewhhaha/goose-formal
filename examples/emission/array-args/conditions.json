@@ -1,3 +1,5 @@
 [
-  {"function": "ci_array_args", "requires": ["<", "id", ["len", ["field", "p", "types"]]]}
+  {"function": "ci_array_args", "requires": ["<", "id", ["len", ["field", "p", "types"]]]},
+  {"function": "cc_array_kind", "requires": ["<", "type_id", ["len", ["field", "p", "types"]]]},
+  {"function": "cc_prefix", "requires": ["<", "type_id", ["len", ["field", "p", "types"]]]}
 ]
