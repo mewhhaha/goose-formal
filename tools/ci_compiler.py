@@ -42,6 +42,7 @@ SLOW = {
     "cache_sp_bytes", "cc_place_type", "cc_ref_start", "cc_ref_temp", "cc_region_width", "cc_set",
     "cc_undef", "cc_variable_prefix_frame", "cg_frame_address", "cg_sp_call_newnode", "cg_wire_advance",
     "check_resolve_component", "format_token_location", "life_fpw_field_ord", "opt_has_len_min_raw",
+    "lin_in_trusted", "lin_real_fn",
     "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
