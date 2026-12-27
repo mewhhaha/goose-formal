@@ -108,6 +108,8 @@ class Text:
     # Whether every source tree with a text of this length gets a name.
     light = False
     LONG = 600
+    # The variables that stand for a part that a step replaces, with their types.
+    holes = {}
 
     def __init__(self, params, prefix, local="", types=(), framed=None):
         self.types = types
@@ -119,7 +121,7 @@ class Text:
         self.uses = {}
         self.names = {}
         self.definitions = []
-        # The variable of the goal that stands for a test, with its type.
+        # The variables of the goal that stand for tests, with their types.
         self.tests = {}
 
     def count(self, term):
@@ -188,7 +190,10 @@ class Text:
             kind, often = kind or HEAVY.get(term.name), True
         if kind and often and self.nameable(term):
             free = unbound(term) if self.light else variables(term)
-            params = {**self.params, **self.tests} if self.light else self.params
+            params = {**self.params, **self.holes, **self.tests} if self.light else self.params
+            if self.light:
+                # What a continuation waits for is a value.
+                params |= {p: "S.Value" for p in sorted(free - params.keys()) if re.fullmatch(r"h\d+", p)}
             if free <= set(params):
                 args = [p for p in params if p in free]
                 fn = f"{self.prefix}_part{len(self.definitions)}"
@@ -287,13 +292,13 @@ class Search:
             self.reduced[term] = joined(self.book.quote(self.book.unquote(term)))
         return self.reduced[term]
 
-    def goal(self, left, right, test=None):
-        """The statement of an equality. `test` is the type of the variable with that name, if it has one."""
-        self.text.tests = {"test": test} if test else {}
+    def goal(self, left, right, **tests):
+        """The statement of an equality. `tests` has the types of the variables in the place of tests."""
+        self.text.tests = tests
         text = f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
         if len(text) > self.HEAVIEST and not self.text.light:
             self.text.lighten()
-            return self.goal(left, right, test)
+            return self.goal(left, right, **tests)
         return text
 
     def chain(self, term):
@@ -596,7 +601,7 @@ class Search:
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
-        goal = self.goal(replace(left, test, open_), replace(right, test, open_), kind)
+        goal = self.goal(replace(left, test, open_), replace(right, test, open_), test=kind)
         body = "  match test:\n"
         key = f"seen{self.tests.setdefault(test, len(self.tests))}"
         used = False
@@ -629,7 +634,7 @@ class Search:
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
-        goal = self.goal(replace(left, reply, open_), replace(right, reply, open_), f"Maybe<&2,{self.plan.answer}>")
+        goal = self.goal(replace(left, reply, open_), replace(right, reply, open_), test=f"Maybe<&2,{self.plan.answer}>")
         answer = f"a{self.fresh}"
         self.fresh += 1
         some = lambda pattern, value: (f"Some{{{pattern}}}", Term(".Some", (value,)))
