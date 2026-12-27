@@ -142,14 +142,6 @@ def increment(+n: Nat, safe: {K.safe(n) == True{} : Bool}) ->
   %Equal.sym(Bool,K.safe(n),True{},safe) : {S.checked(_,L.next(n)) == S.word(L.next(n)) : S.Value}
   {==}
 
-def edit(+xs: Rows(), +i: Nat, +k: Nat, +x: Nat, here: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool}) ->
-  {S.set_row(xs,i,k,x) == S.table(S.replaced(xs,i,k,x)) : S.Value}:
-  +out = S.table(S.replaced(xs,i,k,x))
-  %Equal.sym(S.Value,S.set_row(xs,i,k,x),S.within(Nat.is_lt(i,S.rows(xs)),out),Links.edit(xs,i,k,x)) :
-    {_ == out : S.Value}
-  %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},here) : {S.within(_,out) == out : S.Value}
-  {==}
-
 def assigned(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch: Nat, +list: Rows(),
              +reads: Rows(), +act: Nat, +dirty: Bool, +i: Nat, +x: Nat,
              here: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool}, fitted: {K.fit(x) == True{} : Bool}) ->
@@ -160,7 +152,7 @@ def assigned(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch
   +out : S.Value = S.Good{L.record(S.replaced(xs,i,4n,y),clock,stamps,discovery,epoch,list,reads,act,dirty)}
   %Equal.sym(S.Value,S.cast32(S.Exact{},S.word(x)),S.word(y),K.cast(x,fitted)) :
     {S.update(S.apply(~S.revise,S.table(xs),S.apply(~S.pair,S.word(i),S.apply(~S.pair,S.word(4n),_))),v,1n) == out : S.Value}
-  %Equal.sym(S.Value,S.set_row(xs,i,4n,y),S.table(S.replaced(xs,i,4n,y)),edit(xs,i,4n,y,here)) :
+  %Equal.sym(S.Value,S.set_row(xs,i,4n,y),S.table(S.replaced(xs,i,4n,y)),Links.allowed(xs,i,4n,y,here)) :
     {S.update(_,v,1n) == out : S.Value}
   {==}
 
@@ -217,7 +209,7 @@ def stamped(+xs: Rows(), +clock: Nat, +stamps: Rows(), +discovery: Bool, +epoch:
   %Equal.sym(S.Value,K.next(S.word(clock)),S.word(plus),increment(clock,safe)) :
     {S.chain(S.update(_,old,66n),+w => again(S.update(S.apply(~S.revise,S.member(w,67n),
       S.apply(~S.pair,S.word(i),S.apply(~S.pair,S.word(0n),S.member(w,66n)))),w,67n))) == out : S.Value}
-  %Equal.sym(S.Value,S.set_row(stamps,i,0n,plus),S.table(zs),edit(stamps,i,0n,plus,here)) :
+  %Equal.sym(S.Value,S.set_row(stamps,i,0n,plus),S.table(zs),Links.allowed(stamps,i,0n,plus,here)) :
     {again(S.update(_,new,67n)) == out : S.Value}
   {==}
 

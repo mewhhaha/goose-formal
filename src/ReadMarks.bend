@@ -58,9 +58,8 @@ def saved(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, 
   +old : S.Value = S.Good{L.record(xs,island,ys,act,dirty)}
   +next = S.replaced(ys,i,0n,act)
   +out : S.Value = S.Good{L.record(xs,island,next,act,dirty)}
-  %Equal.sym(S.Value,S.set_row(ys,i,0n,act),S.within(Nat.is_lt(i,S.rows(ys)),S.table(next)),Links.edit(ys,i,0n,act)) :
+  %Equal.sym(S.Value,S.set_row(ys,i,0n,act),S.table(next),Links.allowed(ys,i,0n,act,here)) :
     {again(S.update(_,old,L.mark_key())) == out : S.Value}
-  %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},here) : {again(S.update(S.within(_,S.table(next)),old,L.mark_key())) == out : S.Value}
   {==}
 
 def updated(+xs: List<&2,List<&2,Nat>>, +island: Nat, +ys: List<&2,List<&2,Nat>>, +act: Nat, +dirty: Bool, +i: Nat,

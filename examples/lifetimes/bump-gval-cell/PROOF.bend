@@ -38,14 +38,6 @@ def increment(+n: Nat, safe: {K.safe(n) == True{} : Bool}) ->
   %Equal.sym(Bool,K.safe(n),True{},safe) : {S.checked(_,L.next(n)) == S.word(L.next(n)) : S.Value}
   {==}
 
-def edit(+xs: Rows(), +i: Nat, +k: Nat, +x: Nat, here: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool}) ->
-  {S.set_row(xs,i,k,x) == S.table(S.replaced(xs,i,k,x)) : S.Value}:
-  +out = S.table(S.replaced(xs,i,k,x))
-  %Equal.sym(S.Value,S.set_row(xs,i,k,x),S.within(Nat.is_lt(i,S.rows(xs)),out),Links.edit(xs,i,k,x)) :
-    {_ == out : S.Value}
-  %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},here) : {S.within(_,out) == out : S.Value}
-  {==}
-
 def ensure(+old: S.Value, grown: S.Value, need: Bool) -> S.Value:
   S.choose(S.bit(need),again(S.update(grown,old,253n)),old)
 
@@ -89,7 +81,7 @@ def stored(+xs: Rows(), +clock: Nat, +i: Nat, here: {Nat.is_lt(i,S.rows(xs)) == 
    S.Good{L.record(False{},S.replaced(xs,i,0n,clock),clock)} : S.Value}:
   +v : S.Value = S.Good{L.record(False{},xs,clock)}
   +ys = S.replaced(xs,i,0n,clock)
-  %Equal.sym(S.Value,S.set_row(xs,i,0n,clock),S.table(ys),edit(xs,i,0n,clock,here)) :
+  %Equal.sym(S.Value,S.set_row(xs,i,0n,clock),S.table(ys),Links.allowed(xs,i,0n,clock,here)) :
     {again(S.update(_,v,253n)) == S.Good{L.record(False{},ys,clock)} : S.Value}
   {==}
 
