@@ -33,7 +33,7 @@ class Answered(Named):
     def __init__(self, book, types):
         super().__init__(book, types)
         self.names, self.folded, self.regrouped, self.lemmas = {}, {}, {}, []
-        self.fuels, self.texts = set(), {}
+        self.fuels, self.texts, self.compared = set(), {}, {}
         self.here = tuple(Term(f"${n}") for n in types)
 
     def fold(self, value):
@@ -114,6 +114,21 @@ class Answered(Named):
                 value = exchanged(value, {name: after})
         value, more = grouped(value)
         return value, steps + more
+
+    def same(self, left, right):
+        """Whether two values are the same once their names are written out. A case can put a number into a name."""
+        pair = left, right
+        if left == right:
+            return True
+        if pair not in self.compared:
+            self.compared[pair] = False
+            bodies = {name.name: body for body, name in self.names.items()} if "answer" in (left.name + right.name) else {}
+            if left.name == right.name and len(left.args) == len(right.args) and left.name != "#" and all(map(self.same, left.args, right.args)):
+                self.compared[pair] = True
+            elif left.name in bodies or right.name in bodies:
+                self.compared[pair] = self.same(*(exchanged(bodies[x.name], dict(zip(self.here, x.args))) if x.name in bodies else x
+                                                  for x in pair))
+        return self.compared[pair]
 
     def bodies(self):
         return {name: body for body, name in self.names.items()}

@@ -89,15 +89,22 @@ def closed_value(t):
             return None
         (a, width), (b, _) = parts
         return a & b if t.name == "Bits_3a_intersect" else a | b, width
+    if t.name == "Bits_3a_endpoint" and t.args[0].name == ".False" and t.args[1].name == "#" and t.args[1].args[0] < 64:
+        return (1 << t.args[1].args[0]) - 1, 64
+    if t.name == "Bits_3a_truncate" and t.args[0].name == "#" and (known := closed_value(t.args[1])):
+        width = min(t.args[0].args[0], known[1])
+        return known[0] & (1 << width) - 1, width
     return closed_bits(t)
 
 
 def closed_test(t):
     """The outcome of a test of literals, or None."""
+    if t.name == "Signed_3a_high" and t.args[0].name == "#" and (number := folded(t.args[1])).name == "#" and number.args[0] < 256:
+        return (number.args[0] >> t.args[0].args[0]) > 0
     if t.name == "Signed_3a_high" and t.args[0].name == "#" and t.args[1].name == "Bits_3a_value":
         known = closed_value(t.args[1].args[0])
         # The kernel writes out the number.
-        return known and known[0] < 256 and (known[0] >> t.args[0].args[0]) > 0
+        return (known[0] >> t.args[0].args[0]) > 0 if known and known[0] < 256 else None
     if t.name == "Bits_3a_fits__above" and t.args[0].name == "#" and (known := closed_value(t.args[1])) and known[1] == 64:
         return not known[0] >> 63 or (known[0] >> t.args[0].args[0]) == (1 << 64 - t.args[0].args[0]) - 1
     if (t.name == "Bits_3a_fits__below" and t.args[0].name == t.args[1].name == "#" and (known := closed_value(t.args[2]))
@@ -308,6 +315,8 @@ class Search:
         self.shared = {}
         self.definitions = []
         self.holes = {}
+        # Whether two sides that are written differently are the same for the kernel.
+        self.same = lambda left, right: False
 
     def count(self, term):
         """Detect shared subtrees. Count children once per distinct parent."""
@@ -332,7 +341,7 @@ class Search:
             return term
         compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
         # The question of each later call repeats the bytes of all calls before it.
-        answer = term.name == "Semantics_3a_answer__bytes"
+        answer = term.name in ("Semantics_3a_answer__bytes", "Semantics_3a_answer__rows")
         if self.uses.get(term) != 2 and not answer:
             return compact
         result = {
@@ -351,6 +360,7 @@ class Search:
             "Semantics_3a_binary__with": "S.Value",
             "Semantics_3a_seq": "S.Value",
             "Semantics_3a_answer__bytes": "List<&2,Nat>",
+            "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
         }.get(term.name)
         if result is None:
             return compact
@@ -411,6 +421,9 @@ class Search:
                 for t in terms(arg):
                     if t.name == "Bool.pick" and t.args[0] == Term("Bool"):
                         return t, "Bool", ["True", "False"]
+        if self.sizes and (closed := next((t for x in data for t in terms(x) if closed_test(t) is not None), None)):
+            return closed, "Bool", ["True", "False"]
+        flag, chosen = None, self.deciding_flags(data) if self.sizes else ()
         for arg in data:
             for t in terms(arg):
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
@@ -428,18 +441,31 @@ class Search:
                     "Semantics_3a_product__fits__at",
                     "Semantics_3a_negative__equal",
                     "Semantics_3a_bound__safe",
-                ) or (t.name.startswith("$") and self.params.get(t.name[1:]) == "Bool"):
+                ):
                     return t, "Bool", ["True", "False"]
+                if t.name.startswith("$") and self.params.get(t.name[1:]) == "Bool":
+                    if not self.sizes or t in chosen:
+                        return t, "Bool", ["True", "False"]
+                    flag = flag or t
         # The condition of a recursive callee is one test of a whole walk, and an
         # answer of a callee with its own proof can be true or false.
         for arg in data:
             for t in terms(arg):
                 if t.name in ("Semantics_3a_toured", "Semantics_3a_walked", "Semantics_3a_answer__bit"):
                     return t, "Bool", ["True", "False"]
+        if flag:
+            return flag, "Bool", ["True", "False"]
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in differing(*data)])
             + "".join(f"\n  after {step}" for step in self.path)
         )
+
+    @staticmethod
+    def deciding_flags(data):
+        """The flags that a value depends on. One that is only stored needs no cases once everything beside it agrees."""
+        good, bit = ".Semantics_3a_Good", ".Semantics_3a_Bit"
+        return {flag for x in data for t in terms(x) if t.name != "#" and t.name != bit and not t.name.startswith("answer")
+                for child in t.args for flag in (child.args if t.name == good and child.name == bit else (child,))}
 
     @staticmethod
     def earlier_answer(data, test):
@@ -991,6 +1017,10 @@ class Search:
             if t.name == "Bits_3a_low" and t.args[0].name == "#" and (fact := self.few_bits(t.args[0].args[0], t.args[1])):
                 self.used_guards.add("unfold")
                 return t, t.args[1], f"Unfold.kept({t.args[0].pretty()}, {t.args[1].pretty()}, {fact})"
+        for t in parts:
+            if not variables(t) and (value := folded(t)).name == "#":
+                self.used_guards.add("literal")
+                return t, value, f"Literal.counted({value.pretty()}, {t.pretty()}, {{==}})"
         for test, outcome in self.decided.items():
             if test.name != "Nat.cmp" or outcome != "EQ" or test.args[1].name != "#":
                 continue
@@ -1062,7 +1092,7 @@ class Search:
         key = (data, tuple(self.facts.items())) if self.facts else data
         if key in self.memo:
             return self.memo[key]
-        if len(data) == 2 and data[0] == data[1]:
+        if len(data) == 2 and (data[0] == data[1] or self.same(*data)):
             return "{==}"
         if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (640 if self.remember else 160):
             raise Unsupported("branch budget exhausted")
@@ -1091,6 +1121,8 @@ class Search:
                     pivot, kind, cases = self.open_test(data), "Bool", ["True", "False"]
                     if pivot is None:
                         raise
+            if pivot and pivot.name.startswith("$") and self.sizes:
+                aligned = self.small_number(data) or self.joined_bytes(data)
             # A test that still holds a choice takes another form once the choice is made.
             choice = next((t.args[1] for t in terms(pivot) if t.name == "Bool.pick" and self.params.get(t.args[1].name[1:]) == "Bool"),
                           None) if pivot and self.remember else None
@@ -1320,6 +1352,27 @@ def named_numbers(script, last="def ran("):
     return "\n".join([*lines[:start], *numbers, body, *lines[end:]])
 
 
+# The modules with the lemmas of each kind of step.
+LEMMAS = {
+    "same": "import ./Tables.bend as T\n",
+    "shift": "import ./Trailing.bend as Trailing\n",
+    "decimal": "import ./DecimalGuard.bend as Digit\n",
+    "unsigned": "import ./Unsigned.bend as U\n",
+    "D.zero": "import ./LinkedGuard.bend as D\n",
+    "byte": "import ./QueryByte.bend as Y\n",
+    "unfold": "import ./Unfolding.bend as Unfold\n",
+    "literal": "import ./KnownNumber.bend as Literal\n",
+    "edit": "import ./RowEdit.bend as E\n",
+    "appended": "import ./Appended.bend as Appended\n",
+    "bytes": "import ./Parts.bend as Parts\n",
+    "constant": "import ./ConstantCall.bend as Constant\n",
+}
+
+
+def lemmas_of(guards):
+    return "".join(line for guard, line in LEMMAS.items() if guard in guards)
+
+
 def execution(book, capture, wasm, target):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -1376,30 +1429,7 @@ def execution(book, capture, wasm, target):
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
     if stepwise(capture):
         start += "import ./ProcedureRun.bend as P\n"
-    if "same" in machine.used_guards:
-        start += "import ./Tables.bend as T\n"
-    if "shift" in machine.used_guards:
-        start += "import ./Trailing.bend as Trailing\n"
-    if "decimal" in machine.used_guards:
-        start += "import ./DecimalGuard.bend as Digit\n"
-    if "unsigned" in machine.used_guards:
-        start += "import ./Unsigned.bend as U\n"
-    if "D.zero" in machine.used_guards:
-        start += "import ./LinkedGuard.bend as D\n"
-    if "byte" in machine.used_guards:
-        start += "import ./QueryByte.bend as Y\n"
-    if "unfold" in machine.used_guards:
-        start += "import ./Unfolding.bend as Unfold\n"
-    if "literal" in machine.used_guards:
-        start += "import ./KnownNumber.bend as Literal\n"
-    if "edit" in machine.used_guards:
-        start += "import ./RowEdit.bend as E\n"
-    if "appended" in machine.used_guards:
-        start += "import ./Appended.bend as Appended\n"
-    if "bytes" in machine.used_guards:
-        start += "import ./Parts.bend as Parts\n"
-    if "constant" in machine.used_guards:
-        start += "import ./ConstantCall.bend as Constant\n"
+    start += lemmas_of(machine.used_guards)
     script = "\n\n".join([start, *machine.definitions, *machine.helpers,
                           f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
@@ -1672,6 +1702,7 @@ def answered(book, capture, wasm, machine, names, value):
     book.fuel, book.nodes = 100 * book.fuel, 100 * book.nodes
     keys, place, record, fields, parts = opened(book, capture, names)
     stages = proof_answers.Answered(book, types)
+    machine.same = stages.same
     value = stages.fold(value)
     policy = Term(".Semantics_3a_Modulo", (abstract("m"),))
     before, meaning = statements(book, types, value, policy, stages.fold)
@@ -1685,10 +1716,8 @@ def answered(book, capture, wasm, machine, names, value):
                 f"    matched({', '.join(types)}),\n    {meaning})")
 
     helpers, term = joined(book, capture, wasm, names, types, agreed, keys, place, record, fields, parts, stages)
-    if machine.used_guards:
-        raise Unsupported("the sides differ in more than their bytes")
     start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
-             "import ./Parts.bend as Parts\n")
+             "import ./Parts.bend as Parts\n" + lemmas_of(machine.used_guards - {"bytes"}))
     duplicate = "".join(f"  +{n} = {n}\n" for n in types)
     return named_numbers("\n\n".join([
         start, *stages.answers(), *stages.lemmas, *machine.definitions, *machine.helpers, *before, *helpers,

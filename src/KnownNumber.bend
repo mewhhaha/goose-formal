@@ -40,6 +40,10 @@ def order(~f: Nat -> Cmp, +x: Nat, +k: Nat, h: {EQ{} == Nat.cmp(x,k) : Cmp}) -> 
 def closed(+a: Bool, +b: Bool, same: {a == b : Bool}) -> {a == b : Bool}:
   same
 
+# A number that is worked out from literals only.
+def counted(+a: Nat, +b: Nat, same: {a == b : Nat}) -> {a == b : Nat}:
+  same
+
 # A number with a bit from 2^k on is greater than every smaller literal.
 def over(x: Nat, a: Nat, b: Nat, h: {True{} == Nat.is_ge(x,b) : Bool}, lt: {Nat.is_lt(a,b) == True{} : Bool}) ->
   {GT{} == Nat.cmp(x,a) : Cmp}:

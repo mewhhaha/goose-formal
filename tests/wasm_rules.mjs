@@ -155,7 +155,7 @@ function run(instr, slots, below = EMPTY) {
 
 function samples(type) {
   const n = size[type], found = new Set()
-  for (const k of [0n, 1n, 5n, 7n, 8n, 15n, 16n, 24n, 31n, 32n, 63n]) {
+  for (const k of [0n, 1n, 5n, 6n, 7n, 8n, 15n, 16n, 24n, 31n, 32n, 63n]) {
     for (const d of [-1n, 0n, 1n]) for (const s of [1n, -1n]) found.add(BigInt.asUintN(Number(n), s * (1n << k) + d))
   }
   // Shift counts with rules of their own, and values with several bits.

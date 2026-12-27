@@ -1138,8 +1138,8 @@ def scalar(v: Slot) -> S.Value:
     # A borrowed table in the record has no store. Neither has its address.
     case Header{h,Rows{ptr,stride,cols,xs}}:
       S.table(xs)
-    case Limit{True{}, k}:
-      S.boundary(True{}, k)
+    case Limit{negative, k}:
+      S.boundary(negative, k)
     case Long{n}:
       S.word(n)
     case Small{n}:
@@ -2428,6 +2428,10 @@ def below_literal(+x: Nat, +ys: List<&2,Bool>) -> Bool:
     Bool.not(S.lower_bound(6n,B.extend(31n,32n,x))),
     B.signed_below(B.digits(32n,x),ys,False{}))
 
+# A test of 2^k-1, which is a positive i64 only up to 63 bits.
+def largest_order(k: Nat, answer: Slot) -> Slot:
+  Bool.pick(Slot,Nat.is_lt(k,64n),answer,Unknown{})
+
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
   match right left:
     case Small{b} Small{a}:
@@ -2925,6 +2929,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
     case LtS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
       push(limit_order(b,k,True{}),ls,s,state)
+    case LtS64{} Push{Limit{True{},j}, Push{Limit{False{},k}, s}}:
+      push(largest_order(k,Flag{False{}}),ls,s,state)
+    case LtS64{} Push{Long{+b}, Push{Limit{False{},+k}, s}}:
+      push(largest_order(k,Flag{Bool.and(Bool.not(Z.high(63n,b)),Z.high(k,b))}),ls,s,state)
+    case GeS64{} Push{Long{+b}, Push{Limit{False{},+k}, s}}:
+      push(largest_order(k,Flag{Bool.or(Z.high(63n,b),Bool.not(Z.high(k,b)))}),ls,s,state)
     case GeS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
       push(limit_order(b,k,False{}),ls,s,state)
     # A zero-extended u32 length is nonnegative in signed i64.
@@ -10902,6 +10912,7 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Mutable{_,0n,_}: record
     case Mutable{_,1n+at,_}: lent_at(1n+at,record)
     case Packed{ptr,n,data}: Packed{ptr,n,data}
+    case Limit{negative,k}: Limit{negative,k}
     # Only the address counts. The callee has to bind it to a field.
     case Header{h,_}: Header{h,Unknown{}}
     case Long{x}: Long{x}
