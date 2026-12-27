@@ -4574,6 +4574,8 @@ def writer_checks(work):
     loop_calls.verify(GOOSEW)
     import local_lists
     local_lists.fixture(GOOSEW)
+    import fixed_rows
+    fixed_rows.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

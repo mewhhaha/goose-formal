@@ -2650,7 +2650,27 @@ this reading even if a known shape fits. The automatic proof needs that
 for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
 also fits a shape that has only handwritten proofs.
 
-Every loop runs a limited number of rounds, taken from the inputs: one
+A read-only query may declare several mutable local integer arrays before
+its loops. Both readers require the explicit form
+`var row: i64[N] = [0; N]`, with the same literal length in both places
+and 1 to 65 cells. They check the element type, fixed layout and byte size.
+Each array starts as a table of N singleton rows. `row[j]` reads its
+sole column, and `row[j] = v` replaces that cell and rebinds this array
+alone. A negative or out-of-range index faults. There is no growing,
+aliasing or copying by reference in this rule. Arrays remain local to the
+query.
+
+An integer loop that moves through such an array gets N visits plus a
+final test. `S.allowed` can defer unfolding until an argument is known.
+Every value of that argument still gives N + 1 rounds. The evidence
+also lists a separate loop for each optimized zero initializer. The
+source repeat constructs a table directly. The Wasm theorem has to
+show that the actual filling loop finishes, including its last cell.
+The [small array test](../tests/fixed_rows.py) checks a nested recurrence
+and a changed rotation against optimized executions, including a separate
+out-of-bounds test of both readers.
+
+For loops through input data, the interpreter allows one round
 for each element of the slice or row of the table that it moves through,
 and one for the last test. The capture picks the slice or table that the
 loop runs over, or else the first one read at an index the loop changes, such
@@ -2699,8 +2719,8 @@ The model compares an `i64` with a written `-2^k` in `S.against`, the same
 order as elsewhere, which waits for the other operand so that a checker never
 writes out the constant.
 
-Not covered are writes, table growth, records built by the
-function, and loops that move through nothing the inputs bound.
+This profile excludes writes to caller storage, table growth, records
+built by the function, and loops with no supported bound.
 
 A counted walk can return an input row by value. In `check_binding_at`
 and `check_interval_at`, each round follows a link and increments a

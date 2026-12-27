@@ -210,14 +210,36 @@ first replays the original terms in BendTT. A changed body must then fail
 at the named execution goal.
 Malformed encodings, crashes and failures in other goals fail the test.
 
+## Fixed arrays in the two readers
+
+The [source projection](../trusted/general_loops.py) and the
+[independent extractor](../src/lower.goose) accept the three
+`var row: i64[65] = [0; 65]` declarations in the general loop profile.
+Each local is a table with one word per row. An indexed write rebinds
+that table and a nested loop returns the changed tables to its caller.
+The source initializes all 65 words directly. The Wasm quote has a
+separate loop limit for each of the three optimized initializers, the
+seed loop, the outer row loop and its two nested loops.
+
+```sh
+make extractor
+python3 tests/fixed_rows.py
+```
+
+The [small query](../tests/fixed_rows.goose) uses two local rows of
+three words. This check compares the two readings with optimized
+executions, then changes the index in the copy step. It separately
+requires both readings to fault on an out-of-range write and an
+out-of-range read. The check also replays the projected rows, checks
+the optimized layout and rejects malformed declarations and indices.
+
 ## Remaining work
 
-These tests establish operation-level equations for the pinned program.
-A whole-function proof still needs the two production readers to agree
-on mutable local arrays and the nested integer loops. It must connect
-the verified steps with loop invariants and establish the source
-contract. The independent extractor stops on the repeat at
-`checker.goose:3508` (node kind 25). The operation checks and runtime
+The operation proofs cover the pinned optimized program. A
+whole-function proof still needs to connect those steps with loop
+invariants, prove agreement of the readers for every input and
+establish a source contract. The failure paths compute `limit + 1`,
+which can overflow a signed word. The operation checks and runtime
 cases issue no `diag_edit_distance` proof receipt.
 
 `diag_lower_byte` has a separate whole-function proof in
@@ -233,8 +255,8 @@ printf '%s\n' "$log"
 ./gooxedo replay "$(printf '%s\n' "$log" | tail -n 1)" --kernel-only
 ```
 
-This separate command exercises the unsupported distance function.
+To inspect the independent model without attempting a proof, run
 
 ```sh
-./gooxedo verify "$SELFHOST/main.goose" diag_edit_distance --module "$SELFHOST/checker.goose" --auto --wasm -O2
+./gooxedo model "$SELFHOST/main.goose" diag_edit_distance --module "$SELFHOST/checker.goose" --library --general
 ```

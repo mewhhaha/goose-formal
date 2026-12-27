@@ -17,6 +17,8 @@ more name that a round can change, and its last version is the answer.
 from dataclasses import dataclass, field, replace
 import re
 
+from .loops import LITERAL
+
 
 def require(ok, why):
     if not ok:
@@ -288,7 +290,9 @@ class GeneralLoops:
             value = self.node(n["right"])
             require(n["captures"] == -1 and not n["flags"] & (1 << 23), "expected one local")
             mutable = bool(n["flags"] & 1)
-            if value["kind"] == 24:
+            if value["kind"] == 25 and mutable:
+                slot, init = self.open_fixed(fn, n, value, scope, place)
+            elif value["kind"] == 24:
                 slot, init = self.open_list(fn, n, value, scope)
             elif self.is_scalar(n["type_id"]):
                 init = self.term(value["id"], scope)
@@ -319,6 +323,9 @@ class GeneralLoops:
                                 "a row is borrowed beside a record that changes")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
+        if n["kind"] == 36 and self.fixed_target(self.node(n["left"])):
+            slot, value = self.fixed_assignment(n, scope)
+            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         if self.is_push(n):
             slot, value = self.push_list(n, scope)
             return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
@@ -333,6 +340,21 @@ class GeneralLoops:
             require(n["type_id"] == 0 and n["captures"] == -1 and self.node(n["left"])["type_id"] == 1,
                     "expected a Boolean guard")
             test = self.term(n["left"], scope)
+            # For a single local assignment, select its new value and
+            # share the continuation. A chain of minima then stays linear.
+            if n["third"] == -1 and self.general and self.uses_fixed(scope, tail):
+                body = self.node(n["right"])
+                if body["kind"] == 11 and body["first"] != -1:
+                    arm = self.node(body["first"])
+                    if (arm["kind"] == 36 and arm["integer"] == 36 and arm["next"] == -1
+                            and self.node(arm["left"])["kind"] == 17 and arm["coerced_type"] == -1
+                            and self.is_scalar(self.node(arm["left"])["type_id"])):
+                        self.record(body)
+                        require(body["type_id"] in (-1, 0) and body["next"] == body["coerced_type"] == body["captures"] == -1,
+                                "expected a plain conditional assignment")
+                        slot, value = self.local_assign(arm, scope)
+                        choice = f"G.If{{{test}, {value}, {name(slot)}}}"
+                        return f"G.Let{{{slot}n, {choice}, {self.loop_statements(fn, tail, scope, place)}}}"
             # Both arms continue behind the guard. Those statements are
             # captured once, in the scope outside, and limits stay in order.
             later = []
@@ -371,6 +393,79 @@ class GeneralLoops:
         require(n["kind"] in (34, 35) and place.loop is not None, f"unsupported statement {n['id']}")
         self.jump(n, place.loop)
         return place.leave if n["kind"] == 34 else place.again
+
+    def uses_fixed(self, scope, tail):
+        return any(s in scope for s in self.fixed_lists) or any(
+            x["kind"] == 10 and x["flags"] & 1 and x["right"] >= 0 and self.node(x["right"])["kind"] == 25
+            for x in tail)
+
+    @staticmethod
+    def fixed_budget(n):
+        # The optimized initializer and an index loop each get the full
+        # array length and one final visit for the failing test.
+        return ["sum", ["literal", n], ["literal", 1]]
+
+    def open_fixed(self, fn, n, value, scope, place):
+        """A mutable, fixed-size i64 array initialized by a literal zero repeat."""
+        entry = self.functions[fn["id"]]
+        require(self.general and place.loop is None and place.written is None and place.results and entry["slots"],
+                "expected a fixed array at the top of a read-only query")
+        require(type(n["symbol"]) is int and 0 <= n["symbol"] < len(self.symbols)
+                and type(n["type_id"]) is int and 0 <= n["type_id"] < len(self.types),
+                "expected a named array with a checked type")
+        symbol = self.symbols[n["symbol"]]
+        ty = self.types[n["type_id"]]
+        count = ty["count"]
+        require(ty["id"] == n["type_id"] and ty["kind"] == 5 and ty["array_kind"] == 0 and ty["element"] == 5
+                and type(count) is int and 0 < count <= LITERAL and ty["size"] == count * 8
+                and ty["storage"] == ty["flags"] == ty["padding"] == 0
+                and all(ty[k] == -1 for k in ("declaration", "first", "pool", "prefix", "tail", "length_storage", "arguments")),
+                "expected a fixed array of i64")
+        self.components[ty["id"]] = ty
+        self.check_type(5)
+        label = self.node(n["left"])
+        element, length = self.node(label["left"]), self.node(label["right"])
+        for node in (label, element, length, value):
+            self.record(node)
+        require(n["flags"] & 1 and symbol["flags"] & 8 and n["third"] == n["first"] == -1
+                and label["kind"] == 39 and label["type_id"] == ty["id"]
+                and element["kind"] == 38 and element["type_id"] == 5
+                and length["kind"] == 12 and length["integer"] == count and length["type_id"] == -1
+                and all(part[x] == -1 for part in (label, element, length)
+                        for x in ("symbol", "coerced_type", "first", "next", "third", "captures")),
+                "expected an explicit fixed array type")
+        cell, = self.siblings(value["first"])
+        amount = self.node(value["right"])
+        require(value["type_id"] == ty["id"] and value["integer"] == 0
+                and all(value[k] == -1 for k in ("left", "third", "symbol", "captures", "coerced_type", "next"))
+                and cell["kind"] == amount["kind"] == 12 and cell["type_id"] == amount["type_id"] == 5
+                and amount["integer"] == count and amount["next"] == -1 and cell["integer"] == 0,
+                "expected an exact zero repeat")
+        item = self.term(cell["id"], scope)
+        size = self.term(amount["id"], scope)
+        slot = self.bind(fn, n, 10, scope, {"name": "list"}, mutable=True)
+        self.fixed_lists[n["symbol"]] = dict(mode="fixed", count=count, row=5, stride=8, fields=[], columns=[])
+        place.loops.append({"limit": self.fixed_budget(count), "loops": []})
+        return slot, f"G.Resize{{G.NoRows{{}}, G.Pair{{{size}, G.RowCell{{{item}, G.EmptyRow{{}}}}}}}}"
+
+    def fixed_target(self, target):
+        if not self.fixed_lists or target["kind"] != 22:
+            return False
+        base = self.node(target["left"])
+        return base["kind"] == 17 and base["symbol"] in self.fixed_lists
+
+    def fixed_assignment(self, n, scope):
+        token = self.record(n)
+        lhs, rhs = self.node(n["left"]), self.node(n["right"])
+        base = self.node(lhs["left"])
+        require(n["integer"] == token["kind"] == 36 and token["text"] == "=" and n["type_id"] == 0
+                and n["first"] == n["third"] == n["captures"] == n["symbol"] == -1
+                and lhs["type_id"] == rhs["type_id"] == self.node(lhs["right"])["type_id"] == 5
+                and rhs["coerced_type"] == -1, "expected an indexed assignment to a fixed i64 array")
+        array, _ = self.row_index(lhs, scope, scalar=True)
+        key = self.row_key(lhs, scope)
+        value = self.term(rhs["id"], scope)
+        return self.bindings[base["symbol"]]["slot"], f"G.Revise{{{array}, G.Pair{{{key}, G.Pair{{G.Integer{{0n}}, {value}}}}}}}"
 
     def open_list(self, fn, n, value, scope):
         """A growing local array of integers, with at most one element to begin with."""
@@ -414,7 +509,8 @@ class GeneralLoops:
         decl = self.node(self.bindings[base["symbol"]]["node"])
         require(base["symbol"] in scope and base["type_id"] == decl["type_id"]
                 and base["coerced_type"] == base["captures"] == -1, "wrong local list")
-        return name(slot), self.local_lists[base["symbol"]]
+        tables = self.fixed_lists if base["symbol"] in self.fixed_lists else self.local_lists
+        return name(slot), tables[base["symbol"]]
 
     def is_push(self, n):
         return (n["kind"] == 20 and n["first"] != -1 and self.node(n["first"])["symbol"] in self.local_lists
@@ -664,6 +760,7 @@ class GeneralLoops:
         require(len(names) in (1, 2) and (len(names) == 1 or names[1]["type_id"] == 5), "expected an element and an index")
         table = self.loop_table(source, scope)
         data, layout, _ = table
+        require(layout is None or layout.get("mode") != "fixed", "expected an index loop for a fixed array")
         item = names[0]
         if len(names) == 2:
             at = self.bind(fn, names[1], 48, scope)
@@ -835,6 +932,12 @@ class GeneralLoops:
 
         The slot `start` holds the written record as it was at first."""
         _, layout, slot = table
+        if layout is not None and layout.get("mode") == "fixed":
+            # Limited expands the body before descending and seals the
+            # inner backedges. Its allowance is last + 2. The parameter
+            # delays reduction but does not choose the number of rounds.
+            delay = next((s for s, ty in zip(entry["slots"], entry["params"]) if ty == 5), entry["slots"][0])
+            return self.fixed_budget(layout["count"]), f"G.Limited{{{layout['count'] - 1}n, {delay + 1}n, "
         if slot is not None and slot in entry["slots"]:
             return ["length", entry["slots"].index(slot)], f"G.Across{{{slot}n, "
         record, field = self.table_source(entry, layout)
