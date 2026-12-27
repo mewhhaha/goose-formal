@@ -7,6 +7,10 @@ from diagnostic_syntax import fragments
 from trusted import kernel, layout, reference, wasm
 
 
+def allocation(work):
+    shutil.copyfile(HERE / "frame_allocation.bend", work / "Allocation.bend")
+
+
 def inline(lower, helper, ir, files):
     # Reuse the generated exact standalone source/target theorem. The
     # final refinement against the independent model belongs to the CLI.

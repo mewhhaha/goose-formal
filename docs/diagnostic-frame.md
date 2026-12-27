@@ -338,6 +338,36 @@ The first changes `prev[j] + 1` to checked arithmetic. The second uses
 Each original proof must pass and the corresponding modified proof
 must fail at the inner-loop induction.
 
+## Scheduled initialization
+
+The [initializer check](../tests/diagnostic_trip.py) takes the loop
+schedule from the generated execution proposition.
+
+```sh
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --initializers
+```
+
+The [decomposition](../tests/diagnostic_row_proofs/TripInitial.bend)
+checks `W.with_trips` on the entire linked caller. It isolates the
+three initializers between the length checks and the seed loop. The
+[induction](../tests/diagnostic_row_proofs/TripRepeat.bend) follows
+the 32-local snapshot at each backedge. Each temporary receives
+65 stores and a final unsuccessful loop test. Each 520-byte copy
+preserves the other word regions.
+
+The execution theorem starts with the four frame bases in their
+actual local slots and quantifies over the remaining locals, modulus
+and continuation. It proves equality of the selected flows before
+and after replacing the three initializer sequences with their exact
+local and memory updates. The continuation may still fault.
+
+The script audits the caller encoding, resolver links, frame extent
+and interpreter profile. A control replays the loop decomposition and
+then fixes only the third initializer's count to 65, omitting its
+final test. BendTT must reject the changed decomposition.
+
 ## Remaining work
 
 The operation proofs cover the pinned optimized program. A
