@@ -210,7 +210,7 @@ def writers(caller, callee, work):
         "a written module variable": (differs, lambda p: p[inner][1].update(output_globals=[])),
         "another number": (differs, lambda p: entry(p).update(params=[entry(p)["params"][0], 4])),
         "room by a length": ("assumes more than a call can state", lambda p: p[inner][0]["wasm"].update(spare_lengths=[0])),
-        "partial proof": ("incomplete proof", lambda p: p[inner][0].update(partial=True)),
+        "partial proof in a full one": ("incomplete proof", lambda p: (p[outer][0].pop("partial"), p[inner][0].update(partial=True))),
     }
     for name, (message, change) in pairs.items():
         forged = copy.deepcopy(proofs)

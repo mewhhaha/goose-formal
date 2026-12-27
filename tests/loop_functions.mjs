@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
+const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
 
 class Cycle extends Error {}
@@ -480,6 +481,53 @@ export const loopFunctions = {
       return node;
     },
   },
+  life_same_path: {
+    columns: {kind: [NAME, NAME, UNARY, MEMBER, MEMBER, TYPE_SLICE, STRUCT], integer: [TIMES, 49, 0], symbol: [0, 0, 1, 2, -1],
+      flags: [0, MUTABLE, MUTABLE + 1], type_id: [-1, 0, 1, 2, 3], left: [0, 1, 2, 3, 4, 5, 6]},
+    answer({nodes, symbols, types}, a, b) {
+      const step = limited(), plain = id => id < 0 || ![REF, TYPE_SLICE].includes(at(types, id).kind);
+      const inner = node => node.kind === UNARY && [TIMES, 49].includes(node.integer);
+      while (a >= 0 && b >= 0) {
+        step();
+        const x = at(nodes, a);
+        if (inner(x)) { a = x.left; continue; }
+        const y = at(nodes, b);
+        if (inner(y)) { b = y.left; continue; }
+        if (x.kind === NAME && y.kind === NAME && x.symbol === y.symbol && x.symbol >= 0) {
+          const {type_id: type, flags} = at(symbols, x.symbol);
+          return plain(type) || Math.floor(flags / MUTABLE) % 2 === 0;
+        }
+        if (x.kind !== MEMBER || y.kind !== MEMBER || x.symbol !== y.symbol || !plain(x.type_id) || !plain(y.type_id)) return false;
+        a = x.left;
+        b = y.left;
+      }
+      return false;
+    },
+  },
+  cg_sroa_has_padding: {
+    // From row 13 on a type can be an array that owns its elements.
+    rows: 16,
+    columns: {kind: [3, 3, TYPE_ARRAY, STRUCT, ENUM, FUNCTION], storage: [0, 0, 1], array_kind: [0, 1, 2, 3, 4], count: [-1, 2],
+      size: [0, 1, 4, 8], first: [-1, 0, 1, 2, 3], next: [-1, -1, 0, 1, 2, 3], type_id: [0, 1, 2, 3, 12, 13, 14, 15, 16],
+      flags: [0, 0, 0, 0, 0, PAD]},
+    answer({types, nodes}, id) {
+      const step = limited(), size = id => {
+        if (id < 0 || id >= types.length) return 0;
+        const {kind, array_kind: mode, count, storage, size} = types[id];
+        if (id >= 13 && kind === TYPE_ARRAY && (OWNING.includes(mode) || mode === 2 && count < 0)) return 24;
+        if (kind === 3 && storage === 1 || kind === FUNCTION) return 8;
+        return id >= 13 && [TYPE_ARRAY, STRUCT, ENUM].includes(kind) && size === 0 ? 1 : size;
+      };
+      const whole = size(id);
+      let total = 0;
+      for (let field = at(types, id).first; field >= 0; field = nodes[field].next) {
+        step();
+        if (Math.floor(at(nodes, field).flags / PAD) % 2) return true;
+        total += size(nodes[field].type_id);
+      }
+      return total !== whole;
+    },
+  },
   life_root_relation: {
     columns: {first: [0, 0, 1, 2, 3], count: [0, 1, 1, 2, 2, 3], next: [-1, 1, 2, 3, 4], root: [0, 1, 2, 3, 4]},
     answer({sets, alts}, a, b) {
@@ -640,7 +688,7 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed} = loopFunctions[name];
+  const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed, rows: most = 6} = loopFunctions[name];
   const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -728,7 +776,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
         return [field, value];
       }
       const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
-      const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
+      const values = Array.from({length: below(12) ? most : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
       })));
