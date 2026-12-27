@@ -1,6 +1,7 @@
 import Base
 import ./FlatScanEntry.bend as E
 import ./FlatScanRule.bend as Z
+import ./FlatScanSyntax.bend as C
 import ./Goose.bend as G
 import ./Model.bend as M
 import ./Semantics.bend as S
@@ -30,20 +31,14 @@ def value(source: Bool,xs: K.Rows(),a: Z.Action) -> S.Value:
     case Z.Finished{j,b,ok,ys}: answer(source,xs,ys,j,b,ok)
     case _: S.Fault{}
 
-def gate() -> G.Expr:
-  G.Binary{S.SignedGe32{},G.Name{30n},G.Integer{0n}}
-
 def test(j: Nat) -> Bool:
   Cmp.is_ge(H.compare32(j,0n))
-
-def fold(n: Nat,x: G.Expr) -> G.Expr:
-  G.short_fold(n,193n,30n,194n,195n,gate(),G.Share{x})
 
 def tail(n: Nat,x: G.Expr) -> G.Expr:
   G.Let{30n,G.Second{G.Name{195n}},
   G.Let{194n,G.First{G.First{G.Name{195n}}},
   G.Let{193n,G.Second{G.First{G.Name{195n}}},
-    G.If{G.Name{194n},G.Pair{G.Name{194n},G.Name{193n}},fold(n,x)}}}}
+    G.If{G.Name{194n},G.Pair{G.Name{194n},G.Name{193n}},C.fold(n,x)}}}}
 
 # The first turn initializes the two flags separately. On a continued
 # turn the short fold binds all three slots from the same field reply.
@@ -61,7 +56,7 @@ def scope(c: Context,xs: K.Rows(),ys: K.Rows(),+j: Nat,+b: Bool) -> G.Env:
 
 def actual(source: Bool,n: Nat,x: G.Expr,p: S.Policy,c: Context,xs: K.Rows(),ys: K.Rows(),i: Nat,j: Nat,b: Bool) -> S.Value:
   match source:
-    case True{}: G.execute(G.Block{fold(n,x)},scope(c,xs,ys,j,b),p)
+    case True{}: G.execute(G.Block{C.fold(n,x)},scope(c,xs,ys,j,b),p)
     case False{}: M.walk0(n,E.record(xs,ys),S.word(i),state(j,b,True{}))
 
 def move(source: Bool,x: G.Expr,p: S.Policy,e: G.Env,xs: K.Rows(),ys: K.Rows(),i: Nat,j: Nat,b: Bool) -> S.Value:

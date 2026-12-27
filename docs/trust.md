@@ -2135,7 +2135,9 @@ Wasm miss proof covers a break before the reference queries.
 
 The exact source proof follows any number of padding and scalar
 fields to the next link, preserving breaks and visit exhaustion.
-Reaching a reference query still requires a general child proof.
+The wrapping source proof also checks the guard, scan and write on
+the returned rows for these paths against the plain rule. Reaching
+a reference query still requires a general child proof.
 
 ### Callers of a recursive query
 

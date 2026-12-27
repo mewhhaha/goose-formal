@@ -2322,6 +2322,17 @@ exits. Changing the padding bit or the column holding the next link
 fails a kernel check. The general reference arm still needs proofs of
 the selected child calls and the rows returned by each.
 
+Under wrapping arithmetic, the [size case split](../tests/guarded_steps/FlatScanWrap.bend)
+checks the same captured calls, including the setter on a negative
+guard. The [class-one branch](../tests/guarded_steps/FlatScanPlainWrap.bend)
+uses the returned type rows for the declaration and the final write.
+With no reference query along the visited links, the scan preserves
+both those rows and its initial false relative flag. A field fault
+propagates without running the setter. These proofs establish
+[agreement with the plain rule](../tests/guarded_steps/FlatScanWrapped.bend)
+for every modulus. The wrapping rule does not need the checked
+rule's size-graph condition or the exact signed conversion bound.
+
 The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
 a cached size class and an empty flat memo. Declaration 2 names field
 1, followed by field 0. Both point to the same leaf type. The checked

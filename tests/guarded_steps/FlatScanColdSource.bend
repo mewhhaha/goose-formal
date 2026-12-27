@@ -1,5 +1,6 @@
 import Base
 import ./Capture.bend as C
+import ./FlatScanSyntax.bend as L
 import ./Goose.bend as G
 import ./Semantics.bend as S
 
@@ -129,40 +130,14 @@ def size(+j: Nat,+i: Nat,+p: S.Policy) ->
 # Select the field expression in the first iteration. The fold has
 # four visits, even though the body breaks on the first. recover
 # checks the whole region against this same expression at every visit.
-def root(e: G.Expr) -> G.Expr:
-  match e:
-    case G.If{_,G.Block{x},_}: root(x)
-    case G.Let{193n,G.Share{G.Second{G.Block{G.If{_,G.Let{195n,G.Share{x},_},_}}}},_}: x
-    case G.Let{_,_,tail}: root(tail)
-    case _: G.Abort{}
-
 def site(+j: Nat,i: Nat) -> G.Expr:
-  root(step(walk(j,i)))
-
-def bounds() -> G.Expr:
-  G.Binary{S.SignedGe32{},G.Name{30n},G.Integer{0n}}
-
-def cursor() -> G.Expr:
-  G.Column{G.Member{0n,4n},G.Pair{G.Column{G.Member{0n,5n},G.Pair{G.Name{1n},G.Integer{3n}}},G.Integer{4n}}}
+  L.root(step(walk(j,i)))
 
 def turn(x: G.Expr) -> G.Expr:
-  G.Block{G.short_fold(4n,193n,30n,194n,195n,bounds(),G.Share{x})}
-
-def unpack(x: G.Expr) -> G.Expr:
-  G.Let{0n,G.First{G.Name{193n}},
-  G.Let{30n,G.First{G.Second{G.Name{193n}}},
-  G.Let{31n,G.First{G.Second{G.Second{G.Name{193n}}}},
-  G.Let{32n,G.Second{G.Second{G.Second{G.Name{193n}}}},x}}}}
-
-def output() -> G.Expr:
-  unpack(G.Pair{G.Binary{S.And{},G.Name{32n},G.Name{31n}},G.Name{0n}})
+  G.Block{L.fold(4n,x)}
 
 def region(x: G.Expr) -> G.Expr:
-  G.If{G.First{G.Name{28n}},G.Block{G.Let{30n,cursor(),
-  G.Let{31n,G.Boolean{False{}},G.Let{32n,G.Boolean{True{}},
-  G.Let{193n,G.Pair{G.Name{0n},G.Pair{G.Name{30n},G.Pair{G.Name{31n},G.Name{32n}}}},
-  G.Let{194n,G.Boolean{False{}},
-  G.Let{193n,G.Share{G.Second{turn(x)}},output()}}}}}}},G.Pair{G.Name{6n},G.Name{0n}}}
+  G.If{G.First{G.Name{28n}},L.block(4n,x),G.Pair{G.Name{6n},G.Name{0n}}}
 
 def recover(+j: Nat,+i: Nat) ->
   {step(walk(j,i)) == region(site(j,i)) : G.Expr}:
@@ -188,11 +163,6 @@ def unpacked(+j: Nat) -> G.Env:
   G.Bind{32n,S.bit(True{}),G.Bind{31n,S.bit(False{}),G.Bind{30n,S.word64(1n),
     G.Bind{0n,record(j,2n),at(j)}}}}
 
-def load(x: G.Expr) -> G.Expr:
-  G.Let{33n,G.Let{33n,G.Widen32{G.Name{30n}},
-    G.Second{G.Pair{G.Index{G.Member{0n,4n},G.Name{33n}},G.Name{33n}}}},
-    G.Let{30n,G.Column{G.Member{0n,4n},G.Pair{G.Name{33n},G.Integer{6n}}},x}}
-
 def loaded(+j: Nat) -> G.Env:
   G.Bind{30n,S.word64(0n),G.Bind{33n,S.word64(1n),unpacked(j)}}
 
@@ -204,17 +174,17 @@ def suffix(e: G.Expr) -> G.Expr:
     case v: v
 
 def shape(+j: Nat,+i: Nat) ->
-  {site(j,i) == unpack(load(suffix(site(j,i)))) : G.Expr}:
+  {site(j,i) == L.unpack(L.load(suffix(site(j,i)))) : G.Expr}:
   {==}
 
 def unwind(+j: Nat,+p: S.Policy,+x: G.Expr) ->
-  {G.execute(unpack(x),at(j),p) == G.execute(x,unpacked(j),p) : S.Value}:
+  {G.execute(L.unpack(x),at(j),p) == G.execute(x,unpacked(j),p) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{_}: {==}
 
 def advance(+j: Nat,+p: S.Policy,+x: G.Expr) ->
-  {G.execute(load(x),unpacked(j),p) == G.execute(x,loaded(j),p) : S.Value}:
+  {G.execute(L.load(x),unpacked(j),p) == G.execute(x,loaded(j),p) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{_}: {==}
@@ -231,11 +201,11 @@ def scalar(+j: Nat,+i: Nat,+p: S.Policy) ->
 def field(+j: Nat,+p: S.Policy) ->
   {G.execute(site(j,0n),at(j),p) == ended(j) : S.Value}:
   +y = suffix(site(j,0n))
-  %Equal.sym(G.Expr,site(j,0n),unpack(load(y)),shape(j,0n)) :
+  %Equal.sym(G.Expr,site(j,0n),L.unpack(L.load(y)),shape(j,0n)) :
     {G.execute(_,at(j),p) == ended(j) : S.Value}
-  %Equal.sym(S.Value,G.execute(unpack(load(y)),at(j),p),G.execute(load(y),unpacked(j),p),unwind(j,p,load(y))) :
+  %Equal.sym(S.Value,G.execute(L.unpack(L.load(y)),at(j),p),G.execute(L.load(y),unpacked(j),p),unwind(j,p,L.load(y))) :
     {_ == ended(j) : S.Value}
-  %Equal.sym(S.Value,G.execute(load(y),unpacked(j),p),G.execute(y,loaded(j),p),advance(j,p,y)) :
+  %Equal.sym(S.Value,G.execute(L.load(y),unpacked(j),p),G.execute(y,loaded(j),p),advance(j,p,y)) :
     {_ == ended(j) : S.Value}
   scalar(j,0n,p)
 
@@ -266,7 +236,7 @@ def broke(+j: Nat,+p: S.Policy,+x: G.Expr,ok: {G.execute(x,at(j),p) == ended(j) 
   {==}
 
 def leave_turn(+j: Nat,p: S.Policy,v: S.Value) -> S.Value:
-  G.execute(output(),G.Bind{193n,v,at(j)},p)
+  G.execute(L.output(),G.Bind{193n,v,at(j)},p)
 
 def split_region(+j: Nat,+p: S.Policy,+x: G.Expr) ->
   {G.execute(region(x),cond(j),p) ==

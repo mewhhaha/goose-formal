@@ -9,7 +9,7 @@ import ./SelectedFlow.bend as F
 import ./FlatScanCached.bend as A
 import ./FlatScanEntry.bend as E
 import ./FlatScanMemoChecks.bend as V
-import ./FlatScanPlain.bend as L
+import ./FlatScanWrapped.bend as L
 import ./SizeClass.bend as Y
 import ./FlatScanRule.bend as Z
 import ./ImageTypeRule.bend as X

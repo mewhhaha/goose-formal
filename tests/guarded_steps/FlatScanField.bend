@@ -1,5 +1,5 @@
 import Base
-import ./FlatScanColdSource.bend as C
+import ./FlatScanSyntax.bend as C
 import ./FlatScanEntry.bend as E
 import ./FlatScanFold.bend as F
 import ./Goose.bend as G
