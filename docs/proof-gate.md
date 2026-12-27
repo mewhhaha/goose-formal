@@ -60,6 +60,21 @@ three waves, since at most 20 jobs run at once:
    compiler shard and can download its verdicts. If a function needs a
    fresh check and its verdict is missing, the example job proves it again.
 
+For partial proofs, [ci_agreed.py](../tools/ci_agreed.py) keeps the shard
+assignments from 64b34849 as scheduling hints. Only the two partial plans
+select roots. The caller and each partial callee stay together, including
+calls through a full proof. A full proof can run in several shards.
+Joining groups keeps the most existing hints, breaking ties by shard number.
+A group without hints hashes its first leaf in lexical order, or its first
+member if there are no leaves. Edits cannot move an unrelated group.
+
+Balance can drift as the plans grow. Review changes to the hints separately.
+Count shared full callees once per shard. Compare repeated timings under
+similar cache conditions and keep a separate eye on memory reservations.
+Successful batches log `case-ns bend proof:NAME NS`. These overlapping
+worker times exclude admission waits, separate BendTT runs and engine
+tests. Check whole-job wall time before accepting a scheduling change.
+
 One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
 It balances two rough costs, of the proofs and of the runtime checks, and
 assigns the most expensive functions first. A new function gets the lowest

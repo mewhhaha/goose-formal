@@ -1,0 +1,81 @@
+"""Stable placement for the partial proofs in both regression plans."""
+
+import hashlib
+
+
+# Snapshot the reservation-balanced assignment at 64b34849. These are scheduling
+# hints only. New names need no entry and removed names schedule no work.
+HOMES = (
+    """
+        cc_image_padding cc_run_skip cg_branch cg_canonical_address cg_emit_in_span cg_forward_span
+        cg_inline_argument cg_named_result cg_region_value cg_sroa_has_padding check_binding_push
+        check_note_literal_use lex_float_integer life_fp_map_clear life_mark_cell_read
+        life_nearest_recursive_slow life_root_relation lin_real_fn operation_reject_if
+        opt_watch_dependency parse_error parse_next source_spmd_find_file validation_value_type
+    """.split(),
+    """
+        cc_has_capture cc_indirect cc_map_value cc_run_writer cg_callback_expression cg_mark_regions
+        cg_resolve_location cg_resolve_pointer cg_value_array_adaptation cg_wire_add_i64
+        check_mark_literal_binding life_class_slot life_depth_note life_same_path life_summary_insert
+        life_target_activation location_token operation_return opt_kill_mutable_arrays parse_accept
+        parse_angle_end validation_thread_call_target ws_apply_post_cg_flags
+    """.split(),
+    """
+        cc_helper_indirect cc_transfer_width cg_abort_helper cg_image_owner cg_sp_call_fix cg_sp_load64
+        cg_temporary check_interval_push check_push_type_chain life_bump_gval_cell life_mod_map_get
+        life_par_vis_mark lin_in_trusted operation_variant_arm parse_expect parse_refresh
+        thread_queue_declaration ws_pack ws_restore_pre_cg_flags
+    """.split(),
+)
+
+
+def callees(requests, compiler):
+    """Expand full proofs only. Partial callees have their own rows in the graph."""
+    called, pending = set(), list(requests)
+    while pending:
+        new = {name.lstrip("+") for name in pending.pop().get("known", ())} - called
+        called.update(new)
+        pending.extend(compiler[name] for name in new if name in compiler)
+    return called
+
+
+def components(requests, compiler):
+    names = {r["function"] for r in requests}
+    if len(names) != len(requests):
+        raise AssertionError("a function is listed twice")
+    if repeated := compiler.keys() & names:
+        raise AssertionError(f"proved in full too: {sorted(repeated)}")
+    # Connect partial callers and callees in both directions. Two callers
+    # sharing only a full proof may still run in different jobs.
+    edges = {name: set() for name in names}
+    leaves = set()
+    for request in requests:
+        name = request["function"]
+        partial = callees([request], compiler) & names
+        if not partial:
+            leaves.add(name)
+        for other in partial:
+            edges[name].add(other)
+            edges[other].add(name)
+    while edges:
+        pending, group = {next(iter(edges))}, set()
+        while pending:
+            name = pending.pop()
+            group.add(name)
+            pending.update(edges.pop(name) - group)
+        yield group, min(group & leaves or group)
+
+
+def partition(requests, compiler):
+    # Maximize retained assignments within each connected component. A tie goes
+    # to the lower shard number. No decision depends on other components' loads.
+    parts = [set() for _ in HOMES]
+    for group, anchor in components(requests, compiler):
+        votes = [len(group.intersection(names)) for names in HOMES]
+        if any(votes):
+            index = votes.index(max(votes))
+        else:
+            # Use a stable hash of a leaf callee (any member for a cycle).
+            index = int.from_bytes(hashlib.sha256(anchor.encode()).digest(), "big") % len(parts)
+        parts[index].update(group)
+    return parts
