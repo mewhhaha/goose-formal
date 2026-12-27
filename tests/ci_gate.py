@@ -164,6 +164,15 @@ class Collection(unittest.TestCase):
 
 
 class Scheduling(unittest.TestCase):
+    def test_long_proofs_get_separate_shards(self):
+        names = ["long0", "long1", "slow0", "slow1", "medium", "new"]
+        with patch.multiple(ci_compiler, SHARDS=3, VERY_SLOW={"long0", "long1"},
+                            SLOW={"slow0", "slow1"}, MEDIUM={"medium"}, RUNTIME_SECONDS={}):
+            owner = ci_compiler.partition(names)
+            self.assertNotEqual(owner["long0"], owner["long1"])
+            self.assertEqual(len({owner["slow0"], owner["slow1"], owner["medium"]}), 1)
+            self.assertEqual(len(set(owner.values())), 3)
+
     def test_weighted_plan(self):
         names = ["new0", "heavy", "new1", "new2", "medium1", "new3", "new4", "new5", "medium2"]
         requests = [SimpleNamespace(function=name) for name in names]
