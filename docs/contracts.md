@@ -2307,6 +2307,21 @@ the rows returned by the guard, preserving any size updates. Changing
 the kind test from 8 to 9 or restoring the old receiver after the
 query fails an independent kernel check.
 
+A [class-one miss](../tests/guarded_steps/FlatScanPlain.bend) enters
+the field scan using the rows returned by the size query. For a valid
+size graph and in-range declaration and key, the captured expression,
+lowered model and checked rule agree under exact evaluation when no
+visited field requires a reference query. The key must also pass the
+signed 32-bit cast. The [loop proof](../tests/guarded_steps/FlatScanWalk.bend)
+uses induction on the visit budget. It follows padding and scalar
+links, stops on a negative cursor or a rejecting field, and preserves
+faults from bad indices or exhausted fuel. It imposes no conditions on
+an unvisited suffix after a break. The [source block](../tests/guarded_steps/FlatScanRegion.bend)
+checks the captured loop, including the first field lookup and both
+exits. Changing the padding bit or the column holding the next link
+fails a kernel check. The general reference arm still needs proofs of
+the selected child calls and the rows returned by each.
+
 The [cold case](../tests/guarded_steps/FlatScanCold.bend) starts with
 a cached size class and an empty flat memo. Declaration 2 names field
 1, followed by field 0. Both point to the same leaf type. The checked
@@ -2342,10 +2357,11 @@ width. Reversing the tag check fails this case. An uncached struct
 writes class zero on two rows before publishing false. A comparison
 with kind 9 still returns false but loses both size writes. A cached
 class-two result skips the scan without clearing unrelated flags.
-Empty tables exercise both early
-returns with keys `-1` and `0`. Changing the early result to true
+An empty field list and a padding field followed by a scalar both
+reach the setter. Empty tables exercise both early returns with keys
+`-1` and `0`. Changing the early result to true
 fails at the zero boundary. Together with its other flat cases the
-test exercises 50 calls and rejects 11 edits.
+test exercises 54 calls and rejects 11 edits.
 
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose

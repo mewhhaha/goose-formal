@@ -3,8 +3,8 @@
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
 inputs, every cache hit and one miss through the complete caller.
-Check source agreement for misses that skip the field scan. General
-miss execution remains open.
+Check exact source agreement for misses that skip the field scan or
+reach only non-reference fields. General miss execution remains open.
 """
 from copy import deepcopy
 import gc
@@ -176,6 +176,13 @@ def source_controls(work, defs, cold):
     same(tree.count(current), 1, "flat size receiver")
     check("stale size receiver", tree.replace(current, "G.Let{0n, G.Name{29n},"), "FlatScanSkip_3a_prepared")
 
+    pad = "G.NamedPower{9n, 19n}"
+    same(tree.count(pad), 1, "flat padding bit")
+    check("changed padding", tree.replace(pad, pad.replace("19n", "18n")), "FlatScanRegion_3a_shape")
+    link = "G.Name{33n}, G.Integer{6n}"
+    same(tree.count(link), 1, "flat next field")
+    check("changed link", tree.replace(link, link.replace("6n", "5n")), "FlatScanRegion_3a_shape")
+
     # Both rejecting arms clear ok. Change only the second, non-scalar
     # arm. Its stale flag is invisible in the final answer because
     # relative is still false, so check the intermediate state as well.
@@ -254,6 +261,8 @@ def execute(work, code):
     for name in ("FlatScanCached.bend", "FlatScanRule.bend", "FlatScanColdSource.bend", "FlatScanEntry.bend",
                  "FlatScanMemoSource.bend", "FlatScanMemo.bend", "FlatScanMemoChecks.bend",
                  "FlatScanSize.bend", "FlatScanWrite.bend", "FlatScanSkip.bend",
+                 "FlatScanFold.bend", "FlatScanField.bend", "FlatScanVisit.bend",
+                 "FlatScanWalk.bend", "FlatScanRegion.bend", "FlatScanPlain.bend",
                  "FlatScanSkipChecks.bend", "FlatScanClassify.bend"):
         shutil.copy(steps / name, work)
 

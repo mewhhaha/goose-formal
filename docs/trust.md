@@ -2133,6 +2133,10 @@ The source proofs follow a false guard to the final write, including
 the rows returned by the recursive size query. One complete linked
 Wasm miss proof covers a break before the reference queries.
 
+The exact source proof follows any number of padding and scalar
+fields to the next link, preserving breaks and visit exhaustion.
+Reaching a reference query still requires a general child proof.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it
