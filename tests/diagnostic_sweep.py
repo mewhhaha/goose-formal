@@ -27,23 +27,23 @@ def substitute(terms, model, before, after):
     return original, original.replace(terms[model], changed)
 
 
-def variants(book, target, model):
+def variants(book, target, model, *, shift=0):
     terms = closure(book, target)
 
     def operator(label):
         [name] = [k for k in terms if k.startswith("Semantics_3a_apply.") and f"Semantics_3a_{label} " in terms[k]]
         return name
 
-    # x0 is the successor's remaining fuel. x1, x2, ... correspond to
-    # v0, v1, ... in the generated model. These edits preserve the type.
+    # The modular model has one extra initial argument for the modulus.
+    # Then come the remaining fuel and v0, v1, ... in model order.
     if model.endswith("__3"):
         # In the prev2 store, use the exclusive endpoint as the index.
         revise, pair = operator("revise"), operator("pair")
-        before, after = (f"({revise} x7 ({pair} x{i} (" for i in [10, 11])
+        before, after = (f"({revise} x{7 + shift} ({pair} x{i + shift} (" for i in [10, 11])
     else:
         # In prev[j] = curr[j], read prev[j] a second time.
         column = operator("column")
-        before, after = (f"({column} x{i} (" for i in [9, 8])
+        before, after = (f"({column} x{i + shift} (" for i in [9, 8])
         assert terms[model].count(after) == 1
     return substitute(terms, model, before, after)
 
