@@ -341,6 +341,10 @@ def mentions(node):
                 yield from mentions(inner)
 
 
+# The source program checks an index when it names a row that can change.
+LIVE = re.compile(r"G\.Share\{G\.Let\{(\d+)n, [^\n]*?, G\.Second\{G\.Pair\{G\.Index\{G\.Member\{\d+n, \d+n\}, G\.Name\{\1n\}\}, G\.Name\{\1n\}\}\}")
+
+
 class Planner:
     def __init__(self, tables, callees, place, rows=False, variables=(), inline=(), looped=False):
         self.trace = Trace(tables, callees, place, rows, variables, inline)
@@ -769,8 +773,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         planner.place_frame(items, None)
         opened = dict(planner.opened)
         steps, _ = planner.steps(items, None, code)
-        if planner.lost:
-            # The code keeps the address of a row for a later part.
+        if planner.lost and any(LIVE.search(text) for text in captured.definitions):
+            # The code keeps the address of a named row for a later part.
             planner.retains, planner.opened, planner.homes = True, opened, {}
             steps, _ = planner.steps(items, None, code)
         steps = term(steps)
