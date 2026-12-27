@@ -1716,6 +1716,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "life_mod_map_get":
+        import module_map
+        module_map.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "life_walk_set_has":
         import walk_set
         walk_set.check(folder)

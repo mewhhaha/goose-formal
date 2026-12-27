@@ -147,3 +147,17 @@ For a single probe loop, the proof can relate the compiled hash
 prefix to the first step of the induction while the number of rounds
 is still a variable. It then applies that result at the actual bound.
 This avoids unfolding the first probe while comparing the two hashes.
+
+## Looking up a module symbol
+
+The [condition for `life_mod_map_get`](../examples/loops/life_mod_map_get.json)
+requires a nonempty key table whose length fits a signed word and a
+symbol that fits i32. The compiler initializes the three arrays with
+256 entries and doubles them together. The proof follows the individual
+reads, so it can also handle arrays with different lengths.
+
+Every probe reads a generation. A stale generation returns −1 without
+reading the key or the value. Only a matching key needs a value slot.
+The [tests](../tests/module_map.py) check these cases, signed results
+and probes that wrap around. A cycle exhausts the loop budget and does
+not satisfy the condition.
