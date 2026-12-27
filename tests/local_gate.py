@@ -3,6 +3,7 @@
 import io
 import os
 from pathlib import Path
+import shutil
 import signal
 import sys
 import tarfile
@@ -159,6 +160,22 @@ class Machines(unittest.TestCase):
         while stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
             self.assertLess(time.monotonic(), deadline, "a worker outlived the gate")
             time.sleep(0.01)
+
+
+class ExtractorReleases(unittest.TestCase):
+    def test_only_downloads_survive_the_private_checkout(self):
+        with tempfile.TemporaryDirectory() as work:
+            root, checkout = Path(work) / "working tree", Path(work) / "temporary"
+            local_gate.extractor_releases(root, checkout)
+            archive = checkout / "build/releases/tool.tar.gz"
+            archive.write_bytes(b"download")
+            (checkout / "build/extract-wtime").write_bytes(b"private build")
+            shutil.rmtree(checkout)
+            self.assertEqual((root / "build/releases/tool.tar.gz").read_bytes(), b"download")
+            (root / "build/extract-wtime").write_bytes(b"other build")
+            local_gate.extractor_releases(root, checkout)
+            self.assertEqual(archive.read_bytes(), b"download")
+            self.assertFalse((checkout / "build/extract-wtime").exists())
 
 
 class WorkerCounts(unittest.TestCase):

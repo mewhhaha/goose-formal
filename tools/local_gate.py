@@ -144,6 +144,17 @@ def install_tools(shared):
     ci_memo.install(TOOLS, TOOLS / "ci_memo.py")
 
 
+def extractor_releases(root, checkout):
+    """Keep downloads between private checkouts, never the built extractor."""
+    releases = root / "build/releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    target = checkout / "build/releases"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # wtime-extractor.sh verifies both archives on every build, including
+    # cache hits. Removing the temporary checkout only removes this link.
+    target.symlink_to(releases, target_is_directory=True)
+
+
 def environment():
     env = {key: value for key, value in os.environ.items() if not key.startswith(("BUN_", "GITHUB_", "CI_", "GOOXEDO_"))}
     # The proof pool can use every CPU. The regression and row schedulers
@@ -479,6 +490,7 @@ def main():
         subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, REPO], check=True)
         git("fetch", "-q", ROOT, commit, args.base, folder=REPO)
         git("checkout", "-q", "--detach", commit, folder=REPO)
+        extractor_releases(ROOT, REPO)
         install_tools(args.shared)
         if not args.quick and not args.status:
             print(f"Read {pull(args.shared / 'verdicts', args.cache / 'store')} shared verdicts", flush=True)
