@@ -273,6 +273,9 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
             return "LoadU16{}"
         expect(hint == (0, 0), "expected unaligned halfword access")
         return "LoadPair{}" if op == 0x2f else "StorePair{}"
+    if op == 0x2c:
+        expect((r.u32(), r.u32()) == (0, 0), "unsupported signed i8 load")
+        return "LoadS8{}"
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
@@ -770,7 +773,7 @@ def column_slots(columns):
     """Quote the observed columns of a packed row for the machine."""
     slots = "W.Unknown{}"
     for col in reversed(columns):
-        width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
+        width = {1: "Boolean", 2: "Byte", 3: "Halfword", 4: "Dword", 5: "Word",
                  6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
         slots = f"W.Column{{{col['offset']}n, {col['ordinal']}n, W.{width}{{}}, {slots}}}"
     return slots
