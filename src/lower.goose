@@ -27,7 +27,7 @@ root struct Work {
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
     finding: bool = false, querying: bool = false, tailing: bool = false, outer: Binding = Binding { -1, -1 },
     lending: i64 = -1, text_guard: i64 = -1,
-    ordinal: i64 = 0, row_push: bool = false, raw_cell: bool = false, memory: bool = false, arithmetic: bool = false,
+    ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     field_writer: bool = false, counted: i64 = -1, field_ordinal: i64 = -1, counter: i64 = 0,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
@@ -1211,25 +1211,8 @@ fn local_row(c: Context, field: Node) -> i64 {
     return slot;
 }
 
-// A narrow signed column holds the unsigned bits. Reading it gives a signed
-// value, but a cell that is copied into another row keeps its bits.
-fn taken_raw(work: Work&) -> bool {
-    let raw = work.raw_cell;
-    work.raw_cell = false;
-    return raw;
-}
-
-fn open_narrow(ty: i64, raw: bool, out: u8[>..]&) {
-    if ty == I16 { out.append("S.wrap_i16("); }
-    if ty == I8 && !raw { out.append("S.wrap_i8("); }
-}
-
-fn close_narrow(ty: i64, raw: bool, out: u8[>..]&) {
-    if ty == I16 || ty == I8 && !raw { out.push(')'); }
-}
-
 fn column_key(ir: IR, row: Node, access: Node) -> i64 {
-    if access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != I8 && access.ty != BOOL &&
+    if access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != BOOL &&
        access.ty != U64 && access.ty != U32 && access.ty != U16 && access.ty != U8 {
         reject(ir, row, "expected a scalar column");
     }
@@ -2245,15 +2228,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let row = ir.nodes[n.left];
         check_row(ir, row);
         let key = column_key(ir, row, n);
-        let raw = taken_raw(work);
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
-        open_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.append("S.wrap_i16("); }
         out.append("S.apply(~S.column, "); table_name(slot, pos, out); out.append(", S.apply(~S.pair, ");
         widened(c, row.right, work, out);
         out.append(str(", S.word(", key, "n)))"));
         if n.ty == BOOL { out.append(", S.word(0n))"); }
-        close_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.push(')'); }
     } else if (n.kind == N_INDEX && n.ty >= 0 && ir.types[n.ty].kind == 8) || row_value(ir, n) >= 0 {
         let row = if n.kind == N_INDEX { n } else { ir.nodes[n.left] };
         check_row(ir, row);
@@ -2275,22 +2257,20 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_MEMBER && row_call(ir, n) >= 0 {
         // The returned row gets a name, as in the checked source.
         let key = column_key(ir, ir.nodes[n.left], n);
-        let raw = taken_raw(work);
         out.append("S.bind(");
         expr(c, row_call(ir, n), work, out);
         out.append(", +at => ");
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
-        open_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.append("S.wrap_i16("); }
         out.append(str("S.member(at, ", key, "n)"));
         if n.ty == BOOL { out.append(", S.word(0n))"); }
-        close_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.push(')'); }
         out.push(')');
     } else if n.kind == N_MEMBER && local_row(c, n) >= 0 {
         let slot = local_row(c, n);
         let key = column_key(ir, ir.nodes[n.left], n);
-        let raw = taken_raw(work);
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
-        open_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.append("S.wrap_i16("); }
         let decl = ir.nodes[ir.symbols[c.bindings[slot].symbol].declaration];
         if ir.nodes[n.left].kind == N_UNARY && (work.revising || live_borrow(ir, c.function, decl.ty)) {
             let row = ir.nodes[row_value(ir, ir.nodes[decl.right])];
@@ -2301,7 +2281,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(str("S.member(v", slot, ", ", key, "n)"));
         }
         if n.ty == BOOL { out.append(", S.word(0n))"); }
-        close_narrow(n.ty, raw, out);
+        if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function) || reads_records(ir, c.function) || work.written >= 0 ||
                places_rows(ir, c.function)) {
         let slot, position = member(c, n, work);
@@ -14204,8 +14184,8 @@ fn narrowed_name(ir: IR, n: Node) -> bool {
 // A flag column holds one byte with the value zero or one.
 fn flag_cell(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let value = c.ir.nodes[id];
-    if value.ty != BOOL || value.coerced >= 0 || (value.kind != N_NAME && value.kind != N_BOOL && value.kind != N_MEMBER) {
-        reject(c.ir, value, "expected a flag from a local, a literal or a column");
+    if value.ty != BOOL || value.coerced >= 0 || (value.kind != N_NAME && value.kind != N_BOOL) {
+        reject(c.ir, value, "expected a local or literal flag");
     }
     if value.kind == N_BOOL { out.append(str("S.word(", value.integer, "n)")); return; }
     out.append("S.choose(");
@@ -14232,12 +14212,6 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
         out.append("S.apply(~S.narrow, S.word(8n), S.checked_signed(S.Exact{}, 8n, ");
         expr(c, value.left, work, out);
         out.append("))");
-    } else if ir.steps && value.kind == N_MEMBER && value.ty == part.ty && value.coerced < 0 &&
-              (part.ty == I8 || part.ty == I32 || part.ty == U8 || part.ty == U32) {
-        // A cell of another row, unchanged.
-        work.raw_cell = true;
-        expr(c, part.right, work, out);
-        work.raw_cell = false;
     } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
               ((value.kind == N_INTEGER && value.integer == 0) ||
                ((value.kind == N_NAME || value.kind == N_MEMBER ||

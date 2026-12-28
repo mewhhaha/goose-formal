@@ -892,21 +892,9 @@ class GeneralLoops:
         return None
 
     def settle_bounds(self, target, args, caller, root):
-        """Name the input behind each limit that `target` only knows as its own parameter.
-
-        Several calls can hand it literals. The longest one gives the limit.
-        """
-        earlier = self.unsettled_literals.get(target["root"], {}).values()
-        for item, slot in [*self.unsettled.pop(target["root"], ()), *earlier]:
-            arg = args[target["slots"].index(slot)]
-            if arg["kind"] == 14 and arg["type_id"] == 12:
-                rounds = len(self.record(arg)["text"]) - 1  # One more than between the quotes.
-                kind, *before = item.get("bound", ["literal", 0])
-                if kind == "literal":
-                    item["bound"] = ["literal", max(rounds, *before)]
-                self.unsettled_literals.setdefault(target["root"], {})[id(item)] = item, slot
-                continue
-            given = self.parameter_slot(arg)
+        """Name the input behind each limit that `target` only knows as its own parameter."""
+        for item, slot in self.unsettled.pop(target["root"], ()):
+            given = self.parameter_slot(args[target["slots"].index(slot)])
             if given is None or given not in caller["slots"]:
                 continue
             if caller is root:

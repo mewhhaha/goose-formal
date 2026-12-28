@@ -3289,7 +3289,7 @@ def column_slots(columns, legacy=False):
     slots = constructor("Wasm_3a_Unknown")
     for col in reversed(columns):
         if not legacy:
-            tag = {1: "Boolean", 2: "Byte", 3: "Halfword", 4: "Dword", 5: "Word",
+            tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
                    6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
             width = constructor("Wasm_3a_" + tag)
         else:

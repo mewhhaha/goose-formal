@@ -273,9 +273,6 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
             return "LoadU16{}"
         expect(hint == (0, 0), "expected unaligned halfword access")
         return "LoadPair{}" if op == 0x2f else "StorePair{}"
-    if op == 0x2c:
-        expect((r.u32(), r.u32()) == (0, 0), "unsupported signed i8 load")
-        return "LoadS8{}"
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
@@ -751,15 +748,6 @@ class Body:
         if self.split is None:
             self.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", self.code)
 
-    def returned_number(self):
-        """Quote a zero or one that becomes the returned i32 as a number.
-
-        Both views encode the same immediate, and Encode checks the bytes.
-        """
-        if self.split is None and (last := re.search(r"W\.Step\{W\.Get\{(\d+)n\},\s*W\.End\{\}\}*$", self.code)):
-            for flag, number in ("False32", 0), ("True32", 1):
-                self.code = re.sub(rf"W\.{flag}\{{\}}(,\s*W\.Step\{{W\.Set\{{{last[1]}n\}})", rf"W.Small32{{{number}n}}\1", self.code)
-
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
         label = "callee" + suffix if suffix else "code"
@@ -782,7 +770,7 @@ def column_slots(columns):
     """Quote the observed columns of a packed row for the machine."""
     slots = "W.Unknown{}"
     for col in reversed(columns):
-        width = {1: "Boolean", 2: "Byte", 3: "Halfword", 4: "Dword", 5: "Word",
+        width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
                  6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
         slots = f"W.Column{{{col['offset']}n, {col['ordinal']}n, W.{width}{{}}, {slots}}}"
     return slots
@@ -1976,8 +1964,6 @@ def decode(ir, captured, source, indices, module):
         return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
 
     visit(main)
-    if captured.results == [4]:
-        bodies[main].returned_number()
     meta = located[main][1]
     if "pushes" in functions[0]:
         # An array with its own capacity has raw branches for a move.
