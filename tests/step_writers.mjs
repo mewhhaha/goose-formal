@@ -174,9 +174,9 @@ function prefix(p, id) {
 }
 // Append a row to a list that is linked by numbers. Its two ends stand in another record.
 // Keeps what the variable was if its branch began after it, and lists a new narrowing.
-function flow(c, id, assigned, maybeassigned, narrowed) {
-  const v = at(c.variables, id);
-  if (v.assigned === assigned && v.maybeassigned === maybeassigned && v.narrowed === narrowed) return;
+function flow(c, id, assigned, maybeassigned, narrowed, linear = {}) {
+  const v = at(c.variables, id), next = {assigned, maybeassigned, narrowed, ...linear};
+  if (Object.entries(next).every(([name, value]) => v[name] === value)) return;
   if (v.born < c.flow_stamp) {
     const {lin_state, lin_empty, lin_claim, lin_at} = v;
     c.flow_trail.push({variable: id, assigned: v.assigned, maybeassigned: v.maybeassigned, narrowed: v.narrowed, lin_state, lin_empty, lin_claim, lin_at});
@@ -190,7 +190,7 @@ function flow(c, id, assigned, maybeassigned, narrowed) {
     }
     c.narrowed_count++;
   }
-  Object.assign(v, {assigned, maybeassigned, narrowed});
+  Object.assign(v, next);
 }
 function link(rows, list, value) {
   const id = BigInt(rows.length);
@@ -794,6 +794,13 @@ const UPDATES = {
   check_binding_push([c, list, value]) { link(c.binding_work, list, value); },
   check_interval_push([c, list, value]) { link(c.interval_work, list, value); },
   check_flow_set([c], id, assigned, maybe, narrowed) { flow(c, id, assigned, maybe, narrowed); },
+  check_flow_set_full([c], id, assigned, maybe, narrowed, lin_state, lin_empty, lin_claim, lin_at) {
+    flow(c, id, assigned, maybe, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
+  },
+  lin_set([c], id, lin_state, lin_empty, lin_claim, lin_at) {
+    const {assigned, maybeassigned, narrowed} = at(c.variables, id);
+    flow(c, id, assigned, maybeassigned, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
+  },
   check_set_assigned([c], id, assigned, maybe) { flow(c, id, assigned, maybe, at(c.variables, id).narrowed); },
   check_set_narrowed([c], id, narrowed) {
     const {assigned, maybeassigned} = at(c.variables, id);
@@ -1547,6 +1554,8 @@ const COMMON = {
   },
   record: {rows: 3, arguments: [0n, 1n, 2n]},
   check_flow_set: FLOWS,
+  check_flow_set_full: FLOWS,
+  lin_set: FLOWS,
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
   cc_transfer_width: WIDTHS,
@@ -1885,7 +1894,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       fault = true;
     }
     if (size !== undefined) assert.equal(answer, Number(size > 4096n));
-    const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
+    const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(params[i] === 2 ? BigInt.asIntN(8, v) : v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
       .map(type => /^(const )?([iu]\d+|bool)(\[:\])?$/.test(type) ? passed.shift() : given.shift());

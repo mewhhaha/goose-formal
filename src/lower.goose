@@ -4168,6 +4168,20 @@ fn compact_constant(value: const u8[:]) -> bool {
     return false;
 }
 
+// The bits of a signed byte, which a row holds.
+fn byte_bits(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let value = c.ir.nodes[id];
+    if value.kind == N_MEMBER {
+        work.raw_cell = true;
+        expr(c, id, work, out);
+        work.raw_cell = false;
+    } else if value.kind == N_NAME {
+        out.append("S.unsigned(");
+        expr(c, id, work, out);
+        out.push(')');
+    } else { reject(c.ir, value, "expected a signed byte from a local or a column"); }
+}
+
 fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1) {
     let ir = c.ir;
     let field = ir.nodes[n.left];
@@ -4197,7 +4211,7 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let narrow = n.integer == 36 && field.ty == I32 && n.right >= 0 && ir.nodes[n.right].ty == I64;
     if n.symbol >= 0 || n.right < 0 ||
        (!mark && !clear && !widen && !total && !narrow && ((n.integer != 36 && !step && !join && !union) || ir.nodes[n.right].ty != field.ty)) ||
-       (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64 && field.ty != U8) || field.coerced >= 0 || row.third >= 0 {
+       (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64 && field.ty != U8 && !(field.ty == I8 && n.integer == 36 && ir.steps)) || field.coerced >= 0 || row.third >= 0 {
         reject(ir, n, "expected an integer or Boolean column assignment");
     }
     let base = ir.nodes[row.left];
@@ -4248,6 +4262,8 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append(", ");
         expr(c, n.right, work, out);
         out.push(')');
+    } else if field.ty == I8 {
+        byte_bits(c, n.right, work, out);
     } else if field.ty == BOOL {
         out.append("S.choose(");
         expr(c, n.right, work, out);
@@ -13154,7 +13170,7 @@ fn named_parameter(ir: IR, f: Node, symbol: i64) -> i64 {
 fn step_value(ty: i64) -> bool { return ty == BOOL || ty == I32 || ty == I64; }
 
 // The scalars that a local or a called body can take there.
-fn step_input(ty: i64) -> bool { return step_value(ty) || ty == U8 || ty == U32 || ty == U64; }
+fn step_input(ty: i64) -> bool { return step_value(ty) || ty == I8 || ty == U8 || ty == U32 || ty == U64; }
 
 // A body of instructions with branches, saved numbers and edits of the
 // same record. Every step gets the record left by the step before it.
@@ -14331,12 +14347,12 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
         out.append("S.apply(~S.narrow, S.word(8n), S.checked_signed(S.Exact{}, 8n, ");
         expr(c, value.left, work, out);
         out.append("))");
+    } else if ir.steps && part.ty == I8 && value.ty == I8 && value.coerced < 0 {
+        byte_bits(c, part.right, work, out);
     } else if ir.steps && value.kind == N_MEMBER && value.ty == part.ty && value.coerced < 0 &&
-              (part.ty == I8 || part.ty == I32 || part.ty == U8 || part.ty == U32) {
+              (part.ty == I32 || part.ty == U8 || part.ty == U32) {
         // A cell of another row, unchanged.
-        work.raw_cell = true;
         expr(c, part.right, work, out);
-        work.raw_cell = false;
     } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
               ((value.kind == N_INTEGER && value.integer == 0) ||
                ((value.kind == N_NAME || value.kind == N_MEMBER ||

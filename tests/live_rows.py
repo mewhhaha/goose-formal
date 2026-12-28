@@ -110,6 +110,13 @@ def path5() -> {framed(W.Boolean{},W.Offset{2n}) == Nil{} : List<&2,S.Cell>}: {=
 def path6() -> {framed(W.Boolean{},W.Flag{True{}}) == [S.Scalar{1n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
 def path7() -> {framed(W.Byte{},W.Small{2n}) == [S.Scalar{2n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
 def path8() -> {framed(W.Byte{},W.Signed8{2n}) == [S.Scalar{2n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+
+def change(width: W.Width, +at: Nat) -> W.Slot:
+  W.slice_change(W.Signed8{200n},1n,at,3n,W.Column{0n,0n,W.Word{},W.Column{8n,1n,width,W.Unknown{}}})
+def path9() -> {change(W.Byte{},8n) == W.Changed{3n,1n,200n} : W.Slot}: {==}
+def path10() -> {change(W.Boolean{},8n) == W.Unknown{} : W.Slot}: {==}
+def path11() -> {change(W.Byte{},0n) == W.Unknown{} : W.Slot}: {==}
+def path12() -> {change(W.Byte{},9n) == W.Unknown{} : W.Slot}: {==}
 """
 READ = """
 struct Row { key: i64, next: i64 }

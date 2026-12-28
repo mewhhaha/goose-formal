@@ -2612,6 +2612,7 @@ def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x} 1n: byte_change(layout,at,x,i)
     case Mask{} 1n: byte_change(layout,at,255n,i)
+    case Signed8{x} 1n: byte_column(layout,at,x,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
@@ -11522,6 +11523,7 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
     # next part may overwrite its bytes.
     case Packed{ptr,n,data}: Packed{ptr,n,data}
     case Full32{n}: Full32{n}
+    case Signed8{n}: Signed8{n}
     # The place of a header is fixed. What it holds has to be read again.
     case Header{h,_}: Header{h,Unknown{}}
     # No part writes what is held.

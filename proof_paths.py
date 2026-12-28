@@ -224,6 +224,20 @@ def narrow_or(term):
     return width, Term("#", (whole.args[0] - width.args[0],)), *(x.args[1] for x in parts)
 
 
+def kept_length(table):
+    """The arguments of the law that a table keeps its length, and the proof for the stores before the last one."""
+    stores = [table.args]
+    while stores[-1][0].name == table.name == "Semantics_3a_replaced":
+        stores.append(stores[-1][0].args)
+    if len(stores) == 1:
+        return table.args, None
+    first = Term("Semantics_3a_rows", stores[-1][:1])
+    same = f"E.length({', '.join(x.pretty() for x in stores.pop())})"
+    for args in reversed(stores[1:]):
+        same = f"E.still({', '.join(x.pretty() for x in (*args, first))}, {same})"
+    return (*table.args, first), same
+
+
 def row_edit(book, term):
     """An equal form of a store or of a table after it, and the lemma with its arguments.
 
@@ -239,7 +253,9 @@ def row_edit(book, term):
     elif args := stored_field(term):
         lemma, value = "E.stored", book.quote(book.invoke("RowEdit_3a_written", args))
     elif term.name == "Semantics_3a_rows" and term.args[0].name in STORES:
-        args = term.args[0].args
+        args, same = kept_length(term.args[0])
+        if same:
+            return args[-1], "E.still", args, (same,)
         lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
         return Term("Semantics_3a_rows", args[:1]), lemma, args, ()
     elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
@@ -289,6 +305,34 @@ def free_names(term):
     return set().union(*(free_names(x) for x in term.args))
 
 
+class Facts(dict):
+    """What a path has settled. It notes which facts each open lemma reads."""
+
+    def __init__(self):
+        super().__init__()
+        self.read = []
+
+    def __getitem__(self, pivot):
+        if self.read:
+            self.read[-1].add(pivot)
+        return super().__getitem__(pivot)
+
+    def open(self, everything):
+        self.read.append(set(self) if everything else set())
+
+    def needed(self):
+        """The facts that the open lemma has read so far, in the order of the path."""
+        return {pivot: fact for pivot, fact in self.items() if pivot in self.read[-1]}
+
+    def close(self):
+        """The facts that the closed lemma needs. The lemma around it needs them too."""
+        needed = self.needed()
+        self.read.pop()
+        if self.read:
+            self.read[-1].update(needed)
+        return needed
+
+
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False, probe=False):
         self.probe = probe
@@ -303,7 +347,7 @@ class Search:
         self.sizes = False
         self.repeated = set()
         self.decided = {}
-        self.facts = {}
+        self.facts = Facts()
         self.signs = False
         self.used_guards = set()
         self.predicate = predicate
@@ -546,24 +590,23 @@ class Search:
                     return a, b
         return None
 
-    def flag_cases(self, data, pair, args):
+    def flag_cases(self, data, pair):
         # The function arguments already bind the two flags.
         names = [x.name[1:] for x in pair]
-        remaining = [a for a in args if a not in names]
-        types = {name: text for text, (name, _, _) in zip(self.known(), self.facts.values())}
-        binding = [*(a for a in remaining if a not in types), *names, *types]
-        params = ", ".join(types.get(a) or f"+{a}: {self.params[a]}" for a in binding)
         body = []
         goal = self.statement([self.render(x) for x in data])
         for a, b in product((".True", ".False"), repeat=2):
             branch = tuple(self.simplify(replace(replace(x, pair[0], Term(a)), pair[1], Term(b))) for x in data)
             proof = self.prove(*branch)
             body.append(f"    case {a[1:]}{{}} {b[1:]}{{}}:\n      {proof}")
+        _, args = self.header(data)
+        binding = [*(a for a in args if a not in names), *names]
+        params = ", ".join([*(f"+{a}: {self.params[a]}" for a in binding), *self.known()])
         fn = self.prefix + str(len(self.helpers))
         self.helpers.append(
             f"def {fn}({params}) ->\n  {goal}:\n  match {' '.join(names)}:\n" + "\n".join(body)
         )
-        return f"{fn}({', '.join(binding)})"
+        return fn, binding, []
 
     def bounds(self, data, pivot):
         # The lower comparison can take place before sign extension.
@@ -641,7 +684,34 @@ class Search:
                 return term, Term("Semantics_3a_within", (test, good)), f"Y.checked({args})"
         return None
 
+    def inside(self, table, row):
+        """Evidence that the path has found this row, also after stores to the table."""
+        stores = []
+        while table.name in STORES:
+            stores.append(table)
+            table = table.args[0]
+        found = Term("Nat.cmp", (row, Term("Semantics_3a_rows", (table,))))
+        if self.decided.get(found) != "LT":
+            return None
+        self.keep(found)
+        proof = self.facts[found][0]
+        for store in reversed(stores):
+            lemma = "E.remains_by" if store.name.endswith("__by") else "E.remains"
+            proof = f"{lemma}({', '.join(x.pretty() for x in (*store.args, row))}, {proof})"
+        return proof
+
+    def found_row(self, data):
+        """A store to a row that is there needs no check of its own."""
+        for t in dict.fromkeys(t for x in data for t in terms(x)) if self.remember else ():
+            if t.name == "Semantics_3a_set__row" and (inside := self.inside(*t.args[:2])):
+                self.used_guards.add("edit")
+                after = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", t.args),)),))
+                return t, after, f"E.present({', '.join(x.pretty() for x in t.args)}, {inside})"
+        return None
+
     def row_edit(self, data):
+        if edit := self.found_row(data):
+            return edit
         for expression in data:
             for term in terms(expression):
                 if edit := row_edit(self.book, term):
@@ -733,7 +803,7 @@ class Search:
             f"def {name}({bindings}+inside: Bool, +lo: Cmp, +hi: Cmp, valid: H.Covered(inside,lo,hi)) ->\n"
             f"  {goal}:\n  match inside lo hi:\n" + "\n".join(cases)
         )
-        return name + "(" + ", ".join([*args, *(t.pretty() for t in tests), valid]) + ")"
+        return name, args, [*(t.pretty() for t in tests), valid]
 
     def statement(self, goal):
         left = goal[0]
@@ -904,7 +974,7 @@ class Search:
             helpers, definitions, self.size, memo, shared, uses = before
             del self.helpers[helpers:], self.definitions[definitions:]
             self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
-            self.active, self.path, self.decided, self.facts = set(), [], {}, {}
+            self.active, self.path, self.decided, self.facts = set(), [], {}, Facts()
 
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
@@ -933,19 +1003,9 @@ class Search:
             (table, row), column = t.args[0].args, t.args[1]
             if table.name != "Semantics_3a_replaced" or table.args[1:3] != (row, column):
                 continue
-            earlier, value = table.args[0], table.args[3]
-            stores = []
-            while earlier.name in STORES:
-                stores.append(earlier)
-                earlier = earlier.args[0]
-            found = Term("Nat.cmp", (row, Term("Semantics_3a_rows", (earlier,))))
-            if self.decided.get(found) != "LT":
+            value, inside = table.args[3], self.inside(table.args[0], row)
+            if not inside:
                 continue
-            self.keep(found)
-            inside = self.facts[found][0]
-            for store in reversed(stores):
-                lemma = "E.remains_by" if store.name.endswith("__by") else "E.remains"
-                inside = f"{lemma}({', '.join(x.pretty() for x in (*store.args, row))}, {inside})"
             self.used_guards.add("edit")
             return t, value, f"E.read_back({', '.join(x.pretty() for x in table.args)}, {inside})"
         return None
@@ -1181,7 +1241,7 @@ class Search:
 
     def known(self):
         return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.probe else pivot.pretty()} : {kind}}}"
-                for pivot, (name, ctor, kind) in self.facts.items()]
+                for pivot, (name, ctor, kind) in self.facts.needed().items()]
 
     def probe_call(self, data):
         """Apply the probe induction to the guard and the guarded call.
@@ -1263,9 +1323,9 @@ class Search:
                 return f"({self.render(answer) if self.probe else answer.pretty()},{{==}})"
             if answer.name == ".Semantics_3a_Bit":
                 return f"({answer.args[0].pretty()},{{==}})"
-        key = (data, tuple(self.facts.items())) if self.facts else data
-        if key in self.memo:
-            return self.memo[key]
+        for needed, arguments in self.memo.get(data, ()):
+            if all(self.facts.get(pivot) and self.facts.get(pivot)[1:] == kept for pivot, kept in needed.items()):
+                return arguments([self.facts[pivot][0] for pivot in needed])
         if len(data) == 2 and (data[0] == data[1] or self.same(*data)):
             return "{==}"
         if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (3000 if self.remember else 160):
@@ -1273,12 +1333,33 @@ class Search:
         self.active.add(data)
         for t in data:
             self.count(t)
-        scope = {a[1:] for x in (*data, *self.facts) for a in variables(x)}
+        # A lemma takes the facts that its proof reads, so that paths which differ in other facts share it.
+        self.facts.open(everything=not self.remember)
+        try:
+            name, args, tail = self.lemma(data)
+        finally:
+            needed = {pivot: self.facts.get(pivot)[1:] for pivot in self.facts.close()}
+        self.size += len(self.helpers[-1])
+        if self.size > (6_000_000 if self.remember else 800_000):
+            raise Unsupported("proof generation limit reached")
+        self.active.remove(data)
+
+        def arguments(facts):
+            return name + "(" + ", ".join([*args, *facts, *tail]) + ")"
+
+        self.memo.setdefault(data, []).append((needed, arguments))
+        return arguments([self.facts[pivot][0] for pivot in needed])
+
+    def header(self, data):
+        """The parameters of a lemma: numbers and tables, then what the path has settled."""
+        needed = self.facts.needed()
+        scope = {a[1:] for x in (*data, *needed) for a in variables(x)}
         args = [k for k in self.params if k in scope]
         binders = ", ".join([*(f"+{k}: {self.params[k]}" for k in args), *self.known()])
-        args += [name for name, _, _ in self.facts.values()]
-        if binders:
-            binders += ", "
+        return binders and binders + ", ", args
+
+    def lemma(self, data):
+        """Add the proof of a goal, and give its name and its arguments before and after the facts."""
         coverage = None
         flags = self.compared_flags(data)
         aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data)
@@ -1310,21 +1391,27 @@ class Search:
                 coverage = self.bounds(data, pivot) if self.prefix != "part" and not self.remember else None
                 aligned = self.linked_zero(data, pivot) if not coverage else None
         if flags:
-            value = self.flag_cases(data, flags, args)
+            return self.flag_cases(data, flags)
         elif coverage:
-            value = self.covered(data, binders, args, *coverage)
+            binders, args = self.header(data)
+            return self.covered(data, binders, args, *coverage)
         elif aligned:
-            before, after, lemma = aligned
-            goal = self.statement([self.render(x) for x in data])
-            hole = {"_": "List<&2,Nat>"} if before.name == "Semantics_3a_concat" else {}
-            motive = self.statement([self.render(replace(x, before, abstract("_")), **hole) for x in data])
-            proof = self.prove(*(self.simplify(replace(x, before, after)) for x in data))
+            goal, steps, rest = self.statement([self.render(x) for x in data]), [], data
+            while aligned:
+                before, after, lemma = aligned
+                hole = {"_": "List<&2,Nat>"} if before.name == "Semantics_3a_concat" else {}
+                motive = self.statement([self.render(replace(x, before, abstract("_")), **hole) for x in rest])
+                steps.append(f"  %{lemma} : {motive}\n")
+                rest = tuple(self.simplify(replace(x, before, after)) for x in rest)
+                # Stores that follow each other don't need a goal of their own in between.
+                aligned = self.found_row(rest) if self.remember and lemma.startswith("E.present(") else None
+            proof = self.prove(*rest)
+            binders, args = self.header(data)
             name = self.prefix + str(len(self.helpers))
             self.helpers.append(
-                f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n"
-                f"  %{lemma} : {motive}\n  {proof}"
+                f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n{''.join(steps)}  {proof}"
             )
-            value = name + "(" + ", ".join(args) + ")"
+            return name, args, []
         else:
             goal = [self.render(replace(x, pivot, abstract("decision")), decision=kind) for x in data]
             body = []
@@ -1351,19 +1438,14 @@ class Search:
                 del self.decided[pivot]
                 self.path.pop()
                 body.append(f"    case {ctor}{{}}:\n      {proof}")
+            binders, args = self.header(data)
             name = self.prefix + str(len(self.helpers))
             evidence = f", +{fact}: {{decision == {self.spell(pivot)} : {kind}}}" if kept or floor else ""
             self.helpers.append(
                 f"def {name}({binders}decision: {kind}{evidence}) ->\n  {self.statement(goal)}:\n  match decision:\n"
                 + "\n".join(body)
             )
-            value = name + "(" + ", ".join([*args, self.spell(pivot), *(["{==}"] if kept or floor else [])]) + ")"
-        self.size += len(self.helpers[-1])
-        if self.size > (6_000_000 if self.remember else 800_000):
-            raise Unsupported("proof generation limit reached")
-        self.active.remove(data)
-        self.memo[key] = value
-        return value
+            return name, args, [self.spell(pivot), *(["{==}"] if kept or floor else [])]
 
 
 SIGN = """def signs(+below: Bool, +x: Nat) -> {Bool.pick(Cmp,below,LT{},Nat.cmp(x,0n)) == Z.order(below,False{},x,0n) : Cmp}:
