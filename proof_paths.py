@@ -964,20 +964,29 @@ class Search:
                               f"B.and_not_bits(64n,{word.pretty()},{mask}n))")
         return None
 
+    def equal_number(self, test):
+        """The kept decision that a number equals a literal, as a comparison without signs."""
+        fact = self.facts[test][0]
+        if test.name == "Nat.cmp":
+            return fact
+        number, value = test.args
+        return f"Literal.signed({number.pretty()}, {value.pretty()}, {fact})"
+
     def literal(self, pivot):
         """A test of a number that the path has found equal to a literal."""
         if not self.literals:
             return None
         parts = set(terms(pivot))
         for test, outcome in self.decided.items():
-            if test.name != "Nat.cmp" or outcome != "EQ" or test.args[1].name != "#" or test.args[0] not in parts:
+            if (test.name not in ("Nat.cmp", "Signed_3a_compare") or outcome != "EQ" or test.args[1].name != "#"
+                    or test.args[0] not in parts):
                 continue
             number, value = test.args
             if mask := self.low_mask(pivot, number, value):
                 self.keep(test)
                 self.used_guards.add("literal")
                 return pivot, Term(".True"), (f"Literal.mask(~number => {mask}, {number.pretty()}, {value.pretty()}, "
-                                              f"{self.facts[test][0]}, Unit{{}}, Unit{{}}, Unit{{}})")
+                                              f"{self.equal_number(test)}, Unit{{}}, Unit{{}}, Unit{{}})")
             after = self.simplify(subtracted(replace(pivot, number, value)))
             if after.name not in (".LT", ".EQ", ".GT", ".True", ".False"):
                 continue
@@ -985,7 +994,7 @@ class Search:
             self.used_guards.add("literal")
             kind = "flag" if after.name in (".True", ".False") else "order"
             use = replace(pivot, number, abstract("number")).pretty()
-            return pivot, after, f"Literal.{kind}(~number => {use}, {number.pretty()}, {value.pretty()}, {self.facts[test][0]})"
+            return pivot, after, f"Literal.{kind}(~number => {use}, {number.pretty()}, {value.pretty()}, {self.equal_number(test)})"
         return None
 
     def few_bits(self, width, value):
@@ -1104,10 +1113,8 @@ class Search:
                     self.keep(test)
                     self.used_guards.add("literal")
                     use = replace(t, number, abstract("number")).pretty()
-                    fact = self.facts[test][0]
-                    if test.name != "Nat.cmp":
-                        fact = f"Literal.signed({number.pretty()}, {value.pretty()}, {fact})"
-                    return t, after, f"Literal.number(~number => {use}, {number.pretty()}, {value.pretty()}, {fact})"
+                    return t, after, (f"Literal.number(~number => {use}, {number.pretty()}, {value.pretty()}, "
+                                      f"{self.equal_number(test)})")
         return None
 
     def low_mask(self, pivot, number, value):
@@ -1554,6 +1561,17 @@ def lemmas_of(guards):
 
 def execution(book, capture, wasm, target, *, compact=False):
     """Compare the compiled body with the source on every path."""
+    try:
+        return followed(book, capture, wasm, target, compact, writes_record(capture))
+    except Unsupported:
+        if writes_record(capture):
+            raise
+        # Two comparisons of one number can contradict each other, so keep what the path decides.
+        return followed(book, capture, wasm, target, compact, True)
+
+
+def followed(book, capture, wasm, target, compact, remember):
+    """The proof of `execution`, which can remember every decision of a path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
     # Execution is unconditional. Even on excluded rows, both
@@ -1567,7 +1585,7 @@ def execution(book, capture, wasm, target, *, compact=False):
         vs = re.findall(r"(\w+): ", stated[1])
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence))
+                     remember=remember, share_records=compact, probe=vector_probe(capture.evidence))
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())

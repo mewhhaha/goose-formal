@@ -1863,6 +1863,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.placed = set()
         # Loops whose limit is a parameter of their function's caller, by the root of that caller.
         self.unsettled = {}
+        self.unsettled_literals = {}  # Those that a literal has settled so far.
         self.unsettled_rows = {}  # The same for the tables of a record that is not the first input.
         self.definitions = []
         self.append_counts = {}
