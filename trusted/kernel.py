@@ -1209,7 +1209,7 @@ def small_constant(n, nodes):
     return n["kind"] == 12 and n["type_id"] == 5
 
 
-def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=False):
+def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=False, known=()):
     """Check every assignment to an element of one integer table. A record can hold the table by reference."""
     found = False
     for action in nodes.values():
@@ -1221,6 +1221,9 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=Fal
         ref = nodes[index["left"]]
         header = nodes[ref["left"]] if ref["kind"] == 18 else ref
         if header["kind"] != 21 or header["symbol"] != field:
+            continue
+        if action["id"] in known:
+            found = True  # The proof of the called function checks the store itself.
             continue
         op = (tokens[action["token"]], action["integer"])
         if (action["symbol"] != -1 or index["type_id"] != ty or index["third"] != -1
@@ -1839,7 +1842,7 @@ def row_columns(record, used, every, nodes, tokens, types, *, local=False):
                 columns.append({"ordinal": len(fields) + sub["ordinal"], "offset": offset + sub["offset"],
                                 "name": tokens[col["token"]] + "." + sub["name"], "type": sub["type"]})
         elif every or i in used:
-            if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
+            if (ty not in (1, 2, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
             used.discard(i)
@@ -2018,7 +2021,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("expected a growing array of i64 numbers")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if keyed and append:
-            element_stores(field, outer, ty, nodes, tokens, record_owner, owners)
+            element_stores(field, outer, ty, nodes, tokens, record_owner, owners, known=known)
             if mode != "inline":
                 raise ValueError("expected an exclusive embedded integer table")
             if stepped and ty not in (4, 5):
@@ -2047,7 +2050,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         # The caller refuses a store to a table that is not listed as revised.
         if revision:
             borrowed = copied and mode == "dynamic" and not outer["flags"]
-            if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners, borrowed):
+            if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners, borrowed, known):
                 raise ValueError("missing existing-element assignment")
             if mode != "inline" and not borrowed and not (stepped and mode == "mutable" and ty == 4) or not columns:
                 raise ValueError("expected an exclusive embedded integer table")
@@ -3303,7 +3306,7 @@ def column_slots(columns, legacy=False):
     slots = constructor("Wasm_3a_Unknown")
     for col in reversed(columns):
         if not legacy:
-            tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
+            tag = {1: "Boolean", 2: "Byte", 3: "Halfword", 4: "Dword", 5: "Word",
                    6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
             width = constructor("Wasm_3a_" + tag)
         else:

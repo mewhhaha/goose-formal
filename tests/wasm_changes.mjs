@@ -39,7 +39,7 @@ const ALIKE = [
   'Add64 Sub64 Mul64 And64 Or64 Xor64 Shl64 Shr64 ShrS64 DivS64 RemS64 DivU64 RemU64',
   'FEq32 FNe32 FLt32 FGt32 FLe32 FGe32', 'FEq64 FNe64 FLt64 FGt64 FLe64 FGe64',
   'Eq64 Ne64 Lt64 Gt64 Le64 Ge64 LtS64 GtS64 LeS64 GeS64', 'Extend32 ExtendS32', 'ReadFrame ReadSP', 'WriteFrame WriteSP',
-  'Load8 LoadS16 LoadU16', 'Extend8 Extend16 Eqz32',
+  'Load8 LoadS8 LoadS16 LoadU16', 'Extend8 Extend16 Eqz32',
 ].map(names => names.split(' '))
 
 /** Where the numbers and flags of an instruction are, also in groups of bits. */

@@ -26,8 +26,14 @@ WASM = {
         ("compare the key of the other row", "2007290300200351", "2008290300200351"),
         ("take the link of the first row", "2008290308210520092005370308", "2007290308210520092005370308"),
         ("return the link", "200729030021040c00", "200729030821040c00")],
+    "record": [
+        ("copy the key of the next row", "20052903022103", "200529030a2103"),
+        ("copy a byte of the key as the flag", "20052d0001", "20052d0002"),
+        ("add the flag as the tag", "200a20073a0008", "200a20053a0008"),
+        ("clear the link of the row", "20052003370302", "20052003370303")],
 }
-# A kept address leads to a row again only in a part that borrows, and only while the table has that row.
+# A kept address leads to a row again only in a part that borrows or that adds rows to another table,
+# and only while the table has that row.
 MACHINE = """import Base
 import ./Semantics.bend as S
 import ./Wasm.bend as W
@@ -40,6 +46,12 @@ def locals(+i: Nat) -> W.Locals:
   W.SetAt{2n,W.Lasting{row(i)},W.BaseLocals{}}
 def take(+i: Nat, rows: List<&2,List<&2,Nat>>) -> W.Flow:
   W.held_borrow(W.Get{2n},W.EmptyStack{},locals(i),W.Editing{W.Saved{},table(rows)},0n,0n)
+def held(+i: Nat, rows: List<&2,List<&2,Nat>>) -> W.Locals:
+  W.SetAt{2n,W.Lasting{W.Existing{i,W.RowData{16n,W.SliceAt{8n,W.Rows{100n,16n,W.Column{0n,0n,W.Word{},W.Unknown{}},rows}}},0n}},W.BaseLocals{}}
+def shown(+i: Nat, +growing: Nat) -> W.Locals:
+  W.shown_locals(W.Growing{growing},locals(i),W.Cell{8n,W.Inline{W.Rows{100n,16n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[5n],[6n]]}},W.Unknown{}})
+def pushed(+ls: W.Locals) -> W.Flow:
+  W.held_growing(W.Get{2n},W.EmptyStack{},ls,W.Plain{W.Saved{}},0n,0n)
 
 def there() -> {take(1n,[[5n],[6n]]) == W.Fork{True{},W.Run{locals(1n),W.Push{row(1n),W.EmptyStack{}},W.Editing{W.Saved{},table([[5n],[6n]])}},W.Trap{}} : W.Flow}:
   {==}
@@ -52,6 +64,18 @@ def path2() -> {W.opened_locals(W.SetAt{2n,row(1n),locals(1n)},W.Unknown{},W.Unk
 def path3() -> {W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
   {==}
 def path4() -> {W.held_borrow(W.Load64{},W.Push{W.Lasting{row(1n)},W.EmptyStack{}},W.BaseLocals{},W.Editing{W.Saved{},table([[5n],[6n]])},0n,0n) == W.Trap{} : W.Flow}:
+  {==}
+def path5() -> {shown(1n,48n) == held(1n,[[5n],[6n]]) : W.Locals}:
+  {==}
+def path6() -> {shown(1n,8n) == locals(1n) : W.Locals}:
+  {==}
+def path7() -> {W.retained_locals(held(1n,[[5n],[6n]]),W.Unknown{},W.Unknown{}) == locals(1n) : W.Locals}:
+  {==}
+def loaded(+ls: W.Locals, there: Bool, address: Nat, key: Nat) -> W.Flow:
+  W.Fork{there,W.Run{ls,W.Push{W.Record{address,0n,W.RowData{16n,W.Cell{0n,W.Long{key},W.Unknown{}}}},W.EmptyStack{}},W.Plain{W.Saved{}}},W.Trap{}}
+def path8() -> {pushed(held(1n,[[5n],[6n]])) == loaded(held(1n,[[5n],[6n]]),True{},116n,6n) : W.Flow}:
+  {==}
+def path9() -> {pushed(held(2n,[[5n],[6n]])) == loaded(held(2n,[[5n],[6n]]),False{},132n,0n) : W.Flow}:
   {==}
 """
 READ = """
@@ -176,7 +200,9 @@ def machine(work):
         shutil.copy(path, folder)
     source = folder / "Live.bend"
     changed = [(old, new) for old, new in (("path0() -> {take(1n,[[5n]]) == W.Fork{False{}", "path0() -> {take(1n,[[5n]]) == W.Fork{True{}"),
-                                           ("W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,locals(1n)) == locals(1n)"))]
+                                           ("W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,locals(1n)) == locals(1n)"),
+                                           ("shown(1n,8n) == locals(1n)", "shown(1n,8n) == held(1n,[[5n],[6n]])"),
+                                           ("held(2n,[[5n],[6n]]),False{}", "held(2n,[[5n],[6n]]),True{}"))]
     for old, new in [("", ""), *changed]:
         assert old in MACHINE
         source.write_text(MACHINE.replace(old, new, 1) if old else MACHINE)
