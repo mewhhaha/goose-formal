@@ -26,7 +26,7 @@ def joined(tokens, outer, name):
     """A token for both names, at the place of the second. It keeps the first for the check of the source."""
     first = tokens[outer]
     return tokens.add(**tokens[name] | {"text": f"{first['text']}.{tokens[name]['text']}",
-                                        "outer": {k: first[k] for k in ("kind", "source", "line", "column", "text")}})
+                                        "outer": {k: first[k] for k in ("source", "line", "column", "text")}})
 
 
 def with_inner(ir, root):

@@ -47,5 +47,11 @@
   {"function": "cg_callback_expression", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cg_inline_argument", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number", "cc_region_width"]},
-  {"function": "cg_forward_result_channel", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image", "cg_region_value", "+cg_result_at", "cg_result_channels"]}
+  {"function": "cg_forward_result_channel", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image", "cg_region_value", "+cg_result_at", "cg_result_channels"]},
+  {"function": "cg_push_parameter_use", "module": "codegen.goose", "auto": true, "partial": true},
+  {"function": "cg_region_call", "module": "codegen.goose", "auto": true, "partial": true},
+  {"function": "life_summary_seen", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
+  {"function": "life_summary_base_hash", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
+  {"function": "cc_field_index", "module": "codegen_c.goose", "auto": true, "partial": true},
+  {"function": "cc_is_packed", "module": "codegen_c.goose", "auto": true, "partial": true}
 ]

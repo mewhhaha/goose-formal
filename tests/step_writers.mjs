@@ -519,6 +519,52 @@ const UPDATES = {
     return Number(kind === N_CALL || regionValue(p, frozen, resultAt(p, type_id, ordinal)));
   },
   cc_flat_relative_image([p], id) { return Number(flat(p, id)); },
+  // The name of a field in a record inside another one has both names.
+  cg_push_parameter_use([m, use]) {
+    const at = m["batch.parameter_uses_len"];
+    put(m["batch.parameter_uses"], at, {...use});
+    m["batch.parameter_uses_len"] = exact(at + 1n);
+  },
+  cg_region_call([m, f], callee, node) {
+    if (!m.regions_enabled || callee < 0n) return;
+    const call = {caller: f.function_index, callee, live: f.region_live, node, next: -1n};
+    if (!m["batch.active"]) { m.region_calls.push(call); return; }
+    const rows = m["batch.calls"], index = m["batch.calls_len"];
+    if (index === BigInt(rows.length)) rows.push(call);
+    else { at(rows, index); rows[Number(index)] = call; }
+    m["batch.calls_len"] = exact(index + 1n);
+  },
+  life_summary_seen([l, effect], index) {
+    Object.assign(at(l.summaries, index), {
+      places: effect.places, refs: effect["value.refs"], contents: effect["value.contents"], place: effect["value.place"],
+    });
+  },
+  life_summary_base_hash([effect], site) {
+    let hash = exact(site + 1n) * 14029467366897019727n ^ effect.kind * 1609587929392839161n ^ (effect.cell + 1n) * 9650029242287828579n ^
+      (effect["value.type_id"] + 1n) * 12682985525061530331n ^ (effect.field + 2n) * 6364136223846793005n;
+    if (site < -1n) hash ^= 0x9e3779b97f4a7c15n;
+    if (effect.kind === 4n) hash ^= effect.places * 2870177450012600261n;
+    return word64(hash);
+  },
+  cc_field_index([f], field) {
+    const indices = f["layout.field_indices"];
+    return field < 0n || field >= BigInt(indices.length) ? -1n : at(indices, field).value;
+  },
+  cc_is_packed([f], id) {
+    const packed = f["layout.packed_structs"];
+    return Number(id >= 0n && id < BigInt(packed.length) && at(packed, id).value !== 0n);
+  },
+  inner_sum([o]) { return o["part.open"] ? exact(o["part.count"] + o.count) : exact(o["tail.count"] - o.total); },
+  inner_key([o], i) {
+    const rows = o["part.rows"];
+    return i < 0n || i >= BigInt(rows.length) ? -1n : at(rows, i).key;
+  },
+  inner_note([o], key) {
+    const place = BigInt(o["part.rows"].length);
+    if (o["part.open"]) o["part.rows"].push({key, next: -1n, on: 0n});
+    o["part.last"] = place;
+    o.count = o["part.count"];
+  },
   cc_tuple_channels([p], id) { return Number(channels(p, id)); },
   cc_indirect([p], id) { return Number(indirect(p, id)); },
   cc_helper_indirect([p], id) {
@@ -1283,6 +1329,13 @@ const COMMON = {
   cc_indirect: FRAMES,
   cc_result_indirect: RESULTS,
   cc_tuple_channels: RESULTS,
+  inner_key: {arguments: [0n, 1n, 2n, 3n, 4n]},
+  cg_push_parameter_use: {"batch.parameter_uses_len": [0n, 1n, 2n, 3n, 4n, 5n]},
+  cg_region_call: {arguments: [0n, 1n, 7n, -1n], "batch.calls_len": [0n, 1n, 2n, 3n, 4n]},
+  life_summary_seen: {arguments: [0n, 0n, 1n, 2n]},
+  life_summary_base_hash: {arguments: [-3n, -2n, -1n, 0n, 9n], kind: [0n, 4n, 4n, 5n]},
+  cc_field_index: {arguments: [0n, 1n, 2n, 3n, 4n]},
+  cc_is_packed: {arguments: [0n, 1n, 2n, 3n, 4n]},
   cc_flat_relative_image: {
     ...RESULTS, kind: [TY_STRUCT, TY_STRUCT, TY_REF, TY_REF, TY_REF, TY_INT, TY_BOOL, TY_ARRAY], pool: [-1n, 0n, 0n, 1n], declaration: [0n, 1n],
     size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
@@ -1325,7 +1378,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.

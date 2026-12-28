@@ -1873,6 +1873,27 @@ The code copies a row of eight bytes from the stack with one load and one store 
 `CopyEight` stands for this pair and has its encoding. It copies the staged cells from the frame to the free row
 and faults everywhere else. `tests/record_writers.py` changes such bodies in compiled functions of the compiler.
 
+A row that the code builds on the stack can hold minus one in a column of 32 or 64 bits. The machine keeps it as
+all ones of that width (`Limit{True{},0n}`, `AllOnes32{}`), and a copy of the row into a table writes
+`2^32 - 1` or `2^64 - 1` there. Any other number that the frame doesn't keep still faults.
+
+### Reading the fields of a record inside another one
+
+`m.batch.active` reads a field of the record that lies in the field `batch` of `m`. If no other rule reads a
+function, both readers put the fields of the inner record in the place of `batch`, with names such as
+`batch.active`, and take each use for a member of `m`. `trusted/records.py` and `src/records.goose` do this
+independently, before module variables and names for slices are looked at. The checked IR itself doesn't change.
+
+- A field lies at the sum of both offsets. The capture requires that all fields of the resulting record follow
+  each other without a gap, so an offset or a field that differs is refused.
+- Every use of the inner record has to be a field access. If a function assigns it, passes it on or lends it,
+  its fields stay hidden, and so do records two levels deep and records in or with a `root` declaration.
+- A name of two parts keeps the place of the first part. The source check looks for both names in the source.
+- The receipt marks this reading, and its saved rows list the fields that were replaced.
+
+[Tests](../tests/inner_records.py) give each use another field, place or name, change the compiled code of
+[three small functions](../examples/inner_records), and compare which functions both readers refuse.
+
 ### Updating a record inside another record
 
 [`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
