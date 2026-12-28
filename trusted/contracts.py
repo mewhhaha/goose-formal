@@ -415,6 +415,7 @@ def known_call(expr, args):
             if ty == known.get("written"):
                 receiver = args[value][1]
             continue
+        require(ty != 2, f"{name} takes an i8, which a condition can't ask about")
         kind, term = condition(value, args)
         wanted = {1: "bit", 4: "i32", 5: "i64", 12: "bytes"}.get(ty, "word")
         require(kind == wanted or wanted == "i64" and type(value) is int and 0 <= value < 1 << 63,

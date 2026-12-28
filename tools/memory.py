@@ -26,6 +26,7 @@ LARGE = {
     "check_effect_remove": 6,
     "operation_reject_if": 10,
     "cg_mark_regions": 10,
+    "check_flow_set_full": 8,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn_at cg_sp_call_fix

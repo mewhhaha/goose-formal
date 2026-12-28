@@ -1388,6 +1388,11 @@ rows stay the same until the part closes. The address then drops them, and the n
 part has to look again. An address in the table that grows gets no rows, so the
 part cannot read through it.
 
+A store can also change an `i8` column of an old row, as in `retag` of the same
+example. The runner stores the value's low byte, and only into a column of
+bytes: a column of flags is read as zero or one, so it takes nothing else.
+Both readers accept only the name of an `i8` or an `i8` column as the value.
+
 A push can write the columns of a new row directly into the space that it
 reserved, without a copy in the stack frame. The runner takes these stores only in
 the order of the columns, each with the width of its column. The last one has
@@ -2653,6 +2658,24 @@ same call:
 - The function's own proof takes its records to be apart. The reader refuses
   a call where another argument could show the changed record, such as a
   record inside it or a view of bytes.
+- A function that is read one statement at a time can take an `i8`. The
+  function's own proof starts from a value whose sign is extended, and the
+  machine faults if the caller's code passes another number. For the other short
+  numbers it doesn't check the width. A number that is too large asks another
+  question than the source, so the two answers can't be proved equal, but this
+  finds nothing if the caller never uses the answer.
+- The `i32` constant minus one, and a `u32` constant above 8191 that is written
+  as an argument, are no arguments that the model can pass. Both sides fault
+  there, so a partial proof would say nothing about such a call. No listed
+  function has one.
+- The proof of a called function starts from values of its parameters' types. A
+  local of the machine doesn't know them, and holds the constants zero and one
+  as flags. So the declaration of the call says how each argument is taken: as a
+  bool, as an `i8`, as another number (a flag then means zero or one), or as a
+  slice or a buffer (`taken_as` in `trusted/known.py`, `taken_slot` in the
+  machine). A bool only takes a flag, an `i8` only a flag or a value whose sign
+  is extended. The kernel builds the same declaration from the parameters and
+  compares it.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
 

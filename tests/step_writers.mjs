@@ -173,10 +173,18 @@ function prefix(p, id) {
   return count < 256n ? 1 : count < 65536n ? 2 : count < 1n << 32n ? 4 : 8;
 }
 // Append a row to a list that is linked by numbers. Its two ends stand in another record.
+// Changes a signed byte and a flag of a row of examples/live_rows.
+function retag(b, i, tag, on) {
+  const fact = at(b.facts, i);
+  if (fact.tag === tag) return;
+  if (fact.on) b.notes.push(fact.key);
+  Object.assign(fact, {tag, on});
+}
+
 // Keeps what the variable was if its branch began after it, and lists a new narrowing.
-function flow(c, id, assigned, maybeassigned, narrowed) {
-  const v = at(c.variables, id);
-  if (v.assigned === assigned && v.maybeassigned === maybeassigned && v.narrowed === narrowed) return;
+function flow(c, id, assigned, maybeassigned, narrowed, linear = {}) {
+  const v = at(c.variables, id), next = {assigned, maybeassigned, narrowed, ...linear};
+  if (Object.entries(next).every(([name, value]) => v[name] === value)) return;
   if (v.born < c.flow_stamp) {
     const {lin_state, lin_empty, lin_claim, lin_at} = v;
     c.flow_trail.push({variable: id, assigned: v.assigned, maybeassigned: v.maybeassigned, narrowed: v.narrowed, lin_state, lin_empty, lin_claim, lin_at});
@@ -190,7 +198,7 @@ function flow(c, id, assigned, maybeassigned, narrowed) {
     }
     c.narrowed_count++;
   }
-  Object.assign(v, {assigned, maybeassigned, narrowed});
+  Object.assign(v, next);
 }
 function link(rows, list, value) {
   const id = BigInt(rows.length);
@@ -801,6 +809,21 @@ const UPDATES = {
   check_binding_push([c, list, value]) { link(c.binding_work, list, value); },
   check_interval_push([c, list, value]) { link(c.interval_work, list, value); },
   check_flow_set([c], id, assigned, maybe, narrowed) { flow(c, id, assigned, maybe, narrowed); },
+  check_flow_set_full([c], id, assigned, maybe, narrowed, lin_state, lin_empty, lin_claim, lin_at) {
+    flow(c, id, assigned, maybe, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
+  },
+  lin_set([c], id, lin_state, lin_empty, lin_claim, lin_at) {
+    const {assigned, maybeassigned, narrowed} = at(c.variables, id);
+    flow(c, id, assigned, maybeassigned, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
+  },
+  lin_clear_empties([c]) {
+    if (!c.linear_used) return;
+    c.variables.forEach((row, i) => {
+      if (!(row.linear || row.linear_borrow) || row.lin_empty === 0n) return;
+      const {assigned, maybeassigned, narrowed, lin_state, lin_claim, lin_at} = row;
+      flow(c, BigInt(i), assigned, maybeassigned, narrowed, {lin_state, lin_empty: 0n, lin_claim, lin_at});
+    });
+  },
   check_set_assigned([c], id, assigned, maybe) { flow(c, id, assigned, maybe, at(c.variables, id).narrowed); },
   check_set_narrowed([c], id, narrowed) {
     const {assigned, maybeassigned} = at(c.variables, id);
@@ -1100,6 +1123,12 @@ const UPDATES = {
     if (BigInt.asIntN(64, key) > BigInt.asIntN(64, b.last)) b.log.push({key, tag, on});
     fact.key = 0n;
     return BigInt(b.log.length);
+  },
+  retag([b], i, tag, on) { retag(b, i, tag, on); },
+  retag_both([b], i, j, tag) {
+    retag(b, i, tag, true);
+    retag(b, j, tag, false);
+    b.last = j;
   },
   share([b], i, j, n) {
     const row = at(b.rows, i), other = at(b.rows, j);
@@ -1553,7 +1582,12 @@ const COMMON = {
     storage: [0n, 1n], size: [-1n, 0n, 1n, 12n, 300n], align: [0n, 1n, 4n, 8n, 16n],
   },
   record: {rows: 3, arguments: [0n, 1n, 2n]},
+  retag: {rows: 3, arguments: [0n, 1n, 2n, 255n]},
+  retag_both: {rows: 3, arguments: [0n, 1n, 2n, 255n]},
   check_flow_set: FLOWS,
+  check_flow_set_full: FLOWS,
+  lin_set: FLOWS,
+  lin_clear_empties: FLOWS,
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
   cc_transfer_width: WIDTHS,
@@ -1580,7 +1614,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {record: 17000, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1923,7 +1957,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       fault = true;
     }
     if (example) assert.equal(answer, example[1]);
-    const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
+    const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(params[i] === 2 ? BigInt.asIntN(8, v) : v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
       .map(type => /^(const )?([iu]\d+|bool)(\[:\])?$/.test(type) ? passed.shift() : given.shift());
