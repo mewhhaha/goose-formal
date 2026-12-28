@@ -3039,6 +3039,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(", "); expr(c, n.third, work, out); out.push(')');
     } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next == -1 && ir.nodes[n.first].ty == n.ty {
         expr(c, n.first, work, out);
+    } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next == -1 && ir.nodes[n.first].ty == I32 && n.ty == I64 {
+        // An arm with an i32 beside one with an i64. Goose widens it without a node of its own.
+        out.append("S.widen32("); expr(c, n.first, work, out); out.push(')');
     } else {
         reject(ir, n, "unsupported expression");
     }
@@ -3539,7 +3542,7 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if ir.types[expected.ty].kind == 7 {
         // The result is the value of a row, since nothing here changes a table.
         let value = ir.nodes[ret.first];
-        if work.ordinal == 0 || ir.steps || !const_row(ir, expected.ty) || expected.next >= 0 || c.cell >= 0 ||
+        if work.ordinal == 0 || !const_row(ir, expected.ty) || expected.next >= 0 || c.cell >= 0 ||
            (value.kind != N_CALL && row_value(ir, value) < 0) {
             reject(ir, ret, "expected a query that returns one row of a table");
         }
@@ -13466,7 +13469,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 continue;
             }
             if n.kind == N_VARIABLE {
-                if n.right < 0 || (n.ty != I64 && !(ir.steps && step_input(n.ty))) ||
+                if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_input(n.ty) || n.ty == I16 || n.ty == U16))) ||
                    (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || (ir.nodes[n.right].ty != n.ty && !widens_name(ir, n)) {
                     reject(ir, n, "expected an immutable i64 name");
                 }
