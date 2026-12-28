@@ -1382,7 +1382,7 @@ part cannot read through it.
 A store can also change an `i8` column of an old row, as in `retag` of the same
 example. The runner stores the value's low byte, and only into a column of
 bytes: a column of flags is read as zero or one, so it takes nothing else.
-Both readers accept only an `i8` parameter or an `i8` column as the value.
+Both readers accept only the name of an `i8` or an `i8` column as the value.
 
 A push can write the columns of a new row directly into the space that it
 reserved, without a copy in the stack frame. The runner takes these stores only in
@@ -2643,9 +2643,11 @@ same call:
   a call where another argument could show the changed record, such as a
   record inside it or a view of bytes.
 - A function that is read one statement at a time can take an `i8`. The
-  machine then passes on only a value whose sign the caller's code extended,
-  because the function's own proof starts from such a value. Any other number
-  in its place has no answer.
+  function's own proof starts from a value whose sign is extended. If the
+  caller's code passes another number, the machine looks up another question
+  than the source, so the two answers can't be proved equal. This finds
+  nothing if the caller never uses the answer. The same holds for the other
+  short numbers: the machine doesn't check an argument's type by itself.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
 
