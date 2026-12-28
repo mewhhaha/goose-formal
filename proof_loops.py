@@ -1148,6 +1148,8 @@ class Loop(Search):
 
     def by_side(self, sides, simple, proof):
         """The proof about two programs from the proof about what they evaluate to, each in laws of its own."""
+        if self.kind != "S.Value":
+            return proof
         reached = [self.ran_to(x, y) for x, y in zip(sides, simple)]
         return call("Unfold.evaluated_sides", *map(self.text.show, (*sides, *simple)), *reached, proof)
 
