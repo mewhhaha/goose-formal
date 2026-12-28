@@ -1379,6 +1379,15 @@ number of rows that the table has now, and faults if the row is gone. The
 address is still right then, because a receipt assumes for each table that grows
 that its base stays where it is. A new round of a loop forgets these addresses.
 
+The part of a push can also read a row of another table through a kept address, as
+`record` does in the [example](../examples/live_rows/rows.goose). When this part
+opens, the address takes along the rows that the other table has now. A read
+compares the index with their number, and the row size with the size that the
+address was computed with. No store in this part can reach another table, so these
+rows stay the same until the part closes. The address then drops them, and the next
+part has to look again. An address in the table that grows gets no rows, so the
+part cannot read through it.
+
 A push can write the columns of a new row directly into the space that it
 reserved, without a copy in the stack frame. The runner takes these stores only in
 the order of the columns, each with the width of its column. The last one has

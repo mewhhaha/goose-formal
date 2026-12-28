@@ -1,6 +1,8 @@
 // Names for rows of a table that changes while the name is in use.
 struct Row { key: i64, next: i64, uses: i32, on: bool }
-root struct Book { count: i64, last: i64, rows: Row[>..], notes: i64[>..] }
+struct Fact { tag: i8, on: bool, key: i64 }
+struct Entry { key: i64, tag: i8, on: bool }
+root struct Book { count: i64, last: i64, rows: Row[>..], notes: i64[>..], facts: Fact[>..], log: Entry[>..] }
 
 // Writes a row, so the name of its caller can lead to another number afterwards.
 fn stamp(b: Book&, i: i64, key: i64) {
@@ -27,10 +29,20 @@ fn share(b: Book&, i: i64, j: i64, n: i64) -> i64 {
     return r.key;
 }
 
+// Adds a row to one table while the name leads to a row of another table.
+fn record(b: Book&, i: i64) -> i64 {
+    let f: const Fact& = b.facts[i];
+    if f.key > b.last { b.log.push(Entry { key: f.key, tag: f.tag, on: f.on }); }
+    b.facts[i].key = 0;
+    return b.log.len;
+}
+
 fn main() {
-    var b = Book { count: 0, last: 0, rows: [], notes: [] };
+    var b = Book { count: 0, last: 0, rows: [], notes: [], facts: [], log: [] };
     b.rows.push(Row { key: 1, next: 1, uses: 2, on: false });
     b.rows.push(Row { key: 5, next: 1, uses: 2, on: true });
     b.rows.push(Row { key: 6, next: 0, uses: 2, on: true });
     print(follow(b, 0, 7), follow(b, 1, 9), share(b, 1, 1, 4), share(b, 2, 0, 3), b.count, b.last);
+    b.facts.push(Fact { tag: -3, on: true, key: 8 });
+    print(record(b, 0), b.log[0].tag);
 }

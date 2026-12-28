@@ -301,6 +301,14 @@ def stored(+xs: List<&2,Nat>, +at: Nat, r: Rest, +top: Nat, +t: Trail, +ls: W.Lo
            W.Run{ls,s,W.Writing{sp,buf,ys,n,pos,cap,W.Area{top,_,W.Image{a,b,c,zs}}}},W.Trap{}} : W.Flow}
       {==}
 
+# No column of flags waits for this byte.
+def stored_byte(+x: Nat, +at: Nat, r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) ->
+  {W.write_byte(x,at,ls,s,state(r,top,t)) == put([x],at,r,top,t,ls,s) : W.Flow}:
+  match r:
+    case Rest{+sp,+buf,+ys,+n,+pos,+cap,Bare{}}: stored([x],at,Rest{sp,buf,ys,n,pos,cap,Bare{}},top,t,ls,s)
+    case Rest{+sp,+buf,+ys,+n,+pos,+cap,Constant{+a,+b,+c,+zs}}:
+      stored([x],at,Rest{sp,buf,ys,n,pos,cap,Constant{a,b,c,zs}},top,t,ls,s)
+
 # The stores into a frame, and the bytes that each one writes.
 type Save is Data:
   Byte{value: Nat}
@@ -345,9 +353,9 @@ def operands(k: Save, at: Nat, s: W.Stack) -> W.Stack:
 def write(k: Save, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack, +m: Nat) ->
   {W.step(save(k),operands(k,at,s),ls,state(r,top,t),m) == put(data(k),at,r,top,t,ls,s) : W.Flow}:
   match k:
-    case Byte{+x}: stored([x],at,r,top,t,ls,s)
+    case Byte{+x}: stored_byte(x,at,r,top,t,ls,s)
     case Bit{+b}: stored([Bool.pick(Nat,b,1n,0n)],at,r,top,t,ls,s)
-    case Low{+x}: stored([B.low(8n,B.low(32n,x))],at,r,top,t,ls,s)
+    case Low{+x}: stored_byte(B.low(8n,B.low(32n,x)),at,r,top,t,ls,s)
     case Pair{+x,+y}: stored([x,y],at,r,top,t,ls,s)
     case Zeros{}: stored([0n,0n],at,r,top,t,ls,s)
     case WideBit{+b}: stored([Bool.pick(Nat,b,1n,0n),0n],at,r,top,t,ls,s)

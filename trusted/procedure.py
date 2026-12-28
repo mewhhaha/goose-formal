@@ -87,7 +87,7 @@ SAME = {"Eqz32", "Eqz64", "Wrap64", "Extend32", "ExtendS32", "Extend8", "Extend1
 POP = {"Drop", "BrIf", "RestoreAliases", "WriteFrame"}
 STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreBytes32", "StoreBytes64",
          "StoreNext64", "StoreField", "StoreF32", "StoreF64"}
-LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
+LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS8", "LoadS16", "LoadField"}
 END = {"Br", "Abort", "DeadCall", "Unreachable"}
 
 
@@ -378,7 +378,7 @@ class Planner:
         self.homes = {}
         # Whether a part closes while the code still needs the address of a row,
         # and whether the locals with such addresses keep them.
-        self.lost = self.retains = False
+        self.lost = self.retains = self.gone = self.early = False
         # Locals that a part bound to the open buffer.
         self.bound = set()
 
@@ -568,6 +568,9 @@ class Planner:
             done = done and not (part == HOLDING and next((i["parts"][0] for i in run[n:] if i["parts"]), None) == part)
             if item["parts"] and (item["parts"][0] != part or done):
                 return n, item["parts"][0]
+            if self.early and part and part[0] in ("Growing", "Reading") and n + 1 < len(run) and run[n + 1]["rows"] - item["rows"]:
+                # These parts don't say which row the address leads to.
+                return n, CELLS
             # The part of a finished push can't read another table.
             if done and (part == HOLDING or item["loaded"] or item["uses"] - {part[1]}):
                 # The part that replaces a row has to see the header of its table.
@@ -599,7 +602,9 @@ class Planner:
 
         def switch(new, at):
             held = self.header(items[at:], list(after), new, code) if at < len(items) else None
-            self.lost |= at < len(items) and self.forgets(items[at:], list(after))
+            forgets = at < len(items) and self.forgets(items[at:], list(after))
+            self.lost |= forgets
+            self.gone |= forgets and any(self.homes.get(i, CELLS)[0] == "Growing" for i in items[at]["rows"])
             # A local bound to the buffer follows it as long as only the buffer's parts are open.
             self.bound = (self.bound | {held[0]} if held else self.bound) if new == BYTES else set()
             steps.append(["Rebind", (new, *held)] if held else ["Retain" if self.retains else "Switch", new])
@@ -676,7 +681,7 @@ class Planner:
                             cut = n + 1
                     while cut < want and run[cut]["height"]:
                         cut += 1
-                    if self.forgets(items[i + cut:], list(after)):
+                    if not self.early and self.forgets(items[i + cut:], list(after)):
                         # Open the part before the address of the row is computed.
                         start = max((n + 1 for n in range(k, cut) if run[n]["parts"]), default=k)
                         cut = next((n for n in range(cut - 1, start - 1, -1) if not run[n]["height"]
@@ -864,8 +869,17 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         steps, _ = planner.steps(items, None, code)
         if planner.lost and any(LIVE.search(text) for text in captured.definitions):
             # The code keeps the address of a named row for a later part.
-            planner.retains, planner.opened, planner.homes, planner.bound = True, opened, {}, set()
+            planner.retains, planner.opened, planner.homes, planner.bound = True, dict(opened), {}, set()
             steps, _ = planner.steps(items, None, code)
+            if planner.gone:
+                # The address of the row has to be known before the part of a push opens.
+                planner.early, planner.opened, planner.homes, planner.bound = True, dict(opened), {}, set()
+                for item in items:
+                    if item["inside"] is not None:
+                        break
+                    # The prologue alone doesn't need the new row.
+                    item["parts"] = [READING if p[0] == "Growing" and not item["published"] else p for p in item["parts"]]
+                steps, _ = planner.steps(items, None, code)
         steps = term(steps)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
