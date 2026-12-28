@@ -923,6 +923,14 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, high, call("Unfold.negative", show(x)))
 
     def step(self, left, right):
+        if (self.kind == "Bool" and left.name == UNLESS and left.args[0].name == "reached"
+                and right == Term(".True")):
+            guarded = left.args[0].args[0]
+            if (proof_guards.is_guard(guarded) and guarded.args[1] != proof_guards.TRUE
+                    and self.last(guarded.args[0]).name == "Goose_3a_descend"):
+                # The nested call still needs the same entry walk. Splitting
+                # after consuming it would lose the condition for that call.
+                return proof_guards.nested(self, guarded, left.args[1])
         if self.plan.narrow and self.kind == "S.Value" and (parts := self.only(left, right)):
             x, y = parts
             fact = call("Equal.sym", self.kind, self.text.show(x), self.text.show(y), self.prove(x, y))
@@ -4057,14 +4065,14 @@ class Opened:
 
         return rebuilt(term, stop=stop)
 
-    def compare(self, wanted):
+    def compare(self, wanted, *, nested=False):
         """Prove that both programs agree if every condition holds, and say it about the trees."""
         plan, name, show = self.plan, self.name, Rounds({}, "", "").show
         given = ", ".join(self.params)
         closed = [self.run(self.close(tree)) for tree in self.expanded]
         asked = self.close(plan.normal(wanted))
         types = {**{v.name[1:]: "G.Expr" for v in self.loops.values()}, **self.params}
-        out = [proof_guards.compare(plan, types, asked, *closed, name=name + "_open")]
+        out = [proof_guards.compare(plan, types, asked, *closed, name=name + "_open", nested=nested)]
         there = show(Term("reached", (wanted,)))
         decide = lambda a, b: f"{{decide({there},{a},{b}) == {b} : S.Value}}"
         checked, plain = (f"G.eval({show(tree)},{show(self.inputs)},{show(self.policy)})" for tree in self.trees)
@@ -4119,8 +4127,10 @@ def guards(plan, params, source, present, allowed):
             plan.asking, plan.given = False, {}
     given = ", ".join([names, *held])
     on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({given}))" if allowed else f"asks({names})"
-    return [proof_guards.LEMMAS, asks,
-            *(opened.compare(wanted) if opened else [proof_guards.compare(plan, params, wanted, checked, plain)]),
+    nested = "asks_both(" in asks
+    lemmas = proof_guards.LEMMAS + (proof_guards.NESTED if nested else "")
+    return [lemmas, asks,
+            *(opened.compare(wanted, nested=nested) if opened else [proof_guards.compare(plan, params, wanted, checked, plain)]),
             f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
             + ("  +ok = ok\n" if held else "") + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
 

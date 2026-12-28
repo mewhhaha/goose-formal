@@ -37,7 +37,7 @@ LARGE = {
         cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
         cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body
         cg_sp_call_newnode cg_sp_dropnode cg_sp_slot_addr cg_ws_clear_pending life_body_or_globals life_depth_note
-        life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_accept ws_pack
+        life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_next ws_pack
     """.split(), 5),
     "lex_float_integer": 5,
     "source_spmd_find_file": 4,
@@ -52,7 +52,7 @@ LARGE = {
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
     "opt_add_bits": 4,
-    "parse_next": 4,
+    "parse_accept": 7,
     "validation_c_nested_ref": 5,
     "wchk_add_mdep": 4,
 }

@@ -2903,7 +2903,12 @@ At the end it refreshes from the **old** position.
 [`parse_accept`](../examples/loops/parse_accept.json) needs these checks
 only for a match. With a half-angle pending it compares the requested
 kind with 40, the kind of `>`. A mismatch leaves every field unchanged,
-even at the largest signed position. The
+even at the largest signed position.
+
+The optimizer can inline these helpers. The source proofs still check
+their calls. `parse_next` proves the entry condition for `parse_refresh`
+on the cursor it actually passes. `parse_accept` checks both that nested
+call and the call to `parse_next` on a match. The
 [cursor tests](../tests/parse_entries.py) check the guard, the result
 and the entire projected cursor.
 
