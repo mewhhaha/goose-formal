@@ -253,7 +253,7 @@ class Rounds(Text):
             return f"W.looped_within({code}, {flow}, {m}, {budget})"
         if term.name == "Wasm_3a_run__looped":
             # The theorem writes these numbers without names, and the kernel would run the function for each spelling.
-            return call("W.run_looped", *(f"{x.args[0]}n" if x.name == "#" else self.show(x) for x in term.args))
+            return call("W.run_looped", *map(self.unnamed, term.args))
         return super().plain(term)
 
     def nameable(self, term):
@@ -292,6 +292,10 @@ class Rounds(Text):
 
     # Numbers from here on get a name beside these names, and the step from one definition to the next.
     LARGE, GAP = 100, 32
+
+    def unnamed(self, term):
+        """The text of a term, or a number without a name."""
+        return f"{term.args[0]}n" if term.name == "#" else self.show(term)
 
     def number(self, term):
         """The name of a large number. The kernel reads each number as nested successors, thousands in every goal."""
@@ -1321,8 +1325,8 @@ class Loop(Search):
         resting = Term(".Wasm_3a_Resting", (Term(".Wasm_3a_EmptyStack"), ls, Term("#", (0,)), room))
         walk = Term(".Wasm_3a_Walk", (resting, copies, plan, Term(".Nil")))
         state = Term(LOOPED, (depth, turns, Term(".Wasm_3a_End"), size, walk, size, record.args[0], record.args[2], keys, m, limit))
-        inputs = [*term.args, record.args[0], *record.args[2].args, *parts, record.args[2]]
-        return state, call("Unfold.begins", *map(show, inputs), *["{==}"] * 8)
+        inputs = [record.args[0], *record.args[2].args, *parts, record.args[2], room, limit]
+        return state, call("Unfold.begins", *map(self.text.unnamed, term.args), *map(show, inputs), *["{==}"] * 10)
 
     def around_hole(self, kind, left, right, name="hole"):
         """The goal about two sides with a variable in the place of one part."""
