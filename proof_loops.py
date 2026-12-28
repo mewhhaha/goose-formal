@@ -264,17 +264,23 @@ class Rounds(Text):
     def show(self, term):
         if self.closing is not None and term.name == "Goose_3a_descend" and loop_body(term):
             return f"G.descend({self.show(term.args[0])}, {self.show(term.args[1])}, {self.closed.format(loop_number(self.closing, term.args[2]))})"
-        if term.name == "#" and self.pieces is not None and not self.whole and self.LARGE <= term.args[0] < 1 << 14:
+        if term.name == "#" and self.apart is not None and not self.whole and self.LARGE <= term.args[0] < 1 << 14:
             return self.number(term)
         kind = PIECES.get(term.name) or self.more.get(term.name)
         if self.pieces is not None and kind and term not in self.names and not self.closes(term) and term.name not in self.inline:
             free = unbound(term) if self.more else variables(term)
             inputs = {**self.inputs, **self.params, **self.holes} if self.more else self.inputs
-            if term not in self.pieces and free <= set(inputs) and not (self.spelled or self.whole):
+            if self.apart is not None and term not in self.pieces and free <= set(inputs) and not (self.spelled or self.whole):
                 # A name for the whole proof cannot use the names of this text.
                 Rounds.apart.show(term)
             elif term not in self.pieces and free <= set(inputs):
                 text = super().show(term)
+                if self.prefix and re.search(rf"\b{self.prefix}_part\d", text):
+                    # A name for the whole proof stands before the names of this text.
+                    apart = Rounds(self.params, "", self.local, self.types)
+                    apart.holes = self.holes
+                    self.names[term] = apart.show(term)
+                    return self.names[term]
                 args = [p for p in inputs if p in free]
                 formal = ", ".join(f"+{p}: {inputs[p]}" for p in args)
                 name = f"piece{len(self.pieces)}"
@@ -4304,6 +4310,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     Rounds.inline = ()
     Rounds.listed = any("work_list" in fn for fn in capture.evidence["functions"])
     Rounds.stepped, Rounds.pieces, Rounds.whole, Rounds.more = bool(capture.emission), None, False, {}
+    Rounds.apart = None
     if callee:
         plan.callee = callee
         book.opaque |= callee.opaque
