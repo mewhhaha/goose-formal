@@ -2673,6 +2673,9 @@ fewer between its two ends, so the number of rows is enough.
 The loop of `parse_refresh`, `parse_next` and `parse_accept` goes one token further in each round.
 In `life_nearest_recursive_slow` the second loop follows the same chain as the
 first and changes other columns of its rows, so the chain stays the same.
+`validation_checkfree` gives up after 64 steps along a chain. If a chain with
+a cycle lies in a table of fewer than 64 rows, the source has an answer after
+the limit, and the theorem says nothing about that input.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.
