@@ -4007,9 +4007,13 @@ def eligible(capture):
 
 
 def requests_agreement(capture, source):
-    """A manual total proof can import just the induction for a query with a local list."""
-    return (eligible(capture) and "work_list" in capture.evidence["functions"][0] and not capture.emission
-            and not proof_calls.eligible(capture)
+    """Let a manual total proof import the source and machine inductions."""
+    entry = capture.evidence["functions"][0]
+    writer = capture.emission or {}
+    table = (writer.get("procedure") and writer.get("steps") and writer.get("revises")
+             and not writer.get("calls") and not capture.known)
+    local = "work_list" in entry and not writer
+    return (eligible(capture) and (local or table) and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
 
 
@@ -4193,6 +4197,12 @@ def witness(plan, capture, condition):
     limits = [n for n in dict.fromkeys(proof_search.literals(condition)) if n < 64]
     width = 1 + max([0, *(t.args[0] for t in terms(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))))
                           if t.name == "#" and t.args[0] < 256)])
+    # A member ordinal selects a table, not a column. For example, member
+    # 236 in a guard on Lifetimes otherwise makes a 237-cell witness for
+    # a three-column row. Each negative cell expands during conversion.
+    columns = [x["ordinal"] for t in capture.tables.values() for x in t["columns"]]
+    if columns and not capture.row_slices:
+        width = min(width, 1 + max(columns))
     # The kernel would write out a constant such as -2, so the condition is met for any such constant.
     edges = {}
     tree = edged(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))), edges)
@@ -4230,7 +4240,6 @@ def witness(plan, capture, condition):
         return any(reverse(arg) for arg in expr[1:])
 
     def hits():
-        columns = [x["ordinal"] for t in capture.tables.values() for x in t["columns"]]
         count = 1 + max(columns, default=0)
         empty = pack([pack([zero] * count)])
         zeroes = [empty if c is rows else c[0] for c in choices]

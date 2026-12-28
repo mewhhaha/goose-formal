@@ -1,7 +1,12 @@
 """A fill in the final conditional has no source rounds of its own."""
 import json
+import sys
 
 from changes import checked_rows, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from proof_terms import wrap
+from stack_scan import table
+from step_entries import outcome
 from trusted import capture, kernel
 from trusted.loops import guarded_call
 
@@ -72,7 +77,48 @@ MUTATIONS = [
 ]
 
 
+def examples(book):
+    # The source compares full words. Keep two adjacent duplicates, a
+    # nontrivial gap and a negative sentinel in the same set of cases.
+    cases = [
+        ([], 1), ([0], 0), ([1], 0), ([0, 0], 1),
+        ([1, 2, 1, 3, 1], 1), ([3, 3, 2, 2, 3, 4], 3),
+        ([4, 5, 6, 6], 6), ([5, 5, 5], 5), ([-1, 1, 0], -1),
+        ([-1, 1, -1, 3], 1), ([-(1 << 63), 2], -(1 << 63)),
+        ([0, 1 << 32, 0], 0), ([(1 << 63) - 1, 4], (1 << 63) - 1),
+        ([2, 8, 2, 9], (1 << 64) + 2),
+    ]
+
+    def atom(name, *args):
+        return wrap("Semantics_3a_" + name, *args)
+
+    def data(xs):
+        return table(*[(v % (1 << 64),) for v in xs])
+
+    fuel, size, limit = book.fuel, book.nodes, sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(limit, 20000))
+        for values, raw in cases:
+            key = raw % (1 << 64)
+            after = [v for v in values if key >= 1 << 63 or v != key]
+            inputs = data(values), raw
+            result = atom("Field", 116, atom("Table", data(after)), atom("EmptyRecord"))
+            allowed = atom("Good", atom("Bit", wrap("True")))
+            for fn, want in (("Requires_3a_entry", allowed), ("Capture_3a_tree", atom("Good", result))):
+                book.fuel, book.nodes = fuel, size
+                assert outcome(book, inputs, fn) == book.quote(want), (fn, values, raw)
+            for fn, arg, want in (("Model_3a_run", raw, atom("Good", result)), ("LAWS_3a_output", key, result)):
+                book.fuel, book.nodes = fuel, size
+                assert book.quote(book.invoke(fn, (inputs[0], arg))) == book.quote(want), (fn, values, raw)
+    finally:
+        sys.setrecursionlimit(limit)
+    print("Checked", len(cases), "complete compactions")
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert {"total", "satisfiable", "compiled"} <= set(receipt["checks"]) and "partial" not in receipt
+    assert "compacted" in receipt["claims"] and "LoopAgreement.bend" in receipt["artifacts_sha256"]
     controls(folder, receipt["wasm"])
+    examples(ClosedBook((folder / "Proof.bendtt").read_text()))
     reject_wasm(folder, receipt, MUTATIONS, "BACKEND.runs")

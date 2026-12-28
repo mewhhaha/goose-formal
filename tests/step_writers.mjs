@@ -198,6 +198,7 @@ function append(p, parent, child) {
 }
 // The width of a region. A struct or an enum needs the layout of all its fields and is left out.
 class WidthLimit extends Fault {}
+class ProbeCycle extends Fault {}
 function width(p, id, depth = 0) {
   if (depth > 20) throw new WidthLimit(); // The type contains itself.
   if (id < 0n || id >= BigInt(p.types.length)) return 0n;
@@ -567,10 +568,11 @@ const UPDATES = {
   life_summary_insert([l], key, index, frame) {
     const slots = l.summary_slots, mask = BigInt(slots.length) - 1n;
     let slot = key & mask;
-    // A full table has no answer: the probe never ends.
+    // Even a table with a hole can cycle if the mask skips the hole.
+    // The compiled code would not return on a repeated probe.
     for (let probes = 0; at(slots, slot).index >= 0n; slot = slot + 1n & mask)
-      if (++probes > slots.length) throw new Fault();
-    const entry = () => ({key, index: narrow(index), frame: narrow(frame)});
+      if (++probes >= slots.length) throw new ProbeCycle();
+    const entry = () => ({key, index: word(index), frame: word(frame)});
     slots[Number(slot)] = entry();
     const recent = key & l.summary_l1_mask;
     at(l.summary_l1, recent);
@@ -593,7 +595,7 @@ const UPDATES = {
   cg_push_parameter_use([m, use]) {
     const at = m["batch.parameter_uses_len"];
     put(m["batch.parameter_uses"], at, {...use});
-    m["batch.parameter_uses_len"] = exact(at + 1n);
+    m["batch.parameter_uses_len"] = next(at);
   },
   cg_region_call([m, f], callee, node) {
     if (!m.regions_enabled || callee < 0n) return;
@@ -610,7 +612,7 @@ const UPDATES = {
     });
   },
   life_summary_base_hash([effect], site) {
-    let hash = exact(site + 1n) * 14029467366897019727n ^ effect.kind * 1609587929392839161n ^ (effect.cell + 1n) * 9650029242287828579n ^
+    let hash = next(site) * 14029467366897019727n ^ effect.kind * 1609587929392839161n ^ (effect.cell + 1n) * 9650029242287828579n ^
       (effect["value.type_id"] + 1n) * 12682985525061530331n ^ (effect.field + 2n) * 6364136223846793005n;
     if (site < -1n) hash ^= 0x9e3779b97f4a7c15n;
     if (effect.kind === 4n) hash ^= effect.places * 2870177450012600261n;
@@ -1489,8 +1491,8 @@ const COMMON = {
   cg_region_call: {arguments: [0n, 1n, 7n, -1n], "batch.calls_len": [0n, 1n, 2n, 3n, 4n]},
   life_summary_seen: {arguments: [0n, 0n, 1n, 2n]},
   life_summary_base_hash: {arguments: [-3n, -2n, -1n, 0n, 9n], kind: [0n, 4n, 4n, 5n]},
-  cc_field_index: {arguments: [0n, 1n, 2n, 3n, 4n]},
-  cc_is_packed: {arguments: [0n, 1n, 2n, 3n, 4n]},
+  cc_field_index: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
+  cc_is_packed: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
   cc_flat_relative_image: {
     ...RESULTS, kind: [TY_STRUCT, TY_STRUCT, TY_REF, TY_REF, TY_REF, TY_INT, TY_BOOL, TY_ARRAY], pool: [-1n, 0n, 0n, 1n], declaration: [0n, 1n],
     size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
@@ -1625,6 +1627,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const epochs = name === "life_bump_gval_cell";
   const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
   const frameCaller = !partial && name === "cc_indirect";
+  const summary = name === "life_summary_insert";
+  if (summary) counts.cycles = counts.outside = 0;
+  const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
+  const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
+  if (parameterUse || baseHash) counts.outside = 0;
   const sizes = [4096n, 4097n, -1n];
   if (frameCaller || widthCaller) counts.unmodeled = 0;
   if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
@@ -1715,6 +1722,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     let args = (integers || params.includes(12) || ALIKE[name]) ? draw() : undefined;
     if (name === "opt_collect_name" && pick(4)) args[0] = BigInt(pick(model[1].nodes.length));
     ALIKE[name]?.(model, ...args, pick);
+    if (parameterUse && run < 3) {
+      // Both sides of the signed increment and the first missing row.
+      model[0]["batch.parameter_uses_len"] = [(1n << 63n) - 2n, (1n << 63n) - 1n, -1n][run];
+    }
     // Force the last encodable slot, with a second recorded save just beyond it.
     if (saves === 2 && run === 0) {
       const [f, flags] = model;
@@ -1747,6 +1758,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    if (baseHash && run < 6) args[0] = [-(1n << 63n), -2n, -1n, 0n, (1n << 63n) - 2n, (1n << 63n) - 1n][run];
+    if (symbols && args[0] >= BigInt(ROOM)) args[0] = BigInt(ROOM - 1);
     if (name === "cg_vector_memory" && run < 18) {
       // Check both sides of each length boundary, including the sign bit.
       const next = 1n << (7n * BigInt(1 + (run >> 1)));
@@ -1776,6 +1789,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     // is a sentinel or the index of the next insertion could overflow.
     let outside = outsideSlot || abort && (model[0].abort_base < 0n ||
       model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (parameterUse || baseHash) {
+      const current = parameterUse ? model[0]["batch.parameter_uses_len"] : args[0];
+      outside ||= current === (1n << 63n) - 1n;
+    }
+    // These conversions and the increment wrap in Wasm. Still compare
+    // both tables, but don't count those calls as inside the contract.
+    if (summary) outside ||= word(args[1]) !== args[1] || word(args[2]) !== args[2]
+      || model[0].summary_slot_count === (1n << 63n) - 1n;
     if (span) {
       const diff = args[1] - args[0], slot = model[0].coro_state;
       if (word(slot) !== slot) outcomes.add("slot");
@@ -1840,6 +1861,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
       if (frameCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
+      if (summary && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
@@ -1900,8 +1922,13 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     else counts.returns++;
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
-  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
-                             "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read"].includes(name);
+  if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
+  if (symbols) assert.equal(counts.returns, 20000);
+  if (summary) assert(counts.cycles > 0 && counts.outside > 0);
+  const indexed = linked || summary || undo || parameterUse || name === "life_depth_note" ||
+    name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
+                             "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
+                             "parse_refresh", "parse_next", "parse_accept"].includes(name);
   if (span) {
     assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
     assert(!counts.faults && counts.returns >= 18000);
@@ -1920,7 +1947,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   }
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
   const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation",
-                 "cg_canonical_address", "cg_vector_memory"].includes(name);
+                 "cg_canonical_address", "cg_vector_memory", "cc_field_index", "cc_is_packed"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   if (widthCaller) {
     assert.deepEqual(outcomes, new Set(["zero", "nonzero"]));
@@ -1929,7 +1956,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (frameCaller) {
     assert(!sizes.length && counts.unmodeled > 0 && counts.faults > 0);
   }
-  const least = partial || indexed || total || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
+  const least = partial || indexed || total || baseHash || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {
     assert.equal(pathCases.size, 5);
     assert.equal(counts.returns, 20000);

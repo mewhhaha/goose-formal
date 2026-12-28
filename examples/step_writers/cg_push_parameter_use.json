@@ -1,0 +1,6 @@
+[
+  {"function": "cg_push_parameter_use", "requires":
+    ["&&",
+      ["signed>=", ["field", "m", "batch.parameter_uses_len"], 0],
+      ["add-safe", ["field", "m", "batch.parameter_uses_len"], 1]]}
+]

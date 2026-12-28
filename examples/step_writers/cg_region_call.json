@@ -1,0 +1,12 @@
+[
+  {"function": "cg_region_call", "requires":
+    ["if",
+      ["||", ["!", ["field", "m", "regions_enabled"]], ["signed<", "callee", 0]],
+      true,
+      ["if",
+        ["field", "m", "batch.active"],
+        ["&&",
+          ["<=", ["field", "m", "batch.calls_len"], ["len", ["field", "m", "batch.calls"]]],
+          ["add-safe", ["field", "m", "batch.calls_len"], 1]],
+        true]]}
+]

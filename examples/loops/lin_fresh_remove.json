@@ -1,0 +1,4 @@
+[
+  {"function": "lin_fresh_remove", "requires":
+    ["if", ["negative", "node"], true, ["<", ["len", ["field", "c", "linear_fresh"]], 4294967296]]}
+]

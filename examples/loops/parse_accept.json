@@ -1,0 +1,39 @@
+[
+  {"function": "parse_accept", "requires":
+    ["if",
+      ["if",
+        ["field", "c", "half_angle"],
+        ["==", 40, "kind"],
+        ["==", ["field", "c", "kind"], "kind"]],
+      ["&&",
+        ["add-safe", ["field", "c", "at"], 1],
+        ["if",
+          ["signed<", ["i64.add", ["field", "c", "at"], 1], ["field", "c", "end"]],
+          ["&&",
+            ["<", ["i64.add", ["field", "c", "at"], 1], ["len", ["field", "c", "tokens"]]],
+            ["while", ["pos", "tag"], ["field", "c", "tokens"],
+              [
+                ["i64.add", ["field", "c", "at"], 1],
+                ["signed",
+                  ["cell", ["field", "c", "tokens"], ["i64.add", ["field", "c", "at"], 1], "kind"]]],
+              ["&&", ["==", "tag", 255], ["signed<", ["i64.add", "pos", 1], ["field", "c", "end"]]],
+              [["i64.add", "pos", 1], ["signed", ["cell", ["field", "c", "tokens"], "pos", "kind"]]],
+              ["<", ["i64.add", "pos", 1], ["len", ["field", "c", "tokens"]]]]],
+          ["if",
+            ["signed<", ["field", "c", "at"], ["field", "c", "end"]],
+            ["&&",
+              ["<", ["field", "c", "at"], ["len", ["field", "c", "tokens"]]],
+              ["while", ["pos", "tag"], ["field", "c", "tokens"],
+                [
+                  ["field", "c", "at"],
+                  ["signed", ["cell", ["field", "c", "tokens"], ["field", "c", "at"], "kind"]]],
+                ["&&",
+                  ["==", "tag", 255],
+                  ["signed<", ["i64.add", "pos", 1], ["field", "c", "end"]]],
+                [
+                  ["i64.add", "pos", 1],
+                  ["signed", ["cell", ["field", "c", "tokens"], "pos", "kind"]]],
+                ["<", ["i64.add", "pos", 1], ["len", ["field", "c", "tokens"]]]]],
+            true]]],
+      true]}
+]

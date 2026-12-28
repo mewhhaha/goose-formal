@@ -1,0 +1,9 @@
+[
+  {"function": "life_depth_note", "requires":
+    ["if",
+      ["signed<=", "depth", 0],
+      true,
+      ["&&",
+        ["<=", "depths", ["len", ["field", "l", "map_depths"]]],
+        ["<", ["len", ["field", "l", "map_depths"]], 4294967296]]]}
+]
