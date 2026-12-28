@@ -14,15 +14,17 @@ HOMES = (
         source_spmd_find_file thread_queue_declaration validation_value_type
     """.split(),
     """
-        cc_has_capture cg_push_parameter_use cg_region_call check_mark_literal_binding life_class_slot
+        cc_has_capture cc_stage_leave cg_index_add_scaled cg_publish_header cg_push_parameter_use cg_region_call check_mark_literal_binding life_class_slot
         life_depth_note life_same_path life_summary_insert life_target_activation location_token
         operation_reject_if operation_return operation_variant_arm opt_kill_mutable_arrays
+        wB_slice_repoint cg_sp_resolve_params
         parse_accept parse_angle_end validation_thread_call_target ws_apply_post_cg_flags
     """.split(),
     """
         cg_branch cg_capture_arguments cg_closure cg_emit_coro_frame_ptr cg_emit_in_span
         cg_resolve_location cg_resolve_pointer cg_sp_call_fix cg_symbol_address
         cg_sroa_has_padding cg_temporary cg_wire_add_i64 coro_path_pop life_bump_gval_cell
+        check_names_storage wchk_commit_guses wchk_set_fn_syms
         life_mod_map_get life_par_vis_mark life_summary_base_hash life_summary_seen lin_in_trusted parse_expect parse_refresh
         ws_restore_pre_cg_flags
     """.split(),

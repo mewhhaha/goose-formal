@@ -14195,6 +14195,8 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
        value.left >= 0 && value.coerced < 0 && ir.nodes[value.left].kind == N_INTEGER &&
        ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
        ir.nodes[value.left].coerced < 0 {
+        // This number stands in the module of new rows, also for a row that replaces another one.
+        if part.ty == I32 { work.row_push = true; }
         out.append(if part.ty == I32 { "R.minus_one32()" } else { "S.boundary(False{}, 64n)" });
     } else if part.ty == BOOL {
         flag_cell(c, part.right, work, out);
