@@ -333,6 +333,8 @@ def row_cell(value: Atom, rest: Atom) -> Value:
   match value rest:
     case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    # Minus one is all ones.
+    case Limit{True{},0n} PendingRow{xs}: Good{PendingRow{Ones{64n} <> xs}}
     case Limit{True{},bits} PendingRow{xs}: Good{PendingRow{Scalar{B.boundary(True{},bits)} <> xs}}
     case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}

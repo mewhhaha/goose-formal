@@ -8,7 +8,7 @@ const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDE
 const S_FUNCTION = 1, S_BUILTIN = 64;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
-const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
+const PAD = 524288, CHECKFREE = 1048576, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
 
 class Cycle extends Error {}
 
@@ -65,6 +65,17 @@ function extra({nodes, node_extra_direct, node_extra_slots, node_extras}, id, fi
   });
 }
 const extraField = field => ({columns: extraColumns, answer: (tables, id) => extra(tables, id, field)});
+
+// A declaration and the ones it was copied from, up to the last of the same kind.
+const queueDeclaration = {
+  columns: {...extraColumns, kind: [0, 0, 0, 1], origin: [-1, -1, 0, 1, 2, 3, 4]},
+  answer(tables, declaration) {
+    const step = limited(), kind = id => at(tables.nodes, id).kind;
+    let node = declaration;
+    for (let next; node >= 0 && (next = extra(tables, node, "origin")) >= 0 && kind(next) === kind(node); node = next) step();
+    return node;
+  },
+};
 
 const fromLibrary = (tokens, sources, token) =>
   token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
@@ -495,13 +506,32 @@ export const loopFunctions = {
   node_named_results: extraField("named_results"),
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
-  thread_queue_declaration: {
-    columns: {...extraColumns, kind: [0, 0, 0, 1], origin: [-1, -1, 0, 1, 2, 3, 4]},
-    answer(tables, declaration) {
-      const step = limited(), kind = id => at(tables.nodes, id).kind;
-      let node = declaration;
-      for (let next; node >= 0 && (next = extra(tables, node, "origin")) >= 0 && kind(next) === kind(node); node = next) step();
-      return node;
+  thread_queue_declaration: queueDeclaration,
+  cc_queue_declaration: queueDeclaration,
+  cc_inline_argument: {
+    columns: {...extraColumns, kind: [READ, READ, READ, PARAM], first: [-1, 0, 1, 2, 3], next: [-1, -1, 0, 1, 2, 3], origin: [-1, 0, 1, 2, 3, 4]},
+    answer(tables, id) {
+      const step = limited(), node = at(tables.nodes, id);
+      const copied = i => { const origin = extra(tables, i, "origin"); return origin >= 0 && at(tables.nodes, origin).kind === PARAM; };
+      if (node.kind !== READ) return false;
+      if (node.first < 0) return copied(id);
+      for (let binding = node.first; binding >= 0; binding = at(tables.nodes, binding).next) {
+        step();
+        if (!copied(binding)) return false;
+      }
+      return true;
+    },
+  },
+  validation_checkfree: {
+    columns: {"nodes.flags": [0, 0, 0, 1, CHECKFREE, CHECKFREE + 1], "nodes.symbol": [-1, 0, 1, 2, 3, 4], owner: [-1, 0, 1, 2, 3, 4]},
+    answer({nodes, symbols}, id) {
+      for (let depth = 0; id >= 0 && depth < 64; depth++) {
+        const {flags, symbol} = at(nodes, id);
+        if (Math.floor(flags / CHECKFREE) % 2 === 1) return true;
+        if (symbol < 0) return false;
+        id = at(symbols, symbol).owner;
+      }
+      return false;
     },
   },
   cg_inline_argument: {

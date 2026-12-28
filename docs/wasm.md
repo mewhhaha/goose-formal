@@ -3011,6 +3011,12 @@ number in a model row is that address. The remaining numbers are the
 bytes it points to. An empty row represents an empty slice at address
 zero. Read-only arguments may share bytes if their contents agree.
 
+`AsSlice` reads this descriptor only for an indexed element. A local
+text, such as a diagnostic message, already holds a buffer. Taking
+its slice preserves every byte, including the first one. The
+[source cases](../tests/daemon_sock.py) check both forms and reject
+a bare row used as a local buffer.
+
 A negative option index returns an empty view without consulting
 the table. Otherwise the index must select a header. When the option
 includes the equals sign, the selected slice must have at least 14

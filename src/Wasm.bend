@@ -2129,17 +2129,30 @@ def argument_cells(cols: Slot, +values: List<&2,Nat>, +at: Nat, +i: Nat, bytes: 
 
 # A record passed by value fills a whole row if its fields have the places
 # and widths of the columns.
-def given_number(w: Width, value: Slot) -> List<&2,Nat>:
+def given_cell(w: Width, value: Slot) -> List<&2,S.Cell>:
   match w value:
-    case Word{} Long{x}: [x]
-    case Dword{} Full32{x}: [x]
-    case Byte{} Small{x}: [x]
-    case Boolean{} Flag{b}: [Bool.pick(Nat,b,1n,0n)]
+    case Word{} Long{x}: [S.Scalar{x}]
+    case Dword{} Full32{x}: [S.Scalar{x}]
+    case Byte{} Small{x}: [S.Scalar{x}]
+    case Boolean{} Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
+    # Minus one, which a row kept on the frame can hold.
+    case Word{} Limit{True{},0n}: [S.Ones{64n}]
+    case Dword{} AllOnes32{}: [S.Ones{32n}]
     case _ _: Nil{}
 
-def given_row(cols: Slot, fields: Slot) -> List<&2,Nat>:
+def one_cell(cells: List<&2,S.Cell>) -> Bool:
+  match cells:
+    case c <> Nil{}: True{}
+    case _: False{}
+
+def given_before(cells: List<&2,S.Cell>, rest: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match cells:
+    case c <> more: c <> rest
+    case Nil{}: rest
+
+def given_row(cols: Slot, fields: Slot) -> List<&2,S.Cell>:
   match cols fields:
-    case Column{off,key,w,rest} Cell{at,value,more}: S.joined(given_number(w,value),given_row(rest,more))
+    case Column{off,key,w,rest} Cell{at,value,more}: given_before(given_cell(w,value),given_row(rest,more))
     case _ _: Nil{}
 
 def given_fits(cols: Slot, fields: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool:
@@ -2147,7 +2160,7 @@ def given_fits(cols: Slot, fields: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool
     case Column{off,key,w,rest} Cell{place,value,more}:
       +w = w
       here = Bool.and(Nat.is_eq(off,at),Bool.and(Nat.is_eq(place,at),Nat.is_eq(key,i)))
-      known = Nat.is_eq(S.count(given_number(w,value)),1n)
+      known = one_cell(given_cell(w,value))
       Bool.and(Bool.and(here,known),given_fits(rest,more,Nat.add(at,column_size(w)),1n+i,stride))
     case Unknown{} Unknown{}: Nat.is_eq(at,stride)
     case _ _: False{}
@@ -2159,15 +2172,15 @@ def held_fits(cols: Slot, fields: Slot, +from: Nat, +at: Nat, +i: Nat, stride: N
     case Column{off,key,w,rest} Cell{place,value,more}:
       +w = w
       here = Bool.and(Nat.is_eq(off,at),Bool.and(Nat.is_eq(place,Nat.add(from,at)),Nat.is_eq(key,i)))
-      known = Nat.is_eq(S.count(given_number(w,value)),1n)
+      known = one_cell(given_cell(w,value))
       Bool.and(Bool.and(here,known),held_fits(rest,more,from,Nat.add(at,column_size(w)),1n+i,stride))
     case Unknown{} Unknown{}: Nat.is_eq(at,stride)
     case _ _: False{}
 
-def row_scalars(values: List<&2,Nat>, done: List<&2,S.Cell>) -> List<&2,S.Cell>:
-  match values:
+def last_first(cells: List<&2,S.Cell>, done: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match cells:
     case Nil{}: done
-    case x <> rest: row_scalars(rest,S.Scalar{x} <> done)
+    case c <> rest: last_first(rest,c <> done)
 
 # Only an unset, packed record can be the destination of a whole-row
 # return. An invalid layout must fail given_fits, even at the last field.
@@ -2190,12 +2203,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       ok = Bool.and(Nat.is_eq(width,size),Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,cap)))
       Fork{ok,copy_to_frontier(dst,0n,argument_cells(cols,values,0n,0n,width,Nil{},ls,s,st)),Trap{}}
     case Record{ptr,0n,ReadOnly{+fields}} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{top,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
-      new = row_scalars(given_row(cols,fields),Nil{})
+      new = last_first(given_row(cols,fields),Nil{})
       area : Workspace = Area{top,mem,Building{stride,1n,layout,Unknown{},rows,new,True{},Nil{}}}
       ok = Bool.and(Nat.is_eq(width,stride),Bool.and(Nat.is_le(width,cap),given_fits(cols,fields,0n,0n,stride)))
       Fork{ok,copy_to_frontier(dst,0n,Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}}),Trap{}}
     case Record{ptr,from,Held{+fields}} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{top,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
-      new = row_scalars(given_row(cols,fields),Nil{})
+      new = last_first(given_row(cols,fields),Nil{})
       area : Workspace = Area{top,mem,Building{stride,1n,layout,Unknown{},rows,new,True{},Nil{}}}
       ok = Bool.and(Nat.is_eq(width,stride),Bool.and(Nat.is_le(width,cap),held_fits(cols,fields,from,0n,0n,stride)))
       Fork{ok,copy_to_frontier(dst,0n,Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}}),Trap{}}
@@ -3475,6 +3488,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # value. It must be checked against the length, not a row ordinal.
     case Ge64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
       Run{ls,Push{Flag{Nat.is_ge(i,length)},s},state}
+    case Eq64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(i,length)},s},state}
     case Wrap64{} Push{Published{stride,cols,n,value},s}:
       Run{ls,Push{PublishedBase{stride,cols},s},state}
     case Wrap64{} Push{SavedLength{n,i},s}:
@@ -10149,7 +10164,7 @@ type Plan is Data:
   # Run each round of a loop by this plan. The code after the loop is never
   # reached, so nothing follows. Round is the same between two rounds.
   Turns{inside: Plan}
-  Round{inside: Plan}
+  Round{room: Nat, free: List<&2,Nat>, inside: Plan}
   # Both arms of a condition, each with a plan of its own.
   Between{yes: Plan, no: Plan, rest: Plan}
   # Run a callee alone, on the fields that it borrows. The room is the
@@ -10213,6 +10228,36 @@ def freed(layout: Slot, +n: Nat) -> Slot:
   match layout:
     case Elastic{rest}: Elastic{freed(rest,n)}
     case other: with_free(n,plain_layout(other))
+
+# The free rows of each field, when a loop begins. A table that got a new
+# length since then has only the rows that its new array has.
+def free_field(value: Slot) -> Nat:
+  match value:
+    case Header{h,Rows{p,w,Elastic{layout},xs}}: 0n
+    case Header{h,Rows{p,w,layout,xs}}: free_rows(layout)
+    case Inline{Rows{p,w,Elastic{layout},xs}}: 0n
+    case Inline{Rows{p,w,layout,xs}}: free_rows(layout)
+    case _: 0n
+
+def free_fields(fields: Slot) -> List<&2,Nat>:
+  match fields:
+    case Cell{off,value,rest}: free_field(value) <> free_fields(rest)
+    case _: Nil{}
+
+def restocked(value: Slot, n: Nat) -> Slot:
+  match value n:
+    case Header{h,Rows{p,w,Elastic{layout},xs}} _: Header{h,Rows{p,w,Elastic{layout},xs}}
+    case Header{h,Rows{p,w,layout,xs}} 1n+n: Header{h,Rows{p,w,freed(layout,1n+n),xs}}
+    case Inline{Rows{p,w,Elastic{layout},xs}} _: Inline{Rows{p,w,Elastic{layout},xs}}
+    case Inline{Rows{p,w,layout,xs}} 1n+n: Inline{Rows{p,w,freed(layout,1n+n),xs}}
+    case value _: value
+
+# The record at the start of a round. The statement assumes that each round
+# finds the free rows that were there when the loop began.
+def restocked_fields(fields: Slot, free: List<&2,Nat>) -> Slot:
+  match fields free:
+    case Cell{off,value,rest} n <> more: Cell{off,restocked(value,n),restocked_fields(rest,more)}
+    case fields _: fields
 
 def shut_fields(fields: Slot) -> Slot:
   match fields:
@@ -10438,10 +10483,26 @@ def fit_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot,
     case StoreByte{} Push{v,Push{Enlarge{HereCell{key,w}},s}}: fill_place(1n,v,key,w,fields,sp,ls,s)
     case i s: enlarge_step(i,s,ls,sp,fields,m,budget)
 
+# One turn of a part. The pointer to a held row still closes the frame. No
+# address into the frame goes down, so one above a held row stays above it.
+def held_step(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+              i: Instr, s: Stack, +ls: Locals, +st: State, +m: Nat, +budget: Nat) -> Flow:
+  match i s:
+    case WriteFrame{} Push{Record{p,0n,Held{fields}},t}: advance(WriteFrame{},Push{Frame{0n},t},ls,st,m,budget)
+    case Sub32{} Push{Flag{True{}},Push{Frame{at},t}}: Trap{}
+    # An address behind the copy is an ordinary one again.
+    case Add32{} Push{Small{+n},Push{Record{+end,+a,Held{+fields}},+t}}:
+      Bool.pick(Flow,Nat.is_le(end,Nat.add(a,n)),advance(Add32{},Push{Small{n},Push{Frame{a},t}},ls,st,m,budget),
+        advance(Add32{},Push{Small{n},Push{Record{end,a,Held{fields}},t}},ls,st,m,budget))
+    case i s: advance(i,s,ls,st,m,budget)
+
 def fit_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
     case Editing{sp,fields}: fit_step(i,s,ls,sp,fields,m,budget)
     case _: Trap{}
+
+def held_fit(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+  held_step(~fit_advance,i,s,ls,st,m,budget)
 
 # The locals that a loop body assigns. A called function has its own.
 def forgotten(code: Code, ls: Locals) -> Locals:
@@ -10491,7 +10552,7 @@ def visit_result(f: Flow, +i: Nat) -> FillStep:
 # row left stands for every visit but the last.
 def visit_loop(left: Nat, +body: Code, +i: Nat, ls: Locals, key: Nat, stride: Nat, m: Nat, draft: Slot) -> FillStep:
   state : State = Editing{draft,Enlarge{Filled{key,stride,Nil{}}}}
-  visit_result(drive(~fit_advance,~nested,body,Run{SetAt{i,Enlarge{Here{left}},ls},EmptyStack{},state},m,0n,0n,0n),i)
+  visit_result(drive(~held_fit,~nested,body,Run{SetAt{i,Enlarge{Here{left}},ls},EmptyStack{},state},m,0n,0n,0n),i)
 
 def refilled(first: FillStep, last: FillStep, +length: Nat, +size: Nat, +key: Nat, ls: Locals, sp: Slot, fields: Slot) -> Flow:
   match first last:
@@ -10759,23 +10820,32 @@ def whole_row(cols: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool:
     case Unknown{}: Nat.is_eq(at,stride)
     case _: False{}
 
-def placed_row(values: List<&2,Nat>, +i: Nat, xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
+def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
+  match cells:
+    case Nil{}: xs
+    case S.Scalar{x} <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
+    # Large numbers wait for the table, as in a store of one column.
+    case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
+    case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
+
+# The same for a row of plain numbers, which the frame held.
+def placed_numbers(values: List<&2,Nat>, +i: Nat, xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
   match values:
     case Nil{}: xs
-    case x <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
+    case x <> rest: placed_numbers(rest,i,S.replaced(xs,i,column,x),1n+column)
 
 def place_frame(cols: Slot, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
   +size = size
   Fork{whole_row(cols,0n,0n,size),replace_row(st,size,at,i,ls,s,Unknown{},xs,Unknown{}),Trap{}}
 
-def place_given(+cols: Slot, +size: Nat, +fields: Slot, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
+def place_given(+cols: Slot, +size: Nat, +fields: Slot, +i: Nat, ls: Locals, s: Stack, st: State, +xs: List<&2,List<&2,Nat>>) -> Flow:
   Fork{given_fits(cols,fields,0n,0n,size),
-    Run{ls,s,Linking{st,Unknown{},xs,Existing{i,RowArgument{size,given_row(cols,fields)},0n}}},Trap{}}
+    Run{ls,s,Linking{st,Unknown{},xs,Existing{i,Rows{0n,size,Unknown{},placed_row(given_row(cols,fields),i,xs,0n)},0n}}},Trap{}}
 
 # The same from a row that the frame keeps.
-def place_held(+cols: Slot, +size: Nat, +fields: Slot, +from: Nat, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
+def place_held(+cols: Slot, +size: Nat, +fields: Slot, +from: Nat, +i: Nat, ls: Locals, s: Stack, st: State, +xs: List<&2,List<&2,Nat>>) -> Flow:
   Fork{held_fits(cols,fields,from,0n,0n,size),
-    Run{ls,s,Linking{st,Unknown{},xs,Existing{i,RowArgument{size,given_row(cols,fields)},0n}}},Trap{}}
+    Run{ls,s,Linking{st,Unknown{},xs,Existing{i,Rows{0n,size,Unknown{},placed_row(given_row(cols,fields),i,xs,0n)},0n}}},Trap{}}
 
 # After the copy no instruction of the part may look at the memory.
 def beside_memory(i: Instr) -> Bool:
@@ -10842,12 +10912,17 @@ def kept_number(v: Slot, size: Nat) -> Slot:
     case Full32{x} 4n: Full32{x}
     case Small{x} 4n: Full32{B.low(32n,x)}
     case Flag{b} 1n: Flag{b}
+    # Minus one.
+    case Limit{True{},0n} 8n: Limit{True{},0n}
+    case AllOnes32{} 4n: AllOnes32{}
     case _ _: Unknown{}
 
 def kept_size(v: Slot) -> Nat:
   match v:
     case Long{x}: 8n
+    case Limit{True{},0n}: 8n
     case Full32{x}: 4n
+    case AllOnes32{}: 4n
     case Flag{b}: 1n
     case _: 0n
 
@@ -10917,16 +10992,18 @@ def held_cells(data: Slot, +at: Nat) -> Slot:
     case Cell{off,value,rest}: Cell{Nat.add(at,off),value,held_cells(rest,at)}
     case _: Unknown{}
 
-# Every address into the frame becomes one that only reads the copy.
-def held_slot(v: Slot, +at: Nat, +data: Slot) -> Slot:
+# An address into the frame that isn't above the copy becomes one that only
+# reads the copy, and it keeps the place where the copy ends. Nothing lowers
+# the others, see held_step.
+def held_slot(v: Slot, +at: Nat, +end: Nat, +data: Slot) -> Slot:
   match v:
-    case Frame{a}: Record{0n,a,Held{held_cells(data,at)}}
+    case Frame{+a}: Bool.pick(Slot,Nat.is_le(end,a),Frame{a},Record{end,a,Held{held_cells(data,at)}})
     case other: other
 
-def held_locals(ls: Locals, +at: Nat, +data: Slot) -> Locals:
+def held_locals(ls: Locals, +at: Nat, +end: Nat, +data: Slot) -> Locals:
   match ls:
-    case SetAt{i,v,old}: SetAt{i,held_slot(v,at,data),held_locals(old,at,data)}
-    case VariablesAt{places,v,old}: VariablesAt{places,held_slot(v,at,data),held_locals(old,at,data)}
+    case SetAt{i,v,old}: SetAt{i,held_slot(v,at,end,data),held_locals(old,at,end,data)}
+    case VariablesAt{places,v,old}: VariablesAt{places,held_slot(v,at,end,data),held_locals(old,at,end,data)}
     case other: other
 
 def frameless_slot(v: Slot) -> Slot:
@@ -10955,12 +11032,6 @@ def frameless(code: Code) -> Bool:
     case IfElse{yes,no,tail}: Bool.and(frameless(yes),Bool.and(frameless(no),frameless(tail)))
     case If32{yes,no,tail}: Bool.and(frameless(yes),Bool.and(frameless(no),frameless(tail)))
     case If64{yes,no,tail}: Bool.and(frameless(yes),Bool.and(frameless(no),frameless(tail)))
-
-def held_step(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
-              i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
-  match i s:
-    case WriteFrame{} Push{Record{p,0n,Held{fields}},t}: advance(WriteFrame{},Push{Frame{0n},t},ls,st,m,budget)
-    case i s: advance(i,s,ls,st,m,budget)
 
 # A read-only function can build one growing array of its own. The array
 # lies in a channel of the data stack, its header in the stack frame. No
@@ -11442,7 +11513,7 @@ type Settled is Data:
   Contents{value: S.Value, top: Nat, room: Nat}
   Values{entries: Slot, top: Nat, room: Nat}
   Unchanged{top: Nat, room: Nat}
-  HeldRow{at: Nat, data: Slot, top: Nat, room: Nat}
+  HeldRow{at: Nat, end: Nat, data: Slot, top: Nat, room: Nat}
   Unsettled{}
 
 def settled_rows(f: State, +room: Nat) -> Settled:
@@ -11466,8 +11537,11 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Clearing{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
+                             Unknown{},rows,Existing{i,Rows{0n,width,Unknown{},placed},0n}}:
+      Contents{S.within(Nat.is_eq(width,stride),S.table(placed)),now,room}
+    case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
                              Unknown{},rows,Existing{i,RowArgument{width,values},0n}}:
-      Contents{S.within(Nat.is_eq(width,stride),S.table(placed_row(values,i,rows,0n))),now,room}
+      Contents{S.within(Nat.is_eq(width,stride),S.table(placed_numbers(values,i,rows,0n))),now,room}
     # A branch that replaces no row leaves the table as it was.
     case Placing{at} Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{now,mem,Building{stride,1n,layout,cols,old,Nil{},False{},Nil{}}}},
                              Unknown{},rows,Unknown{}}:
@@ -11483,7 +11557,8 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Reading{} Copying{Saved{},now,_}: Unchanged{now,room}
     # Callees use the stack from the pointer on, so the copy has to end below it.
     case Holding{} Copying{Saved{},+now,Cell{+at,RowData{width,data},Unknown{}}}:
-      Bool.pick(Settled,Nat.is_le(Nat.add(at,width),now),HeldRow{at,data,now,room},Unsettled{})
+      +end = Nat.add(at,width)
+      Bool.pick(Settled,Nat.is_le(end,now),HeldRow{at,end,data,now,room},Unsettled{})
     # A branch can leave without the copy.
     case Holding{} Copying{Saved{},now,_}: Unchanged{now,room}
     case Holding{} Plain{Saved{}}: Unchanged{0n,room}
@@ -11590,7 +11665,7 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
     case Dropping{at}: drive(~held_drop,~link_loop,code,f,m,10n,10n,scratch())
     case Clearing{at}: drive(~held_clear,~link_loop,code,f,m,10n,10n,scratch())
     case Rebuilding{at}: rebuild_part(code,f,m)
-    case Fitting{at}: drive(~fit_advance,~fit_loop,code,f,m,10n,10n,scratch())
+    case Fitting{at}: drive(~held_fit,~fit_loop,code,f,m,10n,10n,scratch())
     case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
@@ -11765,6 +11840,11 @@ def spares(plan: Plan, +code: Code, +calm: Bool) -> Bool:
       Bool.and(Bool.and(spares(yes,a,still),spares(no,b,still)),spares(rest,tail,calm))
     case LendWhole{want,keys,free,k,own,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
     case LendSlices{slices,LendWhole{want,keys,free,k,own,rest}} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    case LendAnswer{k,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    case LendBytes{k,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    case LendConstant{k,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    # Each round of a loop is looked at when it starts.
+    case Turns{inside} code: True{}
     case _ code: Bool.and(frameless(code),Bool.or(calm,Bool.not(pops(code))))
 
 def routes_spare(rest: List<&2,Route>) -> Bool:
@@ -11773,13 +11853,13 @@ def routes_spare(rest: List<&2,Route>) -> Bool:
     case Route{+code,plan,under} <> +more: Bool.and(spares(plan,code,routes_frameless(more)),routes_spare(more))
     case Answer{+code,plan,under} <> +more: Bool.and(spares(plan,code,routes_frameless(more)),routes_spare(more))
 
-# From here on no frame address is left that a store accepts, and none can
+# From here on no address of the copy is left that a store accepts, and none can
 # be made, because nothing that follows asks for the stack pointer, except
 # callees that run above the frame. So the frame keeps its bytes until the
 # end, also after the pointer goes back.
-def hold_frame(+at: Nat, data: Slot, top: Nat, room: Nat, s: Stack, ls: Locals, +code: Code, +plan: Plan, +rest: List<&2,Route>) -> Walk:
+def hold_frame(+at: Nat, +end: Nat, data: Slot, top: Nat, room: Nat, s: Stack, ls: Locals, +code: Code, +plan: Plan, +rest: List<&2,Route>) -> Walk:
   Bool.pick(Walk,Bool.and(spares(plan,code,routes_frameless(rest)),routes_spare(rest)),
-    Walk{Resting{frameless_stack(s),held_locals(ls,at,data),top,room},code,plan,frameless_routes(rest)},broken())
+    Walk{Resting{frameless_stack(s),held_locals(ls,at,end,data),top,room},code,plan,frameless_routes(rest)},broken())
 
 # Read the effect of a callee back into the fields of its caller.
 def land_events(result: S.Value, +fields: Slot, +events: Nat, stack: Stack) -> Landing:
@@ -12180,7 +12260,7 @@ def plan_size(plan: Plan) -> Nat:
     case LendSlices{slices,call}: plan_size(call)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
     case Turns{inside}: 4n+plan_size(inside)
-    case Round{inside}: 4n+plan_size(inside)
+    case Round{room,free,inside}: 4n+plan_size(inside)
     case Between{yes,no,rest}: 4n+Nat.add(plan_size(yes),Nat.add(plan_size(no),plan_size(rest)))
     case LendEvents{want,k,rest}: 4n+plan_size(rest)
     case LendSaved{want,k,rest}: 4n+plan_size(rest)
@@ -12210,8 +12290,8 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
     case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
-    case depth 1n+n Walk{Settling{HeldRow{at,data,top,room},part,s,ls},code,plan,rest}:
-      procedure_run(depth,n,hold_frame(at,data,top,room,s,ls,code,plan,rest),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Settling{HeldRow{at,end,data,top,room},part,s,ls},code,plan,rest}:
+      procedure_run(depth,n,hold_frame(at,end,data,top,room,s,ls,code,plan,rest),r,fields,keys,m,limit)
     case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
       procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
@@ -12236,7 +12316,7 @@ def plan_turns(+plan: Plan) -> Nat:
 def without_rounds(plan: Plan) -> Bool:
   match plan:
     case Arrived{}: True{}
-    case Round{inside}: False{}
+    case Round{room,free,inside}: False{}
     case Keep{n,rest}: without_rounds(rest)
     case Switch{part,rest}: without_rounds(rest)
     case Retain{part,rest}: without_rounds(rest)
@@ -12258,10 +12338,10 @@ def without_rounds(plan: Plan) -> Bool:
 def between_rounds(more: List<&2,Route>) -> Bool:
   match more:
     case Nil{}: False{}
-    case Route{_,Round{_},_} <> rest: True{}
+    case Route{_,Round{_,_,_},_} <> rest: True{}
     case _ <> rest: between_rounds(rest)
 
-# A later round can open the frame again and write over a row that is held
+# A round that can open the frame again could write over a row that is held
 # there, so no local leads to it any more.
 def without_held(ls: Locals) -> Locals:
   match ls:
@@ -12274,10 +12354,15 @@ def without_held(ls: Locals) -> Locals:
     case BaseLocals{}: BaseLocals{}
     case EmptyPages{}: EmptyPages{}
 
+def round_locals(still: Bool, ls: Locals) -> Locals:
+  match still:
+    case True{}: ls
+    case False{}: without_held(ls)
+
 # The locals between two rounds. Which part ran last must not matter to the
 # next round, so they lose what that part showed of the record.
 def settled_round(r: Nat, +width: Nat, ls: Locals) -> Locals:
-  opened_locals(without_held(new_round(width,ls)),Record{r,0n,Unknown{}},Unknown{})
+  opened_locals(new_round(width,ls),Record{r,0n,Unknown{}},Unknown{})
 
 # The same for a function with loops. A choice inside a part costs no turn
 # here: a loop can make one in each round, and no number of turns that
@@ -12287,6 +12372,8 @@ def settled_round(r: Nat, +width: Nat, ls: Locals) -> Locals:
 # that are left, and each round starts with all turns again. The mark before a
 # copy goes first, so only the start of a round waits for the copies. Only one such
 # loop is open at a time, because an inner one would replace the copies.
+# Each round finds the free bytes and rows that were there when the loop
+# began. That is an assumption of the statement, like the number of them.
 def looped_run(depth: Nat, turns: Nat, copies: Code, fuel: Nat, walk: Walk, +full: Nat, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
   match depth turns copies fuel walk:
     case _ _ _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
@@ -12306,15 +12393,17 @@ def looped_run(depth: Nat, turns: Nat, copies: Code, fuel: Nat, walk: Walk, +ful
       looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,settled_entries(part,fields,entries),keys,m,limit)
     case depth turns copies 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
       looped_run(depth,turns,copies,n,Walk{Resting{s,ls,top,room},code,plan,rest},full,r,fields,keys,m,limit)
-    case depth turns copies 1n+n Walk{Settling{HeldRow{at,data,top,room},part,s,ls},code,plan,rest}:
-      looped_run(depth,turns,copies,n,hold_frame(at,data,top,room,s,ls,code,plan,rest),full,r,fields,keys,m,limit)
-    case depth 1n+turns _ 1n+n Walk{Resting{EmptyStack{},ls,top,room},+code,Turns{inside},+rest}:
+    case depth turns copies 1n+n Walk{Settling{HeldRow{at,end,data,top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,turns,copies,n,hold_frame(at,end,data,top,room,s,ls,code,plan,rest),full,r,fields,keys,m,limit)
+    case depth 1n+turns _ 1n+n Walk{Resting{EmptyStack{},ls,top,+room},+code,Turns{inside},+rest}:
       Bool.pick(S.Value,between_rounds(rest),S.Fault{},
-        looped_run(depth,turns,code,n,Walk{Resting{EmptyStack{},ls,top,room},End{},Round{inside},rest},full,r,fields,keys,m,limit))
-    case depth turns Loop{Step{Get{width},End{}},next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{inside},rest}:
-      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},settled_round(r,width,ls),top,room},End{},Round{inside},rest},full,r,fields,keys,m,limit)
-    case depth turns Block{body,next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{+inside},rest}:
-      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},ls,top,room},body,inside,Route{End{},Round{inside},EmptyStack{}} <> rest},
+        looped_run(depth,turns,code,n,Walk{Resting{EmptyStack{},ls,top,room},End{},Round{room,free_fields(fields),inside},rest},full,r,fields,keys,m,limit))
+    case depth turns Loop{Step{Get{width},End{}},next} _ Walk{Resting{EmptyStack{},ls,top,_},End{},Round{+room,+free,inside},rest}:
+      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},settled_round(r,width,ls),top,room},End{},Round{room,free,inside},rest},
+        full,r,restocked_fields(fields,free),keys,m,limit)
+    case depth turns Block{+body,next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{+full_room,+free,+inside},rest}:
+      looped_run(depth,turns,next,full,
+        Walk{Resting{EmptyStack{},round_locals(spares(inside,body,False{}),ls),top,room},body,inside,Route{End{},Round{full_room,free,inside},EmptyStack{}} <> rest},
         full,r,fields,keys,m,limit)
     case depth turns copies 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
       looped_run(depth,turns,copies,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),full,r,fields,keys,m,limit)

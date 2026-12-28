@@ -699,6 +699,12 @@ def resume(x: S.Value, y: S.Value, p: Refines(x,y),
       %p : Refines(S.resume(S.Good{v},f),S.resume(_,g))
       resume_both(v,f,g,ih)
 
+def slice_result(+row: Bool, +a: S.Value, +b: S.Value, p: Refines(a,b)) ->
+  Refines(G.slice_value(row,a),G.slice_value(row,b)):
+  match row:
+    case True{}: unary(~S.as_slice,a,b,p,{==})
+    case False{}: unary(~S.argument,a,b,p,{==})
+
 law execute_simulation:
   for +e: G.Expr
   for +env: G.Env
@@ -935,8 +941,8 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Length{x}:
       unary(~S.length, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
-    case G.AsSlice{x}:
-      unary(~S.as_slice, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.AsSlice{+x}:
+      slice_result(G.indexed(x), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m))
     case G.Part{x}:
       unary(~S.part, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Call{id, frame}:
