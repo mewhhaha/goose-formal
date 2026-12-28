@@ -362,11 +362,17 @@ class Checked:
             for c in f.get("packed_constructors", []) + f.get("placed", {}).get("literals", []):
                 self.row_constructors[c["item"]] = c["declaration"]
         self.bindings = {}
-        self.positions = {}
+        self.positions, self.outer = {}, {}
         for i, t in self.tokens.items():
             if i in self.hidden:
                 continue
             source = sources[t["source"]]
+            if "outer" in t:
+                # Two names for a field of a record that is stored in another one.
+                outer, name = t["outer"], t["text"].removeprefix(t["outer"]["text"] + ".")
+                require(name != t["text"] and outer["source"] == t["source"], "invalid names of an inner field")
+                self.outer[i] = source.locate(outer)
+                t = t | {"text": name}
             self.positions[i] = source.locate(t)
 
     def at(self, n):
@@ -541,6 +547,8 @@ class Checked:
             self.check_variable(variable)
             return "name", token
         if k == 21:
+            if n["token"] in self.outer:
+                return "member", token, ("member", self.sources[self.module].tokens[self.outer[n["token"]]], self.shape(left))
             return "member", token, self.shape(left)
         if k == 22:
             return "index", token, self.shape(left), self.shape(right)
