@@ -148,6 +148,8 @@ type Instr is Data:
   ByteOr{}
   Add32{}
   Load8{}
+  # i32.load8_s.
+  LoadS8{}
   LoadS16{}
   LoadU16{}
   Load64{}
@@ -962,6 +964,14 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
     case _ _:
       Trap{}
 
+# A signed load reads the same byte as an unsigned one, under another tag.
+def loaded8s(value: Slot) -> Slot:
+  match value:
+    case Small{v}:
+      Signed8{v}
+    case _:
+      Unknown{}
+
 def loaded16(value: Slot) -> Slot:
   match value:
     case Signed16{v}:
@@ -1217,6 +1227,8 @@ def scalar(v: Slot) -> S.Value:
     case Limit{negative, k}:
       S.boundary(negative, k)
     case Long{n}:
+      S.word(n)
+    case Wide{n}:
       S.word(n)
     case Small{n}:
       S.word(n)
@@ -1499,6 +1511,8 @@ def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
     case 4n AllOnes32{}: [S.Ones{32n}]
     case 4n Flag{False{}}: [S.Scalar{0n}]
     case 1n Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
+    # A store keeps the low byte, which is what the tag holds.
+    case 1n Signed8{x}: [S.Scalar{x}]
     case _ _: Nil{}
 
 def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +cap: Nat, top: Nat, mem: Locals,
@@ -2257,6 +2271,15 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
     case _:
       Trap{}
 
+def load8s(address: Slot, state: State) -> Slot:
+  match address state:
+    case Record{ptr, at, fields} _:
+      loaded8s(field(fields,at))
+    case Existing{i,RowData{stride,cols},at} Editing{sp,fields}:
+      loaded8s(slice_cell(fields,cols,i,at))
+    case _ _:
+      Unknown{}
+
 def load16(address: Slot, state: State) -> Slot:
   match address state:
     case Frame{at} Revising{sp,xs,top,data}: loaded16(field(data,at))
@@ -2856,6 +2879,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case ReturnOne{} Push{x, EmptyStack{}}:
       Fork{pages(shared(ls)), Exited{x,state}, Trap{}}
+    case LoadS8{} Push{address, s}:
+      push(load8s(address,state), ls, s, state)
     case LoadS16{} Push{address, s}:
       push(load16(address,state), ls, s, state)
     case LoadU16{} Push{address, s}:
@@ -2978,6 +3003,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
+    case StoreByte{} Push{Signed8{x}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
     case Fill{} Push{Large{size},Push{Flag{False{}},Push{Frame{at},s}}}:
       clear_span(at,size,state,ls,s)
     case Copy{} Push{Large{size},Push{Frame{src},Push{Frame{dst},s}}}:
@@ -3480,6 +3507,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # value. It must be checked against the length, not a row ordinal.
     case Ge64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
       Run{ls,Push{Flag{Nat.is_ge(i,length)},s},state}
+    # The length is a u32, extended with zeros.
+    case GeS64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Cmp.is_ge(Z.compare(i,length))},s},state}
     case Eq64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
       Run{ls,Push{Flag{Nat.is_eq(i,length)},s},state}
     case Wrap64{} Push{Published{stride,cols,n,value},s}:
@@ -4352,6 +4382,8 @@ def result(stack: Stack) -> S.Value:
       S.Good{S.Pair{S.Word{shifted_value(x,n)},S.Bit{b}}}
     case Push{Long{b}, Push{Long{a}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{a},S.Word{b}}}
+    case Push{Long{b}, Push{Limit{negative, bits}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Limit{negative, bits},S.Word{b}}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:
       product(view, Long{i})
     case Push{Limit{negative, bits}, EmptyStack{}}:
@@ -8906,6 +8938,7 @@ def keep_owner(k: Nat, value: Slot) -> Slot:
     case Large{n}: Large{n}
     case Full32{n}: Full32{n}
     case Pattern{bits}: Pattern{bits}
+    case Signed8{bits}: Signed8{bits}
     case Signed16{bits}: Signed16{bits}
     case Offset{n}: Offset{n}
     case Long{n}: Long{n}
@@ -8976,6 +9009,7 @@ def shared_step(st: State, i: Instr, s: Stack, ls: Locals, m: Nat, budget: Nat) 
 def takes_address(i: Instr) -> Bool:
   match i:
     case Load8{}: True{}
+    case LoadS8{}: True{}
     case LoadS16{}: True{}
     case Load32{_}: True{}
     case Load64{}: True{}
@@ -11082,6 +11116,7 @@ def work_close(part: ListPart, xs: List<&2,List<&2,Nat>>, ls: Locals, base: Stat
 def is_load(i: Instr) -> Bool:
   match i:
     case Load8{}: True{}
+    case LoadS8{}: True{}
     case LoadS16{}: True{}
     case LoadU16{}: True{}
     case LoadPair{}: True{}

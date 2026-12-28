@@ -2835,7 +2835,7 @@ class Projection(KnownCalls, GeneralLoops):
     def observe_field(self, decl, table):
         ty = decl["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 7, 8, 9)
+        require(decl["id"] in table["fields"] and ty in (1, 2, 3, 4, 5, 6, 7, 8, 9)
                 and self.types[ty]["size"] == (1 if ty == 1 else TYPES[ty][3] // 8), "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
@@ -2849,7 +2849,7 @@ class Projection(KnownCalls, GeneralLoops):
     def column_value(ty, cell):
         if ty == 1:
             return f"G.Binary{{S.Ne{{}}, {cell}, G.Integer{{0n}}}}"
-        return f"G.WrapI16{{{cell}}}" if ty == 3 else cell
+        return f"G.WrapI{8 if ty == 2 else 16}{{{cell}}}" if ty in (2, 3) else cell
 
     def column(self, access, index, scope):
         tab, table = self.row_index(index, scope)
@@ -4325,7 +4325,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.check_type(ty)
         label = self.record(part)
         size = 1 if ty == 1 else TYPES[ty][3] // 8
-        require(ty in ((1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
+        copied = self.steps and row(self.nodes, part["right"])["kind"] == 21
+        require(ty in ((1, 2, 4, 5, 6, 8) if copied else (1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
                 and part["kind"] == 48 and part["symbol"] == field["id"]
                 and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
                 and part["captures"] == part["coerced_type"] == -1
@@ -4344,8 +4345,8 @@ class Projection(KnownCalls, GeneralLoops):
                     "push default differs from declaration")
         if ty == 1:
             # A flag occupies one byte that holds zero or one.
-            require(value["type_id"] == 1 and value["kind"] in ((15,) if default else (15, 17)),
-                    "expected a local or literal flag")
+            require(value["type_id"] == 1 and value["kind"] in ((15,) if default else (15, 17, 21)),
+                    "expected a flag from a local, a literal or a column")
             flag = self.term(value["id"], scope)
             if value["kind"] == 15:
                 return f"G.Integer{{{int(flag == 'G.Boolean{True{}}')}n}}"
@@ -4357,6 +4358,11 @@ class Projection(KnownCalls, GeneralLoops):
                                                     or self.steps and self.builtin(value, "len"))
         if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (17, 8), (21, 5))):
             return self.term(value["id"], scope)
+        if not default and self.steps and value["kind"] == 21 and ty == value["type_id"] and ty in (2, 4, 6, 8):
+            # A cell of another row, unchanged. A signed byte keeps its bits.
+            cell = self.term(value["id"], scope)
+            require(ty != 2 or cell.startswith("G.WrapI8{"), "expected a copied byte column")
+            return cell[len("G.WrapI8{"):-1] if ty == 2 else cell
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
             require(value["type_id"] == 5 and value["integer"] == 22 and token["text"] == "-"
@@ -13537,17 +13543,18 @@ class Projection(KnownCalls, GeneralLoops):
                                                 "declaration": decl["id"], "literal": value["id"]})
                 return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
             if ty == 5 and value["kind"] == 18:
-                # Among negative i64 constants only -1 has a form of its own.
-                one = row(nodes, value["left"])
-                self.record(one)
+                # Minus a power of two has a form of its own.
+                magnitude = row(nodes, value["left"])
+                self.record(magnitude)
+                power = magnitude["integer"].bit_length() - 1
                 require(sign["text"] == "-" and value["integer"] == sign["kind"] == 22
-                        and one["kind"] == 12 and one["integer"] == 1
+                        and magnitude["kind"] == 12 and 0 <= power < 63 and magnitude["integer"] == 1 << power
                         and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == e["symbol"]
-                                == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, one)),
-                        "expected -1 or a nonnegative literal for a global")
+                                == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, magnitude)),
+                        "expected minus a power of two or a nonnegative literal for a global")
                 self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                 "declaration": decl["id"], "literal": value["id"]})
-                return "G.Boundary{True{}, 0n}"
+                return f"G.Boundary{{True{{}}, {power}n}}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
                     and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),

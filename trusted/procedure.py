@@ -87,7 +87,7 @@ SAME = {"Eqz32", "Eqz64", "Wrap64", "Extend32", "ExtendS32", "Extend8", "Extend1
 POP = {"Drop", "BrIf", "RestoreAliases", "WriteFrame"}
 STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreBytes32", "StoreBytes64",
          "StoreNext64", "StoreField", "StoreF32", "StoreF64"}
-LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
+LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS8", "LoadS16", "LoadField"}
 END = {"Br", "Abort", "DeadCall", "Unreachable"}
 
 
@@ -622,6 +622,9 @@ class Planner:
                         if following and following[0] == "Growing" and (self.turning or any(map(self.turns, items[j:]))):
                             # Opening an array to a new row uses that row up, and not every round adds one.
                             following = None
+                        if following and following[0] == "Growing" and self.retains and self.forgets(items[i + k:j], []):
+                            # The part of a push can't read through the kept address of a row.
+                            following = CELLS
                         part = following or self.quiet
                         if part == CELLS and j < len(items) and self.takes_buffer(items[j]):
                             part = BYTES
