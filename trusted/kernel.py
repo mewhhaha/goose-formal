@@ -15,7 +15,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, b
                       read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged, vector_caller, vector_probe,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
-from .known import ANSWERS, ANSWERS_FROM
+from .known import ANSWERS, ANSWERS_FROM, taken_as
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body, updating_scan
 from .loops import guarded_call, loop_writer, stores_words, write_limits
 from .obligations import conditional_run
@@ -317,7 +317,7 @@ def audit_known_code(kernel, capture, entry):
         places = constructor("Wasm_3a_Flagged", nat(a & 127), nat(a >> 7 & 127), nat(a >> 14), places)
     for i, ty in reversed(list(enumerate(fn["params"]))):
         places = (constructor("Wasm_3a_Drawn", nat(i), listed(offsets[ty][k] for k in keys[ty]), listed(keys[ty]), places)
-                  if ty in keys else constructor("Wasm_3a_Given", nat(i), places))
+                  if ty in keys else constructor("Wasm_3a_Given", constructor(f"Wasm_3a_{taken_as(ty)}"), nat(i), places))
     size = needs["stack"]
     stack = nat(size) if size < 256 else f"(Wasm_3a_number {constructor('Wasm_3a_Groups', nat(size % 128), nat(size // 128))})"
     shape = capture_term(known["shape"], 1 << 16)
@@ -2158,7 +2158,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             # makes this sign extension explicit.
             types_ = member["type_id"], nodes[action["right"]]["type_id"]
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                      and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ == (1, 1)))
+                      and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ in ((1, 1), (2, 2))))
             step = ((action["integer"], tokens[action["token"]], member["type_id"]) in
                     ((26, "+=", 5), (32, "|=", 6), (27, "-=", 5), (26, "+=", 4), (27, "-=", 4))
                     and member["type_id"] == nodes[action["right"]]["type_id"])
