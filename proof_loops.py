@@ -28,7 +28,7 @@ import proof_unfolding
 import proof_guards
 import proof_search
 from proof_export import exported
-from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
+from proof_paths import STORES, _reduction_lock, keep_probe_tests, replace, row_edit, terms
 from proof_recursion import ALIASES, COMPARE, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
@@ -923,6 +923,18 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, high, call("Unfold.negative", show(x)))
 
     def step(self, left, right):
+        # The caller can return before the entry walk has ended. When
+        # both continuations agree, either decision gives that result.
+        if right.name == proof_guards.DECIDE and right.args[1:] == (left, left):
+            return self.split(left, right, right.args[0], "Bool", (".True", ".False"))
+        if right.name == proof_guards.DECIDE and right.args[2] == left and is_loop(self.last(right.args[0])):
+            # The entry walk has reached the next link. A call condition
+            # can still hide a test the original body just decided. Apply
+            # that decision before generalising the two loop positions.
+            for test in self.chain(right.args[1]):
+                if test in self.seen:
+                    name, case, _ = self.seen[test]
+                    return self.rewrite(left, right, test, Term("." + case), name)
         if (self.kind == "Bool" and left.name == UNLESS and left.args[0].name == "reached"
                 and right == Term(".True")):
             guarded = left.args[0].args[0]
@@ -987,6 +999,12 @@ class Loop(Search):
                 fact = call("Equal.sym", self.kind, self.text.show(x), self.text.show(y), self.prove(x, y))
                 return self.rewrite(left, right, x, y, fact)
         if ends and all(map(is_loop, ends)):
+            if right.name == proof_guards.DECIDE and right.args[2] == left and is_loop(self.last(left)):
+                # Advance the checked loop together with the original
+                # loop and its entry walk, using the same round count.
+                checked = self.last(right.args[1])
+                if is_loop(checked) and checked not in ends:
+                    ends.append(checked)
             if left.name == UNLESS and is_loop(self.last(left.args[1])):
                 ends.append(self.last(left.args[1]))
             if self.kind == "Bool":
@@ -994,6 +1012,12 @@ class Loop(Search):
                 for value in (x for loop in ends for x in loop.args if x.name == "Semantics_3a_checked"):
                     if self.is_test(test := self.last(value)):
                         return self.split(left, right, test, "Bool", (".True", ".False"))
+            # A missing chain can start at the negative sentinel, with
+            # no walk in the guard. Use its available first round before
+            # abstracting over a fuel value that could also be zero.
+            if (self.kind == "Bool" and left.name == UNLESS and left.args[1] == Term(".False")
+                    and len(ends) == 1 and (sides := self.unrolled(left, right, a, b)) and sides[0] == sides[1]):
+                return self.by_side((left, right), sides, "{==}") if self.plan.hidden else "{==}"
             if tree := self.alone(left, right, ends):
                 # The value of the loop is enough. What follows it is the same on both sides.
                 model = ends[0]
@@ -4014,6 +4038,15 @@ def eligible(capture):
     return "loops" in capture.evidence["functions"][0]
 
 
+def entry_walk(capture, contracts):
+    """A forwarding call can repeat the same bounded walk in its entry and the callee's."""
+    if not (capture.known and contracts and contracts.entry and len(contracts.scope["calls"]) == 1):
+        return False
+    condition = contracts.scope["entry"]["requires"]
+    return (isinstance(condition, list) and condition[:1] == ["while"]
+            and condition == contracts.scope["calls"][0]["requires"])
+
+
 def requests_agreement(capture, source):
     """Let a manual total proof import the source and machine inductions."""
     entry = capture.evidence["functions"][0]
@@ -4095,6 +4128,24 @@ def literal_product(term):
             and term.args[2].name == ".Goose_3a_Magnitude")
 
 
+def calls_in_walk(plan, params, allowed, checked, plain):
+    """Prove agreement by induction when the checked call occurs inside a loop."""
+    # Keep the program first so that a link in its original width and
+    # the widened link in the entry walk share an induction variable.
+    decision = Term(proof_guards.DECIDE, (allowed, checked, plain))
+    narrow, plan.narrow = plan.narrow, False
+    try:
+        same = induct(plan, "calls", params, plain, decision, "S.Value")
+    finally:
+        plan.narrow = narrow
+    names, show = ", ".join(params), Rounds({}, "", "").show
+    repeat = "".join(f"  +{n} = {n}\n" for n in params)
+    result = (f"def Safety.calls({names}, ok):\n{repeat}"
+              f"  decided({show(allowed)},{show(checked)},{show(plain)},allows({show(allowed.args[0])},ok),"
+              f"Equal.sym(S.Value,{show(plain)},{show(decision)},calls({names})))\n")
+    return [proof_guards.LEMMAS, same, result]
+
+
 def guards(plan, params, source, present, allowed):
     """Prove that every call meets the condition of its function."""
     exact = Term(".Semantics_3a_Exact")
@@ -4107,7 +4158,10 @@ def guards(plan, params, source, present, allowed):
     plain_tree = Term("Capture_3a_tree")
     abstract = plan.several or any(map(literal_product, terms(plan.normal(plain_tree))))
     opened = abstract and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
-    wanted = proof_guards.questions(plan.normal(opened.programs[0] if opened else checked))
+    program = plan.normal(opened.programs[0] if opened else checked)
+    if allowed and not opened and any(t.name == ".Goose_3a_Abort" for t in terms(program)):
+        return calls_in_walk(plan, params, allowed, checked, plain)
+    wanted = proof_guards.questions(program)
     there = Term("reached", (wanted,))
     total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
     names = ", ".join(params)
@@ -4373,6 +4427,8 @@ def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
 def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False,
           target_text="", agreement_only=False):
     plan = Plan(book, types)
+    if capture.known and contracts:
+        keep_probe_tests(book, contracts)
     loops = capture.evidence["functions"][0].get("loops", ())
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
@@ -4411,7 +4467,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # With many locals before and between the loops, what follows a loop is too large to repeat.
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
-    plan.narrow = bool(capture.known)
+    plan.narrow = bool(capture.known and eligible(capture))
     if plan.filling:
         # Keep the whole scan out of each statement about a value
         # on the way from the sizing loop to that scan.

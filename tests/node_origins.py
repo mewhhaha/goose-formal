@@ -1,0 +1,340 @@
+"""Test direct lookups, both callback paths and walks over bindings and origins."""
+import json
+import sys
+from pathlib import Path
+
+from changes import checked_rows, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from proof_terms import wrap
+from stack_scan import table
+from step_entries import outcome
+
+
+MASK = (1 << 64) - 1
+I32 = (1 << 32) - 1
+EXTRA = 1 << 47
+PARAM, READ, BLOCK, CALL, FUNCTION_VALUE = 4, 10, 11, 20, 43
+
+
+def node(kind, flags=0, symbol=I32):
+    return (0, flags, kind, *([0] * 8), symbol)
+
+
+def symbol(value, flags):
+    return (0, 0, value, 0, 0, flags)
+
+
+def cases(callback):
+    source, target = (BLOCK, FUNCTION_VALUE) if callback else (READ, PARAM)
+    # No extra index is needed unless the kind and flag both match.
+    yield -1, (), (), (), (), None if callback else False
+    yield 0, (), (), (), (), None
+    yield 1, (node(source),), (), (), (), None
+    yield 0, (node(PARAM, EXTRA),), (), (), (), False
+    for flags in (0, 1, EXTRA - 1, EXTRA * 2):
+        yield 0, (node(source, flags),), (), (), (), False
+    # Slot zero is absent. Direct entries are one-based and must fit i32.
+    nodes = (node(target), node(source, EXTRA | 1))
+    for direct in ((), (1,), (1, 0), (1, 2), (1, 1 << 31), (1, I32)):
+        yield 1, nodes, direct, ((1, 0),), (), None
+    for origin, expected in ((0, True), (1, False), (2, None), (1 << 31, False), (I32, False)):
+        yield 1, nodes, (0, 1), ((1, origin),), (), expected
+    yield 1, nodes, (0, 2), ((0, 1), (1, 0)), (), True
+    if not callback:
+        return
+    # A call without a symbol is a callback. Only a non-builtin function
+    # symbol causes the second node lookup.
+    for index in (I32, 1 << 31):
+        yield 0, (node(CALL, EXTRA, index),), (), (), (), True
+    nodes = (node(CALL, 0, 0), node(FUNCTION_VALUE))
+    yield 0, nodes, (), (), (), None
+    yield 0, (node(CALL, 0, 1),), (), (), (symbol(0, 1),), None
+    for flags in (0, 64, 65, 73):
+        yield 0, nodes, (), (), (symbol(2, flags),), False
+    for flags in (1, 9):
+        for value, expected in ((0, False), (1, True), (2, None), (I32, None),
+                                (1 << 31, None), (MASK, False), (1 << 63, False)):
+            yield 0, nodes, (), (), (symbol(value, flags),), expected
+
+
+def binding(integer, symbol, following, flags=0):
+    return (integer & MASK, flags, READ, 0, 0, 0, following & I32, 0, 0, 0, 0, symbol & I32)
+
+
+OUT_OF_FUEL = object()
+
+
+def chains(capture):
+    # A missing named result is the literal -1. Reading a symbol
+    # containing -1 instead produces a sign-extended i32.
+    missing = False if capture else -1
+    yield -1, 0, (), (), (), None if capture else missing
+    yield 0, 0, (), (), (), None
+    yield 0, 0, (node(READ),), (), (), missing
+    yield 0, 0, (node(FUNCTION_VALUE, EXTRA),), (), (), None if capture else missing
+    rows = (binding(6, 8, 2, EXTRA | 1), binding(5, 7, 0), binding(4, 9, -1))
+
+    def start(index):
+        return (0, 0, index & I32, 11) if capture else (0, 0, 11, index & I32)
+
+    for direct in ((), (0,), (2,), (1 << 31,), (I32,)):
+        yield 0, 7, rows, direct, (start(1),), None
+    for index in (-1, 1 << 31, 3):
+        yield 0, 7, rows, (1,), (start(index),), missing if index != 3 else None
+    # Follow 1 -> 0 -> 2, including an exact-length traversal.
+    for key, result in ((7, True), (8, True), (9, True), (4, False), (10, False)) if capture else (
+            (5, 7), (6, 8), (4, 9), (7, -1), (10, -1)):
+        yield 0, key, rows, (2,), (start(3), start(1)), result
+    for symbol_id in (0, (1 << 31) - 1, 1 << 31, I32):
+        wide = symbol_id if symbol_id < (1 << 31) else symbol_id | (MASK ^ I32)
+        row = binding(-1, symbol_id, 1 << 31, EXTRA)
+        yield 0, wide if capture else MASK, (row,), (1,), (start(0),), True if capture else wide
+    # A hit must return before even a self-cycle or a missing next row.
+    # A miss on the same input rejects the bad link or exhausts the walk.
+    for following in (1, 0):
+        row = binding(0, 1, following, EXTRA)
+        yield 0, 1 if capture else 0, (row,), (1,), (start(0),), True if capture else 1
+        yield 0, 9, (row,), (1,), (start(0),), None if following else OUT_OF_FUEL
+
+
+def indirect_rows():
+    def item(first=-1, following=-1, flags=EXTRA):
+        return (0, flags, READ, 0, first & I32, 0, following & I32)
+
+    yield 0, (), (), (), None
+    yield -1, (item(),), (), (), None
+    yield 0, (node(PARAM, EXTRA),), (), (), False
+    yield 0, (item(flags=0),), (), (), False
+    for direct in ((), (0,), (1 << 31,), (I32,), (2,)):
+        yield 0, (item(),), direct, ((0, 0),), None
+    rows = (item(), node(PARAM))
+    for origin, expected in ((0, False), (1, True), (2, None), (I32, False), (1 << 31, False)):
+        yield 0, rows, (1,), ((0, origin),), expected
+    # When the first link is present, the root itself needs no extra.
+    rows = (item(following=2), node(PARAM), item(), item(first=0))
+    for origin, expected in ((0, False), (1, True), (I32, False), (4, None)):
+        yield 3, rows, (1, 0, 2), ((0, 1), (2, origin)), expected
+    yield 3, rows, (1, 0), ((0, 1),), None
+    yield 3, rows, (1, 0, 0), ((0, 1),), None
+    yield 0, (item(first=1),), (), (), None
+    yield 1, (item(flags=0), item(first=0)), (), (), False
+    yield 0, (item(first=0, following=0), node(PARAM)), (1,), ((0, 1),), OUT_OF_FUEL
+
+
+def declarations():
+    plain = node(PARAM)
+    extra = node(PARAM, EXTRA)
+    wrong = node(BLOCK, EXTRA)
+    for start in (-1, -(1 << 63)):
+        yield start, (), (), (), start & MASK
+    yield 0, (), (), (), None
+    yield 1, (plain,), (), (), None
+    for flags in (0, 1, EXTRA - 1, EXTRA * 2):
+        yield 0, (node(PARAM, flags),), (), (), 0
+    for direct in ((), (1,), (1, 0), (1, 2), (1, 1 << 31), (1, I32)):
+        yield 1, (plain, extra), direct, ((7, 0),), None
+    for link in (I32, 1 << 31, 0, 2, (1 << 31) - 1):
+        want = 1 if link >= 1 << 31 else 0 if link == 0 else None
+        yield 1, (plain, extra), (0, 1), ((7, link),), want
+    # A kind change ends the walk before another extra index is needed.
+    yield 0, (extra, wrong), (1,), ((8, 1),), 0
+    yield 0, (extra, extra), (1,), ((8, 1),), None
+    for target, want in ((plain, 1), (wrong, 0), (extra, None)):
+        yield 2, (extra, target, extra), (2, 0, 1), ((7, 0), (8, 1)), want
+    # The counter bounds both a self-link and a loop of two nodes.
+    for link in (0, 1):
+        yield 0, (extra, extra), (1, 2), ((7, link), (8, 0)), OUT_OF_FUEL
+
+
+def thread_answer(tables, start, answer):
+    """Supply an answer for this exact borrowed record and declaration."""
+    def pair(left, right):
+        return wrap("Semantics_3a_Pair", left, right)
+
+    def word(value):
+        return wrap("Semantics_3a_Word", value)
+
+    empty = record = wrap("Semantics_3a_EmptyRecord")
+    for field, data in reversed(list(zip((4, 6, 7, 8), tables))):
+        record = wrap("Semantics_3a_Field", field, wrap("Semantics_3a_Table", data), record)
+    key = pair(record, pair(word(start), empty))
+    return pair(pair(key, word(answer)), empty)
+
+
+def inputs(name):
+    empty = wrap("Semantics_3a_EmptyRecord")
+    if name in ("thread_queue_declaration", "cc_queue_declaration"):
+        for i, nodes, direct, extras, answer in declarations():
+            start = i & MASK
+            tables = [table(*nodes), table(), table(*[(j,) for j in direct]), table(*extras)]
+            known = empty
+            if name == "cc_queue_declaration" and type(answer) is int:
+                known = thread_answer(tables, start, answer)
+            yield (*tables, start, known), answer
+        return
+    if name == "cc_inline_argument":
+        for i, nodes, direct, extras, answer in indirect_rows():
+            yield (table(*nodes), table(), table(*[(j,) for j in direct]), table(*extras),
+                   i & MASK, empty), answer
+        return
+    if name in ("cg_named_result", "cc_has_capture"):
+        for i, key, nodes, direct, extras, answer in chains(name == "cc_has_capture"):
+            yield (table(*nodes), table(), table(*[(j,) for j in direct]), table(*extras),
+                   i & MASK, key & MASK, empty), answer
+        return
+    callback = name == "cg_callback_expression"
+    for i, nodes, direct, extras, symbols, answer in cases(callback):
+        tables = [table(*nodes), table(), table(*[(j,) for j in direct]), table(*extras)]
+        if callback:
+            tables.append(table(*symbols))
+        yield (*tables, i & MASK, empty), answer
+
+
+def signed_links(book):
+    # A missing link is represented by 32 set bits. The Wasm operands
+    # are in stack order, with the right argument on top.
+    def flag(x):
+        return wrap("Wasm_3a_Flag", wrap(str(x)))
+
+    budget = book.fuel, book.nodes
+    try:
+        for less in (True, False):
+            op = wrap("Wasm_3a_LtS32" if less else "Wasm_3a_GeS32")
+            missing = wrap("Wasm_3a_AllOnes32")
+            for other in (False, True):
+                book.fuel, book.nodes = budget
+                answer = book.invoke("Wasm_3a_compare__slots", (op, flag(other), missing, 1 << 64))
+                assert book.quote(answer) == book.quote(flag(less))
+            for value in (0, 1, (1 << 31) - 1, 1 << 31, I32):
+                book.fuel, book.nodes = budget
+                bits = book.invoke("Bits_3a_digits", (32, value))
+                test = wrap("Semantics_3a_SignedLt32" if less else "Semantics_3a_SignedGe32")
+                zero = wrap("Semantics_3a_Good", wrap("Semantics_3a_Word", 0))
+                answer = book.invoke("Semantics_3a_combine", (zero, test, bits))
+                want = wrap("Semantics_3a_Bit", wrap(str((value >= 1 << 31) == less)))
+                assert book.quote(answer) == book.quote(wrap("Semantics_3a_Good", want))
+    finally:
+        book.fuel, book.nodes = budget
+
+
+def examples(book, name):
+    if name == "cg_inline_argument":
+        signed_links(book)
+    # No slot table or answer for node_extra_slot is available.
+    limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
+    try:
+        sys.setrecursionlimit(max(limit, 20000))
+        for count, (args, answer) in enumerate(inputs(name), 1):
+            if answer is OUT_OF_FUEL:
+                book.fuel, book.nodes = fuel, size
+                assert outcome(book, args, "Requires_3a_entry") == book.quote(wrap("Semantics_3a_Fault"))
+                continue
+            for fn, want in (("Requires_3a_entry", answer is not None), ("Capture_3a_tree", answer)):
+                if want is None:
+                    continue
+                book.fuel, book.nodes = fuel, size
+                got = outcome(book, args, fn)
+                if type(want) is bool:
+                    atom = wrap("Semantics_3a_Bit", wrap(str(want)))
+                elif want == -1:
+                    atom = wrap("Semantics_3a_Limit", wrap("True"), 0)
+                else:
+                    atom = wrap("Semantics_3a_Word", want)
+                assert got == book.quote(wrap("Semantics_3a_Good", atom)), (name, count, fn, got.pretty(), want)
+    finally:
+        sys.setrecursionlimit(limit)
+    print("Checked", count, "entries and complete lookups for", name)
+
+
+def check_source(folder):
+    ir, root, original = checked_rows(folder)
+    name = original.evidence["function"]
+    assert original.modules()["Capture.bend"] == (folder / "Capture.bend").read_text()
+    # Corrupt each operator and index in the caller and its inlined helpers.
+    edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (19, 22)]
+    counts = {"cg_inline_argument": 34, "cg_callback_expression": 45,
+              "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
+              "thread_queue_declaration": 32, "cc_queue_declaration": 32}
+    assert len(edits) == counts[name]
+    if name == "cc_queue_declaration":
+        # The wrapper has no indexing of its own. Also unlink its call,
+        # its parameter declarations and each of the forwarded values.
+        nodes = ir["nodes"]
+        param = nodes[nodes[root]["first"]]
+        block = nodes[nodes[root]["right"]]
+        call = nodes[nodes[block["first"]]["first"]]
+        arg = nodes[call["first"]]
+        edits.extend((n, "symbol", -1) for n in (
+            param, nodes[param["next"]], call, nodes[call["left"]], arg, nodes[arg["next"]]))
+    reject_ir(ir, root, edits, general=original.evidence.get("general", False), known=dict(original.order))
+
+
+def check(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    name = receipt["function"]
+    wrapper = name == "cc_queue_declaration"
+    known = ["node_extra_slot", "+thread_queue_declaration"] if wrapper else ["node_extra_slot"]
+    assert receipt["known"] == known and "partial" not in receipt
+    assert {"calls", "execution", "total", "satisfiable"} <= receipt["checks"].keys()
+    rules = receipt["contracts"]["calls"]
+    if wrapper:
+        rule, = rules
+        assert rule["function"] == "thread_queue_declaration"
+        assert rule["requires"] == receipt["contracts"]["entry"]["requires"]
+    else:
+        calls = {rule["function"]: rule["requires"] for rule in rules}
+        accessor = {"cc_has_capture": "node_captures", "cg_named_result": "node_named_results"}
+        helper = accessor.get(name, "node_origin")
+        assert calls.keys() == {"node_extra_slot", helper}
+        assert calls["node_extra_slot"][0] == "linear-table"
+        path = Path(__file__).resolve().parents[1] / "examples" / "loops" / (helper + ".json")
+        entry = next(rule for rule in json.loads(path.read_bytes()) if rule["function"] == helper)
+        assert calls[helper] == entry["requires"]
+    check_source(folder)
+    examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
+    changes = {
+        "cg_inline_argument": [
+            ("skip node zero", "590d0041", "550d0041"),
+            ("test for a block", "420a51047f", "420b51047f"),
+            ("replace the absent origin with zero", "427fa72103", "4200a72103"),
+            ("require a different origin kind", "4204510541", "4205510541"),
+        ],
+        "cg_callback_expression": [
+            ("test for a read", "420b51047f", "420a51047f"),
+            ("invert the origin kind test", "5121020c", "5221020c"),
+            ("treat symbol zero as absent", "4e0d0041", "4a0d0041"),
+            ("invert the function flag test", "0151047f", "0152047f"),
+            ("skip symbol node zero", "59054100", "55054100"),
+        ],
+        "cc_has_capture": [
+            ("use the adjacent flag bit", "4280808080808020834200", "4280808080808010834200"),
+            ("stop before binding zero", "480d0102", "4c0d0102"),
+            ("invert the symbol test", "0251450d", "0252450d"),
+            ("return true at the end", "410021030c", "410121030c"),
+        ],
+        "cg_named_result": [
+            ("skip function zero", "53047f41", "57047f41"),
+            ("change the function value tag", "422b510b45", "422a510b45"),
+            ("invert the ordinal test", "0251450d", "0252450d"),
+            ("return zero for a missing result", "0b427f2103", "0b42002103"),
+        ],
+        "cc_inline_argument": [
+            ("change the required node kind", "420a510d00", "420b510d00"),
+            ("skip a first binding of zero", "4e0d0020", "4a0d0020"),
+            ("stop before binding zero", "480d0120", "4c0d0120"),
+            ("invert the parameter test", "520b450d", "510b450d"),
+        ],
+        "thread_queue_declaration": [
+            ("exclude declaration zero", "2003420059047f", "2003420055047f"),
+            ("exclude an origin of zero", "41004e0541000b", "41004a0541000b"),
+            ("break on equal kinds", "28020047450d00", "28020046450d00"),
+            ("return the initial declaration", "200321020c000b20020b", "200121020c000b20020b"),
+        ],
+        "cc_queue_declaration": [
+            ("use the default result for the declaration", "2000200110", "2000200210"),
+            ("ignore the returned declaration", "21020c000b20020b", "21020c000b20010b"),
+        ],
+    }
+    direct = ("cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
+    goal = "Target.execution" if name in direct else "runs*"
+    reject_wasm(folder, receipt, changes[name], goal=goal)

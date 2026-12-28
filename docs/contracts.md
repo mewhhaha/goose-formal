@@ -429,6 +429,50 @@ it says that the entry names an existing row. For a negative id it says that
 the hash table is empty or satisfies the condition of `node_extra_slot`, and
 that a rebuild finds a free slot for every row with a negative node.
 
+### Read the extra row of a known node
+
+[`cg_inline_argument`](../examples/known/cg_inline_argument.json) and
+[`cg_callback_expression`](../examples/known/cg_callback_expression.json)
+inspect the origin only on the matching node kind. If the extra flag is
+absent the helper returns the i32 sentinel −1. A negative origin skips
+the second read. On a call, the callback test instead follows a symbol
+only when it is present, and looks up its node only for a non-builtin
+function.
+
+[`cg_named_result`](../examples/known/cg_named_result.json) and
+[`cc_has_capture`](../examples/known/cc_has_capture.json) start a chain
+at the corresponding field of the extra row. A negative link terminates
+the walk. Each visited binding must be a node. A matching ordinal or
+symbol stops the walk before the next link is read. A cycle with no
+match exhausts the bound and does not satisfy the condition.
+
+[`cc_inline_argument`](../examples/known/cc_inline_argument.json) can
+check the node itself or walk a list of bindings. Its condition checks
+each link and each required direct lookup along the list. The code can
+return false earlier if the origin of a binding is missing or is not a
+parameter. In that case the proof allows either outcome of the remaining
+entry checks, since neither can change the result.
+
+[`thread_queue_declaration`](../examples/known/thread_queue_declaration.json)
+walks origins while the two node kinds agree. A negative declaration
+needs no node. A missing flag, a negative origin or a change of kind
+ends the walk. In that last case the proof checks the origin's kind
+but needs no extra row for it. A cycle of matching kinds fails the
+bounded walk. The C wrapper
+[`cc_queue_declaration`](../examples/known/cc_queue_declaration.json)
+uses the same condition for its entry and the delegated call.
+
+When a lookup needs an extra row, these proofs require a positive
+one-based direct entry pointing inside `node_extras`. The compiler can
+also search `node_extra_slots` on a miss. The direct entry keeps that
+fallback unreachable, even if the slot table is empty.
+
+The call proof also checks the entry of each inlined accessor. For
+`node_origin`, `node_named_results` and `node_captures` this includes
+paths that can use the hash table. The caller proves the applicable
+branch on each visit. When the repeat test depends on an origin, its
+earlier comparison still applies after the accessor check.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream

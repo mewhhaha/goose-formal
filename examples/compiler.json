@@ -2499,5 +2499,12 @@
   {"function": "parse_next", "module": "parser.goose", "auto": true, "contracts": "loops/parse_next.json"},
   {"function": "parse_accept", "module": "parser.goose", "auto": true, "contracts": "loops/parse_accept.json"},
   {"function": "life_summary_insert", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_summary_insert.json"},
-  {"function": "life_depth_note", "module": "checker_lifetimes.goose", "contracts": "loops/life_depth_note.json", "proofs": "lifetimes/depth-note"}
+  {"function": "life_depth_note", "module": "checker_lifetimes.goose", "contracts": "loops/life_depth_note.json", "proofs": "lifetimes/depth-note"},
+  {"function": "cg_inline_argument", "module": "codegen.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/cg_inline_argument.json"},
+  {"function": "cg_callback_expression", "module": "codegen.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/cg_callback_expression.json"},
+  {"function": "cg_named_result", "module": "codegen.goose", "auto": true, "general": true, "known": ["node_extra_slot"], "contracts": "known/cg_named_result.json"},
+  {"function": "cc_has_capture", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_has_capture.json", "known": ["node_extra_slot"], "general": true},
+  {"function": "cc_inline_argument", "module": "codegen_c.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/cc_inline_argument.json", "general": true},
+  {"function": "thread_queue_declaration", "module": "thread_plan.goose", "auto": true, "general": true, "known": ["node_extra_slot"], "contracts": "known/thread_queue_declaration.json"},
+  {"function": "cc_queue_declaration", "module": "codegen_c_threads.goose", "auto": true, "known": ["node_extra_slot", "+thread_queue_declaration"], "contracts": "known/cc_queue_declaration.json"}
 ]

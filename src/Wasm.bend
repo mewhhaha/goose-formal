@@ -2733,10 +2733,20 @@ def largest_order(k: Nat, answer: Slot) -> Slot:
 
 # Every comparison that needs no other rule. Matching the two operands
 # here keeps their cases out of the branch of each instruction below.
+# The low word of a missing node link is signed -1. It is below
+# either i32 constant represented by a flag, without expanding it.
+def compare_missing(op: Instr) -> Slot:
+  match op:
+    case LtS32{}: Flag{True{}}
+    case GeS32{}: Flag{False{}}
+    case _: Unknown{}
+
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
   match right left:
     case Small{b} Small{a}:
       compare32(op, a, b)
+    case Flag{_} AllOnes32{}:
+      compare_missing(op)
     # i32.const 0 and 1 use Flag even when compared to a byte.
     case Flag{b} Small{a}:
       compare32(op, a, Bool.pick(Nat, b, 1n, 0n))

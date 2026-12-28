@@ -279,6 +279,13 @@ def allowed_value(+guard: S.Value, +actual: S.Value,
   %allowed : (&a:S.Atom -> {S.choose(met(_),actual,S.word(0n)) == S.Good{a} : S.Value})
   proof
 
+def allowed_predicate(+guard: S.Value, +actual: S.Value,
+  allowed: {guard == S.bit(True{}) : S.Value},
+  proof: (&a:Bool -> {S.predicate(S.choose(met(guard),actual,S.bit(False{}))) == Some{a} : Maybe<&2,Bool>})) ->
+  (&a:Bool -> {S.predicate(actual) == Some{a} : Maybe<&2,Bool>}):
+  %allowed : (&a:Bool -> {S.predicate(S.choose(met(_),actual,S.bit(False{}))) == Some{a} : Maybe<&2,Bool>})
+  proof
+
 # A number compared with itself, such as a length that was read twice.
 def level(n: Nat) -> {EQ{} == Nat.cmp(n,n) : Cmp}:
   match n:

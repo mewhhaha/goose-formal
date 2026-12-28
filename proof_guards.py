@@ -149,7 +149,7 @@ class Closed(Search):
         for side in self.difference(left, right):
             chain = self.chain(side)
             last = chain[-1]
-            if last.name == "Semantics_3a_acyclic":
+            if last.name in ("Semantics_3a_acyclic", "Semantics_3a_ready"):
                 return self.split(left, right, last, "Bool", (".True", ".False"))
             if last.name == "Goose_3a_descend":
                 run = next(t for t in reversed(chain) if t.name == "Goose_3a_execute")
@@ -162,7 +162,7 @@ class Closed(Search):
         return super().step(left, right)
 
     def is_test(self, term):
-        return super().is_test(term) or term.name == "Semantics_3a_acyclic"
+        return super().is_test(term) or term.name in ("Semantics_3a_acyclic", "Semantics_3a_ready")
 
     def cases(self, left, right, value, kind):
         for side in (left, right):

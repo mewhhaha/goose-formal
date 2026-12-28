@@ -1656,6 +1656,14 @@ def agreement(book, capture, target, wasm):
     return "\n\n".join(script) + "\n", execution(book, capture, wasm, target) if target else None
 
 
+def keep_probe_tests(book, contracts):
+    # A probe enters the slot table only on the fallback path.
+    # Keep its power-of-two and vacancy tests together.
+    if any(isinstance(rule["requires"], list) and rule["requires"][:1] == ["linear-table"]
+           for rule in contracts.scope["calls"]):
+        book.opaque.add("Semantics_3a_ready")
+
+
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -1698,6 +1706,7 @@ import ./Assume.bend as U
         # A caller can use the same rank as a known callee. Split on the
         # shared Boolean once and leave the recursive calculation to Bend.
         if capture.known:
+            keep_probe_tests(book, contracts)
             for query in ("frame", "region"):
                 if any(isinstance(rule["requires"], list) and rule["requires"][:1] == ["ranked-" + query]
                        for rule in contracts.scope["calls"]):
@@ -1719,9 +1728,9 @@ import ./Assume.bend as U
     )
     probe = vector_probe(capture.evidence)
     total = Search(book, params, "total", capture.predicate, remember, probe=probe)
-    partial = entry and remember and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
+    partial = entry and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
     if partial:
-        # A checked sum in the condition can lack a value.
+        # Checked arithmetic in the condition can lack a value.
         met = book.invoke("RowEdit_3a_met", (guard,))
         goal = book.quote(book.invoke("Semantics_3a_choose", (met, actual, outside)))
         total.used_guards.add("edit")
@@ -1730,7 +1739,7 @@ import ./Assume.bend as U
     result = total.obligation("Safety.total", goal)
     if entry:
         method = "predicate" if capture.predicate else "value"
-        lemma = "E.allowed_value" if partial else f"U.{method}"
+        lemma = f"E.allowed_{method}" if partial else f"U.{method}"
         result = f"{lemma}({condition},{observed},allowed,\n    {result})"
     script = [
         imports,
