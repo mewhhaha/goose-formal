@@ -1127,7 +1127,7 @@ def one_answer() -> S.Atom:
 def told_call(shape: S.Shape, needs: W.Needs, given: Nat, plan: W.Plan) -> S.Value:
   W.run_procedure(0n,
     steps([W.Get{0n},W.Load32{0n},W.Const64{given}],
-      W.Call{W.Groups{0n,0n},2n,alone([W.Known{W.Given{0n,W.Given{1n,W.Complete{}}},shape,0n,needs}]),W.End{}}),
+      W.Call{W.Groups{0n,0n},2n,alone([W.Known{W.Given{W.AsNumber{},0n,W.Given{W.AsNumber{},1n,W.Complete{}}},shape,0n,needs}]),W.End{}}),
     W.SetAt{0n,W.Record{1000n,0n,W.Cell{0n,W.Header{2000n,W.Packed{3000n,2n,[8n,9n]}},W.Unknown{}}},
       W.AnswersAt{0n,one_answer(),W.BaseLocals{}}},0n,
     W.Switch{W.Buffer{},W.Keep{3n,plan}},[0n],8n,48n)

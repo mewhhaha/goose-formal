@@ -1,5 +1,7 @@
 [
   {"function": "follow", "auto": true, "partial": true},
   {"function": "share", "auto": true, "partial": true},
-  {"function": "record", "auto": true, "partial": true}
+  {"function": "record", "auto": true, "partial": true},
+  {"function": "retag", "auto": true, "partial": true},
+  {"function": "retag_both", "auto": true, "partial": true, "known": ["retag"]}
 ]

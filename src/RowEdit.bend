@@ -13,6 +13,13 @@ def checked(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat) ->
   {S.within(Nat.is_lt(i,S.rows(xs)),S.table(S.replaced(xs,i,k,v))) == S.set_row(xs,i,k,v) : S.Value}:
   Equal.sym(S.Value,S.set_row(xs,i,k,v),S.within(Nat.is_lt(i,S.rows(xs)),S.table(S.replaced(xs,i,k,v))),K.edit(xs,i,k,v))
 
+# The same store when its row is known to be there.
+def present(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat, inside: {LT{} == Nat.cmp(i,S.rows(xs)) : Cmp}) ->
+  {S.table(S.replaced(xs,i,k,v)) == S.set_row(xs,i,k,v) : S.Value}:
+  %checked(xs,i,k,v) : {S.table(S.replaced(xs,i,k,v)) == _ : S.Value}
+  %inside : {S.table(S.replaced(xs,i,k,v)) == S.within(Cmp.is_lt(_),S.table(S.replaced(xs,i,k,v))) : S.Value}
+  {==}
+
 # The new table when the store finds its row. Its value can still fault.
 def written(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: S.Value) -> S.Value:
   match v:
