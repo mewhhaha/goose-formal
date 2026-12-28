@@ -4050,6 +4050,8 @@ def given_slot(v: Slot) -> S.Value:
     case Inline{DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
     # The bytes that a writer finds in its buffer.
     case Output{h,xs,room,Unknown{}}: S.Good{S.Buffer{xs,Nil{}}}
+    # An i8 is passed with its sign extended.
+    case Signed8{n}: S.i8(n)
     case other: S.argument(scalar(other))
 
 def given_cells(+fields: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
@@ -12092,6 +12094,7 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Header{h,_}: Header{h,Unknown{}}
     case Long{x}: Long{x}
     case Full32{x}: Full32{x}
+    case Signed8{x}: Signed8{x}
     case Small{x}: Small{x}
     case Flag{b}: Flag{b}
     case _: Unknown{}

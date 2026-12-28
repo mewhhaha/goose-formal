@@ -219,7 +219,7 @@ class KnownCalls:
             ours = next((r for r in records if r["id"] == param["type_id"]), None)
             if writer and param["type_id"] == writer["id"]:
                 ours = writer
-            require(ours is not None or param["type_id"] in (*NUMBERS, 12), "a called function has a form without an answer")
+            require(ours is not None or param["type_id"] in (*NUMBERS, 12) or param["type_id"] == 2 and self.steps, "a called function has a form without an answer")
             slot = self.bind(fn, param, 4, scope, ours)
             entry["slots"].append(slot)
             frame.append((slot, used.get(param["type_id"])))

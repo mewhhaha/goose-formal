@@ -16123,7 +16123,7 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
         } else {
             // A writer of one buffer gets the bytes so far and numbers. Its answer is the whole buffer.
             if count == 0 && buffer_type(ir, p.ty) { buffer = true; }
-            else if !answer_number(p.ty) && (buffer || p.ty != BYTES) { reject(ir, p, "a called function has a form without an answer"); }
+            else if !answer_number(p.ty) && (buffer || p.ty != BYTES && !(p.ty == I8 && ir.steps)) { reject(ir, p, "a called function has a form without an answer"); }
             given.append(str(if count == 0 && buffer { "S.contents(v" } else { "S.argument(v" }, count, ")"));
         }
         given.append(", ");
