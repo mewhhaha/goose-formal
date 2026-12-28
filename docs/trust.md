@@ -1379,6 +1379,11 @@ rows stay the same until the part closes. The address then drops them, and the n
 part has to look again. An address in the table that grows gets no rows, so the
 part cannot read through it.
 
+A store can also change an `i8` column of an old row, as in `retag` of the same
+example. The runner stores the value's low byte, and only into a column of
+bytes: a column of flags is read as zero or one, so it takes nothing else.
+Both readers accept only an `i8` parameter or an `i8` column as the value.
+
 A push can write the columns of a new row directly into the space that it
 reserved, without a copy in the stack frame. The runner takes these stores only in
 the order of the columns, each with the width of its column. The last one has
@@ -2637,6 +2642,10 @@ same call:
 - The function's own proof takes its records to be apart. The reader refuses
   a call where another argument could show the changed record, such as a
   record inside it or a view of bytes.
+- A function that is read one statement at a time can take an `i8`. The
+  machine then passes on only a value whose sign the caller's code extended,
+  because the function's own proof starts from such a value. Any other number
+  in its place has no answer.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
 

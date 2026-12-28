@@ -2158,7 +2158,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             # makes this sign extension explicit.
             types_ = member["type_id"], nodes[action["right"]]["type_id"]
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                      and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ == (1, 1)))
+                      and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ in ((1, 1), (2, 2))))
             step = ((action["integer"], tokens[action["token"]], member["type_id"]) in
                     ((26, "+=", 5), (32, "|=", 6), (27, "-=", 5), (26, "+=", 4), (27, "-=", 4))
                     and member["type_id"] == nodes[action["right"]]["type_id"])

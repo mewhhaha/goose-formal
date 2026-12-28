@@ -24,8 +24,9 @@ HOMES = (
         cg_capture_arguments cg_closure cg_emit_coro_frame_ptr cg_emit_in_span cg_index_add_scaled cg_inline_argument
         cg_literal_saved cg_named_result cg_publish_header cg_record_prefix cg_resolve_location cg_resolve_pointer
         cg_sp_call_fix cg_sp_resolve_params cg_sroa_has_padding cg_symbol_address cg_temporary cg_wire_add_i64
-        check_flow_set check_flow_set_full check_names_storage check_set_assigned check_set_narrowed coro_path_pop life_bump_gval_cell life_mod_map_get life_par_vis_mark
-        life_summary_base_hash life_summary_seen lin_in_trusted lin_set node_layout_aux parse_expect parse_refresh
+        check_flow_set check_flow_set_full check_names_storage check_set_assigned check_set_narrowed coro_path_pop
+        life_bump_gval_cell life_mod_map_get life_par_vis_mark life_summary_base_hash life_summary_seen
+        lin_in_trusted lin_set node_layout_aux parse_expect parse_refresh
         thread_queue_declaration wB_slice_repoint ws_restore_pre_cg_flags
     """.split(),
 )

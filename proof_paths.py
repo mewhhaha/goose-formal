@@ -1732,7 +1732,8 @@ def agreement(book, capture, target, wasm):
         same = f"translation({names})"
     repeat = "".join(f"  +{n} = {n}\n" for n in params)
     script.append(f"def L.defined({names}):\n{repeat}  {same}")
-    return "\n\n".join(script) + "\n", execution(book, capture, wasm, target) if target else None
+    return "\n\n".join(script) + "\n", execution(
+        book, capture, wasm, target, compact=revises_many(capture) and not wasm["procedure"]["depth"]) if target else None
 
 
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
@@ -1915,6 +1916,15 @@ def opened(book, capture, names):
 
 def clears_many(capture):
     return len((capture.emission or {}).get("clears", ())) > 6
+
+
+def revises_many(capture):
+    """A procedure with so many stores to old rows that no single comparison can follow them.
+
+    The second checker runs every store again for each later one, and for
+    each test in front of them.
+    """
+    return stepwise(capture) and sum(body.count("G.Revise{") for body in capture.definitions) > 6
 
 
 def started(book, capture, wasm, names, *, sections=False):

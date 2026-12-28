@@ -31,6 +31,15 @@ WASM = {
         ("copy a byte of the key as the flag", "20052d0001", "20052d0002"),
         ("add the flag as the tag", "200a20073a0008", "200a20053a0008"),
         ("clear the link of the row", "20052003370302", "20052003370303")],
+    "retag": [
+        ("go on where the tag is the same", "20062c00002004470d00", "20062c00002004460d00"),
+        ("test the tag as a flag", "20062d0001450d00", "20062d0000450d00"),
+        ("store the flag as the tag", "200620043a0000", "200620053a0000"),
+        ("store the flag over the tag", "200420053a0001", "200420053a0000")],
+    "retag_both": [
+        ("change the first row twice", "2000200220044100100d", "2000200120044100100d"),
+        ("turn the second row on", "2000200220044100100d", "2000200220044101100d"),
+        ("store the last index as the count", "20042005370308", "20042005370300")],
 }
 # A kept address leads to a row again only in a part that borrows or that adds rows to another table,
 # and only while the table has that row.
@@ -264,7 +273,8 @@ def verify():
         subprocess.run([ROOT / "gooxedo", "replay", path, "--require-current"], check=True)
         receipt = json.loads(path.read_bytes())
         # The plan keeps the address of a row for a later part.
-        assert "W.Retain{W.Borrowing{}" in (folder / "Target.bend").read_text()
+        kept = "W.Retain{W.Borrowing{}" in (folder / "Target.bend").read_text()
+        assert kept == (not receipt["function"].startswith("retag"))
         subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
         checked_rows(folder)
         forged(folder, receipt)
