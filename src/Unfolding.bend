@@ -565,6 +565,51 @@ def begins(+at: Nat, +depth: Nat, +code: W.Code, +ls: W.Locals, +m: Nat, +plan: 
 def same_number(+a: Nat, +b: Nat, same: {a == b : Nat}) -> {a == b : Nat}:
   same
 
+# A successful pair of signed tests 0 <= x < y licenses the two
+# conversions to unsigned words, even if neither variable is a literal.
+def not_negative(+x: Nat, ok: {False{} == Cmp.is_lt(Z.compare(x,0n)) : Bool}) ->
+  {False{} == Z.high(63n,x) : Bool}:
+  Equal.trans(Bool,False{},Cmp.is_lt(Z.compare(x,0n)),Z.high(63n,x),ok,
+    Equal.sym(Bool,Z.high(63n,x),Cmp.is_lt(Z.compare(x,0n)),negative(x)))
+
+def higher(+x: Nat, +y: Nat, +sign: Bool,
+           ok: {False{} == Cmp.is_ge(Z.order(False{},sign,x,y)) : Bool}) ->
+  {False{} == sign : Bool}:
+  match sign:
+    case True{}: ok
+    case False{}: {==}
+
+def above_nonnegative(+x: Nat, +y: Nat, lower: {False{} == Cmp.is_lt(Z.compare(x,0n)) : Bool},
+                      upper: {False{} == Cmp.is_ge(Z.compare(x,y)) : Bool}) ->
+  {False{} == Z.high(63n,y) : Bool}:
+  higher(x,y,Z.high(63n,y),
+    %Equal.sym(Bool,False{},Z.high(63n,x),not_negative(x,lower)) :
+      {False{} == Cmp.is_ge(Z.order(_,Z.high(63n,y),x,y)) : Bool}
+    upper)
+
+# Subtraction of two nonnegative signed words cannot overflow.
+def short_difference(+k: Nat, +x: Nat, +y: Nat,
+                     fits: {False{} == Z.high(k,x) : Bool}, other: {Z.high(k,y) == False{} : Bool}) ->
+  {True{} == S.nonzero(S.Minus{},k,x,y) : Bool}:
+  %fits :
+    {True{} == Bool.or(Bool.not(Bool.or(_,Z.high(k,y))), S.test(S.Minus{},k,S.rank(k,x),S.rank(k,y))) : Bool}
+  %Equal.sym(Bool,Z.high(k,y),False{},other) :
+    {True{} == Bool.or(Bool.not(Bool.or(False{},_)), S.test(S.Minus{},k,S.rank(k,x),S.rank(k,y))) : Bool}
+  {==}
+
+def safe_below(+k: Nat, +y: Nat, +x: Nat, fits: {False{} == Z.high(k,x) : Bool}, other: {Z.high(k,y) == False{} : Bool}) ->
+  {True{} == S.safe(S.Minus{},k,x,y) : Bool}:
+  match y x:
+    case 0n _: {==}
+    case 1n+j 0n: short_difference(k,0n,1n+j,fits,other)
+    case 1n+j 1n+i: short_difference(k,1n+i,1n+j,fits,other)
+
+def safe_difference(+k: Nat, +x: Nat, +n: Nat, +y: Nat, limit: {True{} == Nat.is_le(x,n) : Bool},
+                    small: {Z.high(k,n) == False{} : Bool}, other: {Z.high(k,y) == False{} : Bool}) ->
+  {True{} == S.safe(S.Minus{},k,x,y) : Bool}:
+  safe_below(k,y,x,clear(k,x,T.grow(x,1n+n,Z.weight(k),
+    F.most(x,n,Equal.sym(Bool,True{},Nat.is_le(x,n),limit)),F.small(k,n,small))),other)
+
 # The same state of a run with its copies, its walk and its fields spelled in another way.
 def respelled(+depth: Nat, +turns: Nat, +copies: W.Code, +fuel: Nat, +walk: W.Walk, +full: Nat, +r: Nat, +fields: W.Slot,
               +keys: List<&2,Nat>, +m: Nat, +limit: Nat, +copies2: W.Code, +walk2: W.Walk, +fields2: W.Slot, +end: S.Value,

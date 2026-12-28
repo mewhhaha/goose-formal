@@ -248,6 +248,8 @@ type PushPart is Data:
 # read from it or from the header. A word that a push changes carries the
 # number of pushes that ran before the read in the current round.
 type ListPart is Data:
+  # A list of read-only byte views has a single packed descriptor per row.
+  TextColumn{}
   ListBefore{}
   ListSetUp{count: Nat}
   ListOpen{owed: Nat}
@@ -1022,8 +1024,14 @@ def column_value(width: Width, v: Nat) -> Slot:
     case Word{}:
       Long{v}
 
+def text_descriptor(+row: List<&2, Nat>) -> Slot:
+  +bytes = S.view_bytes(row)
+  Packed{S.cell(row,0n),S.count(bytes),bytes}
+
 def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
   match columns:
+    case Listed{TextColumn{}}:
+      Cell{0n,text_descriptor(row),Unknown{}}
     case Column{at, key, width, more}:
       Cell{at, column_value(width,S.cell(row,key)), project(more, row)}
     case _:
@@ -9036,6 +9044,30 @@ def observe_stores(f: Flow) -> S.Value:
 def run_stores(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
   observe_stores(drive(~stores_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
+
+# Parameter zero is a mutable record. Parameter one is a disjoint
+# mutable slice of i64. Each address retains the owner selected by its
+# parameter, even when both offsets are zero. The slice uses its own
+# one-entry editing state. No record address can reach that entry.
+def lend_words(ls: Locals, record: Slot, slice: Slot) -> Flow:
+  match record slice:
+    case Mutable{r,0n,+fields} Rows{ptr,8n,Column{0n,0n,Word{},Unknown{}},xs}:
+      +table : Slot = Rows{ptr,8n,SliceAt{0n,Column{0n,0n,Word{},Unknown{}}},xs}
+      +start : Locals = SetAt{0n,Owned{0n,Mutable{r,0n,fields}},SetAt{1n,Owned{1n,table},ls}}
+      +second : State = Editing{Saved{},Entry{0n,0n,table,Unknown{}}}
+      Run{start,EmptyStack{},Stores{Editing{Saved{},fields},Stores{second,Plain{Saved{}}}}}
+    case _ _: Trap{}
+
+def loan_result(f: Flow) -> S.Value:
+  match f:
+    case Run{_,EmptyStack{},Stores{Editing{Saved{},fields},Stores{Editing{Saved{},Entry{0n,0n,Rows{_,8n,SliceAt{0n,Column{0n,0n,Word{},Unknown{}}},xs},Unknown{}}},Plain{Saved{}}}}}:
+      S.apply(~S.pair,snapshot(fields),S.table(xs))
+    case Fork{b,yes,no}: S.choose(S.bit(b),loan_result(yes),loan_result(no))
+    case _: S.Fault{}
+
+def run_loan(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = lend_words(ls,get(ls,0n),get(ls,1n))
+  loan_result(drive(~stores_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
 # One record can also stage a whole row in a scratch frame and copy it
 # over an existing row. The frame belongs to the part that every record

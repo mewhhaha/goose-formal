@@ -213,9 +213,11 @@ def unsupported(work, compiler):
     bad.write_text("""struct Pair { a: i64, b: i64 }
 struct Outer { p: Pair, c: i64 }
 struct Narrow { a: i64, b: i16 }
+struct Token { a: i64, source: u16 }
 struct State { current: i64, extra: i64 }
 fn nested(x: i64) -> Outer { return Outer { p: Pair { a: x, b: x }, c: x }; }
 fn narrow(x: i64) -> Narrow { return Narrow { a: x, b: 1 }; }
+fn token(x: i64) -> Token { return Token { a: x, source: 1 }; }
 fn stores(s: State&, x: i64) -> Pair { s.current = x; return Pair { a: x, b: x }; }
 fn twice(p: Pair, x: i64) -> Pair { var q = p; var r = p; q.a = x; r.b = q.a; return r; }
 fn other(p: Pair, q: Pair, x: i64) -> Pair { var r = p; r.a = x; return q; }
@@ -226,7 +228,7 @@ fn pair(x: i64) -> Pair { return Pair { a: x, b: 2 }; }
 fn passed(x: i64) -> Pair { return pair(x); }
 """)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
-    for name in ("nested", "narrow", "stores", "twice", "other", "again", "looped", "early", "passed"):
+    for name in ("nested", "narrow", "token", "stores", "twice", "other", "again", "looped", "early", "passed"):
         root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
                  and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
         reject("", lambda: capture.capture_root(ir, root))

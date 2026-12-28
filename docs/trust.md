@@ -1059,6 +1059,30 @@ separation: the records, their table headers and all live payloads must
 occupy disjoint regions. `checkStores` in
 [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
 
+### An exclusive slice next to a record
+
+A function can take a mutable record first and an `i64[:]` second,
+followed by scalar `i64` inputs. The record's observed fields must be
+scalars. Both arguments must be written, but any one path may leave
+either untouched. The two readers bind each indexed assignment to the
+same slice slot. A subsequent read therefore sees the revised row.
+The result pairs the record projection with the final table. Only
+column zero is used, and the length never changes.
+
+The [event preparation proof](../examples/lists/prep-event/LAWS.bend)
+checks the source's signed comparison before imposing the bounds and
+increment checks. A full slice sets `overflow` even if the old count is
+the largest signed word. An attempted store needs an in-range index.
+On that path the high and low halves of the event come from the low
+32 bits of the tag and identifier respectively. Every other row and
+the previous overflow bit are preserved.
+
+The two arguments must use disjoint storage. The receipt records the
+required ranges. Replay reconstructs the slice role from checked rows
+and checks its caller obligations again, including in kernel-only mode.
+See the [machine check](wasm.md#an-exclusive-record-and-an-i64-slice)
+for a way to test those ranges on a live instance.
+
 ### Read-only slices of records
 
 A `const T[:]` parameter whose element is a packed struct is a table on
@@ -1299,14 +1323,27 @@ such address with the end of the copy when the part closes, and no part that
 follows can lower a frame address. An address that is computed from the copy
 becomes ordinary again once it reaches the copy's end.
 
-A local variable can hold a new row too, as in
-[`life_summary_insert`](../examples/agreed.json): `let x = Row { ... }`, or a
-`var` copy of a row whose fields the function sets later. All fields have to
-be numbers. Goose packs the fields of a row, and the readers refuse one with a
-gap. A branch that sets a field takes the rest of the function with it, so
-each path has its own values. Both readers refuse a second assignment to the
-whole variable, a change of a field with `&=` or `^=`, a change
-inside a loop, a reference to the variable and a call that takes it.
+A local variable can hold a new row too. It can start as a literal such
+as `let x = Row { ... }` in [`life_summary_insert`](../examples/agreed.json)
+or as a `var` copy of a row whose fields the function sets later. These
+fields can include Booleans and numbers, including a two-byte unsigned
+index such as `Token.source` in `check_name_literal`. Goose packs the fields
+of a row, and the readers refuse a row with a gap. A branch that sets a
+field takes the rest of the function with it, so each path has its own
+values. Both readers refuse a second assignment to the whole variable,
+a change of a field with `&=` or `^=`, a change inside a loop, a reference
+to the variable and a call that takes it.
+
+An immutable record literal may end in one more record of plain fields.
+In `check_push_function`, the last field of `CheckActive` is a
+`CheckFlowMark`. The local keeps that record as one value. A push or a
+whole-row assignment reads its six fields in order into columns 1 through
+6, after the function node in column 0. The independent layout check
+derives the offsets from both declarations. Requiring the record to be
+last preserves the column numbers of every other field. The
+[tests](../tests/step_sources.py) also use a Boolean between two numbers
+of different sizes, and exercise both appending and replacing a row.
+The separate rule for returning a record is unchanged.
 
 The compiled code builds such a row in its stack frame, or changes the copy
 there. `Holding` takes these stores as well. A store has to hit exactly one
@@ -2890,6 +2927,8 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Formats 4 and 5 include signature and totality checks. Format 5 adds contract checks.
 * Format 6 adds checked rows. Format 7 adds archived source comparison and automatic return claims.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
+  Writable slices and tables of byte slices also require format 8 so replay
+  checks their layout and caller obligations, including in kernel-only mode.
 
 The [reference inventory](../trusted/reference.json) retains earlier
 reviewed profiles of the source, contract and store groups. It holds only

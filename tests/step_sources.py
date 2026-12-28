@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -602,6 +603,119 @@ def fills(goosew):
             raise AssertionError("accepted a missing fill column")
 
 
+# Local records with a packed u16 and a final record field. Distinct
+# column widths make both a wrong offset and a reordered field observable.
+LOCALS = """struct Label { kind: u8, source: u16, start: i32 }
+struct Mark { trail: i64, open: bool, stamp: i32 }
+struct Active { node: i64, mark: Mark }
+struct Middle { mark: Mark, node: i64 }
+struct Twice { node: i64, pair: Active }
+root struct Book {
+    labels: Label[>..] = [], active: Active[>..] = [], at: i64 = 0,
+    middle: Middle[>..] = [], twice: Twice[>..] = [],
+}
+fn copy_label(b: Book&, i: i64) {
+    var label = b.labels[i]; label.kind = 4 as u8; b.labels.push(label);
+}
+fn put_active(b: Book&, id: i64, mark: Mark) {
+    let a = Active { node: id, mark: mark };
+    if b.at == b.active.len { b.active.push(a); } else { b.active[b.at] = a; }
+    b.at += 1;
+}
+fn not_last(b: Book&, id: i64, mark: Mark) {
+    let a = Middle { mark: mark, node: id }; b.middle.push(a);
+}
+fn too_deep(b: Book&, id: i64, pair: Active) {
+    let a = Twice { node: id, pair: pair }; b.twice.push(a);
+}
+fn change(b: Book&, id: i64, mark: Mark) {
+    var a = Active { node: id, mark: mark }; a.node = 0; b.active.push(a);
+}
+"""
+
+
+def local_records(goosew):
+    """Check both readers, the declaration audit and concrete results of whole-row stores."""
+    import row_push
+    from changes import reject_ir
+    from tools import extractor
+    from trusted import kernel
+
+    cases = {
+        "copy_label": ([
+            ("kind", 0, 6), ("source", 1, 7), ("start", 3, 4),
+        ], """
+def kept() -> {M.run([[9n,65535n,42n]],0n)
+  == S.put(0n,S.table([[9n,65535n,42n],[4n,65535n,42n]]),S.blank()) : S.Value}:
+  {==}
+
+def missing() -> {M.run([],0n) == S.Fault{} : S.Value}:
+  {==}
+"""),
+        "put_active": ([
+            ("node", 0, 5), ("mark.trail", 8, 5), ("mark.open", 16, 1), ("mark.stamp", 17, 4),
+        ], """
+def pushed() -> {M.run([],0n,6n,True{},3n,8n)
+  == S.put(1n,S.table([[8n,6n,1n,3n]]),S.put(2n,S.word(1n),S.blank())) : S.Value}:
+  {==}
+
+def replaced() -> {M.run([[1n,2n,1n,4n],[3n,4n]],0n,7n,False{},5n,9n)
+  == S.put(1n,S.table([[9n,7n,0n,5n],[3n,4n]]),S.put(2n,S.word(1n),S.blank())) : S.Value}:
+  {==}
+
+def gap() -> {M.run([],1n,6n,True{},3n,8n) == S.Fault{} : S.Value}:
+  {==}
+"""),
+    }
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "locals.goose"
+        path.write_text(LOCALS)
+        raw = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path])
+        ir = json.loads(raw)
+        roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+        for name, root in roots.items():
+            run = subprocess.run([*extractor.command(len(raw)), name, f"={root}"], input=raw, capture_output=True)
+            if name in ("not_last", "too_deep", "change"):
+                assert run.returncode == 1, (name, run.stderr)
+                try:
+                    capture.capture_root(ir, root)
+                except ValueError as exc:
+                    assert "record" in str(exc), exc
+                    continue
+                raise AssertionError(f"accepted unsupported local in {name}")
+            assert run.returncode == 0, run.stderr
+            expected, answers = cases[name]
+            cap = capture.capture_root(ir, root)
+            assert cap.reading == "="
+            observed = kernel.projected_fields(cap.evidence, cap.projected)
+            columns = observed[0]["table"]["columns"]
+            assert [(f["ordinal"], f["name"], f["offset"], f["type"]) for f in columns] == [
+                (i, *spec) for i, spec in enumerate(expected)]
+            folder = Path(work) / name
+            folder.mkdir()
+            for f in (ROOT / "src").glob("*.bend"):
+                shutil.copy(f, folder)
+            row_push.translation(folder, ir, root, run.stdout)
+            (folder / "Answers.bend").write_text(
+                "import Base\nimport ./Semantics.bend as S\nimport ./Model.bend as M\n" + answers)
+            subprocess.run(["bend", "Answers.bend", "--verdict"], check=True, cwd=folder)
+            saved = cap.projected["observed"][0]["table"]["columns"]
+            saved[-1]["offset"] -= 1
+            try:
+                kernel.projected_fields(cap.evidence, cap.projected)
+            except ValueError as exc:
+                assert "inconsistent projected record fields" in str(exc), exc
+            else:
+                raise AssertionError(f"accepted a changed column in {name}")
+        root = roots["put_active"]
+        cap = capture.capture_root(ir, root)
+        mark = cap.projected["others"][0]
+        field = ir["nodes"][mark["fields"][1]]
+        typ = ir["types"][mark["id"]]
+        reject_ir(ir, root, [(typ, "size", typ["size"] + 1), (field, "integer", 0),
+                             (field, "next", -1), (typ, "storage", 1)])
+
+
 def shapes(goosew):
     """Whether each function above is read, with one checked module for all."""
     cases = [*REFUSED, *ACCEPTED]
@@ -623,6 +737,7 @@ def shapes(goosew):
 def check(goosew):
     shapes(goosew)
     fills(goosew)
+    local_records(goosew)
     seeds = [run(seed, 20, goosew) for seed in range(1, 4)]
     for _, _, _, wrong, text in seeds:
         assert not wrong, f"{wrong[:2]} in\n{text}"

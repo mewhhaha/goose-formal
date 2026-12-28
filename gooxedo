@@ -79,7 +79,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ClassPath.bend", "ClassSearch.bend", "ClassMachine.bend",
                      "Diverges.bend", "DeclSource.bend", "DeclCalls.bend", "DeclSafety.bend", "DeclMachine.bend",
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
-                     "ScanPatch.bend",
+                     "ScanPatch.bend", "LoanEvent.bend",
                      "ScanMachine.bend",
                      "ScanFlags.bend", "ScanRegion.bend",
                      "ScanEdge.bend",
@@ -681,9 +681,11 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
                           **({"row_argument": captured.row_argument} if captured.row_argument else {}),
+                          **({"slice_write": captured.slice_write} if captured.slice_write is not None else {}),
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
                           **({"row_slices": captured.row_slices} if captured.row_slices else {}),
+                          **({"text_slices": captured.text_slices} if captured.text_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
@@ -1385,6 +1387,10 @@ def state_scope(receipt, captured):
                 "Every record is only read. The buffer header, its bytes, its reservation and the allocator "
                 "metadata are disjoint from all records, from the headers and contents of their tables and "
                 f"from all static data. The result is the final contents of p{captured.output_input}.")
+        elif captured.slice_write is not None:
+            receipt["assumptions"].append(
+                "The exclusive record and the exclusive i64 slice are disjoint. The result pairs the final "
+                "projection of the record with every row of the final slice. Its length stays unchanged.")
         elif captured.stores:
             names = ", ".join(str(declared(captured.record_positions[i])) for i in captured.stores)
             receipt["assumptions"].append(
@@ -1479,11 +1485,23 @@ def state_scope(receipt, captured):
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
             if "steps" in (captured.emission or {}):
                 receipt["assumptions"].append("These static bytes are disjoint from all writable memory.")
-        if captured.integer_slices:
+        if captured.slice_write is not None:
+            receipt["assumptions"].append(
+                "The exclusive i64 slice is in linear memory with base + 8 * length <= 2^32. "
+                "Its bytes are writable and disjoint from the entire exclusive record. "
+                "Each row holds one in-range i64 bit pattern in column zero.")
+        elif captured.integer_slices:
             receipt["assumptions"].append(
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
                 "and 8 for i64 or u64. Every bool byte is 0 or 1.")
+        if captured.text_slices:
+            receipt["assumptions"].append(
+                "The byte-slice table consists of packed pairs of a u32 address and u32 length in linear memory, "
+                "with base + 8 * length <= 2^32. Each input row lists the address followed by exactly the bytes "
+                "at that address. An empty row denotes address zero and length zero. Each payload lies in linear "
+                "memory with address + length < 2^32. All views are read-only and agree on overlapping bytes. "
+                "The observation does not distinguish the addresses of views with identical backing bytes.")
         if captured.row_slices:
             receipt["assumptions"].append(
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
@@ -1673,11 +1691,18 @@ def audit_growth_scope(receipt, captured):
 
 
 def audit_result_scope(receipt, captured):
-    if captured.built and receipt.get("wasm") is not None:
-        rebuilt = receipt.copy()
-        state_scope(rebuilt, captured)
-        for key in ("assumptions", "excluded"):
-            compare(rebuilt[key], receipt.get(key), f"record result {key}")
+    if captured.text_slices:
+        label = "byte-slice table"
+    elif captured.slice_write is not None:
+        label = "writable slice"
+    elif captured.built and receipt.get("wasm") is not None:
+        label = "record result"
+    else:
+        return
+    rebuilt = receipt.copy()
+    state_scope(rebuilt, captured)
+    for key in ("assumptions", "excluded"):
+        compare(rebuilt[key], receipt.get(key), f"{label} {key}")
 
 
 def automatic_claims(claims, checks, post):
@@ -1794,6 +1819,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("missing function signature")
     if version < 8 and any("local_text" in (receipt.get(k) or {}) for k in ("signature", "wasm")):
         raise ValueError("a local text requires a format 8 receipt")
+    if version < 8 and {"slice_write", "text_slices"}.intersection(receipt.get("signature") or {}):
+        raise ValueError("a writable slice or byte-slice table requires a format 8 receipt")
     if version < 8 and "table_snapshot" in (receipt.get("wasm") or {}):
         raise ValueError("a table copy requires a format 8 receipt")
     if 4 <= version < 8 and "built" in receipt["signature"] and receipt.get("wasm") is not None:

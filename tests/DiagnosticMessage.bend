@@ -16,11 +16,11 @@ import ./Position.bend as P
 def split() ->
   {J.emit(J.prefix(T.alloc()),W.Block{J.emit(J.prefix(T.init()),
     W.Block{J.emit(J.prefix(T.guard()),T.notes()),
-      J.emit(J.prefix(T.args()),W.Call{T.target(),7n,T.record_body(),T.drop_channel()})}),T.restore()}) == T.code() : W.Code}:
+      J.emit(J.prefix(T.args()),W.Call{T.target(),7n,T.record_body(),T.drop_channel()})}),T.restore()}) == T.direct() : W.Code}:
   {==}
 
 def frames() ->
-  {W.allowance(T.code()) == 72n : Nat} &
+  {W.allowance(T.direct()) == 72n : Nat} &
   {W.allowance(T.record_body()) == 128n : Nat}:
   ({==},{==})
 
@@ -136,9 +136,12 @@ def follow(f: W.Flow,+m: Nat) -> W.Flow:
 def start(+s: V.Site,+d: Nat,+q: Nat) -> W.Locals:
   W.SetAt{4n,view(q,V.message(s)),input(s,d)}
 
-def guarded(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) -> W.Flow:
-  initial : W.Flow = W.Run{start(s,d,q),W.EmptyStack{},before(W.Plain{W.Saved{}})}
+def guard(ls: W.Locals,+m: Nat) -> W.Flow:
+  initial : W.Flow = W.Run{ls,W.EmptyStack{},before(W.Plain{W.Saved{}})}
   ran(T.guard(),ran(T.init(),ran(T.alloc(),initial,m),m),m)
+
+def guarded(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) -> W.Flow:
+  guard(start(s,d,q),m)
 
 def inspected(+s: V.Site,+d: Nat,+q: Nat,+m: Nat) ->
   {guarded(s,d,q,m) == Bool.pick(W.Flow,Cmp.is_le(Z.compare(d,0n)),skipped(s,d,q),pending(s,d,q)) : W.Flow}:

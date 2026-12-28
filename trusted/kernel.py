@@ -1813,7 +1813,7 @@ def audit_placed(capture, root, record, nodes, tokens, types):
         raise ValueError("a query beside index arrays writes")
 
 
-def row_columns(record, used, every, nodes, tokens, types):
+def row_columns(record, used, every, nodes, tokens, types, *, local=False):
     """Lay out a packed record. Keep the columns that are read, or all of them."""
     used = set(used)
     fields, columns = [], []
@@ -1824,7 +1824,21 @@ def row_columns(record, used, every, nodes, tokens, types):
         item = types[ty]
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
-        if every or i in used:
+        if local and every and i not in used and col["next"] == -1 and item["kind"] == 8:
+            # A local constructed from a final plain record stores all
+            # its members together. Recompute both levels of offsets.
+            inner = nodes[item["declaration"]]
+            if (item["flags"] or item["storage"] or item["tail"] != -1 or item["length_storage"] != -1
+                    or inner["kind"] != 5 or inner["flags"] & (1 << 43)
+                    or inner["type_id"] != ty or inner["first"] != item["first"]):
+                raise ValueError("invalid final record column")
+            _, _, suffix = row_columns(item, (), True, nodes, tokens, types)
+            for sub in suffix:
+                if sub["type"] not in (1, 4, 5, 6, 8, 9):
+                    raise ValueError("unsupported nested column type")
+                columns.append({"ordinal": len(fields) + sub["ordinal"], "offset": offset + sub["offset"],
+                                "name": tokens[col["token"]] + "." + sub["name"], "type": sub["type"]})
+        elif every or i in used:
             if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
@@ -2080,7 +2094,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if any(array_fills(field, mode, record["id"], nodes, tokens, views, declared)):
             used.update(declared)
     every = append or bool(placed) or returned_row(result, field, outer, record, nodes, record_owner)
-    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types)
+    offset, fields, columns = row_columns(record, used, every, nodes, tokens, types, local=stepped)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -3301,12 +3315,12 @@ def column_slots(columns, legacy=False):
     return slots
 
 
-def check_integer_slice(capture, kind, element):
+def check_integer_slice(capture, kind, element, *, writable=False):
     """Compare a slice of scalars with its archived type and that of its element."""
     types = {t["id"]: t for t in capture["components"]}
     a, e = types[kind], types[element]
-    if (element not in SCALAR_ROWS or a["element"] != element
-            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+    if (element not in SCALAR_ROWS or a["element"] != element or writable and element != 5
+            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 0 if writable else 4, -1)
             or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
             or e["size"] != element_bytes(element)
             or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
@@ -3457,7 +3471,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                              or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
                              or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
-                                                        "slice_id", "integer_slices", "row_slices", "fold", "descent",
+                                                        "slice_id", "integer_slices", "row_slices", "text_slices", "fold", "descent",
                                                         "resized", "edit_append", "trace", "extension"))
                              or len(stores) == 1 and len(capture["functions"]) != 1
                              or ("walk" in root) != ("probe" in root)
@@ -3997,8 +4011,30 @@ def audit_inputs(kernel, signature, capture, function, target):
         if ref or writer or not memory or kind in TYPES or kind not in params[len(fields):]:
             raise ValueError("invalid input slice")
         params = params[:len(fields)] + [12 if t == kind else t for t in params[len(fields):]]
-    if any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices")):
+    if ("slice_write" in signature and type(signature["slice_write"]) is not int
+            or any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices", "text_slices", "slice_write"))):
         raise ValueError("slice signature mismatch")
+    if "text_slices" in root:
+        # Only the outer descriptor is passed by value. Reconstruct the
+        # type of each packed header as well as that of the byte it views.
+        types = {t["id"]: t for t in capture["components"]}
+        if (ref or writer or not memory or len(capture["functions"]) != 1
+                or len(root["params"]) != 2 or root["slots"] != [0, 1] or root["results"] != [12]
+                or record_positions(root) != [1] or not read_only(root["projected"])
+                or len(root["text_slices"]) != 1 or len(params) != len(fields) + 1
+                or any(k in root for k in ("integer_slices", "row_slices", "stores", "slice_write", "slice_id"))):
+            raise ValueError("invalid input table of byte slices")
+        kind, inner = root["text_slices"][0]
+        if (kind != root["params"][0] or kind != params[-1] or kind in TYPES or inner in TYPES
+                or kind not in types or inner not in types or 6 not in types
+                or types[kind]["element"] != inner or types[inner]["element"] != 6
+                or any(tuple(types[i][k] for k in ("kind", "array_kind", "size", "flags", "count", "storage",
+                                                  "tail", "length_storage")) != (6, 5, 8, 0, -1, 0, -1, -1)
+                       for i in (kind, inner))
+                or tuple(types[6][k] for k in ("kind", "count", "flags")) != TYPES[6][2:] or types[6]["size"] != 1):
+            raise ValueError("invalid packed byte slice layout")
+    if any("text_slices" in fn for fn in capture["functions"][1:]):
+        raise ValueError("nested byte slice table in a callee")
     slices = slice_tables(root)
     if "row_slices" in root:
         if ref or writer or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
@@ -4017,9 +4053,16 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("record slice differs from its declaration in a callee")
         if any(kind not in fn["params"] for kind, _ in fn.get("integer_slices", [])):
             raise ValueError("invalid integer slice in a callee")
+    if "slice_write" in root:
+        if (len(capture["functions"]) != 1 or not projected or read_only(projected)
+                or len(root["params"]) < 2
+                or type(root["slice_write"]) is not int or root["slice_write"] != 1
+                or root["params"][0] != projected["id"] or root["params"][2:] != [5] * (len(root["params"]) - 2)
+                or root.get("integer_slices") != [[root["params"][1], 5]]):
+            raise ValueError("invalid exclusive word slice")
     for fn in capture["functions"]:
         for kind, element in fn.get("integer_slices", []):
-            check_integer_slice(capture, kind, element)
+            check_integer_slice(capture, kind, element, writable=fn is root and "slice_write" in root)
     known = audit_known(capture)
     answers = len(params)
     params = params + [ANSWERS] * len(known)
@@ -4386,7 +4429,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_RowArgument", nat(destination["stride"], 8191), name)
         elif t in slices:
             value = f"(Semantics_3a_table {name})"
-            columns = column_slots(slices[t]["columns"])
+            columns = (constructor("Wasm_3a_Listed", constructor("Wasm_3a_TextColumn"))
+                       if slices[t].get("texts") else column_slots(slices[t]["columns"]))
             slot = constructor("Wasm_3a_Rows", f"x{next_pointer}", nat(slices[t]["stride"], 8191), columns, name)
             next_pointer += 1
         elif t == 12:
@@ -4907,6 +4951,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
             run = "rebuilt" if signature["results"] else "index"
             runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
+        elif "slice_write" in signature:
+            runner = f"(Wasm_3a_run__loan +Target_3a_code +{slots} x{m})"
         elif signature.get("stores") == [0]:
             visits = ZERO if walk is None else constructor("Succ", f"(Semantics_3a_rows x{walk})")
             runner = f"(Wasm_3a_run__mixed +Target_3a_code +{slots} x{m} {visits})"
