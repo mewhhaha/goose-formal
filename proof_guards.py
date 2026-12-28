@@ -46,6 +46,35 @@ def asked(+b: Bool, +e: Bool, on: Rec.Yes(e), ok: Rec.Yes(Rec.unless(b,Bool.not(
 """
 
 
+# A caller and the function it calls may rely on the same scan. Each
+# obligation starts with the original fuel, even when both scans run.
+NESTED = """
+def asks_both(+guard: S.Value, +next: S.Value, +off: Bool,
+              first: {Rec.unless(reached(S.choose(guard,S.bit(True{}),S.Fault{})),off) == True{} : Bool},
+              second: {Rec.unless(reached(next),off) == True{} : Bool}) ->
+  {Rec.unless(reached(S.choose(guard,next,S.Fault{})),off) == True{} : Bool}:
+  match guard:
+    case S.Good{S.Bit{True{}}}: second
+    case S.Good{S.Bit{False{}}}: first
+    case S.Fault{}: first
+""" + "".join(f"    case S.Good{{S.{key}{{{','.join('_' for _ in types)}}}}}: first\n"
+              for key, types in ATOMS.items() if key != "Bit")
+
+
+def nested(search, guarded, off):
+    """Prove the outer condition and the remaining conditions under the same entry guard."""
+    query, answer, fault = guarded.args
+    first = Term(guarded.name, (query, TRUE, fault))
+
+    def accepted(term):
+        goal = Term("Recursion_3a_unless", (Term("reached", (term,)), off))
+        return search.prove(search.simplify(goal), Term(".True"))
+
+    proof, rest = accepted(first), accepted(answer)
+    show = search.text.show
+    return call("asks_both", show(query), show(answer), show(off), proof, rest)
+
+
 def is_guard(term):
     return term.name == "Semantics_3a_choose" and term.args[2] == FAULT
 
@@ -157,9 +186,20 @@ class Closed(Search):
         return call(name, *values, *(n for n, _ in facts), self.text.show(value))
 
 
-def compare(plan, params, wanted, checked, plain, name="closed"):
+def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
+    if nested:
+        # A check with several open loops repeats both the receiver and
+        # its environment at every branch. Name those terms before joining.
+        search.text.lighten()
+        search.text.LONG = 188
+        search.text.heavy = {
+            **search.text.heavy, "Goose_3a_execute": "S.Value", "Semantics_3a_chain": "S.Value",
+            "Semantics_3a_apply:pair": "S.Value", "Semantics_3a_member": "S.Value",
+            ".Semantics_3a_Field": "S.Atom", "Semantics_3a_stage": "S.Value",
+            "Goose_3a_descend": "G.Expr", "Goose_3a_walk": "G.Expr",
+        }
     present = Term("reached", (wanted,))
     whole = Term(DECIDE, (present, checked, plain))
     left, right = plan.normal(whole), plan.normal(plain)

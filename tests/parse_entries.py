@@ -1,5 +1,6 @@
 """Check parser lookahead, the token returned to the caller and every cursor field."""
 import json
+from pathlib import Path
 import sys
 
 from changes import checked_rows, reject_ir, reject_wasm
@@ -111,6 +112,16 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     assert {"total", "satisfiable", "compiled"} <= set(receipt["checks"]) and "partial" not in receipt
+    expected = {"parse_refresh": set(), "parse_next": {"parse_refresh"},
+                "parse_accept": {"parse_next", "parse_refresh"}}[name]
+    rules = receipt["contracts"]["calls"]
+    assert {rule["function"] for rule in rules} == expected
+    assert ("calls" in receipt["checks"]) == bool(expected)
+    # This includes the nested refresh reached through parse_next.
+    for rule in rules:
+        path = Path(__file__).resolve().parents[1] / "examples" / "loops" / (rule["function"] + ".json")
+        entry = next(r for r in json.loads(path.read_bytes()) if r["function"] == rule["function"])
+        assert rule["requires"] == entry["requires"]
     ir, root, original = checked_rows(folder)
     edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (12, 19)]
     assert len(edits) == {"parse_refresh": 8, "parse_next": 12, "parse_accept": 14}[name]
