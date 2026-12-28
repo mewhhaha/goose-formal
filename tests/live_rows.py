@@ -60,7 +60,7 @@ def held(+i: Nat, rows: List<&2,List<&2,Nat>>) -> W.Locals:
 def shown(+i: Nat, +growing: Nat) -> W.Locals:
   W.shown_locals(W.Growing{growing},locals(i),W.Cell{8n,W.Inline{W.Rows{100n,16n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[5n],[6n]]}},W.Unknown{}})
 def pushed(+ls: W.Locals) -> W.Flow:
-  W.held_growing(W.Get{2n},W.EmptyStack{},ls,W.Plain{W.Saved{}},0n,0n)
+  W.held_seeing(W.Get{2n},W.EmptyStack{},ls,W.Plain{W.Saved{}},0n,0n)
 
 def there() -> {take(1n,[[5n],[6n]]) == W.Fork{True{},W.Run{locals(1n),W.Push{row(1n),W.EmptyStack{}},W.Editing{W.Saved{},table([[5n],[6n]])}},W.Trap{}} : W.Flow}:
   {==}
@@ -70,7 +70,7 @@ def path1() -> {W.retained_locals(W.SetAt{2n,row(1n),W.BaseLocals{}},W.Unknown{}
   {==}
 def path2() -> {W.opened_locals(W.SetAt{2n,row(1n),locals(1n)},W.Unknown{},W.Unknown{}) == W.SetAt{2n,W.Unknown{},W.SetAt{2n,W.Unknown{},W.BaseLocals{}}} : W.Locals}:
   {==}
-def path3() -> {W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
+def path3() -> {W.settled_round(0n,3n,False{},locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
   {==}
 def path4() -> {W.held_borrow(W.Load64{},W.Push{W.Lasting{row(1n)},W.EmptyStack{}},W.BaseLocals{},W.Editing{W.Saved{},table([[5n],[6n]])},0n,0n) == W.Trap{} : W.Flow}:
   {==}
@@ -80,11 +80,51 @@ def path6() -> {shown(1n,8n) == locals(1n) : W.Locals}:
   {==}
 def path7() -> {W.retained_locals(held(1n,[[5n],[6n]]),W.Unknown{},W.Unknown{}) == locals(1n) : W.Locals}:
   {==}
+# A round that copies a row to the frame can store it over the copy of the round before.
+def copy() -> W.Slot:
+  W.Record{16n,0n,W.Held{W.Cell{0n,W.Long{5n},W.Unknown{}}}}
+def rounds(plan: W.Plan) -> W.Locals:
+  W.settled_round(0n,3n,W.holds_again(plan),W.SetAt{2n,copy(),W.BaseLocals{}})
+def below(plan: W.Plan) -> List<&2,W.Route>:
+  W.copies_gone(W.holds_again(plan),[W.Route{W.End{},W.Arrived{},W.Push{copy(),W.EmptyStack{}}}])
+def copies() -> W.Plan:
+  W.Keep{1n,W.Within{W.Switch{W.Holding{},W.Arrived{}},W.Arrived{}}}
+def reads() -> W.Plan:
+  W.Keep{1n,W.Within{W.Switch{W.Cells{},W.Arrived{}},W.Arrived{}}}
+def round0() -> {rounds(copies()) == W.SetAt{2n,W.Frame{0n},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
+  {==}
+def beyond() -> {W.written_again(W.Record{16n,16n,W.Held{W.Unknown{}}}) == W.Unknown{} : W.Slot}:
+  {==}
+def round1() -> {rounds(reads()) == W.SetAt{2n,copy(),W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}} : W.Locals}:
+  {==}
+def round2() -> {below(copies()) == [W.Route{W.End{},W.Arrived{},W.Push{W.Unknown{},W.EmptyStack{}}}] : List<&2,W.Route>}:
+  {==}
 def loaded(+ls: W.Locals, there: Bool, address: Nat, key: Nat) -> W.Flow:
   W.Fork{there,W.Run{ls,W.Push{W.Record{address,0n,W.RowData{16n,W.Cell{0n,W.Long{key},W.Unknown{}}}},W.EmptyStack{}},W.Plain{W.Saved{}}},W.Trap{}}
 def path8() -> {pushed(held(1n,[[5n],[6n]])) == loaded(held(1n,[[5n],[6n]]),True{},116n,6n) : W.Flow}:
   {==}
 def path9() -> {pushed(held(2n,[[5n],[6n]])) == loaded(held(2n,[[5n],[6n]]),False{},132n,0n) : W.Flow}:
+  {==}
+def read(+i: Nat) -> W.Locals:
+  W.shown_locals(W.Reading{},locals(i),W.Cell{8n,W.Header{40n,W.Rows{100n,16n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[5n],[6n]]}},W.Unknown{}})
+def path10() -> {read(1n) == held(1n,[[5n],[6n]]) : W.Locals}:
+  {==}
+def path11() -> {W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == locals(1n) : W.Locals}:
+  {==}
+# The address of a row of a record that the function only reads.
+def beside() -> W.Slot:
+  W.Record{116n,0n,W.ReadOnly{W.RowData{16n,W.Cell{0n,W.Long{6n},W.Unknown{}}}}}
+def address(state: W.State) -> W.Slot:
+  W.match_address(state,100n,16n,W.ReadOnly{W.Column{0n,0n,W.Word{},W.Unknown{}}},[[5n],[6n]],1n)
+def beside0() -> {address(W.Plain{W.Saved{}}) == beside() : W.Slot}:
+  {==}
+def beside1() -> {address(W.Editing{W.Saved{},W.Unknown{}}) == beside() : W.Slot}:
+  {==}
+def beside2() -> {W.opened_locals(W.SetAt{2n,beside(),W.BaseLocals{}},W.Unknown{},W.Unknown{}) == W.SetAt{2n,beside(),W.BaseLocals{}} : W.Locals}:
+  {==}
+def beside3() -> {W.held_ordinary(W.Store64{},W.Push{W.Long{7n},W.Push{beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Trap{} : W.Flow}:
+  {==}
+def beside4() -> {W.whole_slot(beside(),W.Unknown{}) == W.Unknown{} : W.Slot}:
   {==}
 """
 # A flag is read as zero or one, so no store puts another byte into a new row's column of flags.
@@ -249,14 +289,18 @@ def machine(work):
         shutil.copy(path, folder)
     source = folder / "Live.bend"
     changed = [(old, new) for old, new in (("path0() -> {take(1n,[[5n]]) == W.Fork{False{}", "path0() -> {take(1n,[[5n]]) == W.Fork{True{}"),
-                                           ("W.settled_round(0n,3n,locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,locals(1n)) == locals(1n)"),
+                                           ("W.settled_round(0n,3n,False{},locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,False{},locals(1n)) == locals(1n)"),
                                            ("shown(1n,8n) == locals(1n)", "shown(1n,8n) == held(1n,[[5n],[6n]])"),
-                                           ("held(2n,[[5n],[6n]]),False{}", "held(2n,[[5n],[6n]]),True{}"))]
+                                           ("held(2n,[[5n],[6n]]),False{}", "held(2n,[[5n],[6n]]),True{}"),
+                                           ("rounds(copies()) == W.SetAt{2n,W.Frame{0n}", "rounds(copies()) == W.SetAt{2n,copy()"),
+                                           ("W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == locals(1n)", "W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == held(1n,[[5n],[6n]])"),
+                                           ("beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Trap{}", "beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Run{W.BaseLocals{},W.EmptyStack{},W.Editing{W.Saved{},W.Unknown{}}}"),
+                                           ("W.Push{W.Unknown{},W.EmptyStack{}}}] : List", "W.Push{copy(),W.EmptyStack{}}}] : List"))]
     for old, new in [("", ""), *changed]:
         assert old in MACHINE
         source.write_text(MACHINE.replace(old, new, 1) if old else MACHINE)
         run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
-        if bool(old) == (run.returncode == 0) or old and "Location: path" not in run.stdout + run.stderr:
+        if bool(old) == (run.returncode == 0) or old and not any(f"Location: {name}" in run.stdout + run.stderr for name in ("path", "round", "beside")):
             raise AssertionError((run.stdout + run.stderr)[-900:])
     source.write_text(BYTES)
     subprocess.run(["bend", source.name, "--verdict"], check=True, cwd=folder)

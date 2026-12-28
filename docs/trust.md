@@ -1388,6 +1388,15 @@ rows stay the same until the part closes. The address then drops them, and the n
 part has to look again. An address in the table that grows gets no rows, so the
 part cannot read through it.
 
+The part `Reading`, which changes no table, reads through a kept address in the same
+way. Here every table that the function can write shows its rows.
+
+A row can also belong to a record that the function only reads, next to the record it
+writes. The receipt already assumes that these records and the rows of their tables lie
+apart from everything that the function writes. So a loaded address of such a row keeps
+its values in all later parts, as the address of the record itself does. Nothing can be
+stored through it.
+
 A store can also change an `i8` column of an old row, as in `retag` of the same
 example. The runner stores the value's low byte, and only into a column of
 bytes: a column of flags is read as zero or one, so it takes nothing else.
@@ -1540,7 +1549,10 @@ gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
 A row that was held in the frame before the loop stays readable in a round whose plan
-never opens the frame. In any other round it is unknown. Too few copies, too few steps
+never opens the frame. In any other round it is unknown. A round whose plan copies a
+row to the frame may store it over the copy of the round before, so all addresses in
+that copy are ordinary addresses into the frame when the round starts, and no operand
+below the loop shows the copy. Too few copies, too few steps
 or a plan that doesn't fit the code fault.
 
 Each round of such a loop starts with the free bytes and the free rows that were there
@@ -2673,8 +2685,8 @@ same call:
   as flags. So the declaration of the call says how each argument is taken: as a
   bool, as an `i8`, as another number (a flag then means zero or one), or as a
   slice or a buffer (`taken_as` in `trusted/known.py`, `taken_slot` in the
-  machine). A bool only takes a flag, an `i8` only a flag or a value whose sign
-  is extended. The kernel builds the same declaration from the parameters and
+  machine). A bool only takes a flag, an `i8` only a flag, a value whose sign is
+  extended or a number below 128. The kernel builds the same declaration from the parameters and
   compares it.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
