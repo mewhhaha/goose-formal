@@ -1938,6 +1938,17 @@ fn encoded_local(ir: IR, f: Node, symbol: i64) -> bool {
     return true;
 }
 
+// The exponent of a power of two.
+fn exponent(power: i64) -> i64 {
+    var rest = power;
+    var bits = 0;
+    while rest > 1 {
+        rest = rest >> 1;
+        bits += 1;
+    }
+    return bits;
+}
+
 fn magnitude_groups(value: i64, out: u8[>..]&) {
     var rest = value;
     out.push('[');
@@ -2374,9 +2385,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 }
                 if n.ty == I64 && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
                    value.coerced < 0 && value.symbol < 0 && value.left >= 0 {
-                    let one = ir.nodes[value.left];
-                    if one.kind == N_INTEGER && one.ty == I64 && one.coerced < 0 && one.integer == 1 {
-                        out.append("S.boundary(True{}, 0n)");
+                    let power = ir.nodes[value.left];
+                    if power.kind == N_INTEGER && power.ty == I64 && power.coerced < 0 && power.integer > 0 &&
+                       (power.integer & (power.integer - 1)) == 0 {
+                        out.append(str("S.boundary(True{}, ", exponent(power.integer), "n)"));
                         return;
                     }
                 }
@@ -2397,13 +2409,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "expected built-in i64 negation");
         }
         if v.kind == N_INTEGER && v.integer > 0 && (v.integer & (v.integer - 1)) == 0 {
-            var magnitude = v.integer;
-            var bits = 0;
-            while magnitude > 1 {
-                magnitude = magnitude >> 1;
-                bits += 1;
-            }
-            out.append(str("S.boundary(True{}, ", bits, "n)"));
+            out.append(str("S.boundary(True{}, ", exponent(v.integer), "n)"));
         } else {
             work.arithmetic = true;
             out.append("S.calculate(S.Minus{}, False{}, S.Exact{}, S.word(0n), ");

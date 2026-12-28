@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, CALL = 20, FUNCTION_VALUE = 43;
 const S_FUNCTION = 1, S_BUILTIN = 64;
-const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
+const VOID = 1, I32 = 4, I64 = 5, TIMES = 23, INT = 3, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
 const PAD = 524288, CHECKFREE = 1048576, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
 
@@ -54,9 +54,11 @@ const extraColumns = {
   flags: [0, 1, EXTRA, EXTRA, EXTRA, EXTRA + 1], node: [0, 1, 2, 3, 4, 5],
   "node_extra_direct.value": [0, 0, 1, 2, 3, 7], "node_extra_slots.value": [0, 1, 2, 3, 4, 5, 6],
 };
-function extra({nodes, node_extra_direct, node_extra_slots, node_extras}, id, field) {
-  if (Math.floor(at(nodes, id).flags / EXTRA) % 2 === 0) return -1;
-  const direct = id < node_extra_direct.length ? node_extra_direct[id].value : 0;
+function extra(tables, id, field) {
+  return Math.floor(at(tables.nodes, id).flags / EXTRA) % 2 === 0 ? -1 : extraEntry(tables, id, field);
+}
+function extraEntry({node_extra_direct, node_extra_slots, node_extras}, id, field) {
+  const direct = id >= 0 && id < node_extra_direct.length ? node_extra_direct[id].value : 0;
   if (direct !== 0) return at(node_extras, direct - 1)[field];
   const hash = word(BigInt(id) * 11400714819323198485n);
   return probe(hash ^ hash >> 32n, node_extra_slots.length - 1, i => {
@@ -64,6 +66,9 @@ function extra({nodes, node_extra_direct, node_extra_slots, node_extras}, id, fi
     return entry === 0 || at(node_extras, entry - 1).node === id ? at(node_extras, entry - 1)[field] : undefined;
   });
 }
+// A size that does not fit into a node stands beside it.
+const WIDE_AUX = -(2 ** 31);
+const layoutAux = (tables, id, aux) => aux === WIDE_AUX ? extraEntry(tables, id, "wide_aux") : aux;
 const extraField = field => ({columns: extraColumns, answer: (tables, id) => extra(tables, id, field)});
 
 // A declaration and the ones it was copied from, up to the last of the same kind.
@@ -97,6 +102,34 @@ function island(l, f, x, field) {
   const first = at(l[`isl.fn_${field}_first`], f).value, count = at(l[`isl.fn_${field}_count`], f).value;
   for (let i = 0; i < count; i++) if (at(l[`isl.fn_${field}_data`], first + i).value === x) return i;
   return -1;
+}
+
+const typeColumns = {
+  "types.kind": [INT, TYPE_ARRAY, REF, STRUCT, ENUM, FUNCTION], array_kind: [0, 1, 2, 3, 4], count: [-1, 0, 3],
+  size: [0, 1, 8, 40], storage: [0, 1, 2], length_storage: [-1, 0, 1],
+};
+// The bytes of a type on a machine with 32-bit addresses. The first 13 types are built in.
+function typeSize({types}, id) {
+  if (id < 0 || id >= types.length) return 0;
+  const {kind, array_kind, count, size, storage} = types[id];
+  if (id >= 13 && kind === TYPE_ARRAY && (OWNING.includes(array_kind) || array_kind === 2 && count < 0)) return 24;
+  if (kind === INT && storage === 1 || kind === FUNCTION) return 8;
+  return id >= 13 && [TYPE_ARRAY, STRUCT, ENUM].includes(kind) && size === 0 ? 1 : size;
+}
+// The fields of a record, whose padding is a field without a type.
+const layoutColumns = {
+  ...extraColumns, ...typeColumns, flags: [0, 0, 1, PAD, PAD + 1], first: [-1, 0, 1, 2, 3], next: [-1, -1, 0, 1, 2, 3, 4, 5],
+  aux: [0, 1, 7, WIDE_AUX], type_id: [-1, 0, 1, 12, 13, 14, 15], tail: [-1, 0, 1, 2, 3], wide_aux: [-1, 5, 2 ** 40],
+};
+function layoutSum(tables, id, stop, size) {
+  const step = limited();
+  let bytes = 0;
+  for (let f = at(tables.types, id).first; f >= 0 && f !== stop; f = tables.nodes[f].next) {
+    step();
+    const {flags, aux, type_id} = at(tables.nodes, f);
+    bytes += Math.floor(flags / PAD) % 2 ? layoutAux(tables, f, aux) : size(type_id);
+  }
+  return bytes;
 }
 
 function component({nodes, types}, id, x, byIndex) {
@@ -529,6 +562,22 @@ export const loopFunctions = {
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
   thread_queue_declaration: queueDeclaration,
+  node_layout_aux: {columns: {...extraColumns, wide_aux: [-1, 5, 2 ** 40]}, narrow: [WIDE_AUX, WIDE_AUX, WIDE_AUX, WIDE_AUX + 1, -1, 0, 12], answer: layoutAux},
+  cg_record_prefix: {
+    rows: 16, columns: layoutColumns,
+    answer: (tables, id) => layoutSum(tables, id, at(tables.types, id).tail, type => typeSize(tables, type)),
+  },
+  cg_byte_record_bound: {
+    rows: 16, columns: layoutColumns,
+    answer(tables, id) {
+      const encoded = type => {
+        if (type < 0 || type >= tables.types.length) return false;
+        const {kind, storage, length_storage} = tables.types[type];
+        return storage === 1 || kind === REF && length_storage === 0;
+      };
+      return Math.max(1, layoutSum(tables, id, -1, type => encoded(type) ? 10 : typeSize(tables, type)));
+    },
+  },
   cc_queue_declaration: queueDeclaration,
   cc_inline_argument: {
     columns: {...extraColumns, kind: [READ, READ, READ, PARAM], first: [-1, 0, 1, 2, 3], next: [-1, -1, 0, 1, 2, 3], origin: [-1, 0, 1, 2, 3, 4]},
@@ -797,7 +846,7 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed, rows: most = 6} = loopFunctions[name];
+  const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed, narrow, rows: most = 6} = loopFunctions[name];
   const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -918,9 +967,9 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
           compare(tables, lists, [p, ...packed]);
           continue;
         }
-        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === TEXT ? short : type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === I32 && narrow ? narrow[below(narrow.length)] : undefined) ?? (type === TEXT ? short : type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
         const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x
-          : params[k + 1] === TEXT ? BigInt(x.length) << 32n | BigInt(SHORT_TEXT) : BigInt(x)));
+          : params[k + 1] === I32 ? x : params[k + 1] === TEXT ? BigInt(x.length) << 32n | BigInt(SHORT_TEXT) : BigInt(x)));
         compare(tables, args, [p, ...words]);
       }
     });

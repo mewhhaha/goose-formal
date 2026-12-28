@@ -747,6 +747,20 @@ const UPDATES = {
     at(p.nodes, arm).right = word(right);
     return arm;
   },
+  cg_literal_saved([, f], captured, node) {
+    // An entry holds a node, the local with its value and one more number.
+    for (let i = captured; i < BigInt(f.work.length); i += 3n) {
+      if (at(f.work, i) === node) return at(f.work, i + 1n);
+    }
+    if (!f.parallel) report();
+    f.failed = 1n;
+    constant(f, 0n);
+    return save(f, 0x7fn);
+  },
+  region_sum(records, node, left, right) {
+    if (left < 0n || right < 0n || word64(left + right) !== left + right) report();
+    return left + right;
+  },
   validation_thread_call_target([p], call, symbol) {
     if (symbol < 0n || !(at(p.symbols, symbol).flags & S_FUNCTION)) return;
     const {node: target} = at(p.symbols, symbol);
@@ -1412,6 +1426,8 @@ const COMMON = {
     flags: [0n, 0n, 1n, 2n], globals: [0n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 0n, 1n], symbol: [0n, 0n, 1n, 1n, 2n],
     local: [0n, 3n, 64n, 200n, 20000n], value: [0n], sroa_count: [0n],
   },
+  cg_literal_saved: {rows: 4, arguments: [0n, 0n, 1n, 2n, 3n, 4n, 6n], work: [0n, 1n, 2n, 3n, 4n], parallel: [1n, 1n, 1n, 0n]},
+  region_sum: {arguments: [0n, 0n, 1n, 40n, 1n << 62n, (1n << 63n) - 1n, -1n]},
   cg_closure: {
     rows: 4, arguments: [0n, 1n, 2n, 3n], capture_row_by_node: [-1n, 0n, 1n, 2n, 3n], head: [-1n, 0n, 1n, 2n], next: [-1n, -1n, 0n, 1n, 2n, 3n],
     flags: [0n, 0n, 1n, 2n], globals: [0n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 0n, 1n], symbol: [0n, 0n, 1n, 1n, 2n],
@@ -1517,7 +1533,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
