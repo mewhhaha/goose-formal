@@ -1721,8 +1721,10 @@ a cyclic chain finishes. The [entry condition](../examples/lists/nested_ref/cond
 bounds the starting index and links through nodes, types and symbols,
 allowing negative sentinels. Only type names need a valid symbol index.
 
-A manual proof for a query with a local list can import
-`./LoopAgreement.bend` and forward `translation` to it. The
+A manual proof for a query with a local list or a loop that updates
+table cells without calling other functions can import
+`./LoopAgreement.bend` and forward `translation` to it. A conditional
+resize after the scan uses the same loop proof as the cell writes. The
 [generator](../proof_loops.py) supplies the induction for agreement of
 the source and model, and the machine proof if no `BACKEND.bend` was
 provided. The manual proof still supplies totality and an input

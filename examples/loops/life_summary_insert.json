@@ -1,0 +1,22 @@
+[
+  {"function": "life_summary_insert", "requires":
+    ["while", ["slot"], ["field", "l", "summary_slots"],
+      [["i64.and", "key", ["i64.sub", ["len", ["field", "l", "summary_slots"]], 1]]],
+      ["&&",
+        ["<", "slot", ["len", ["field", "l", "summary_slots"]]],
+        ["signed>=", ["cell", ["field", "l", "summary_slots"], "slot", "index"], 0]],
+      [
+        ["i64.and", ["i64.add", "slot", 1],
+          ["i64.sub", ["len", ["field", "l", "summary_slots"]], 1]]],
+      ["add-safe", "slot", 1],
+      ["&&",
+        ["fits-i32", "index"],
+        ["&&",
+          ["fits-i32", "frame"],
+          ["&&",
+            ["add-safe", ["field", "l", "summary_slot_count"], 1],
+            ["&&",
+              ["<", ["i64.and", "key", ["field", "l", "summary_l1_mask"]],
+                ["len", ["field", "l", "summary_l1"]]],
+              ["<", "slot", ["len", ["field", "l", "summary_slots"]]]]]]]]}
+]

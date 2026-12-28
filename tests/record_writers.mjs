@@ -413,6 +413,10 @@ export function recordWriter(name, call, instance, signature, wasm) {
       assert(changed.has(key), key);
     }
   }
+  if (name === "ws_restore_pre_cg_flags" || name === "ws_apply_post_cg_flags") {
+    assert(counts.returns >= 5000 && counts.faults && !counts.outside);
+    assert.deepEqual(changed, new Set(["nodes.flags", "symbols.flags"]));
+  }
   if (name === "check_mark_literal_binding") {
     assert(counts.outside && counts.faults && counts.returns >= 5000);
     assert.deepEqual(changed, new Set(["binding_work.literal"]));

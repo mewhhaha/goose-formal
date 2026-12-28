@@ -195,6 +195,8 @@ class Text:
     def nameable(self, term):
         return True
 
+    heavy = HEAVY
+
     def lighten(self):
         """Name every long source tree from now on, and write what holds one again."""
         self.light = True
@@ -267,7 +269,7 @@ class Text:
             kind = PRODUCT_PARTS.get(head(term))
         often = self.uses.get(term, 0) > 1 and len(text) > 60
         if self.light and len(text) >= self.LONG:
-            kind, often = kind or HEAVY.get(term.name), True
+            kind, often = kind or self.heavy.get(term.name), True
         if kind and often and self.nameable(term):
             text = self.defined(term, kind, text) or text
         self.names[term] = text

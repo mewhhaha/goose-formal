@@ -140,7 +140,7 @@ class PartialProofs(unittest.TestCase):
             rehash.assert_called_once_with(work / "life_reads_rehash")
             rebuild.assert_called_once_with(work / "life_list_rehash")
             counted.assert_not_called()
-            fresh.assert_called_once_with(work / "lin_fresh_remove")
+            fresh.assert_not_called()
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
             forged.assert_not_called()
@@ -156,6 +156,17 @@ class PartialProofs(unittest.TestCase):
                 check.compiler_runtime(name, folder)
                 counted.assert_called_once_with(folder)
                 node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
+
+    def test_compaction_uses_full_plan(self):
+        name = "lin_fresh_remove"
+        row = self.compiler[name]
+        self.assertTrue(row["proofs"] and row["contracts"])
+        self.assertNotIn("partial", row)
+        folder = Path(name)
+        with patch("fresh_remove.check") as fresh, patch.object(check, "run") as node:
+            check.compiler_runtime(name, folder)
+            fresh.assert_called_once_with(folder)
+            node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
 
     def test_writer_pair_uses_assembled_members(self):
         import compiler

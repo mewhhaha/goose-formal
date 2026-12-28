@@ -1541,6 +1541,9 @@ def eligible(capture, contracts):
         return True
     # A signed widening after a table lookup must stay inside the
     # successful branch. The simple row lemma assumes an unchanged word.
+    # Returning an i32 column as i64 inserts a widening without a cast node.
+    if any("G.Return{G.Widen32{G.Column{" in body for body in capture.definitions):
+        return True
     types = {n["id"]: n["type_id"] for n in capture.evidence["nodes"]}
     if any(n["kind"] == 45 and n["type_id"] == 5 and types.get(n["left"]) == 4
            for n in capture.evidence["nodes"]):
