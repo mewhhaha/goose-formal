@@ -350,6 +350,18 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case _:
       False{}
 
+# Only an indexed element of a table of byte slices contains an address
+# followed by a payload. A local text is already a buffer.
+def indexed(e: Expr) -> Bool:
+  match e:
+    case Index{x,y}: True{}
+    case _: False{}
+
+def slice_value(row: Bool, v: S.Value) -> S.Value:
+  match row:
+    case True{}: S.as_slice(v)
+    case False{}: S.argument(v)
+
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
     case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
@@ -518,8 +530,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.word(n)
     case Length{xs}:
       S.length(execute(xs, env, policy))
-    case AsSlice{xs}:
-      S.as_slice(execute(xs, env, policy))
+    case AsSlice{+xs}:
+      slice_value(indexed(xs), execute(xs, env, policy))
     case Part{xs}:
       S.part(execute(xs, env, policy))
     case Index{x, y}:

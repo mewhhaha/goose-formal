@@ -1,5 +1,9 @@
 [
   {"function": "cg_branch", "module": "codegen.goose", "auto": true, "partial": true, "assumes": "cg_fail"},
+  {"function": "cg_capture_arguments", "module": "codegen.goose", "auto": true, "partial": true, "assumes": "cg_fail", "known": ["cg_get", "cg_symbol_address"]},
+  {"function": "cg_closure", "module": "codegen.goose", "auto": true, "partial": true, "assumes": "cg_fail", "known": ["cg_frame", "cg_frame_address", "cg_get", "cg_save", "cg_symbol_address", "wa_store", "wb_signed_op"]},
+  {"function": "cg_emit_coro_frame_ptr", "module": "codegen.goose", "auto": true, "partial": true, "assumes": "cg_fail", "known": ["cg_get", "cg_resolve_pointer", "cg_symbol_address", "wb_u"]},
+  {"function": "cg_symbol_address", "module": "codegen.goose", "auto": true, "partial": true, "assumes": "cg_fail", "known": ["cg_get"]},
   {"function": "parse_angle_end", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"},
   {"function": "parse_error", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"},
   {"function": "parse_expect", "module": "parser.goose", "auto": true, "partial": true, "assumes": "diagnose"},

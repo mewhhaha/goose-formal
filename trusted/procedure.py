@@ -117,6 +117,11 @@ class Trace:
         # Whether a row was stored to the frame and not copied yet, and whether
         # the same row was copied from there more than once.
         self.fresh, self.reused = False, False
+        # Whether the frame got a row from another record, whether a call came
+        # after that, and whether the code still read the row behind the call.
+        self.foreign, self.crossed, self.outlived = False, False, False
+        # Whether such a row is held like a row of the record itself.
+        self.holds = False
         # Whether a followed node read a table of another record, or a number.
         self.loaded = False
         # The arrays inside the record whose headers a followed node read.
@@ -180,6 +185,7 @@ class Trace:
             for value in args:
                 use(value)
             callee = self.callees[index]
+            self.crossed |= self.foreign and isinstance(callee, dict)
             self.stored |= callee not in ("resolve", "value", "query")
             if callee == "resolve":
                 self.stack.append(args[0])
@@ -226,6 +232,7 @@ class Trace:
                 self.stack.append(NOTHING if n is None else ("number", n))
         elif kind in LOAD:
             address = self.pop()
+            self.outlived |= self.crossed and address == ("frame",)
             use(address)
             if address and address[0] == "record" and address[1] in self.inline:
                 self.headers.add(address[1])
@@ -277,12 +284,14 @@ class Trace:
             writes.append(HOLDING)
             use(source)
             self.fresh = True
-            self.kept, self.published = True, HOLDING
+            # The row of another record lies below what the code builds in the frame later.
+            self.kept, self.published = self.kept or bool(source), HOLDING
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)
             if kind == "Copy" and not (target and target[0] == "frame"):
                 taken(source)
+            self.foreign |= kind == "Copy" and target == ("frame",) and not source
         elif kind in POP:
             use(self.pop())
             if kind == "WriteFrame":
@@ -305,10 +314,10 @@ class Trace:
         return bool(target) and target[0] == "at" and target[3:] == ("rows",)
 
     def copies(self):
-        """Test whether a copy moves a row of a table, or a record passed by value, to the frame."""
+        """Test whether a copy moves a row of a table, or a record passed by value, to the frame, where later parts read it."""
         target, source, _ = self.stack[-3:] if len(self.stack) > 2 else (NOTHING,) * 3
-        return bool(target) and target[0] == "frame" and bool(source) and (
-            source[0] == "given" or source[0] == "at" and source[3:] == ("rows",))
+        return bool(target) and target[0] == "frame" and (
+            self.holds if not source else source[0] == "given" or source[0] == "at" and source[3:] == ("rows",))
 
     @staticmethod
     def combine(kind, left, right):
@@ -370,6 +379,8 @@ class Planner:
         # Whether a part closes while the code still needs the address of a row,
         # and whether the locals with such addresses keep them.
         self.lost = self.retains = False
+        # Locals that a part bound to the open buffer.
+        self.bound = set()
 
     def lent(self, node):
         if node[0] != "Call":
@@ -415,7 +426,7 @@ class Planner:
             trace.stored, trace.published, trace.loaded, trace.headers = False, None, False, set()
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
-            if HOLDING in parts:
+            if HOLDING in parts and not trace.holds:
                 # The frame is closed in a part of its own.
                 self.idle = READING
             published, loaded, read, inside, arms = trace.published, trace.loaded, trace.headers, None, None
@@ -516,11 +527,16 @@ class Planner:
             first.setdefault(i, kind)
         for i, at in items[0]["headers"].items():
             # The buffer's own switch already binds a local that the buffer's part stored.
-            if part == BYTES and i in items[0]["stored"] and self.homes.get(i, BYTES) == BYTES:
+            if part == BYTES and (i in items[0]["stored"] and self.homes.get(i, BYTES) == BYTES or i in self.bound):
                 continue
             if first.get(i) == "Get" and (part in (CELLS, READING) or at == self.field(part, code)):
                 return i, at
         return None
+
+    @staticmethod
+    def takes_buffer(item):
+        """Whether an item is a call that takes the open buffer and not the record."""
+        return bool(item["lent"]) and item["lent"]["name"] in ("LendBytes", "LendConstant", "LendAnswer")
 
     def leads(self, run, item, code):
         """Whether these items load the address of the buffer that the next block writes to first."""
@@ -545,6 +561,7 @@ class Planner:
         # A part replaces one row. The next one needs a part of its own.
         done = (k > 0 and part is not None and part[0] == "Placing" and run[k - 1]["published"] == part[1]
                 and next((i["parts"][0] for i in run[k:] if i["parts"]), None) == part)
+        done |= self.trace.holds and k > 0 and part == HOLDING == run[k - 1]["published"]
         for n in range(k, len(run)):
             item = run[n]
             # A kept row stays open until its last change.
@@ -571,7 +588,9 @@ class Planner:
         def keep(start, stop):
             n = stop - start
             for item in items[start:stop]:
-                self.homes.update((i, part) for kind, i in item["mentions"] if kind != "Get")
+                changed = {i for kind, i in item["mentions"] if kind != "Get"}
+                self.homes.update((i, part) for i in changed)
+                self.bound -= changed
             if n:
                 if steps and steps[-1][0] == "Keep":
                     steps[-1][1] += n
@@ -581,6 +600,8 @@ class Planner:
         def switch(new, at):
             held = self.header(items[at:], list(after), new, code) if at < len(items) else None
             self.lost |= at < len(items) and self.forgets(items[at:], list(after))
+            # A local bound to the buffer follows it as long as only the buffer's parts are open.
+            self.bound = (self.bound | {held[0]} if held else self.bound) if new == BYTES else set()
             steps.append(["Rebind", (new, *held)] if held else ["Retain" if self.retains else "Switch", new])
             if new[0] == "Growing":
                 self.opened[new[1]] = self.opened.get(new[1], 0) + 1
@@ -602,11 +623,20 @@ class Planner:
                             # Opening an array to a new row uses that row up, and not every round adds one.
                             following = None
                         part = following or self.quiet
+                        if part == CELLS and j < len(items) and self.takes_buffer(items[j]):
+                            part = BYTES
                         held = self.header(items[i + k:], list(after), part, code)
                         if not following and held and held[1] == code and held[0] in items[i + k]["stored"]:
                             # Only the buffer's own part keeps a local that the code set to its header.
                             part = BYTES
                         switch(part, i + k)
+                    elif j < len(items) and part == CELLS and self.takes_buffer(items[j]):
+                        written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
+                        cut = next((n for n in range(len(run) - 1, written - 1, -1) if not run[n]["height"]), None)
+                        if cut is not None:
+                            keep(i + k, i + cut)
+                            switch(BYTES, i + cut)
+                            part, k = BYTES, cut
                     elif j < len(items) and (part == SCALARS and items[j]["lent"] or part != BYTES and self.leads(run[k:], items[j], code)):
                         # A callee takes the record itself, not the open fields. A block
                         # that writes bytes takes the buffer that the code before it loaded.
@@ -619,6 +649,10 @@ class Planner:
                     keep(i + k, j)
                     k = len(run)
                     break
+                if new == READING and next((x["parts"][0] for x in run[want + 1:] if x["parts"]), None) == CELLS and self.forgets(
+                        items[i + want + 1:], list(after)):
+                    # The part of the next store reads as well, and keeps the address of the rows.
+                    new = CELLS
                 cut = k
                 if new[0] == "Fitting":
                     # Open at the first draft store or where the old length is loaded.
@@ -802,7 +836,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
             if steps:
                 return term(steps), reserved(emission), {}, depth, max(peaks[compiled], own[compiled] + stack)
         positions = record_positions(fn)
-        for keep in (False, True):
+        keep = holds = False
+        while True:
             planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
                               {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"},
                               bool(functions[0].get("loops")))
@@ -812,17 +847,20 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 planner.trace.locals[positions[i]] = ("record", offset_base(fn, i))
             for i, position in positions_of_values(fn):
                 planner.trace.locals[position] = ("given",)
-            planner.trace.kept = keep
+            planner.trace.kept, planner.trace.holds = keep, holds
             items = planner.items(nodes(parse(bodies[compiled].code)))
-            if not planner.trace.reused:
+            # A row that the function builds once and copies twice has a part of its own,
+            # and so has a row of another record that the code reads again after a call.
+            again = keep or planner.trace.reused, holds or planner.trace.outlived
+            if again == (keep, holds):
                 break
-            # A row that the function builds once and copies twice has a part of its own.
+            keep, holds = again
         planner.place_frame(items, None)
         opened = dict(planner.opened)
         steps, _ = planner.steps(items, None, code)
         if planner.lost and any(LIVE.search(text) for text in captured.definitions):
             # The code keeps the address of a named row for a later part.
-            planner.retains, planner.opened, planner.homes = True, opened, {}
+            planner.retains, planner.opened, planner.homes, planner.bound = True, opened, {}, set()
             steps, _ = planner.steps(items, None, code)
         steps = term(steps)
         room = reserved(emission)

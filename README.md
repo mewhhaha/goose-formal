@@ -51,10 +51,10 @@ a compiler written in Goose. In the
 commit `2ac9298`, **402 of 2,803 functions (14.34%)** passed both source
 and Wasm checks. Of those, 200 require callers to satisfy preconditions.
 The [current plan](examples/compiler.json) lists 742 functions (26.5%).
-For [45 more functions](examples/agreed.json), the plan asks for a proof that
+For [65 more functions](examples/agreed.json), the plan asks for a proof that
 the code gives every answer that the source reaches within its loop limits.
 These proofs leave open when the source gives an answer. The theorems about
-[6 others](examples/reported.json) also say nothing about inputs that make
+[10 others](examples/reported.json) also say nothing about inputs that make
 the compiler report an error.
 The checks of each change prove those that it can affect.
 The full compiler remains unverified.

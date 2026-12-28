@@ -3103,6 +3103,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(", "); expr(c, n.third, work, out); out.push(')');
     } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next == -1 && ir.nodes[n.first].ty == n.ty {
         expr(c, n.first, work, out);
+    } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next == -1 && ir.nodes[n.first].ty == I32 && n.ty == I64 {
+        // An arm with an i32 beside one with an i64. Goose widens it without a node of its own.
+        out.append("S.widen32("); expr(c, n.first, work, out); out.push(')');
     } else {
         reject(ir, n, "unsupported expression");
     }
@@ -3614,7 +3617,7 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if ir.types[expected.ty].kind == 7 {
         // The result is the value of a row, since nothing here changes a table.
         let value = ir.nodes[ret.first];
-        if work.ordinal == 0 || ir.steps || !const_row(ir, expected.ty) || expected.next >= 0 || c.cell >= 0 ||
+        if work.ordinal == 0 || !const_row(ir, expected.ty) || expected.next >= 0 || c.cell >= 0 ||
            (value.kind != N_CALL && row_value(ir, value) < 0) {
             reject(ir, ret, "expected a query that returns one row of a table");
         }
@@ -11653,7 +11656,12 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
         // revising function gets that pair from emit_result.
         let beside = work.written >= 0 && !work.revising;
         if beside { out.append("S.apply(~S.pair, "); }
+        // A loop that leaves the records alone gives the number only. The
+        // records stand beside it behind the loop.
+        let revising = work.revising;
+        if place.valued && work.written < 0 { work.revising = false; }
         emit_result(Context { ir, bs, f, -1 }, id, work, out);
+        work.revising = revising;
         if beside { out.append(str(", v", work.written, ")")); }
         if place.valued { out.push(')'); }
     } else if n.kind == N_BREAK || n.kind == N_CONTINUE {
@@ -13558,7 +13566,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 continue;
             }
             if n.kind == N_VARIABLE {
-                if n.right < 0 || (n.ty != I64 && !(ir.steps && step_input(n.ty))) ||
+                if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_input(n.ty) || n.ty == I16 || n.ty == U16))) ||
                    (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || (ir.nodes[n.right].ty != n.ty && !widens_name(ir, n)) {
                     reject(ir, n, "expected an immutable i64 name");
                 }
@@ -14284,6 +14292,8 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
        value.left >= 0 && value.coerced < 0 && ir.nodes[value.left].kind == N_INTEGER &&
        ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
        ir.nodes[value.left].coerced < 0 {
+        // This number stands in the module of new rows, also for a row that replaces another one.
+        if part.ty == I32 { work.row_push = true; }
         out.append(if part.ty == I32 { "R.minus_one32()" } else { "S.boundary(False{}, 64n)" });
     } else if part.ty == BOOL {
         flag_cell(c, part.right, work, out);
@@ -16047,16 +16057,17 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
             if ir.types[p.ty].flags == 0 {
                 var found: i64[>..] = [];
                 written_fields(ir, f, id, found);
-                if found.len > 0 {
+                var seen: i64[>..] = [];
+                for k in found {
+                    // One statement at a time, a proof doesn't look at a field that only changes
+                    // behind an error report. Such an input has no answer.
+                    if callee.steps && item.kind == 8 && !has_use(uses, callee.function, USES_FIELD, member_at(ir, item, k)) { continue; }
+                    seen.push(k);
+                }
+                if seen.len > 0 {
                     if written >= 0 { reject(ir, f, "a called function changes no single record"); }
                     written = count;
-                    for k in found {
-                        // One statement at a time, a proof doesn't look at a field that only changes
-                        // behind an error report. Such an input has no answer.
-                        if callee.steps && item.kind == 8 && !has_use(uses, callee.function, USES_FIELD, member_at(ir, item, k)) { continue; }
-                        changed.push(k);
-                    }
-                    if changed.len == 0 { reject(ir, f, "a called function changes an unknown field"); }
+                    for k in seen { changed.push(k); }
                 }
             }
         } else {
@@ -16084,7 +16095,7 @@ fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:]
     }
     given.append("S.blank()");
     for i in pairs { given.push(')'); }
-    if buffer && (f.left >= 0 || written >= 0 || pairs > count) { reject(ir, f, "a called function has a form without an answer"); }
+    if buffer && (f.left >= 0 || written >= 0) { reject(ir, f, "a called function has a form without an answer"); }
     let number = if buffer { "S.Octets{}" } else if f.left < 0 { "" } else if ir.nodes[f.left].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
     if written < 0 {
         if f.left < 0 && !buffer { reject(ir, f, "a called function changes no single record"); }

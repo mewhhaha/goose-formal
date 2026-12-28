@@ -29,6 +29,7 @@ from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, before, by_value, capture_callee, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
+from trusted.known import restocked
 from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
 from trusted.obligations import conditional_run, require_total
@@ -235,7 +236,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
                      "CarryRounds.bend", "CarrySum.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "PairSearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "PairSearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend", "SignedAnswer.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -611,7 +612,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         called = [] if checked[-1] is None else known_parts(tables, checked[-1])
         selectors.extend([request.function, mark + str(node["id"]) + "".join(called)])
     if archive:
-        modulecheck.require_selection(tables, [int(i.lstrip("$@+=").split(":")[0]) for i in selectors[1::2]], tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("%$@+=").split(":")[0]) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -619,7 +620,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1].lstrip("$@+=").split(":")[0])]
+        root = tables["nodes"][int(selectors[1].lstrip("%$@+=").split(":")[0])]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -1493,7 +1494,7 @@ def state_scope(receipt, captured):
             receipt["assumptions"].append(
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
-                "and 8 for i64 or u64. Any bool byte other than zero reads as true.")
+                "and 8 for i64 or u64. Every bool byte is 0 or 1.")
         if captured.text_slices:
             receipt["assumptions"].append(
                 "The byte-slice table consists of packed pairs of a u32 address and u32 length in linear memory, "
@@ -1627,6 +1628,10 @@ def state_scope(receipt, captured):
         if receipt["wasm"].get("empty_pages"):
             receipt["assumptions"].append(
                 "The page resolver has an empty range and no pending moves (globals 6 and 8 are zero).")
+        if restocked(receipt["wasm"]):
+            receipt["assumptions"].append(
+                "Every round of a loop starts with all the free bytes and free rows that are listed here, also in "
+                "a called function with its own proof.")
         if receipt["wasm"].get("empty_channels"):
             receipt["assumptions"].append(
                 "The runtime address resolver has no active forwarding channels (global 11 is zero).")

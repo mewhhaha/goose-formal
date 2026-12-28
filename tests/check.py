@@ -4399,6 +4399,7 @@ def core_checks(work):
     import record_positions
     import record_values
     import step_rows
+    import inner_records
     import two_writers
     import live_rows
     import reach
@@ -4470,6 +4471,8 @@ def core_checks(work):
         (record_values.verify,),
         (step_rows.verify,),
         (reach.check,),
+        (inner_records.verify,),
+        (inner_records.refused, work, GOOSEW),
         (two_writers.verify,),
         (two_writers.refused, work, GOOSEW),
         (live_rows.verify,),
