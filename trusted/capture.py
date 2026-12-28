@@ -17,6 +17,7 @@ from .known import ANSWERS, KnownCalls, before
 from .loops import guarded_call, loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .names import dropped_records, stored_records, with_fields
+from .records import with_inner
 from .variables import with_record
 
 
@@ -195,19 +196,23 @@ def read_root(ir, root, known=()):
 
     Loops that change the record are read one statement at a time only if
     that rule refuses them. Only a function that all of these refuse is read
-    with module variables as the fields of a record.
+    with module variables as the fields of a record, and at last with the
+    fields of a record inside another one as fields of the outer one.
     """
     ways = {"storing": False}, {"general": True}, {}
     refused = None
-    for variables in (False, True):
-        shared = with_record(ir, root) if variables else ir
-        for named in (False, True) if shared is not None else ():
-            tables = with_fields(shared, root) if named else shared
-            for way in ways if tables is not None else ():
-                try:
-                    return capture_root(tables, root, known=known, **way)
-                except ValueError as error:
-                    refused = error if way == {} and (named or not variables) else refused
+    for inner in (False, True):
+        for variables in (False, True):
+            shared = with_inner(ir, root) if inner else ir
+            if variables and shared is not None:
+                shared = with_record(shared, root)
+            for named in (False, True) if shared is not None else ():
+                tables = with_fields(shared, root) if named else shared
+                for way in ways if tables is not None else ():
+                    try:
+                        return capture_root(tables, root, known=known, **way)
+                    except ValueError as error:
+                        refused = error if way == {} and not inner and (named or not variables) else refused
     raise refused
 
 
@@ -1357,11 +1362,14 @@ class Capture:
         """The mark that asks the extractor for the same reading of the function.
 
         A plus sign selects the general reading of loops, an equals sign the
-        reading of one statement at a time. A dollar sign comes first when
-        module variables are read as the fields of a record, then an at sign
-        when names for slices are read as the slices.
+        reading of one statement at a time. A percent sign comes first when
+        the fields of a record inside another one are read as fields of the
+        outer one, then a dollar sign when module variables are read as the
+        fields of a record, then an at sign when names for slices are read as
+        the slices.
         """
-        shared = "$" if holds_variables(self.evidence["functions"][0]) else ""
+        shared = "%" if "inner" in self.evidence else ""
+        shared += "$" if holds_variables(self.evidence["functions"][0]) else ""
         if any("names" in f for f in self.evidence["functions"]):
             shared += "@"
         if self.evidence.get("general"):
@@ -3493,7 +3501,7 @@ class Projection(KnownCalls, GeneralLoops):
                 require(byte_view(row(self.types, ty)) and n["next"] == -1, "expected one mutable slice")
                 slice_result = ty
                 self.memory = True
-            elif not results and self.functions and not self.steps and row(self.types, ty)["kind"] == 7:
+            elif not results and self.functions and row(self.types, ty)["kind"] == 7:
                 self.row_results[key] = {"type": self.const_row(ty), "table": None}
                 require(n["next"] == -1, "expected one row as a result")
             else:
@@ -5143,7 +5151,7 @@ class Projection(KnownCalls, GeneralLoops):
                 steps.append(f"G.Let{{{slot}n, G.Share{{{line}}}, ")
                 continue
             if n["kind"] == 10:
-                require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8, 9))
+                require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 3, 4, 6, 7, 8, 9))
                         and (row(self.nodes, n["right"])["type_id"] == n["type_id"] or self.widens_name(n))
                         and not n["flags"] & ((0 if self.steps else 1) | (1 << 23)), "expected an immutable i64 name")
                 call = row(self.nodes, n["right"])
@@ -13811,8 +13819,9 @@ class Projection(KnownCalls, GeneralLoops):
                     "expected same-type conditional branches")
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
-            require(row(nodes, n["first"])["type_id"] == ty, "unexpected block conversion")
-            return "G.Block{" + term(n["first"]) + "}"
+            inner = row(nodes, n["first"])["type_id"]
+            require(inner == ty or (inner, ty) == (4, 5), "unexpected block conversion")
+            return f"G.Block{{{term(n['first'])}}}" if inner == ty else f"G.Block{{G.Widen32{{{term(n['first'])}}}}}"
         if k == 45 and ty in (10, 11):
             source = row(nodes, n["left"])
             # Both casts to f32 round to the nearest value.
@@ -14089,6 +14098,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
     if holds_variables(evidence["functions"][0]):
         checked["module_record"] = project.module_record
+    if "inner" in ir:
+        evidence["inner"] = checked["inner"] = ir["inner"]
     if project.named:
         checked["names"] = [[f, texts] for f, texts in ir["names"] if f in project.functions]
     for key, table in tables.items():
@@ -14109,6 +14120,8 @@ def replay_rows(folder):
     checked = json.loads(raw)
     ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record"),
           "names": checked.get("names", ())}
+    if "inner" in checked:
+        ir["inner"] = checked["inner"]
     for key in TABLES:
         table = {}
         for item in checked[key]:

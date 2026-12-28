@@ -47,5 +47,19 @@
   {"function": "cg_callback_expression", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cg_inline_argument", "module": "codegen.goose", "auto": true, "partial": true, "known": ["node_extra_slot"]},
   {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number", "cc_region_width"]},
-  {"function": "cg_forward_result_channel", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image", "cg_region_value", "+cg_result_at", "cg_result_channels"]}
+  {"function": "cg_forward_result_channel", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image", "cg_region_value", "+cg_result_at", "cg_result_channels"]},
+  {"function": "cg_push_parameter_use", "module": "codegen.goose", "auto": true, "partial": true},
+  {"function": "cg_region_call", "module": "codegen.goose", "auto": true, "partial": true},
+  {"function": "life_summary_seen", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
+  {"function": "life_summary_base_hash", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
+  {"function": "cc_field_index", "module": "codegen_c.goose", "auto": true, "partial": true},
+  {"function": "cc_is_packed", "module": "codegen_c.goose", "auto": true, "partial": true},
+  {"function": "check_names_storage", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_resolve_component"]},
+  {"function": "cg_index_add_scaled", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_get", "cg_scale_index", "wa_op"]},
+  {"function": "wB_slice_repoint", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_get", "wb_signed_op", "wb_u"]},
+  {"function": "cg_publish_header", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_get", "wa_const", "wb_u"]},
+  {"function": "cg_sp_resolve_params", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_get", "cg_resolve_pointer", "cg_set"]},
+  {"function": "cc_stage_leave", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]},
+  {"function": "wchk_commit_guses", "module": "checker.goose", "auto": true, "partial": true},
+  {"function": "wchk_set_fn_syms", "module": "checker.goose", "auto": true, "partial": true}
 ]

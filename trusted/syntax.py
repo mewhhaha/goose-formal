@@ -362,11 +362,17 @@ class Checked:
             for c in f.get("packed_constructors", []) + f.get("placed", {}).get("literals", []):
                 self.row_constructors[c["item"]] = c["declaration"]
         self.bindings = {}
-        self.positions = {}
+        self.positions, self.outer = {}, {}
         for i, t in self.tokens.items():
             if i in self.hidden:
                 continue
             source = sources[t["source"]]
+            if "outer" in t:
+                # Two names for a field of a record that is stored in another one.
+                outer, name = t["outer"], t["text"].removeprefix(t["outer"]["text"] + ".")
+                require(name != t["text"] and outer["source"] == t["source"], "invalid names of an inner field")
+                self.outer[i] = source.locate(outer)
+                t = t | {"text": name}
             self.positions[i] = source.locate(t)
 
     def at(self, n):
@@ -541,6 +547,8 @@ class Checked:
             self.check_variable(variable)
             return "name", token
         if k == 21:
+            if n["token"] in self.outer:
+                return "member", token, ("member", self.sources[self.module].tokens[self.outer[n["token"]]], self.shape(left))
             return "member", token, self.shape(left)
         if k == 22:
             return "index", token, self.shape(left), self.shape(right)
@@ -656,7 +664,9 @@ class Checked:
             behind = self.types[ty["element"]] if ty["kind"] == 7 else None
             require((behind or ty)["kind"] != 8 and not (behind and behind["kind"] == 6),
                     "a record or a slice behind a reference changes beside a name for a slice")
-        require(not {self.tokens[n["token"]]["text"] for n in stored if n["kind"] == 21} & {field[1] for _, field, _ in fields},
+        # A field of a record inside another one has a name of two parts. The store can name either.
+        last = lambda name: name.rpartition(".")[2]
+        require(not {last(self.tokens[n["token"]]["text"]) for n in stored if n["kind"] == 21} & {last(field[1]) for _, field, _ in fields},
                 "a slice with a name changes")
 
     def check_slot_helper(self, helper):

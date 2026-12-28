@@ -379,6 +379,8 @@ class Planner:
         # Whether a part closes while the code still needs the address of a row,
         # and whether the locals with such addresses keep them.
         self.lost = self.retains = False
+        # Locals that a part bound to the open buffer.
+        self.bound = set()
 
     def lent(self, node):
         if node[0] != "Call":
@@ -525,7 +527,7 @@ class Planner:
             first.setdefault(i, kind)
         for i, at in items[0]["headers"].items():
             # The buffer's own switch already binds a local that the buffer's part stored.
-            if part == BYTES and i in items[0]["stored"] and self.homes.get(i, BYTES) == BYTES:
+            if part == BYTES and (i in items[0]["stored"] and self.homes.get(i, BYTES) == BYTES or i in self.bound):
                 continue
             if first.get(i) == "Get" and (part in (CELLS, READING) or at == self.field(part, code)):
                 return i, at
@@ -586,7 +588,9 @@ class Planner:
         def keep(start, stop):
             n = stop - start
             for item in items[start:stop]:
-                self.homes.update((i, part) for kind, i in item["mentions"] if kind != "Get")
+                changed = {i for kind, i in item["mentions"] if kind != "Get"}
+                self.homes.update((i, part) for i in changed)
+                self.bound -= changed
             if n:
                 if steps and steps[-1][0] == "Keep":
                     steps[-1][1] += n
@@ -596,6 +600,8 @@ class Planner:
         def switch(new, at):
             held = self.header(items[at:], list(after), new, code) if at < len(items) else None
             self.lost |= at < len(items) and self.forgets(items[at:], list(after))
+            # A local bound to the buffer follows it as long as only the buffer's parts are open.
+            self.bound = (self.bound | {held[0]} if held else self.bound) if new == BYTES else set()
             steps.append(["Rebind", (new, *held)] if held else ["Retain" if self.retains else "Switch", new])
             if new[0] == "Growing":
                 self.opened[new[1]] = self.opened.get(new[1], 0) + 1
@@ -854,7 +860,7 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         steps, _ = planner.steps(items, None, code)
         if planner.lost and any(LIVE.search(text) for text in captured.definitions):
             # The code keeps the address of a named row for a later part.
-            planner.retains, planner.opened, planner.homes = True, opened, {}
+            planner.retains, planner.opened, planner.homes, planner.bound = True, opened, {}, set()
             steps, _ = planner.steps(items, None, code)
         steps = term(steps)
         room = reserved(emission)
