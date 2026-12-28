@@ -29,6 +29,7 @@ from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, before, by_value, capture_callee, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
+from trusted.known import restocked
 from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
 from trusted.obligations import conditional_run, require_total
@@ -235,7 +236,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
                      "CarryRounds.bend", "CarrySum.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "PairSearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "PairSearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "KnownNumber.bend", "SignedAnswer.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -1609,6 +1610,10 @@ def state_scope(receipt, captured):
         if receipt["wasm"].get("empty_pages"):
             receipt["assumptions"].append(
                 "The page resolver has an empty range and no pending moves (globals 6 and 8 are zero).")
+        if restocked(receipt["wasm"]):
+            receipt["assumptions"].append(
+                "Every round of a loop starts with all the free bytes and free rows that are listed here, also in "
+                "a called function with its own proof.")
         if receipt["wasm"].get("empty_channels"):
             receipt["assumptions"].append(
                 "The runtime address resolver has no active forwarding channels (global 11 is zero).")

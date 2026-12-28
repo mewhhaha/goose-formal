@@ -1291,6 +1291,12 @@ frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
 and its tables.
 
+An address into the frame that lies behind the copy stays an ordinary one, so
+the function can still use the rest of its frame. The runner compares each
+such address with the end of the copy when the part closes, and no part that
+follows can lower a frame address. An address that is computed from the copy
+becomes ordinary again once it reaches the copy's end.
+
 A local variable can hold a new row too, as in
 [`life_summary_insert`](../examples/agreed.json): `let x = Row { ... }`, or a
 `var` copy of a row whose fields the function sets later. All fields have to
@@ -1456,16 +1462,23 @@ A round may also add rows, or call a function that writes to the record, as
 then holds the written records as a whole, and a return in a round leaves with the
 flag, the answer and the records. The evidence says -1 where a loop can add any
 number of rows. The theorem still names the free rows that it assumes, so it says
-nothing about a run that adds more. A called function that is known by its own proof
-must add a fixed number of rows.
+nothing about a run that finds fewer of them at the start of some round. A called
+function that is known by its own proof must add a fixed number of rows.
 
 A compiled round can need several parts of the record, one after the other. The plan
 step `Turns` runs such a loop. It takes the copies of the body apart one by one and
 gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
-A row that was held in the frame is unknown in the next round too, which can open the
-frame again. Too few copies, too few steps or a plan that doesn't fit the code fault.
+A row that was held in the frame before the loop stays readable in a round whose plan
+never opens the frame. In any other round it is unknown. Too few copies, too few steps
+or a plan that doesn't fit the code fault.
+
+Each round of such a loop starts with the free bytes and the free rows that were there
+when the loop began. So the theorem assumes that room for every round, and it says
+nothing about a run where a later round has to make room first. The receipt lists
+this assumption, also where only a called function has such a loop. A table that got a new
+length since then is left out: it only has the rows of its new array.
 
 If the function pushed rows before the loop, as `life_depth_note` does, the
 limit of the loop is the length of the table at the start plus one for each
@@ -2527,6 +2540,10 @@ same call:
 - The machine only lends the record if it has the free rows, the room and
   the stack that the function's own proof asks for. The receipt lists these
   needs, and `compare_known` derives them again from the other receipt.
+- If the function's own proof takes texts of its error reports as fixed bytes
+  of the module, the caller's receipt has to list the same bytes.
+- If the function's own proof takes its free space to be there again in every
+  round of a loop, the caller's receipt says so too (`restocked`).
 - The caller proves the function's entry condition at every call, also
   behind a query that returns a row.
 - `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a

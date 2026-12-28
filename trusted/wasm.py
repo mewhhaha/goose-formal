@@ -1644,18 +1644,29 @@ def frame_peaks(bodies, main, least=0, recursive=None):
     return own, sizes
 
 
-def own_proof(ir, root, order):
-    """Read a function with all bodies, or else with the proofs of the functions before it in `order`.
+def own_proofs(ir, root, order):
+    """The ways to read a function that has its own proof: with all bodies, and with the proofs of the functions before it in `order`.
 
-    Its own proof can read it in another way. The checks that compare the two refuse the pair then.
+    Its own proof reads it in one of them. The checks that compare the two refuse any other.
     """
-    try:
-        return capture_root(ir, root, general=order[root])
-    except ValueError:
-        earlier = before(order, root)
-        if not earlier:
-            raise
-        return capture_root(ir, root, general=order[root], known=earlier)
+    found, error = 0, None
+    for known in ((), before(order, root)):
+        try:
+            own = capture_root(ir, root, general=order[root], known=known)
+        except ValueError as reason:
+            error = reason
+            continue
+        found += 1
+        yield own
+        if not before(order, root):
+            break
+    if not found:
+        raise error
+
+
+def same_rows(entry, needs):
+    """Whether the compiled function needs the free rows that its caller's source reserves for it."""
+    return needs["rows"] == [dict(entry.get("emission", {}).get("rows", [])).get(k, 0) for k in needs["keys"]]
 
 
 def known_body(entry, own, target, globals_):
@@ -1868,7 +1879,7 @@ def decode(ir, captured, source, indices, module):
             # A procedure hands its literals to the writers that it calls.
             steps = "steps" in (captured.emission or {})
             expect((captured.results == [1] or tag or returned_slice or plain or steps)
-                   and not captured.globals
+                   and (steps or not captured.globals)
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
@@ -1906,9 +1917,13 @@ def decode(ir, captured, source, indices, module):
                     located[j] = locate(ir, fn, Path(ir["sources"][fn["source"]]), indices, module)
                     if "known" in fn:
                         # Its own proof fixes what the call needs.
-                        own = own_proof(ir, fn["root"], dict(captured.order))
-                        target = decode(ir, own, Path(ir["sources"][fn["source"]]), indices, module)
-                        known[j] = known_body(fn, own, target, captured.globals)
+                        for own in own_proofs(ir, fn["root"], dict(captured.order)):
+                            target = decode(ir, own, Path(ir["sources"][fn["source"]]), indices, module)
+                            body = known_body(fn, own, target, captured.globals)
+                            known.setdefault(j, body)
+                            if same_rows(fn, body[1]):
+                                known[j] = body
+                                break
                 if (captured.memory or captured.globals) and j not in located:
                     # The runtime can forward a store or resolve a
                     # pointer before a load. Bind the actual code and
@@ -1960,8 +1975,12 @@ def decode(ir, captured, source, indices, module):
         # which view is returned, including its length and contents.
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
-    if images and images.views:
-        meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
+    views = set(images.views or ()) if images else set()
+    for _, needs in known.values():
+        expect("views" not in needs or "steps" in (captured.emission or {}), "only a procedure can call a function that reads fixed bytes")
+        views |= {(v["address"], len(v["bytes"])) for v in needs.get("views", [])}
+    if views:
+        meta["static_views"] = [module.image(a, n) for a, n in sorted(views)]
     emission = captured.emission
     if emission and "sequence" in emission:
         # The flat proof inputs place the record's fields first.

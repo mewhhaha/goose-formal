@@ -247,7 +247,7 @@ def answer_shape(fn, capture):
     if "writer" in fn:
         # The answer of a writer is its whole buffer.
         if (results or fn["params"][:1] != [fn["writer"]["id"]] or set(fn["writer"]) != {"name", "id", "element"}
-                or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in fn["params"][1:]) or known["keys"] or known["flags"] or "written" in known):
+                or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in fn["params"][1:]) or known["keys"] or "written" in known):
             raise ValueError("a called writer changes more than its buffer")
         return "S.Octets{}"
     if len(results) > 1 or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in results):
@@ -294,7 +294,8 @@ def audit_known_code(kernel, capture, entry):
     """Rebuild the term that stands for the body of such a function in the compiled code."""
     matches = [fn for fn in capture["functions"][1:] if describe(fn) == {k: entry[k] for k in ("name", "parameters", "results")}]
     needs = entry["known"]
-    if (len(matches) != 1 or "known" not in matches[0] or set(needs) != {"offsets", "keys", "rows", "room", "stack", "channels"}
+    if (len(matches) != 1 or "known" not in matches[0] or set(needs) - {"views", "restocked"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
+            or needs.get("restocked", True) is not True
             or not len(needs["offsets"]) == len(needs["keys"]) == len(needs["rows"])):
         raise ValueError("invalid binding of a function with its own proof")
     fn, = matches
@@ -841,6 +842,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
     for i, entry in callees.items():
         if "known" in entry:
             # Its bytes belong to its own proof. No law compares them here.
+            if any(view not in target.get("static_views", []) for view in entry["known"].get("views", [])):
+                raise ValueError("a called function needs fixed bytes that this proof doesn't assume")
             if entry["known"].get("channels") and target.get("empty_channels") is not True:
                 raise ValueError("missing the runtime assumption of a called function's own proof")
             found[str(i)] = audit_known_code(kernel, capture, entry)
@@ -4190,7 +4193,10 @@ def audit_inputs(kernel, signature, capture, function, target):
     deferred = bool(writer and writer.get("deferred"))
     beside = bool(writer and projected)
     plain = bool(writer) and set(writer) == {"name", "id", "element"}
-    if images and (flags or ref or writer and not (beside or deferred or plain) or revision is not None and not queried
+    # A procedure may read a flag too. No text may hold the flag's byte.
+    kept = bool(flags) and not (emission and "steps" in emission
+                                and all(not i["address"] <= f["address"] < i["address"] + len(i["bytes"]) for i in images for f in flags))
+    if images and (kept or ref or writer and not (beside or deferred or plain) or revision is not None and not queried
                    or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred or plain
                            or emission and emission.keys() & {"sequence", "steps"})):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")

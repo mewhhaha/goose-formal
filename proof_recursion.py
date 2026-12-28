@@ -44,7 +44,7 @@ WALKS, REPLIES = (WALK, OWN + WALK), (REPLY, OWN + REPLY)
 PATHS = {"Semantics_3a_walked": 5, "Semantics_3a_toured": 7}
 COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32", "Semantics_3a_beside")
 TESTS = (
-    "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Semantics_3a_safe", "Semantics_3a_product__fits",
+    "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Signed_3a_fits", "Semantics_3a_safe", "Semantics_3a_product__fits",
     "Semantics_3a_negative__equal", "Semantics_3a_bound__safe", "Semantics_3a_walked",
     "Semantics_3a_toured",
 )
@@ -77,8 +77,11 @@ PRODUCT_PARTS = {
 
 # Terms share their parts, so each part is looked at once.
 UNBOUND = {}
-# Source trees and environments. They get a name only in a proof whose goals repeat them many times.
-HEAVY = {**dict.fromkeys((".Goose_3a_Let", ".Goose_3a_If", ".Goose_3a_Block", ".Goose_3a_Step"), "G.Expr"), ".Goose_3a_Bind": "G.Env"}
+# Source trees, environments and records. They get a name only in a proof whose goals repeat them many times.
+HEAVY = {**dict.fromkeys((".Goose_3a_Let", ".Goose_3a_If", ".Goose_3a_Block", ".Goose_3a_Step"), "G.Expr"), ".Goose_3a_Bind": "G.Env",
+         # What earlier calls of a known function left holds what they were given.
+         **dict.fromkeys(("Semantics_3a_recall", ".Semantics_3a_Table", ".Semantics_3a_Buffer"), "S.Atom"),
+         "Semantics_3a_answer__bytes": "List<&2,Nat>"}
 
 
 def var(name):
@@ -118,6 +121,8 @@ class Text:
     # Whether every source tree with a text of this length gets a name.
     light = False
     LONG = 600
+    # Whether a value that the rest of a program reads often is written once.
+    sharing = False
     # The variables that stand for a part that a step replaces, with their types.
     holes = {}
 
@@ -131,6 +136,8 @@ class Text:
         self.product = False
         self.uses = {}
         self.names = {}
+        # Terms whose text comes from a statement and never changes.
+        self.pinned = set()
         self.definitions = []
         # The variables of the goal that stand for tests, with their types.
         self.tests = {}
@@ -191,11 +198,69 @@ class Text:
     def lighten(self):
         """Name every long source tree from now on, and write what holds one again."""
         self.light = True
-        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG}
+        self.names = {term: text for term, text in self.names.items() if len(text) < self.LONG or term in self.pinned}
+
+    def parts(self, term):
+        """How many parts the text of a term has. Terms share their parts, so it can be far longer than they are."""
+        sizes, waiting = {}, [term]
+        while waiting:
+            part = waiting[-1]
+            children = [] if part.name == "#" or part in self.names else part.args
+            if later := [t for t in children if t not in sizes]:
+                waiting += later
+                continue
+            waiting.pop()
+            named = self.uses.get(part, 0) > 1 and head(part) in SHARED and variables(part) <= self.params.keys()
+            sizes[part] = 1 if named else 1 + sum(sizes[t] for t in children)
+        return sizes[term]
+
+    def waiting(self, term):
+        """The call that writes a value and what waits for it, with the value written once, or None.
+
+        The rest of a source program reads what a call answers in many places, and
+        each of them can hold an earlier answer in as many. The kernel compares two
+        calls of one definition by their arguments, so it compares the answer once.
+        """
+        if term.name != "Semantics_3a_seq" or term.args[0].name[0] in ".$#" or term.args[0] not in terms(term.args[1]):
+            return None
+        value = term.args[0]
+        written = self.show(value)
+        if len(written) <= 60:
+            return None
+        free = unbound(term)
+        name = next(x for x in map("answer{}".format, range(len(free) + 1)) if x not in free)
+        rest = replace(term, value, var(name))
+        outer, self.holes = self.holes, {**self.holes, name: "S.Value"}
+        try:
+            self.count(rest)
+            text = self.plain(rest)
+        finally:
+            self.holes = outer
+        if self.sharing and not variables(value) & self.holes.keys():
+            self.names.setdefault(value, written)
+        return self.defined(rest, "S.Value", text, {name: written})
+
+    def defined(self, term, kind, text, given={}):
+        """Define a part of the text, and call it with a text for each variable that is given one, or None."""
+        free = unbound(term) if self.light else variables(term)
+        params = {**self.params, **self.holes, **self.tests} if self.light or self.sharing else self.params
+        if self.light:
+            # What a continuation waits for is a value.
+            params |= {p: "S.Value" for p in sorted(free - params.keys()) if re.fullmatch(r"h\d+", p)}
+        params |= dict.fromkeys(given, "S.Value")
+        if not free <= set(params):
+            return None
+        args = [p for p in params if p in free]
+        fn = f"{self.prefix}_part{len(self.definitions)}"
+        self.definitions.append(f"def {fn}({', '.join(f'+{p}: {params[p]}' for p in args)}) -> {kind}:\n  {text}")
+        return call(fn, *(given.get(p, p) for p in args))
 
     def show(self, term):
         if term in self.names:
             return self.names[term]
+        if self.sharing and (text := self.waiting(term)):
+            self.names[term] = text
+            return text
         text = self.plain(term)
         kind = SHARED.get(head(term))
         if self.product and not kind:
@@ -204,17 +269,7 @@ class Text:
         if self.light and len(text) >= self.LONG:
             kind, often = kind or HEAVY.get(term.name), True
         if kind and often and self.nameable(term):
-            free = unbound(term) if self.light else variables(term)
-            params = {**self.params, **self.holes, **self.tests} if self.light else self.params
-            if self.light:
-                # What a continuation waits for is a value.
-                params |= {p: "S.Value" for p in sorted(free - params.keys()) if re.fullmatch(r"h\d+", p)}
-            if free <= set(params):
-                args = [p for p in params if p in free]
-                fn = f"{self.prefix}_part{len(self.definitions)}"
-                self.definitions.append(
-                    f"def {fn}({', '.join(f'+{p}: {params[p]}' for p in args)}) -> {kind}:\n  {text}")
-                text = call(fn, *args)
+            text = self.defined(term, kind, text) or text
         self.names[term] = text
         return text
 
@@ -302,6 +357,10 @@ class Search:
         # The loop whose locals are open, and what is known about them.
         self.loop = None
 
+    def regrouped(self, left, right):
+        """A text that only one side has in these groups, the same text in others, and the proof, or None."""
+        return None
+
     def simplify(self, term):
         if term not in self.reduced:
             self.reduced[term] = joined(self.book.quote(self.book.unquote(term)))
@@ -310,6 +369,8 @@ class Search:
     def goal(self, left, right, **tests):
         """The statement of an equality. `tests` has the types of the variables in the place of tests."""
         self.text.tests = tests
+        if not self.text.light and self.text.parts(left) + self.text.parts(right) > self.HEAVIEST:
+            self.text.lighten()
         text = f"{{{self.text.show(left)} == {self.text.show(right)} : {self.kind}}}"
         if len(text) > self.HEAVIEST and not self.text.light:
             self.text.lighten()
@@ -508,6 +569,8 @@ class Search:
                 return self.split(left, right, last, "Bool", (".True", ".False"))
             if last.name.startswith(REPLIES):
                 return self.answer(left, right, last)
+        if other := self.regrouped(left, right):
+            return self.rewrite(left, right, *other)
         path = " ".join(self.path)
         if self.total and (a.name, b.name) == (".False", ".True"):
             raise Unsupported(f"Safety.total: found no proof that the condition excludes a fault after these tests: {path or 'none'}")
@@ -612,7 +675,16 @@ class Search:
     def binders(self, values, facts):
         return [f"+{v}: {self.params[v]}" for v in values] + [f"+{n}: {t}" for n, t in facts]
 
+    def decided_case(self, *sides):
+        """Prove a goal in which a test has just been decided."""
+        return self.prove(*map(self.simplify, sides))
+
+    def named_as(self, goal, old, new):
+        """Called when a goal gets `new` in the place of the variable `old`."""
+
     def split(self, left, right, test, kind, cases):
+        if test.name.startswith("$"):
+            self.named_as(left, test, var("test"))
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
@@ -628,8 +700,9 @@ class Search:
             before = self.seen
             name = f"{key}_{case[1:]}"
             self.seen = {**before, test: (name, case[1:], kind)}
+            self.named_as(replace(left, test, open_), open_, value)
             try:
-                proof = self.prove(*(self.simplify(replace(x, test, value)) for x in (left, right)))
+                proof = self.decided_case(*(replace(x, test, value) for x in (left, right)))
             finally:
                 self.seen = before
                 self.path.pop()

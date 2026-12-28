@@ -78,7 +78,7 @@ const N_BLOCK = 11n, N_NAME = 17n, N_IF = 27n, N_ARM = 32n, N_RETURN = 33n, N_BI
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
-const S_FUNCTION = 1n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISPATCH = 1n << 33n;
+const S_FUNCTION = 1n, S_GLOBAL = 2n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISPATCH = 1n << 33n;
 const N_CALL = 20n, N_WHILE = 28n, N_LOOP = 30n, N_MATCH = 31n, N_GUARD = 44n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
@@ -142,6 +142,27 @@ function save(f, type) {
   note(f, 0x21n, slot);
   op(f, 0x21n, slot);
   return slot;
+}
+// The place of a symbol's slot: by its number, or in a table with a size that is a power of two.
+function slotOf(f, symbol) {
+  const last = BigInt(f.slots.length) - 1n;
+  if (f.slot_base >= 0n) {
+    const index = word64(symbol - f.slot_base);
+    return index >= 0n && index < last ? index : last;
+  }
+  let place = symbol & last;
+  for (let probes = 0; at(f.slots, place).symbol >= 0n && at(f.slots, place).symbol !== symbol; place = place + 1n & last)
+    if (++probes > f.slots.length) throw new Fault(); // It never ends.
+  return place;
+}
+// The variables that a function captures, in the order of their list. One that never ends gives no answer.
+function* captures(m, node) {
+  const row = node >= 0n && node < BigInt(m.capture_row_by_node.length) ? at(m.capture_row_by_node, node) : -1n;
+  let i = row < 0n ? -1n : at(m.capture_rows, row).head;
+  for (let round = 0; i >= 0n; i = at(m.captures, i).next) {
+    if (++round > m.captures.length) throw new Fault();
+    yield at(m.captures, i);
+  }
 }
 const owner = (p, id) => id >= 13n && kind(p, id) === TY_ARRAY &&
   ([A_VAR, A_GROW, A_GROWSHRINK].includes(at(p.types, id).array_kind) || at(p.types, id).array_kind === A_LIMITED && at(p.types, id).count < 0n);
@@ -349,6 +370,20 @@ const fixed = (p, id, depth = 0) => id < 0n || id >= BigInt(p.types.length) || r
   for (const {flags, type_id} of parts(p, type)) if (!(flags & F_PAD) && !fixed(p, type_id, depth + 1)) return false;
   return true;
 });
+// Whether a struct holds only numbers and relative references to parts whose image has a fixed size.
+const flat = (p, id) => recalled(p, id, 6n, type => {
+  if (type.kind !== TY_STRUCT || !oneImage(p, id)) return false;
+  let found = false;
+  for (const {flags, type_id} of linked(p, at(p.nodes, type.declaration).first)) {
+    if (flags & F_PAD) continue;
+    const {kind, length_storage, pool, element} = at(p.types, type_id);
+    if (kind === TY_REF && length_storage >= 0n && pool >= 0n) {
+      if (!imageType(p, element) && (!fixed(p, element) || width(p, element) !== 0n || frameSize(p, element) !== at(p.types, element).size)) return false;
+      found = true;
+    } else if (kind !== TY_INT && kind !== TY_BOOL) return false;
+  }
+  return found;
+});
 const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(kind(p, id));
 const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
 // Whether the caller gives the place for a result.
@@ -483,6 +518,8 @@ const UPDATES = {
     const {kind, type_id} = at(p.nodes, id);
     return Number(kind === N_CALL || regionValue(p, frozen, resultAt(p, type_id, ordinal)));
   },
+  cc_flat_relative_image([p], id) { return Number(flat(p, id)); },
+  cc_tuple_channels([p], id) { return Number(channels(p, id)); },
   cc_indirect([p], id) { return Number(indirect(p, id)); },
   cc_helper_indirect([p], id) {
     if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
@@ -776,6 +813,59 @@ const UPDATES = {
     const depth = BigInt(f.labels.length - place - 1), opcode = conditional ? 0x0dn : 0x0cn;
     if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: depth, opcode});
     f.code.push(opcode, depth);
+  },
+  cg_symbol_address([p, m, f, v], symbol) {
+    if (symbol < 0n || symbol >= BigInt(p.symbols.length)) report();
+    if (at(p.symbols, symbol).flags & S_GLOBAL) {
+      if (symbol >= BigInt(m.globals.length) || at(m.globals, symbol) < 0n) report();
+      constant(f, at(m.globals, symbol), v.cg_wide);
+      return;
+    }
+    const slot = at(f.slots, slotOf(f, symbol));
+    if (slot.local < 0n || slot.value || slot.sroa_count > 0n) report();
+    slot.address_used = 1n;
+    get(f, slot.local);
+  },
+  cg_emit_coro_frame_ptr([p, m, f, v], from) {
+    const symbol = at(p.nodes, at(p.nodes, f.function).first).symbol, slot = at(f.slots, slotOf(f, symbol));
+    if (slot.value) {
+      get(f, slot.local);
+    } else {
+      UPDATES.cg_symbol_address([p, m, f, v], symbol);
+      access(f, v.cg_wide ? 0x29n : 0x28n, v.cg_wide ? 3n : 2n);
+    }
+    if (m.resolver >= 0n) op(f, 0x10n, m.resolver);
+  },
+  cg_capture_arguments([p, m, f, v], node) {
+    for (const capture of captures(m, node)) UPDATES.cg_symbol_address([p, m, f, v], capture.symbol);
+  },
+  cg_closure([p, m, f, v], symbol) {
+    const index = symbol >= 0n && symbol < BigInt(m.functions_by_symbol.length) ? at(m.functions_by_symbol, symbol).first : -1n;
+    if (index < 0n) {
+      if (!f.parallel) report();
+      f.failed = 1n;
+      return;
+    }
+    const {capture_count: count, node, table_index: place} = at(m.functions, index), wide = v.cg_wide, size = wide ? 8n : 4n;
+    const offset = exact(f.frame_bytes + size - 1n) & -size;
+    f.frame_used = 1n;
+    f.frame_bytes = exact(offset + exact(count * size));
+    get(f, f.frame);
+    if (offset !== 0n) {
+      constant(f, offset, wide);
+      f.code.push(wide ? 0x7cn : 0x6an);
+    }
+    const environment = save(f, ADDRESS(wide));
+    let ordinal = 0n;
+    for (const capture of captures(m, node)) {
+      get(f, environment);
+      UPDATES.cg_symbol_address([p, m, f, v], capture.symbol);
+      f.code.push(wide ? 0x37n : 0x36n, wide ? 3n : 2n, ...unsigned(ordinal++ * size));
+    }
+    constant(f, place, true);
+    get(f, environment);
+    if (!wide) f.code.push(0xadn);
+    f.code.push(0x42n, 0x20n, 0x86n, 0x84n);
   },
   // The functions of examples/live_rows. A name leads to the row as it is now.
   follow([b], i, key) {
@@ -1140,6 +1230,26 @@ const COMMON = {
   chase: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
   paces: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
   cg_branch: {arguments: [0n, 1n, 2n], labels: [0n, 1n, 2n], parallel: [0n, 1n, 1n]},
+  cg_symbol_address: {
+    rows: 4, arguments: [-1n, 0n, 0n, 0n, 0n, 1n, 1n, 1n, 2n, 3n, 4n], flags: [0n, 0n, 1n, 2n], globals: [-1n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 1n],
+    symbol: [-1n, 0n, 1n, 2n], local: [-1n, 0n, 3n, 64n, 200n, 20000n], value: [0n, 0n, 0n, 0n, 0n, 0n, 1n], sroa_count: [0n, 0n, 0n, 0n, 0n, 0n, 2n],
+  },
+  cg_capture_arguments: {
+    rows: 4, arguments: [0n, 1n, 2n, 3n], capture_row_by_node: [-1n, 0n, 1n, 2n, 3n], head: [-1n, 0n, 1n, 2n], next: [-1n, -1n, 0n, 1n, 2n, 3n],
+    flags: [0n, 0n, 1n, 2n], globals: [0n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 0n, 1n], symbol: [0n, 0n, 1n, 1n, 2n],
+    local: [0n, 3n, 64n, 200n, 20000n], value: [0n], sroa_count: [0n],
+  },
+  cg_closure: {
+    rows: 4, arguments: [0n, 1n, 2n, 3n], capture_row_by_node: [-1n, 0n, 1n, 2n, 3n], head: [-1n, 0n, 1n, 2n], next: [-1n, -1n, 0n, 1n, 2n, 3n],
+    flags: [0n, 0n, 1n, 2n], globals: [0n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 0n, 1n], symbol: [0n, 0n, 1n, 1n, 2n],
+    local: [0n, 3n, 64n, 200n, 20000n], value: [0n], sroa_count: [0n],
+    first: [-1n, 0n, 1n, 2n], node: [0n, 1n, 2n, 3n], capture_count: [0n, 1n, 2n, 3n, 40n],
+    table_index: [-65n, -64n, -1n, 0n, 5n, 63n, 64n, 8191n, 8192n, 1n << 40n], frame_bytes: [0n, 1n, 4n, 8n, 60n, 120n, 9000n],
+  },
+  cg_emit_coro_frame_ptr: {
+    rows: 4, function: [0n, 1n, 2n, 3n], first: [0n, 1n, 2n, 3n], flags: [0n, 0n, 1n, 2n], globals: [-1n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 1n],
+    symbol: [0n, 1n, 1n, 2n], local: [-1n, 0n, 3n, 64n, 200n, 20000n], value: [0n, 0n, 0n, 0n, 1n], sroa_count: [0n, 0n, 0n, 0n, 0n, 0n, 2n], resolver: [-1n, 0n, 5n, 200n],
+  },
   opt_collect_name: {rows: 4, owner: [-1n, 0n, 1n, 2n], dep_used: [-1n, 0n, 1n, 2n]},
   life_bump_gval_cell: {arguments: [0n, 1n, 3n, 5n, 40n, 1099n]},
   life_mark_cell_read: {arguments: [0n, 0n, 1n, 2n, 3n], cls_act: [1n, 1n, 2n, 0n], frame: [0n, 0n, 1n], island: [0n, 0n, 1n]},
@@ -1172,6 +1282,12 @@ const COMMON = {
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
   cc_result_indirect: RESULTS,
+  cc_tuple_channels: RESULTS,
+  cc_flat_relative_image: {
+    ...RESULTS, kind: [TY_STRUCT, TY_STRUCT, TY_REF, TY_REF, TY_REF, TY_INT, TY_BOOL, TY_ARRAY], pool: [-1n, 0n, 0n, 1n], declaration: [0n, 1n],
+    size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
+    cc_memo_flags: [2n, 2n, 2n | 2n << 2n, 2n | 1n << 2n | 2n << 12n | 1n << 20n | 1n << 21n, 1n, 3n, 2n | 1n << 6n, 2n | 2n << 6n],
+  },
   cc_receives: RESULTS,
   cg_forward_result_channel: {
     ...IMAGES, kind: [...IMAGES.kind, TY_TUPLE, N_CALL, N_CALL, N_BLOCK, N_IF, N_GUARD, N_MATCH, N_LOOP, N_WHILE], first: [-1n, 0n, 1n, 2n],
@@ -1209,7 +1325,9 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+// More than the rounds of any loop here, whose arrays have at most four rows.
+const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   opt_collect_name([p, c], node, depsOnly, pick) {
@@ -1259,7 +1377,9 @@ function store(bytes, type, pos, value) {
 
 export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const memory = Buffer.from(instance.exports.memory.buffer), pick = random(0x57e9n);
-  const {rows: spares, stack, room} = wasm.procedure ?? {rows: [], stack: 0, room: 0}, free = new Map(spares);
+  const {rows: spares, stack, room: once, plan = ""} = wasm.procedure ?? {rows: [], stack: 0, room: 0};
+  // Each round of a loop that follows a plan finds the free room of the first one.
+  const rounds = plan.includes("Turns{") ? ROUNDS : 1, room = once * rounds, free = new Map(spares.map(([at, n]) => [at, n * rounds]));
   const records = [signature.projected, ...signature.projected.others ?? []];
   // The switches of the compiler that the function reads stand behind its arguments.
   const switches = signature.globals ?? [], buffer = signature.emission?.code;

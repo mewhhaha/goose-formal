@@ -127,6 +127,15 @@ def stored(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Value) ->
     case S.Good{S.Field{a,b,c}}: absent(Nat.is_lt(i,S.rows(xs)))
     case S.Fault{}: absent(Nat.is_lt(i,S.rows(xs)))
 
+# The same with the caller's own spelling of both sides. Two spellings make the
+# checker run them, and then it counts a stored number out.
+def stored_as(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Value, +inside: Cmp, same: {Nat.cmp(i,S.rows(xs)) == inside : Cmp}) ->
+  {S.within(Cmp.is_lt(inside),written(xs,i,k,v)) ==
+   S.apply(~S.revise,S.Good{S.Table{xs}},S.apply(~S.pair,S.Good{S.Word{i}},S.apply(~S.pair,S.Good{S.Word{k}},v))) : S.Value}:
+  %same : {S.within(Cmp.is_lt(_),written(xs,i,k,v)) ==
+           S.apply(~S.revise,S.Good{S.Table{xs}},S.apply(~S.pair,S.Good{S.Word{i}},S.apply(~S.pair,S.Good{S.Word{k}},v))) : S.Value}
+  stored(xs,i,k,v)
+
 def length(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) ->
   {S.rows(xs) == S.rows(S.replaced(xs,i,k,v)) : Nat}:
   match xs i:
