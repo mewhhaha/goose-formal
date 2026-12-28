@@ -23,6 +23,16 @@ def held_ended(f: W.Flow, m: Nat, budget: Nat) ->
     case W.Fork{b,x,y}: {==}
     case W.Trap{}: {==}
 
+# The same in a part that shows the present rows behind a kept address.
+def seen_ended(f: W.Flow, m: Nat, budget: Nat) ->
+  {f == W.drive(~W.held_seeing,~W.round_start,W.End{},f,m,10n,10n,budget) : W.Flow}:
+  match f:
+    case W.Run{a,b,c}: {==}
+    case W.Jump{d,ls,s}: {==}
+    case W.Exited{v,s}: {==}
+    case W.Fork{b,x,y}: {==}
+    case W.Trap{}: {==}
+
 # A read of a list, with the element that the compiled code loads apart from
 # the test of its index.
 def fetched(data: List<&2,Nat>, i: Nat) -> {S.within(Cmp.is_lt(Nat.cmp(i,S.count(data))),S.word(W.byte(data,i))) == S.fetch(data,i) : S.Value}:
