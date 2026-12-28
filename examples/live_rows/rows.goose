@@ -37,6 +37,22 @@ fn record(b: Book&, i: i64) -> i64 {
     return b.log.len;
 }
 
+// Changes a signed byte and a flag of a row.
+fn retag(b: Book&, i: i64, tag: i8, on: bool) {
+    let f: const Fact& = b.facts[i];
+    if f.tag == tag { return; }
+    if f.on { b.notes.push(f.key); }
+    b.facts[i].tag = tag;
+    b.facts[i].on = on;
+}
+
+// Passes the signed byte on, and uses the proof of the function above.
+fn retag_both(b: Book&, i: i64, j: i64, tag: i8) {
+    retag(b, i, tag, true);
+    retag(b, j, tag, false);
+    b.last = j;
+}
+
 fn main() {
     var b = Book { count: 0, last: 0, rows: [], notes: [], facts: [], log: [] };
     b.rows.push(Row { key: 1, next: 1, uses: 2, on: false });
@@ -45,4 +61,8 @@ fn main() {
     print(follow(b, 0, 7), follow(b, 1, 9), share(b, 1, 1, 4), share(b, 2, 0, 3), b.count, b.last);
     b.facts.push(Fact { tag: -3, on: true, key: 8 });
     print(record(b, 0), b.log[0].tag);
+    b.facts.push(Fact { tag: 4, on: false, key: 9 });
+    retag(b, 0, 5, true);
+    retag_both(b, 1, 0, -7);
+    print(b.facts[0].tag, b.facts[1].on, b.notes.len, b.last);
 }

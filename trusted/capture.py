@@ -4413,13 +4413,19 @@ class Projection(KnownCalls, GeneralLoops):
             return None
         return last["integer"] if 0 <= last["integer"] < 254 else None
 
+    def byte_bits(self, value, scope):
+        """The bits of a signed byte, which a row holds."""
+        require(value["kind"] in (17, 21), "expected a signed byte from a local or a column")
+        cell = self.term(value["id"], scope)
+        return cell[len("G.WrapI8{"):-1] if cell.startswith("G.WrapI8{") else f"G.Unsigned{{{cell}}}"
+
     def push_cell(self, part, field, scope, unsigned=False):
         """Check the expanded initializer against its column and literal default."""
         ty = field["type_id"]
         self.check_type(ty)
         label = self.record(part)
         size = 1 if ty == 1 else TYPES[ty][3] // 8
-        copied = self.steps and row(self.nodes, part["right"])["kind"] == 21
+        copied = self.steps and row(self.nodes, part["right"])["kind"] in ((17, 21) if ty == 2 else (21,))
         require(ty in ((1, 2, 4, 5, 6, 8) if copied else (1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
                 and part["kind"] == 48 and part["symbol"] == field["id"]
                 and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
@@ -4452,11 +4458,11 @@ class Projection(KnownCalls, GeneralLoops):
                                                     or self.steps and self.builtin(value, "len"))
         if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (17, 8), (21, 5))):
             return self.term(value["id"], scope)
-        if not default and self.steps and value["kind"] == 21 and ty == value["type_id"] and ty in (2, 4, 6, 8):
-            # A cell of another row, unchanged. A signed byte keeps its bits.
-            cell = self.term(value["id"], scope)
-            require(ty != 2 or cell.startswith("G.WrapI8{"), "expected a copied byte column")
-            return cell[len("G.WrapI8{"):-1] if ty == 2 else cell
+        if not default and self.steps and ty == value["type_id"] == 2:
+            return self.byte_bits(value, scope)
+        if not default and self.steps and value["kind"] == 21 and ty == value["type_id"] and ty in (4, 6, 8):
+            # A cell of another row, unchanged.
+            return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
             require(value["type_id"] == 5 and value["integer"] == 22 and token["text"] == "-"
@@ -8660,7 +8666,7 @@ class Projection(KnownCalls, GeneralLoops):
         join = merge and field["type_id"] == value["type_id"] == 6
         step = ((token["text"], action["integer"]) in (("+=", 26), ("-=", 27))
                 and field["type_id"] == value["type_id"] in (4, 5))
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 6, 8)
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in ((1, 2, 4, 5, 6, 8) if self.steps else (1, 4, 5, 6, 8))
         several = "stores" in self.functions[self.active_function(scope)["id"]]
         clear = (action["integer"] == 31 and token["text"] == "&=" and field["type_id"] == value["type_id"] == 5
                  and value["kind"] == 18 and value["integer"] == 48)
@@ -8724,7 +8730,7 @@ class Projection(KnownCalls, GeneralLoops):
             old = self.term(field["id"], scope)
             rhs = f"G.Binary{{S.AndNot64{{}}, {old}, {self.term(mask['id'], scope)}}}"
         else:
-            rhs = self.term(value["id"], scope)
+            rhs = self.byte_bits(value, scope) if field["type_id"] == 2 else self.term(value["id"], scope)
             if widen:
                 rhs = f"G.Widen32{{{rhs}}}"
         if field["type_id"] == 1:

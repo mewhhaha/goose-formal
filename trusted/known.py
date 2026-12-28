@@ -28,6 +28,11 @@ BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "scratch_
 UPDATE = re.compile(r"G\.Update\{\d+n, (\d+)n")
 
 
+def taken_as(ty):
+    """How the machine takes an argument of this type, as a constructor of W.Taken."""
+    return {1: "AsFlag", 2: "AsByte"}.get(ty, "AsNumber" if ty in NUMBERS else "AsPlain")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError("IR capture: " + message)
@@ -219,7 +224,7 @@ class KnownCalls:
             ours = next((r for r in records if r["id"] == param["type_id"]), None)
             if writer and param["type_id"] == writer["id"]:
                 ours = writer
-            require(ours is not None or param["type_id"] in (*NUMBERS, 12), "a called function has a form without an answer")
+            require(ours is not None or param["type_id"] in (*NUMBERS, 12) or param["type_id"] == 2 and self.steps, "a called function has a form without an answer")
             slot = self.bind(fn, param, 4, scope, ours)
             entry["slots"].append(slot)
             frame.append((slot, used.get(param["type_id"])))

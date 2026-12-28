@@ -3386,6 +3386,7 @@ def same_atom(a: Atom, b: Atom) -> Bool:
   match a b:
     case Word{x} Word{y}: Nat.is_eq(x,y)
     case Bit{x} Bit{y}: same_bit(x,y)
+    case Int{v,x} Int{w,y}: Bool.and(Nat.is_eq(v,w),Nat.is_eq(x,y))
     case Limit{s,x} Limit{t,y}: Bool.and(same_bit(s,t),Nat.is_eq(x,y))
     case Table{x} Table{y}: same_rows(x,y)
     case View{i,m,x} View{j,n,y}: Bool.and(Nat.is_eq(i,j),Bool.and(Nat.is_eq(m,n),same_numbers(x,y)))
@@ -3405,6 +3406,7 @@ def recall(answers: Atom, +given: Atom) -> Atom:
 def argument(v: Value) -> Value:
   match v:
     case Good{Word{x}}: Good{Word{x}}
+    case Good{Int{w,x}}: Good{Int{w,x}}
     case Good{Bit{b}}: Good{Bit{b}}
     case Good{Limit{s,x}}: Good{Limit{s,x}}
     case Good{Table{rows}}: Good{Table{rows}}

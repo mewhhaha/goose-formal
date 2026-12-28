@@ -14,11 +14,20 @@ def number(i: Immediate) -> Nat:
       Nat.add(low, Nat.mul(high, 128n))
 
 # A small, structured fragment of the direct Wasm32 backend.
+
+# How a function with its own proof takes an argument in a local: as a bool, as
+# an i8, as another number, or as a slice or a buffer.
+type Taken is Data:
+  AsFlag{}
+  AsByte{}
+  AsNumber{}
+  AsPlain{}
+
 # Where a function with its own proof finds its arguments: a local, or some
 # fields of the record behind one. A field has an offset and a key. A module
 # flag that the function reads is an argument too.
 type Passed is Data:
-  Given{index: Nat, rest: Passed}
+  Given{as: Taken, index: Nat, rest: Passed}
   Drawn{index: Nat, offsets: List<&2,Nat>, keys: List<&2,Nat>, rest: Passed}
   Flagged{low: Nat, mid: Nat, high: Nat, rest: Passed}
   Complete{}
@@ -2612,6 +2621,7 @@ def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x} 1n: byte_change(layout,at,x,i)
     case Mask{} 1n: byte_change(layout,at,255n,i)
+    case Signed8{x} 1n: byte_column(layout,at,x,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
@@ -4049,7 +4059,24 @@ def given_slot(v: Slot) -> S.Value:
     case Inline{DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
     # The bytes that a writer finds in its buffer.
     case Output{h,xs,room,Unknown{}}: S.Good{S.Buffer{xs,Nil{}}}
+    # An i8 is passed with its sign extended.
+    case Signed8{n}: S.i8(n)
     case other: S.argument(scalar(other))
+
+# A local does not know the type of its parameter. The constants zero and one
+# of an i32 are flags here, and stand for any number of 32 bits or less. An i8
+# is passed with its sign extended, so a byte without its sign is no argument.
+def taken_slot(as: Taken, v: Slot) -> S.Value:
+  match as v:
+    case AsFlag{} Flag{b}: S.bit(b)
+    case AsFlag{} _: S.Fault{}
+    case AsByte{} Signed8{n}: S.i8(n)
+    case AsByte{} Flag{b}: S.i8(Bool.pick(Nat,b,1n,0n))
+    case AsByte{} _: S.Fault{}
+    case AsNumber{} Flag{b}: S.word(Bool.pick(Nat,b,1n,0n))
+    case AsNumber{} Signed8{n}: S.Fault{}
+    case AsNumber{} other: given_slot(other)
+    case AsPlain{} other: given_slot(other)
 
 def given_cells(+fields: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
   match offsets keys:
@@ -4067,7 +4094,7 @@ def given_record(v: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
 
 def given_places(places: Passed, +ls: Locals) -> S.Value:
   match places:
-    case Given{i,rest}: S.apply(~S.pair,given_slot(get(ls,i)),given_places(rest,ls))
+    case Given{as,i,rest}: S.apply(~S.pair,taken_slot(as,get(ls,i)),given_places(rest,ls))
     case Drawn{i,offsets,keys,rest}: S.apply(~S.pair,given_record(get(ls,i),offsets,keys),given_places(rest,ls))
     case Flagged{a,b,c,rest}: S.apply(~S.pair,scalar(read_flag(ls,a,b,c)),given_places(rest,ls))
     case Complete{}: S.blank()
@@ -11522,6 +11549,7 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
     # next part may overwrite its bytes.
     case Packed{ptr,n,data}: Packed{ptr,n,data}
     case Full32{n}: Full32{n}
+    case Signed8{n}: Signed8{n}
     # The place of a header is fixed. What it holds has to be read again.
     case Header{h,_}: Header{h,Unknown{}}
     # No part writes what is held.
@@ -12090,6 +12118,7 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Header{h,_}: Header{h,Unknown{}}
     case Long{x}: Long{x}
     case Full32{x}: Full32{x}
+    case Signed8{x}: Signed8{x}
     case Small{x}: Small{x}
     case Flag{b}: Flag{b}
     case _: Unknown{}
