@@ -141,12 +141,31 @@ def sem(label, *args):
     return wrap("Semantics_3a_" + label, *args)
 
 
+def slice_sources(book):
+    """Only an indexed row has an address in front of its payload."""
+    def expr(label, *args):
+        return wrap("Goose_3a_" + label, *args)
+
+    name = expr("Name", 0)
+    index = expr("Index", name, expr("Integer", 0))
+    data = rows(91, 17, 88)
+    for source, value, expected in (
+        (index, sem("Table", rows(data)), sem("Good", sem("View", 0, 2, rows(17, 88)))),
+        (name, sem("Buffer", rows(91), rows(17, 88)), sem("Good", sem("View", 0, 3, data))),
+        (name, sem("Row", data), sem("Fault")),
+    ):
+        env = expr("Bind", 0, sem("Good", value), expr("EmptyEnv"))
+        got = book.invoke("Goose_3a_execute", (expr("AsSlice", source), env, sem("Exact")))
+        assert book.quote(got) == book.quote(expected), source
+
+
 def cases(book):
     previous = sys.getrecursionlimit()
     fuel, nodes = book.fuel, book.nodes
     count = 0
     try:
         sys.setrecursionlimit(max(previous, 20_000))
+        slice_sources(book)
         for index, data in [(-1, []), (0, []), (0, [[]]), (0, [[123]]), (1, [[123]]),
                             (-(1 << 63), [[]]), ((1 << 63) - 1, [[]]), (1 << 32, [[123]]),
                             *((1, [[17, 7], [47, *range(n)], [47, 0]]) for n in (1, 13, 14, 15, 33))]:

@@ -1,0 +1,5 @@
+[
+  {"function": "inner_sum", "auto": true, "partial": true},
+  {"function": "inner_key", "auto": true, "partial": true},
+  {"function": "inner_note", "auto": true, "partial": true}
+]

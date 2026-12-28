@@ -1103,7 +1103,9 @@ records is not modelled.
 
 The same rules hold for a slice of `bool`, `i32`, `i64`, `u32` or
 `u64`, listed in `integer_slices`. Each element is a row of one column,
-and any `bool` byte other than zero reads as true.
+and the caller supplies 0 or 1 in every `bool` byte. The compiled code
+can compare two such bytes directly, so another value would differ from
+the source.
 
 A slice can stand beside a record reference, as in
 [`life_isl_enc_cls_ord`](../examples/slice_queries/class_ordinal/LAWS.bend).
@@ -1315,6 +1317,12 @@ frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
 and its tables.
 
+An address into the frame that lies behind the copy stays an ordinary one, so
+the function can still use the rest of its frame. The runner compares each
+such address with the end of the copy when the part closes, and no part that
+follows can lower a frame address. An address that is computed from the copy
+becomes ordinary again once it reaches the copy's end.
+
 A local variable can hold a new row too. It can start as a literal such
 as `let x = Row { ... }` in [`life_summary_insert`](../examples/agreed.json)
 or as a `var` copy of a row whose fields the function sets later. These
@@ -1493,16 +1501,23 @@ A round may also add rows, or call a function that writes to the record, as
 then holds the written records as a whole, and a return in a round leaves with the
 flag, the answer and the records. The evidence says -1 where a loop can add any
 number of rows. The theorem still names the free rows that it assumes, so it says
-nothing about a run that adds more. A called function that is known by its own proof
-must add a fixed number of rows.
+nothing about a run that finds fewer of them at the start of some round. A called
+function that is known by its own proof must add a fixed number of rows.
 
 A compiled round can need several parts of the record, one after the other. The plan
 step `Turns` runs such a loop. It takes the copies of the body apart one by one and
 gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
-A row that was held in the frame is unknown in the next round too, which can open the
-frame again. Too few copies, too few steps or a plan that doesn't fit the code fault.
+A row that was held in the frame before the loop stays readable in a round whose plan
+never opens the frame. In any other round it is unknown. Too few copies, too few steps
+or a plan that doesn't fit the code fault.
+
+Each round of such a loop starts with the free bytes and the free rows that were there
+when the loop began. So the theorem assumes that room for every round, and it says
+nothing about a run where a later round has to make room first. The receipt lists
+this assumption, also where only a called function has such a loop. A table that got a new
+length since then is left out: it only has the rows of its new array.
 
 If the function pushed rows before the loop, as `life_depth_note` does, the
 limit of the loop is the length of the table at the start plus one for each
@@ -1912,6 +1927,27 @@ that the machine sees, and no other field keeps free rows. The receipt lists the
 The code copies a row of eight bytes from the stack with one load and one store of eight bytes at any alignment.
 `CopyEight` stands for this pair and has its encoding. It copies the staged cells from the frame to the free row
 and faults everywhere else. `tests/record_writers.py` changes such bodies in compiled functions of the compiler.
+
+A row that the code builds on the stack can hold minus one in a column of 32 or 64 bits. The machine keeps it as
+all ones of that width (`Limit{True{},0n}`, `AllOnes32{}`), and a copy of the row into a table writes
+`2^32 - 1` or `2^64 - 1` there. Any other number that the frame doesn't keep still faults.
+
+### Reading the fields of a record inside another one
+
+`m.batch.active` reads a field of the record that lies in the field `batch` of `m`. If no other rule reads a
+function, both readers put the fields of the inner record in the place of `batch`, with names such as
+`batch.active`, and take each use for a member of `m`. `trusted/records.py` and `src/records.goose` do this
+independently, before module variables and names for slices are looked at. The checked IR itself doesn't change.
+
+- A field lies at the sum of both offsets. The capture requires that all fields of the resulting record follow
+  each other without a gap, so an offset or a field that differs is refused.
+- Every use of the inner record has to be a field access. If a function assigns it, passes it on or lends it,
+  its fields stay hidden, and so do records two levels deep and records in or with a `root` declaration.
+- A name of two parts keeps the place of the first part. The source check looks for both names in the source.
+- The receipt marks this reading, and its saved rows list the fields that were replaced.
+
+[Tests](../tests/inner_records.py) give each use another field, place or name, change the compiled code of
+[three small functions](../examples/inner_records), and compare which functions both readers refuse.
 
 ### Updating a record inside another record
 
@@ -2580,6 +2616,10 @@ same call:
 - The machine only lends the record if it has the free rows, the room and
   the stack that the function's own proof asks for. The receipt lists these
   needs, and `compare_known` derives them again from the other receipt.
+- If the function's own proof takes texts of its error reports as fixed bytes
+  of the module, the caller's receipt has to list the same bytes.
+- If the function's own proof takes its free space to be there again in every
+  round of a loop, the caller's receipt says so too (`restocked`).
 - The caller proves the function's entry condition at every call, also
   behind a query that returns a row.
 - `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a
@@ -2714,6 +2754,9 @@ fewer between its two ends, so the number of rows is enough.
 The loop of `parse_refresh`, `parse_next` and `parse_accept` goes one token further in each round.
 In `life_nearest_recursive_slow` the second loop follows the same chain as the
 first and changes other columns of its rows, so the chain stays the same.
+`validation_checkfree` gives up after 64 steps along a chain. If a chain with
+a cycle lies in a table of fewer than 64 rows, the source has an answer after
+the limit, and the theorem says nothing about that input.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.

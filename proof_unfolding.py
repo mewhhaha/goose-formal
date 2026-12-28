@@ -81,7 +81,8 @@ class Unfolding:
                 except ChangedLimit:
                     # The local is a record with a field that a test still decides.
                     del self.types[local], self.definitions[done:]
-                    then = self.lemma(rest, Term(BIND, (slot, self.normal(known), env)), after)()
+                    known = self.normal(known)
+                    then = self.lemma(rest, Term(BIND, (slot, known, env)), after)()
             return self.law("let_scope", (slot, first, rest, env, value, after, known), "{==}", begun, "{==}", then)
         if tree.name == ".Goose_3a_If" and same:
             proofs = [self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)]
@@ -178,9 +179,13 @@ class Running:
         name = self.define("value", f"S.Value:\n  {text}")
         return name, self.step(tree, env, name)
 
+    def local(self):
+        """The variable for the value of the next local."""
+        return f"w{sum(t == 'S.Value' for t in self.types.values())}"
+
     def after(self, slot, rest, env, value):
         """What follows a local, checked for any value of it and then used for the given one."""
-        local = f"w{sum(t == 'S.Value' for t in self.types.values())}"
+        local = self.local()
         self.types[local] = "S.Value"
         env = Term(BIND, (slot, Term("$" + local), env))
         text, proof = self.named(rest, env)
@@ -190,6 +195,52 @@ class Running:
         check = self.define("after", f"\n  {{{run} == {text} : S.Value}}:\n  {proof}")
         del self.types[local]
         return tuple(x.replace(f", {local})", f", {value})") for x in (text, check))
+
+    def spelled(self, tree):
+        """A tree with its outermost part written out, whether or not it has a name."""
+        return f"G.{tree.name.split('_3a_')[1]}{{{', '.join(map(self.show, tree.args))}}}"
+
+    def written(self, tree, env, seen=None):
+        """The value of a tree, in which the value of each local stands once, and the proof that the tree runs to it.
+
+        `seen` is the text of the tree and the locals in the goal. The kernel runs
+        both sides if the proof spells them in another way, so a law changes it.
+        """
+        text, proof, opened = self.parts(tree, env)
+        mine = self.spelled(tree) if opened else self.show(tree), self.show(env)
+        if seen and any(x.replace(" ", "") != y.replace(" ", "") for x, y in zip(seen, mine)):
+            proof = f"Unfold.spelled({', '.join([*seen, *mine, self.show(self.policy), text, '{==}', '{==}', proof])})"
+        return text, proof
+
+    def parts(self, tree, env):
+        """The same with whether the proof opens the tree."""
+        here = self.show(env)
+        if tree.name in INSIDE:
+            text, proof = self.written(tree.args[-1], env, (self.show(tree.args[-1]), here))
+            return text, self.law(INSIDE[tree.name], (*tree.args, env, self.policy), text, proof), True
+        if tree.name == LET:
+            slot, first, rest = tree.args
+            value = self.value(first, env)
+            bound = lambda x: (self.show(rest), f"G.Bind{{{self.show(slot)}, {x}, {here}}}")
+            if value.name == ".Semantics_3a_Good":
+                text, proof = self.written(rest, Term(BIND, (slot, value, env)), bound(f"S.Good{{{self.show(value.args[0])}}}"))
+                return text, self.law("let_good", (slot, first, rest, env, self.policy, value.args[0]), text, "{==}", proof), True
+            before, begun = self.written(first, env, (self.show(first), here))
+            local = self.local()
+            self.types[local] = "S.Value"
+            text, proof = self.written(rest, Term(BIND, (slot, Term("$" + local), env)), bound(local))
+            del self.types[local]
+            waits = self.normal(Term("Goose_3a_replaces", (slot, first))) == Term(".True")
+            law, join = ("let_chained", "S.chain") if waits else ("let_bound", "S.bind")
+            after = f"+{local} => {text}"
+            return f"{join}({before}, {after})", self.law(law, (slot, first, rest, env, self.policy), before, after, "{==}", begun,
+                                                          f"+{local} => {proof}"), True
+        if tree.name == ".Goose_3a_If":
+            texts, proofs = zip(*(self.written(x, env, (self.show(x), here)) for x in tree.args))
+            text = f"S.choose({', '.join(texts)})"
+            return text, self.law("chosen", (*tree.args, env, self.policy), *texts, text, *proofs, "{==}"), True
+        text = self.show(self.value(tree, env))
+        return text, self.leaf(self.show(Term("Goose_3a_execute", (tree, env, self.policy))), text), False
 
     def step(self, tree, env, goal):
         if tree.name in INSIDE:
@@ -216,17 +267,20 @@ class Running:
         return self.leaf(self.show(Term("Goose_3a_execute", (tree, env, self.policy))), goal)
 
 
-def reached(name, params, tree, inputs, policy, to, normal, show, named=False):
+def reached(name, params, tree, inputs, policy, to, normal, show, named=False, once=False):
     """The laws up to `name`, which says that a tree with its loops as variables runs to `to`.
 
+    With `once`, the tree runs to a value that holds the value of each local
+    once, however often the tree reads it, and only that value is compared with `to`.
     With `named`, the statement names the tree and its value. A caller that puts
     programs in place of the loops then compares two names. BendTT would
     otherwise run both sides with those programs.
     """
     run = Running(name, params, policy, normal, show)
     env = normal(inputs)
-    goal = run.define("end", f"S.Value:\n  {to}")
-    proof = run.law("entered", (tree, inputs, env, policy), goal, "{==}", run.step(tree, env, goal))
+    if not once:
+        goal = run.define("end", f"S.Value:\n  {to}")
+        proof = run.law("entered", (tree, inputs, env, policy), goal, "{==}", run.step(tree, env, goal))
     if named:
         whole = Term(f"{name}_start", tuple(map(var, params)))
         opened = show(tree)
@@ -235,4 +289,11 @@ def reached(name, params, tree, inputs, policy, to, normal, show, named=False):
                 f"def {name}({run.formal()}) ->\n  {{{named_run(show(whole))} == {goal} : S.Value}}:\n"
                 f"  %Equal.sym(G.Expr,{show(whole)},{opened},{{==}}) : {{{named_run('_')} == {goal} : S.Value}}\n  {proof}"]
     begun = show(Term("Goose_3a_execute", (tree, inputs, policy)))
+    if once:
+        text, proof = run.written(tree, env, (show(tree), show(env)))
+        proof = run.law("entered", (tree, inputs, env, policy), text, "{==}", proof)
+        return [*run.definitions, f"def {name}_apart({run.formal()}) ->\n  {{{begun} == {text} : S.Value}}:\n  {proof}",
+                f"def {name}({run.formal()}) ->\n  {{{begun} == {to} : S.Value}}:\n"
+                f"  %Equal.sym(S.Value,{begun},{text},{name}_apart({', '.join(params)})) : {{_ == {to} : S.Value}}\n"
+                f"  {{==}}"]
     return [*run.definitions, f"def {name}({run.formal()}) ->\n  {{{begun} == {to} : S.Value}}:\n  {proof}"]

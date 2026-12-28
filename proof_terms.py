@@ -322,6 +322,23 @@ def substitute(term, before, after):
     return after if term == before else rebuilt(term, stop=stop)
 
 
+def named(term):
+    """Name bound variables after the functions inside theirs, so that terms with the same meaning are equal."""
+    heights = {}
+
+    def change(part):
+        inside = max((heights.get(a, 0) for a in part.args), default=0)
+        if part.name == FUNCTION:
+            own, body = part.args
+            inside += 1
+            name = Term(f"$bound{inside}", own.args)
+            part = Term(FUNCTION, (name, substitute(body, own, name)))
+        heights[part] = inside
+        return part
+
+    return rebuilt(term, change)
+
+
 class Book:
     def __init__(self, text, budget=1):
         self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))

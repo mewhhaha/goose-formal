@@ -89,6 +89,7 @@ def pairs(members):
         "more room": (differs, put(needs, "room", 10)),
         "more stack": (differs, put(needs, "stack", 40)),
         "another channel": (differs, put(needs, "channels", True)),
+        "free space in every round": (differs, lambda p: code(p)["callees"].append({"known": {"restocked": True}})),
         "a field less": (differs, put(needs, "keys", [0, 1, 2])),
         "another place": (differs, put(needs, "offsets", [0, 8, 16, 24])),
         "more rows": (differs, put(needs, "rows", [0, 0, 0, 1])),
@@ -146,7 +147,7 @@ def receipts(members, work):
         "a change left out": dict(source=("G.Let{4n, G.Share{G.Update{4n, 1n, G.Member{8n, 1n}}}, ", "", "}}}}}}\n\ndef tree", "}}}}}\n\ndef tree")),
         "a change of another field": dict(source=("G.Update{4n, 1n, G.Member{8n, 1n}}", "G.Update{4n, 1n, G.Member{8n, 0n}}")),
         "an old field": dict(source=("G.Update{4n, 1n, G.Member{8n, 1n}}", "G.Update{4n, 1n, G.Member{4n, 1n}}")),
-        "answers of another function": dict(source=("8000n}", "8001n}")),
+        "answers of another function": dict(source=("512n}", "513n}")),
         "an empty body": dict(proof=(body, "  (.Wasm_3a_End, ())")),
         "a fixed list of answers": dict(proof=("(.Wasm_3a_AnswersAt, ", "(.Wasm_3a_SetAt, ")),
     }
@@ -221,6 +222,7 @@ def writers(caller, callee, work):
         "a buffer in a record": (differs, lambda p: p[inner][1]["functions"][0]["writer"].update(position=1)),
         "a written module variable": (differs, lambda p: p[inner][1].update(output_globals=[])),
         "another number": (differs, lambda p: entry(p).update(params=[entry(p)["params"][0], 4])),
+        "a module setting": (differs, lambda p: entry(p)["known"].update(flags=[3])),
         "room by a length": ("assumes more than a call can state", lambda p: p[inner][0]["wasm"].update(spare_lengths=[0])),
         "partial proof for a full caller": ("incomplete proof", lambda p: p[inner][0].update(partial=True)),
     }
@@ -239,7 +241,7 @@ def writers(caller, callee, work):
     def stated(change):
         return dict(capture=lambda c: change(next(f for f in c["functions"] if "known" in f)))
 
-    given = "G.Known{G.Filled{8n, G.Whole{9n, G.Complete{}}}, S.Octets{}, 8000n}"
+    given = "G.Known{G.Filled{8n, G.Whole{9n, G.Complete{}}}, S.Octets{}, 512n}"
     changes = {
         "nothing": {},
         "less room": target(lambda n: n.update(room=0)),
@@ -251,6 +253,7 @@ def writers(caller, callee, work):
         "an answer beside the buffer": stated(lambda f: f.update(results=[5])),
         "a buffer in another place": stated(lambda f: f.update(params=f["params"][::-1])),
         "a changed field": stated(lambda f: f["known"].update(written=0, changes=[0])),
+        "a module setting": stated(lambda f: f["known"].update(flags=[3])),
         "another buffer": stated(lambda f: f["writer"].update(id=5)),
         "a frame of its own": stated(lambda f: f["writer"].update(scratch_blocks=[1])),
         "no writer": stated(lambda f: f.pop("writer")),

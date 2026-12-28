@@ -877,7 +877,7 @@ def value_fits(b: Bool) -> {fits(pushed_value(given(8n,W.Full32{6n},flag_last(b)
   {==}
 
 def value_cells(b: Bool) ->
-  {W.row_scalars(W.given_row(row_columns(),given(8n,W.Full32{6n},flag_last(b))),Nil{})
+  {W.last_first(W.given_row(row_columns(),given(8n,W.Full32{6n},flag_last(b))),Nil{})
     == [S.Scalar{Bool.pick(Nat,b,1n,0n)},S.Scalar{6n},S.Scalar{5n}] : List<&2,S.Cell>}:
   {==}
 

@@ -64,7 +64,7 @@ def leaves(last: W.Plan) -> W.Plan:
   W.Within{W.Within{W.Turns{add()},W.Within{W.Arrived{},last}},W.Within{W.Arrived{},W.Arrived{}}}
 def path0() -> {run(once(),leaves(W.Arrived{})) == good(8n) : S.Value}:
   {==}
-def path1() -> {run(once(),leaves(W.Round{add()})) == S.Fault{} : S.Value}:
+def path1() -> {run(once(),leaves(W.Round{0n,Nil{},add()})) == S.Fault{} : S.Value}:
   {==}
 
 def held() -> W.Code:
@@ -78,6 +78,34 @@ def frames() -> W.Plan:
   W.Switch{W.Scalars{},W.Keep{4n,W.Within{W.Turns{round},W.Switch{W.Scalars{},W.Keep{4n,W.Arrived{}}}}}}
 def path2() -> {run(held(),frames()) == S.Fault{} : S.Value}:
   {==}
+
+# A row of 16 bytes is held at the start of a frame of 32.
+def row() -> W.Slot:
+  W.Cell{0n,W.Long{3n},W.Cell{8n,W.Long{4n},W.Unknown{}}}
+def copy(at: Nat) -> W.Slot:
+  W.Record{16n,at,W.Held{W.held_cells(row(),0n)}}
+def state() -> W.State:
+  W.Copying{W.Saved{},32n,W.Unknown{}}
+def next(i: W.Instr, s: W.Stack) -> W.Flow:
+  W.held_ordinary(i,s,W.BaseLocals{},state(),1000n,1000n)
+def holds(at: Nat) -> W.Slot:
+  W.get(W.held_locals(W.SetAt{1n,W.Frame{at},W.BaseLocals{}},0n,16n,row()),1n)
+def path3() -> {holds(8n) == copy(8n) : W.Slot}: {==}
+def path4() -> {holds(16n) == W.Frame{16n} : W.Slot}: {==}
+def path5() -> {next(W.Sub32{},W.Push{W.Flag{True{}},W.Push{W.Frame{16n},W.EmptyStack{}}}) == W.Trap{} : W.Flow}: {==}
+def path6() -> {next(W.Add32{},W.Push{W.Small{8n},W.Push{copy(0n),W.EmptyStack{}}}) == W.Run{W.BaseLocals{},W.Push{copy(8n),W.EmptyStack{}},state()} : W.Flow}: {==}
+def path7() -> {next(W.Add32{},W.Push{W.Small{8n},W.Push{copy(8n),W.EmptyStack{}}}) ==
+  W.Fork{True{},W.Run{W.BaseLocals{},W.Push{W.Frame{16n},W.EmptyStack{}},state()},W.Trap{}} : W.Flow}: {==}
+def path8() -> {next(W.Store64{},W.Push{W.Long{9n},W.Push{copy(8n),W.EmptyStack{}}}) == W.Trap{} : W.Flow}: {==}
+
+# A round finds the free rows from the start of the loop, but an array with a new length has only its own.
+def table(layout: W.Slot, xs: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Cell{0n,W.Header{40n,W.Rows{50n,8n,layout,xs}},W.Cell{4n,W.Long{5n},W.Unknown{}}}
+def free(n: Nat) -> W.Slot:
+  W.freed(W.Column{0n,0n,W.Dword{},W.Unknown{}},n)
+def path9() -> {W.restocked_fields(table(free(1n),[[7n]]),W.free_fields(table(free(2n),Nil{}))) == table(free(2n),[[7n]]) : W.Slot}: {==}
+def path10() -> {W.restocked_fields(table(W.Elastic{free(1n)},[[7n]]),W.free_fields(table(free(2n),Nil{}))) == table(W.Elastic{free(1n)},[[7n]]) : W.Slot}: {==}
+def path11() -> {W.free_fields(table(W.Elastic{free(2n)},Nil{})) == [0n,0n] : List<&2,Nat>}: {==}
 """
 READ = """
 struct Row { next: i64, key: i64 }
@@ -162,12 +190,15 @@ def machine(work):
         shutil.copy(path, folder)
     source = folder / "Rounds.bend"
     for text, valid in ((MACHINE, True), (MACHINE.replace("== S.Fault{}", "== good(9n)", 1), False),
-                        (MACHINE.replace("held(),frames()) == S.Fault{}", "held(),frames()) == good(0n)"), False)):
+                        (MACHINE.replace("held(),frames()) == S.Fault{}", "held(),frames()) == good(0n)"), False),
+                        (MACHINE.replace("holds(16n) == W.Frame{16n}", "holds(16n) == copy(16n)"), False),
+                        (MACHINE.replace("[[7n]]) : W.Slot}: {==}\ndef path11", "[[8n]]) : W.Slot}: {==}\ndef path11"), False)):
         source.write_text(text)
         run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
         if valid != (run.returncode == 0) or not valid and "Location: path" not in run.stdout + run.stderr:
             raise AssertionError((run.stdout + run.stderr)[-600:])
     print("A plan can't name the point between two rounds, and no round reads what an earlier one held in its frame")
+    print("No store reaches a held row, and each round starts with the free rows of the first one")
 
 
 def verify():
@@ -182,6 +213,9 @@ def verify():
         subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
         checked_rows(folder)
         forged(folder, receipt)
+        # These add a row in a round, which takes the free row to be there again in the next one.
+        stated = any("Every round of a loop starts with all the free bytes" in x for x in receipt["assumptions"])
+        assert stated == (receipt["function"] in ("find", "chase", "paces")), "a receipt hides what its loop assumes"
         reject_wasm(folder, receipt, WASM[receipt["function"]], "runs*")
 
 
