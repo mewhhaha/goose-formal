@@ -25,17 +25,29 @@ order. Its `follow` step states that a failed guard continues with the
 fallback, which is the exit of the inner block. That step is read from the
 block structure, not derived by running the whole body at once.
 
-## What is not proved
+## From either branch to recording
 
-The proof of `diagnose` stops at the operands of `diagnose_at`. It treats
-the callee as an open assumption, even when the depth is zero. The
-program is a read-only record here, whereas the real callee appends to it.
-So `diagnose`, `cg_fail` and their callers do not count as proved, and they
-are not in `examples/compiler.json`. The usual assumptions of the
-interpreter apply: the token table is contiguous, the resolver's alias list
-is empty, and the reserved frame fits below the stack limit. The segmented
-lookup and the abort calls trap. The compiler plan now covers
-`record_diagnostic` and `format_token_location`. Some callers have
+The standalone argument proof stops just before the call. In the
+combined check [DiagnosticBridge](../tests/DiagnosticBridge.bend) binds
+both call sites to the optimized `diagnose_at` body. The argument proof
+keeps the text, messages, source table, instantiation depth, diagnostic
+table and remaining program fields alongside the token table. `entered`
+pops the five operands into the callee's locals. The program and message
+are unchanged. The source position comes entirely from the checked
+branch, including the three zeros for an invalid token.
+
+For a nonpositive signed instantiation depth, `recorded` follows this
+handoff through `diagnose_at` to the [recording result](record-diagnostic.md).
+The recording preconditions apply to the position chosen by `diagnose`.
+In particular, for a valid source the chosen start must be between that
+source's text start and the end of the program text. The 32-byte frame
+stays reserved alongside the frames of `diagnose_at` and the recorder.
+All three fit in 232 bytes. The table must be contiguous, the resolver's
+alias list empty and the input slice disjoint from the fresh channel.
+
+This path does not cover callers of `diagnose` or the handoff at positive
+depth. The compiler plan covers `record_diagnostic` and
+`format_token_location`. Some callers have
 [incomplete proofs up to this call](wasm.md#errors-reported-to-an-unproved-function).
 
 ## Recording a message without notes
@@ -127,15 +139,17 @@ conditions as before, with space for the entire message including `ys`.
 
 The whole caller is re-encoded against the module. Nonnegative
 declaration indices on an emitting path, multiple active frames when
-a note is emitted, the caller's transition from `diagnose`, and the
-physical placement of the fresh channel remain outside these theorems.
+a note is emitted, and the physical placement of the fresh channel
+remain outside these theorems.
 No compiler proof count changes.
 
 ## Rechecking the recording paths and location call
 
 Run the separate check with `FOLDER` set to the directory containing
 `Module.wasm`, `Checked.json` and `Stats.json` from the pinned `-O2` build.
-It regenerates the proof and rechecks it in BendTT.
+It regenerates the proof and rechecks it in BendTT. The proof includes
+`diagnose` as its root and checks the nested instruction spans and links
+for both calls of `diagnose_at`.
 
 ```sh
 python3 tests/diagnose_at.py "$FOLDER"

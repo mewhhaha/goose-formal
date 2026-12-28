@@ -1,0 +1,9 @@
+[
+  {"function": "lex_float_integer", "requires":
+    ["&&",
+      ["signed>=", ["len", "text"], 0],
+      ["if",
+        ["signed>=", ["len", "text"], 2],
+        ["&&", ["<", 0, ["len", "text"]], ["<", 1, ["len", "text"]]],
+        true]]}
+]

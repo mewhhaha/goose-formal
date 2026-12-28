@@ -228,3 +228,46 @@ export function checkStores({signature, wasm}, memory, pointers, options = {}) {
   for (const [i, {data, length}] of slices.entries()) region(`slice ${i}`, data, length, true);
   return tables;
 }
+
+// The two addresses come from separate exclusive borrows. Use the same
+// packed word for this check and for the call, including an empty slice.
+export function checkWritableSlice({signature, wasm}, memory, record, slice, options = {}) {
+  const {projected, parameters, integer_slices: slices} = signature;
+  check(signature.slice_write === 1 && projected && !projected.others && !projected.frame_offsets &&
+        projected.observed.every(field => !field.table) && !signature.results.length &&
+        slices?.length === 1 && slices[0][1] === 5 && parameters[projected.observed.length] === slices[0][0] &&
+        parameters.slice(projected.observed.length + 1).every(type => type === 5),
+        "expected a record and writable i64 slice");
+  check(typeof slice === "bigint" && (slice === BigInt.asIntN(64, slice) || slice === BigInt.asUintN(64, slice)),
+        "expected a packed i64 slice argument");
+  const {region} = storage(signature, wasm, memory, options);
+  const data = Number(BigInt.asUintN(32, slice));
+  const length = Number(BigInt.asUintN(64, slice) >> 32n);
+  region("record", record, projected.bytes);
+  region("writable slice", data, 8 * length);
+  return {data, length};
+}
+
+// A slice of byte slices borrows both the header table and the payloads.
+// Validate even unused rows. Shared regions may coincide, including with
+// the read-only record. Every observation comes from the same memory.
+export function checkTextSlices({signature, wasm}, memory, slice, record, options = {}) {
+  const {projected, parameters, text_slices: slices} = signature;
+  check(projected?.name.startsWith("const ") && !projected.others && !projected.frame_offsets &&
+        projected.observed.every(field => SCALARS.has(field.type) && !field.table) &&
+        slices?.length === 1 && parameters.length === projected.observed.length + 1 &&
+        parameters.at(-1) === slices[0][0] && signature.results.length === 1 && signature.results[0] === BYTES,
+        "expected a byte-slice table and a read-only record");
+  check(typeof slice === "bigint" && (slice === BigInt.asIntN(64, slice) || slice === BigInt.asUintN(64, slice)),
+        "expected a packed i64 slice argument");
+  const {region, view} = storage(signature, wasm, memory, options);
+  region("record", record, projected.bytes, true);
+  const data = Number(BigInt.asUintN(32, slice));
+  const length = Number(BigInt.asUintN(64, slice) >> 32n);
+  region("slice table", data, 8 * length, true);
+  for (let i = 0; i < length; i++) {
+    const at = data + 8 * i;
+    region(`payload ${i}`, view.getUint32(at, true), view.getUint32(at + 4, true), true);
+  }
+  return {data, length};
+}

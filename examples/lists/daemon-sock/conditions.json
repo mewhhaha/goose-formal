@@ -1,0 +1,8 @@
+[
+  {"function": "driver_daemon_sock", "requires":
+    ["if", ["signed<", ["field", "o", "daemon_sock_arg"], 0], true,
+      ["if", ["<", ["field", "o", "daemon_sock_arg"], ["len", "arguments"]],
+        ["if", ["field", "o", "daemon_sock_eq"],
+          ["<=", 14, ["len", ["view", "arguments", ["field", "o", "daemon_sock_arg"]]]], true],
+        false]]}
+]

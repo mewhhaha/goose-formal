@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 import scan_flags
 from changes import checked_rows, reject_wasm
@@ -29,6 +30,17 @@ def reject(why, action):
         assert why in str(exc), exc
     else:
         raise AssertionError(f"accepted {why}")
+
+
+def reject_legacy_slice(receipt, audit):
+    """The slice obligations must survive even when replay allows older formats."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "receipt.json"
+        for version in (5 if "contracts" in receipt else 4, 6, 7):
+            path.write_text(json.dumps({**receipt, "format": version}))
+            for kernel_only in (False, True):
+                reject("a writable slice or byte-slice table requires a format 8 receipt",
+                       lambda: audit(path, kernel_only=kernel_only, current=False))
 
 
 def archives(folder, receipt):

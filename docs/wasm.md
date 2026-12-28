@@ -2422,6 +2422,25 @@ unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
 
+## An exclusive record and an i64 slice
+
+The [event writer](../examples/lists/prep-event/BACKEND.bend) passes
+the record address and a packed slice. The low 32 bits of the slice
+give its base address and the high 32 bits give its length in words.
+`W.run_loan` keeps independent state for each argument. The record
+pointer selects its projected fields. The slice pointer selects one
+table with eight bytes per element. A return must restore the stack
+and supply both values, including the complete table on an overflow
+path. An unsigned bounds failure on the store is a fault, even when
+the signed source comparison allowed the store to be attempted.
+
+Call `checkWritableSlice(receipt, memory, record, slice)` from
+[receiver.mjs](../tools/receiver.mjs) with the actual Wasm arguments
+before calling a verified function. It checks that both ranges fit
+and that no live row overlaps any byte of the record. An empty slice
+uses no bytes. The caller must also establish exclusive access and
+meet the function's entry condition.
+
 ## Updating several slices of one record
 
 `run_mixed` runs a function that writes scalar fields and rows of several
@@ -2977,12 +2996,36 @@ them as faults and the execution proof must establish that they are skipped.
 
 The [offset reader](../examples/read_bytes/BACKEND.bend) and
 [mutable reader](../examples/reader_bytes/BACKEND.bend) compile to
-functions returning an i64 and an i32 success flag. A returned view
-requires exactly one input buffer so the base address is unambiguous.
+functions returning an i64 and an i32 success flag. These readers have exactly one input buffer, which
+supplies the base address for their returned view.
 The interpreter tracks the original base and the displacement through
 `i32.wrap_i64`, `i32.add` and `i64.extend_i32_u`. It also tracks the
 length through `i64.sub` and `i64.shl`. Combining the two halves with
 `i64.or` requires the entire view to fit the backing buffer.
+
+The [daemon socket option](../examples/lists/daemon-sock/LAWS.bend)
+borrows a view from an argument of type `u8[:][:]`. The outer slice
+points to a table of eight-byte headers. Each header packs a byte
+address in the low word and a length in the high word. The first
+number in a model row is that address. The remaining numbers are the
+bytes it points to. An empty row represents an empty slice at address
+zero. Read-only arguments may share bytes if their contents agree.
+
+`AsSlice` reads this descriptor only for an indexed element. A local
+text, such as a diagnostic message, already holds a buffer. Taking
+its slice preserves every byte, including the first one. The
+[source cases](../tests/daemon_sock.py) check both forms and reject
+a bare row used as a local buffer.
+
+A negative option index returns an empty view without consulting
+the table. Otherwise the index must select a header. When the option
+includes the equals sign, the selected slice must have at least 14
+bytes. The result then starts 14 bytes into that slice and can be
+empty. Without the flag the result spans the whole selected slice.
+The [execution proof](../examples/lists/daemon-sock/BACKEND.bend)
+checks the optimized loads and the returned view. The [runtime
+test](../tests/daemon_sock.mjs) also compares the packed address and
+length and checks that memory stays unchanged.
 
 [Packing.bend](../src/Packing.bend) proves that the range check, the
 two unsigned comparisons and the subtraction give the expected view.

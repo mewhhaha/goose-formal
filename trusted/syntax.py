@@ -117,6 +117,10 @@ class Parser:
                 self.take("..")
                 name += "[>..]"
             self.take("]")
+            if name == "u8[:]" and self.accept("["):
+                self.take(":")
+                self.take("]")
+                name += "[:]"
         if self.accept("&"):
             name += "&"
         return name
