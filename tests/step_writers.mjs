@@ -1085,6 +1085,12 @@ const UPDATES = {
     b.count = word64(row.key + key);
     return row.next;
   },
+  record([b], i) {
+    const fact = at(b.facts, i), {key, tag, on} = fact;
+    if (BigInt.asIntN(64, key) > BigInt.asIntN(64, b.last)) b.log.push({key, tag, on});
+    fact.key = 0n;
+    return BigInt(b.log.length);
+  },
   share([b], i, j, n) {
     const row = at(b.rows, i), other = at(b.rows, j);
     if (row.on) { other.key = n; b.notes.push(n); }
@@ -1536,6 +1542,7 @@ const COMMON = {
     ...TYPES, arguments: [0n, 1n, ...TYPES.arguments], kind: [TY_ARRAY, TY_STRUCT, TY_REF, TY_INT, TY_FN, TY_ENUM], length_storage: [-1n, 0n, 4n],
     storage: [0n, 1n], size: [-1n, 0n, 1n, 12n, 300n], align: [0n, 1n, 4n, 8n, 16n],
   },
+  record: {rows: 3, arguments: [0n, 1n, 2n]},
   check_flow_set: FLOWS,
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
@@ -1563,7 +1570,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {record: 17000, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1606,7 +1613,8 @@ function random(state) {
 }
 
 function store(bytes, type, pos, value) {
-  if (type === 1 || type === 6) bytes.writeUInt8(Number(value), pos);
+  // A signed byte is given by its bits.
+  if (type === 1 || type === 2 || type === 6) bytes.writeUInt8(Number(value), pos);
   else if (type === 7) bytes.writeUInt16LE(Number(value), pos);
   else if (type === 4) bytes.writeInt32LE(Number(value), pos);
   else if (type === 8) bytes.writeUInt32LE(Number(value), pos);
@@ -1634,7 +1642,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const value = (type, field) => {
     if (field in common && pick(8)) return common[field][pick(common[field].length)];
     if (type === 1) return BigInt(pick(2));
-    if (type === 6) return BigInt(pick(256));
+    if (type === 2 || type === 6) return BigInt(pick(256));
     if (type === 7) return BigInt(pick(4) ? pick(4) : pick(65536));
     if (type === 8) return BigInt.asUintN(32, BigInt(pick(65536)) << BigInt(pick(17)));
     if (pick(40)) return [-2n, -1n, -1n, 0n, 0n, 1n, 2n, 3n, 3n, 3n, 1n << 28n][pick(11)];

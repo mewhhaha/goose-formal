@@ -78,6 +78,39 @@ def path8() -> {pushed(held(1n,[[5n],[6n]])) == loaded(held(1n,[[5n],[6n]]),True
 def path9() -> {pushed(held(2n,[[5n],[6n]])) == loaded(held(2n,[[5n],[6n]]),False{},132n,0n) : W.Flow}:
   {==}
 """
+# A flag is read as zero or one, so no store puts another byte into a new row's column of flags.
+BYTES = """import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+def start(width: W.Width) -> W.State:
+  W.row_state(W.growing_field(W.Inline{W.Rows{0n,9n,W.Reserved{W.Column{0n,0n,W.Word{},W.Column{8n,1n,width,W.Unknown{}}}},Nil{}}}),32n)
+def store(+i: W.Instr, +v: W.Slot, +at: W.Slot, f: W.Flow) -> W.Flow:
+  match f:
+    case W.Run{ls,s,st}: W.advance_step(i,W.Push{v,W.Push{at,W.EmptyStack{}}},ls,st,0n,10n)
+    case W.Fork{True{},yes,_}: store(i,v,at,yes)
+    case _: W.Trap{}
+def cells(f: W.Flow) -> List<&2,S.Cell>:
+  match f:
+    case W.Run{_,_,W.Writing{_,_,_,_,_,_,W.Area{_,_,W.Building{_,_,_,_,_,xs,_,_}}}}: xs
+    case W.Fork{True{},yes,_}: cells(yes)
+    case _: Nil{}
+def begin(width: W.Width) -> W.Flow: W.Run{W.BaseLocals{},W.EmptyStack{},start(width)}
+def direct(width: W.Width, v: W.Slot) -> List<&2,S.Cell>:
+  cells(store(W.StoreField{False{},W.Groups{8n,0n}},v,W.Frontier{0n,9n},store(W.Store64{},W.Long{7n},W.Frontier{0n,9n},begin(width))))
+def framed(width: W.Width, v: W.Slot) -> List<&2,S.Cell>:
+  cells(store(W.StoreByte{},v,W.Frame{8n},store(W.Store64{},W.Long{7n},W.Frame{0n},begin(width))))
+
+def path0() -> {direct(W.Boolean{},W.Signed8{2n}) == Nil{} : List<&2,S.Cell>}: {==}
+def path1() -> {direct(W.Boolean{},W.Flag{True{}}) == [S.Scalar{1n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+def path2() -> {direct(W.Byte{},W.Signed8{2n}) == [S.Scalar{2n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+def path3() -> {framed(W.Boolean{},W.Signed8{2n}) == Nil{} : List<&2,S.Cell>}: {==}
+def path4() -> {framed(W.Boolean{},W.Small{2n}) == Nil{} : List<&2,S.Cell>}: {==}
+def path5() -> {framed(W.Boolean{},W.Offset{2n}) == Nil{} : List<&2,S.Cell>}: {==}
+def path6() -> {framed(W.Boolean{},W.Flag{True{}}) == [S.Scalar{1n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+def path7() -> {framed(W.Byte{},W.Small{2n}) == [S.Scalar{2n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+def path8() -> {framed(W.Byte{},W.Signed8{2n}) == [S.Scalar{2n},S.Scalar{7n}] : List<&2,S.Cell>}: {==}
+"""
 READ = """
 struct Row { key: i64, next: i64 }
 root struct Book { count: i64, last: i64, rows: Row[>..], notes: i64[>..] }
@@ -209,6 +242,8 @@ def machine(work):
         run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
         if bool(old) == (run.returncode == 0) or old and "Location: path" not in run.stdout + run.stderr:
             raise AssertionError((run.stdout + run.stderr)[-900:])
+    source.write_text(BYTES)
+    subprocess.run(["bend", source.name, "--verdict"], check=True, cwd=folder)
     print("The machine checks the index of a kept address again, and no loop keeps one")
 
 

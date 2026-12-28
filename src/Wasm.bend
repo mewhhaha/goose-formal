@@ -1517,9 +1517,19 @@ def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
     case 4n AllOnes32{}: [S.Ones{32n}]
     case 4n Flag{False{}}: [S.Scalar{0n}]
     case 1n Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
-    # A store keeps the low byte, which is what the tag holds.
-    case 1n Signed8{x}: [S.Scalar{x}]
     case _ _: Nil{}
+
+# A flag is read as zero or one, so a column of flags takes no other byte.
+def holds_flag(cols: Slot) -> Bool:
+  match cols:
+    case Column{_,_,Boolean{},_}: True{}
+    case _: False{}
+
+# A store keeps the low byte, which is what a signed byte holds.
+def column_cell(flag: Bool, width: Nat, value: Slot) -> List<&2,S.Cell>:
+  match flag width value:
+    case False{} 1n Signed8{x}: [S.Scalar{x}]
+    case _ n v: fresh_cell(n,v)
 
 def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +cap: Nat, top: Nat, mem: Locals,
                 +stride: Nat, layout: Slot, xs: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, ls: Locals, s: Stack) -> Flow:
@@ -1535,7 +1545,8 @@ def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +
 def fresh_column(at: Nat, +n: Nat, value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Writing{sp,Nil{},Nil{},0n,0n,cap,Area{top,mem,Building{stride,1n,layout,cols,xs,+cells,False{},Nil{}}}}:
-      next_column(left_columns(cols,cells),at,n,fresh_cell(n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
+      +left = left_columns(cols,cells)
+      next_column(left,at,n,column_cell(holds_flag(left),n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
     case _: Trap{}
 
 # A fill or copy introduces a complete new region. Never put an i64
@@ -1999,6 +2010,16 @@ def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Fl
       Fork{ok, Run{ls, s, next}, Trap{}}
     case _ _ _:
       Trap{}
+
+# The next column of a row in the frame is a flag.
+def awaits_flag(state: State) -> Bool:
+  match state:
+    case Writing{_,_,_,_,_,_,Area{_,_,Building{_,_,_,cols,_,_,_,_}}}: holds_flag(cols)
+    case _: False{}
+
+# Store a byte that can be any number.
+def write_byte(x: Nat, at: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
+  Bool.pick(Flow,awaits_flag(state),Trap{},write_bytes(Parcel{[x]},Frame{at},ls,s,state))
 
 # The cursor and length are published only after the complete payload.
 def packed_cursor(+next: Nat, ls: Locals, s: Stack, state: State) -> Flow:
@@ -3006,11 +3027,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case StorePair{} Push{Parcel{a <> b <> Nil{}}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[a,b]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Small{x}, Push{Frame{at}, s}}:
-      write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
+      write_byte(x, at, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Signed8{x}, Push{Frame{at}, s}}:
-      write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
+      write_byte(x, at, ls, s, state)
     case Fill{} Push{Large{size},Push{Flag{False{}},Push{Frame{at},s}}}:
       clear_span(at,size,state,ls,s)
     case Copy{} Push{Large{size},Push{Frame{src},Push{Frame{dst},s}}}:
@@ -3214,7 +3235,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Add32{} Push{Small{n}, Push{Offset{x}, s}}:
       Run{ls, Push{Offset{Nat.add(n,x)}, s}, state}
     case StoreByte{} Push{Offset{x}, Push{Frame{at}, s}}:
-      write_bytes(Parcel{[B.low(8n,B.low(32n,x))]}, Frame{at}, ls, s, state)
+      write_byte(B.low(8n,B.low(32n,x)), at, ls, s, state)
     case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
       Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
     case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
