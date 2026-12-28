@@ -821,6 +821,9 @@ const UPDATES = {
     op(f, 0x10n, guarded ? m.spc_fix : m.spans_fix);
   },
   cg_resolve_pointer([m, f]) { if (m.resolver >= 0n) op(f, 0x10n, m.resolver); },
+  cg_vector_memory([f], opcode, offset) {
+    f.code.push(0xfdn, ...unsigned(opcode), 0n, ...unsigned(offset));
+  },
   cg_sp_resolve_params([m, f], checked) {
     if (!checked || m.resolver < 0n) return;
     for (const slot of [0n, 1n]) { get(f, slot); op(f, 0x10n, m.resolver); set(f, slot); }
@@ -1744,6 +1747,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(memory);
     const expected = Buffer.from(memory);
     args ??= draw();
+    if (name === "cg_vector_memory" && run < 18) {
+      // Check both sides of each length boundary, including the sign bit.
+      const next = 1n << (7n * BigInt(1 + (run >> 1)));
+      const pair = [next - 1n, word64(next)];
+      args = run & 1 ? pair.reverse() : pair;
+    }
     if (name === "called" && model[0].rows.length && run % 4) {
       // Exercise both arms after a valid access. Keep the other draws
       // for out-of-bounds indices, including negative numbers.
@@ -1910,7 +1919,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
   }
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
-  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
+  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation",
+                 "cg_canonical_address", "cg_vector_memory"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   if (widthCaller) {
     assert.deepEqual(outcomes, new Set(["zero", "nonzero"]));

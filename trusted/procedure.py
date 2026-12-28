@@ -619,6 +619,10 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
+                        # A call to a separately proved byte writer needs an
+                        # open buffer even if the caller only loads its address.
+                        if j < len(items) and items[j]["lent"] and items[j]["lent"]["name"] == "LendAnswer":
+                            following = BYTES
                         if following and following[0] == "Growing" and (self.turning or any(map(self.turns, items[j:]))):
                             # Opening an array to a new row uses that row up, and not every round adds one.
                             following = None

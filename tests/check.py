@@ -1736,6 +1736,10 @@ def compiler_runtime(name, folder):
         import module_map
         module_map.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "validation_checkfree":
+        import checkfree
+        checkfree.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("lin_real_fn", "lin_in_trusted"):
         import stack_scan
         stack_scan.check(folder)
@@ -1747,6 +1751,10 @@ def compiler_runtime(name, folder):
     elif name == "source_spmd_find_file":
         import path_lookup
         path_lookup.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "cc_queue_type":
+        import queue_type
+        queue_type.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
@@ -1769,7 +1777,7 @@ def compiler_runtime(name, folder):
         elif name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
-                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
+                    "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer", "cg_vector_memory",
                     "ws_pack", "cg_mark_regions",
                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
                     "cc_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
