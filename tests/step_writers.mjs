@@ -809,6 +809,14 @@ const UPDATES = {
     const {assigned, maybeassigned, narrowed} = at(c.variables, id);
     flow(c, id, assigned, maybeassigned, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
   },
+  lin_clear_empties([c]) {
+    if (!c.linear_used) return;
+    c.variables.forEach((row, i) => {
+      if (!(row.linear || row.linear_borrow) || row.lin_empty === 0n) return;
+      const {assigned, maybeassigned, narrowed, lin_state, lin_claim, lin_at} = row;
+      flow(c, BigInt(i), assigned, maybeassigned, narrowed, {lin_state, lin_empty: 0n, lin_claim, lin_at});
+    });
+  },
   check_set_assigned([c], id, assigned, maybe) { flow(c, id, assigned, maybe, at(c.variables, id).narrowed); },
   check_set_narrowed([c], id, narrowed) {
     const {assigned, maybeassigned} = at(c.variables, id);
@@ -1572,6 +1580,7 @@ const COMMON = {
   check_flow_set: FLOWS,
   check_flow_set_full: FLOWS,
   lin_set: FLOWS,
+  lin_clear_empties: FLOWS,
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
   cc_transfer_width: WIDTHS,

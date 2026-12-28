@@ -14,11 +14,20 @@ def number(i: Immediate) -> Nat:
       Nat.add(low, Nat.mul(high, 128n))
 
 # A small, structured fragment of the direct Wasm32 backend.
+
+# How a function with its own proof takes an argument in a local: as a bool, as
+# an i8, as another number, or as a slice or a buffer.
+type Taken is Data:
+  AsFlag{}
+  AsByte{}
+  AsNumber{}
+  AsPlain{}
+
 # Where a function with its own proof finds its arguments: a local, or some
 # fields of the record behind one. A field has an offset and a key. A module
 # flag that the function reads is an argument too.
 type Passed is Data:
-  Given{index: Nat, rest: Passed}
+  Given{as: Taken, index: Nat, rest: Passed}
   Drawn{index: Nat, offsets: List<&2,Nat>, keys: List<&2,Nat>, rest: Passed}
   Flagged{low: Nat, mid: Nat, high: Nat, rest: Passed}
   Complete{}
@@ -4054,6 +4063,21 @@ def given_slot(v: Slot) -> S.Value:
     case Signed8{n}: S.i8(n)
     case other: S.argument(scalar(other))
 
+# A local does not know the type of its parameter. The constants zero and one
+# of an i32 are flags here, and stand for any number of 32 bits or less. An i8
+# is passed with its sign extended, so a byte without its sign is no argument.
+def taken_slot(as: Taken, v: Slot) -> S.Value:
+  match as v:
+    case AsFlag{} Flag{b}: S.bit(b)
+    case AsFlag{} _: S.Fault{}
+    case AsByte{} Signed8{n}: S.i8(n)
+    case AsByte{} Flag{b}: S.i8(Bool.pick(Nat,b,1n,0n))
+    case AsByte{} _: S.Fault{}
+    case AsNumber{} Flag{b}: S.word(Bool.pick(Nat,b,1n,0n))
+    case AsNumber{} Signed8{n}: S.Fault{}
+    case AsNumber{} other: given_slot(other)
+    case AsPlain{} other: given_slot(other)
+
 def given_cells(+fields: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
   match offsets keys:
     case Nil{} Nil{}: S.blank()
@@ -4070,7 +4094,7 @@ def given_record(v: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
 
 def given_places(places: Passed, +ls: Locals) -> S.Value:
   match places:
-    case Given{i,rest}: S.apply(~S.pair,given_slot(get(ls,i)),given_places(rest,ls))
+    case Given{as,i,rest}: S.apply(~S.pair,taken_slot(as,get(ls,i)),given_places(rest,ls))
     case Drawn{i,offsets,keys,rest}: S.apply(~S.pair,given_record(get(ls,i),offsets,keys),given_places(rest,ls))
     case Flagged{a,b,c,rest}: S.apply(~S.pair,scalar(read_flag(ls,a,b,c)),given_places(rest,ls))
     case Complete{}: S.blank()

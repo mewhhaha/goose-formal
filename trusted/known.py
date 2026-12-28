@@ -28,6 +28,11 @@ BUFFERS = {"name", "id", "element", "scratch_loops", "scratch_blocks", "scratch_
 UPDATE = re.compile(r"G\.Update\{\d+n, (\d+)n")
 
 
+def taken_as(ty):
+    """How the machine takes an argument of this type, as a constructor of W.Taken."""
+    return {1: "AsFlag", 2: "AsByte"}.get(ty, "AsNumber" if ty in NUMBERS else "AsPlain")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError("IR capture: " + message)

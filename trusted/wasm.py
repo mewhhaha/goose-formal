@@ -13,7 +13,7 @@ from . import procedure
 from .capture import (TEXT_LIMIT, array_pair, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, offset_base, ordinal_shift, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions, vector_probe)
-from .known import ANSWERS, before, known_needs
+from .known import ANSWERS, before, known_needs, taken_as
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_bindings, skip_body, updating_scan)
 from .loops import compiled_shape, local_width, source_shape, stores_words
@@ -1687,7 +1687,7 @@ def known_body(entry, own, target, globals_):
             offsets, keys = (", ".join(f"{f[k]}n" for f in fields) for k in ("offset", "ordinal"))
             places = f"W.Drawn{{{i}n, [{offsets}], [{keys}], {places}}}"
         else:
-            places = f"W.Given{{{i}n, {places}}}"
+            places = f"W.Given{{W.{taken_as(ty)}{{}}, {i}n, {places}}}"
     code = (f"W.Step{{W.Known{{{places}, {entry['known']['shape']}, {entry['known']['answers']}n,\n"
             f"    W.Needed{{{', '.join(number_list(needs[k]) for k in ('offsets', 'keys', 'rows'))}, {needs['room']}n, "
             f"{scratch_literal(needs['stack'])}}}}}, W.End{{}}}}")

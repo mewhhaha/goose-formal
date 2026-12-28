@@ -2643,11 +2643,23 @@ same call:
   a call where another argument could show the changed record, such as a
   record inside it or a view of bytes.
 - A function that is read one statement at a time can take an `i8`. The
-  function's own proof starts from a value whose sign is extended. If the
-  caller's code passes another number, the machine looks up another question
-  than the source, so the two answers can't be proved equal. This finds
-  nothing if the caller never uses the answer. The same holds for the other
-  short numbers: the machine doesn't check an argument's type by itself.
+  function's own proof starts from a value whose sign is extended, and the
+  machine faults if the caller's code passes another number. For the other short
+  numbers it doesn't check the width. A number that is too large asks another
+  question than the source, so the two answers can't be proved equal, but this
+  finds nothing if the caller never uses the answer.
+- The `i32` constant minus one, and a `u32` constant above 8191 that is written
+  as an argument, are no arguments that the model can pass. Both sides fault
+  there, so a partial proof would say nothing about such a call. No listed
+  function has one.
+- The proof of a called function starts from values of its parameters' types. A
+  local of the machine doesn't know them, and holds the constants zero and one
+  as flags. So the declaration of the call says how each argument is taken: as a
+  bool, as an `i8`, as another number (a flag then means zero or one), or as a
+  slice or a buffer (`taken_as` in `trusted/known.py`, `taken_slot` in the
+  machine). A bool only takes a flag, an `i8` only a flag or a value whose sign
+  is extended. The kernel builds the same declaration from the parameters and
+  compares it.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
 
