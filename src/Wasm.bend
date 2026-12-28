@@ -2288,12 +2288,28 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
           ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
           Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
         case _: Trap{}
+    case Record{ptr,0n,ReadOnly{RowData{+stride,+data}}} Editing{sp,fields} width:
+      match dst:
+        case Mutable{dest,0n,initial}:
+          ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
+          Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
+        case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
+      copy_row(dst, width, stride, data, ls, s, sp, top, old)
+    case Record{ptr, 0n, ReadOnly{RowData{stride, data}}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top, old)
     # Only a complete immutable row can be copied to the base of a
     # byte writer's frame. Discard older scratch contents, including
     # earlier row projections and any bytes the new copy overwrites.
     case Record{ptr,0n,RowData{+stride,fields}} Writing{sp,xs,ys,n,pos,cap,Area{+top,old,Unknown{}}} +width:
+      match dst:
+        case Frame{0n}:
+          ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
+          mem : Locals = SetAt{0n,RowData{stride,fields},BaseLocals{}}
+          st : State = Writing{sp,xs,ys,n,pos,cap,Area{top,mem,Unknown{}}}
+          Fork{ok,Run{ls,s,st},Trap{}}
+        case _: Trap{}
+    case Record{ptr,0n,ReadOnly{RowData{+stride,fields}}} Writing{sp,xs,ys,n,pos,cap,Area{+top,old,Unknown{}}} +width:
       match dst:
         case Frame{0n}:
           ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
@@ -10041,6 +10057,7 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
     case Events{i,want,+room}:
       match arity stack:
         case 2n Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: S.Fault{}
+        case 2n Push{Long{x},Push{Record{_,0n,ReadOnly{RowData{_,_}}},EmptyStack{}}}: S.Fault{}
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
           emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want,[True{}])},BaseLocals{}}},m,room)
         case _ _: S.Fault{}

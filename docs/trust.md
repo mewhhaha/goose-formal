@@ -1394,8 +1394,8 @@ way. Here every table that the function can write shows its rows.
 A row can also belong to a record that the function only reads, next to the record it
 writes. The receipt already assumes that these records and the rows of their tables lie
 apart from everything that the function writes. So a loaded address of such a row keeps
-its values in all later parts, as the address of the record itself does. Nothing can be
-stored through it.
+its values in all later parts, as the address of the record itself does, if it is
+the address where the row starts. Nothing can be stored through it.
 
 A store can also change an `i8` column of an old row, as in `retag` of the same
 example. The runner stores the value's low byte, and only into a column of
@@ -1415,8 +1415,9 @@ The [open part](../examples/known/calls.goose) decides the condition, as in
 arm starts with an empty stack and ends with one value if the condition
 gives one, or else with none. What waits below the condition keeps its
 numbers and the address of the written record, but nothing that was read through that address.
-The address of a row is forgotten, since a push in an arm can move the row. A branch may leave an arm
-of a condition without a value, and may leave more blocks from either kind.
+The address of a row is forgotten, since a push in an arm can move the row. Only a
+row of a record that the function just reads keeps its address. A branch may leave an
+arm of a condition without a value, and may leave more blocks from either kind.
 The runner faults on a branch to the end of a condition with a value.
 
 A byte field can get a whole slice at once, as in `p.messages.append(message)`.

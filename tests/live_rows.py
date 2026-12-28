@@ -126,6 +126,8 @@ def beside3() -> {W.held_ordinary(W.Store64{},W.Push{W.Long{7n},W.Push{beside(),
   {==}
 def beside4() -> {W.whole_slot(beside(),W.Unknown{}) == W.Unknown{} : W.Slot}:
   {==}
+def beside5() -> {W.transfer(beside(),W.Copying{W.Saved{},16n,W.Unknown{}},16n,W.Frame{0n},W.BaseLocals{},W.EmptyStack{}) == W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},W.Copying{W.Saved{},16n,W.Cell{0n,W.Long{6n},W.Unknown{}}}},W.Trap{}} : W.Flow}:
+  {==}
 """
 # A flag is read as zero or one, so no store puts another byte into a new row's column of flags.
 BYTES = """import Base
