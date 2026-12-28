@@ -4050,9 +4050,9 @@ def entry_walk(capture, contracts):
 def requests_agreement(capture, source):
     """Let a manual total proof import the source and machine inductions."""
     entry = capture.evidence["functions"][0]
-    writer = capture.emission or {}
+    writer = entry.get("emission") or {}
     table = (writer.get("procedure") and writer.get("steps") and writer.get("revises")
-             and not writer.get("calls") and not capture.known)
+             and not writer.get("calls") and not capture.evidence.get("known"))
     local = "work_list" in entry and not writer
     return (eligible(capture) and (local or table) and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
