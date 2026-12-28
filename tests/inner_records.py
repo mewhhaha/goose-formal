@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from changes import reject_wasm
 from trusted import capture, syntax
+from tools import manifest
 
 FOLDER = ROOT / "examples/inner_records"
 WASM = {
@@ -131,6 +132,10 @@ def refused(work, compiler):
         except ValueError as refusal:
             error = refusal
         assert (error is None) == (second.returncode == 0), (name, error, second.stderr)
+        if error is not None:
+            # The coverage report gives the reason of the plain reading.
+            reason, _ = manifest.diagnose(ir, root, {0: path.read_bytes()})
+            assert reason and reason in str(error), (name, reason, error)
         if name != "lend":
             assert (error is None) == (name in ACCEPTED), (name, error)
     print("Refused", len(roots) - len(ACCEPTED) - 1, "uses of inner records")

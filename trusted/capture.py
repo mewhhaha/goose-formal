@@ -212,7 +212,7 @@ def read_root(ir, root, known=()):
                     try:
                         return capture_root(tables, root, known=known, **way)
                     except ValueError as error:
-                        refused = error if way == {} and (named or not variables) else refused
+                        refused = error if way == {} and not inner and (named or not variables) else refused
     raise refused
 
 
