@@ -134,12 +134,14 @@ def reject_changes(work, book):
            before, before.replace("+x6", "+x5"))
 
 
-def verify(checkout, proofs):
+def verify(checkout, proofs, *, optimized=False):
     host = checkout / "selfhost"
     command = [sys.executable, ROOT / "gooxedo"]
-    conditions = diagnostic_query.PROOFS / "condition.json"
+    conditions = diagnostic_query.CONDITIONS
+    target = ["--wasm", "-O2"] if optimized else []
     proof = subprocess.run([*command, "verify", host / "main.goose", diagnostic_query.NAME, proofs,
-                            "--module", host / "checker.goose", "--general", "--library", "--contracts", conditions],
+                            "--module", host / "checker.goose", "--general", "--library", "--contracts", conditions,
+                            *target],
                            stdout=subprocess.PIPE, text=True)
     print(proof.stdout, end="")
     proof.check_returncode()
@@ -149,6 +151,8 @@ def verify(checkout, proofs):
     assert data["verdict"] == "ALL PROOFS CHECK" and data["function"] == diagnostic_query.NAME
     assert "partial" not in data and "assumes" not in data and "contracts" in data
     assert {"translation", "preservation", "total"} <= data["checks"].keys()
+    if optimized:
+        assert {"execution", "compiled", "certified"} <= data["checks"].keys()
     assert "answer" in data["claims"]
     return receipt.parent
 

@@ -20,14 +20,17 @@ def inline(lower, helper, ir, files):
             target.replace("import ./Model.bend as Model\n", ""), fragments(ir, files))
 
 
-def library(data, work, companion):
-    source, _, metadata, helper, expressions = companion
+def standalone(data, metadata):
     assert metadata["function_index"] == 594
     reader, sig, _ = layout.layout(data).body(594)
     assert sig == (b"\x7f", b"\x7f")
-    standalone = wasm.Body.read(reader, None, [])
+    return wasm.Body.read(reader, None, [])
+
+
+def library(data, work, companion):
+    source, _, metadata, helper, expressions = companion
     with (work / "Target.bend").open("a") as out:
-        out.write("\n" + standalone.declaration(594) + "\n")
+        out.write("\n" + standalone(data, metadata).declaration(594) + "\n")
     (work / "Helper.bend").write_text(helper)
     (work / "Capture.bend").write_text(source)
     (work / "Fragments.bend").write_text(expressions)

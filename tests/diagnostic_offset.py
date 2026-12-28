@@ -14,6 +14,7 @@ import diagnostic_modular
 import diagnostic_trip
 import diagnostic_trip_sweep
 import diagnostic_trip_columns
+import diagnostic_trip_backend
 import diagnostic_total
 from decimal_initializer import reject
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
@@ -198,16 +199,21 @@ if __name__ == "__main__":
                       help="relate optimized seeding and rotation to their modular source loops")
     mode.add_argument("--columns", action="store_true",
                       help="relate optimized column updates to their modular source loop")
+    mode.add_argument("--optimized", type=Path, metavar="DIR",
+                      help="write the optimized proof to DIR, verify it and replay its receipt")
     mode.add_argument("--source", type=Path, metavar="DIR",
                       help="write the source proof to DIR, verify it and replay its receipt")
     mode.add_argument("--rows", action="store_true", help="check the optimized row fragments and re-encode mutations")
     args = parser.parse_args()
-    coupled = args.sweeps or args.columns
+    coupled = args.sweeps or args.columns or args.optimized is not None
     query = args.query or args.modular or args.initializers or coupled or args.source is not None
     data, companion = inputs(args.module.resolve(), args.checkout, args.expect_manifest, args.rows or coupled, query)
     gc.collect()
     with tempfile.TemporaryDirectory() as work:
-        if args.source is not None:
+        if args.optimized is not None:
+            diagnostic_trip_backend.prove(Path(work), data, *companion, quote(data, runtime=True)[0],
+                                          args.checkout, args.optimized)
+        elif args.source is not None:
             diagnostic_total.prove(Path(work), companion, args.checkout, args.source)
         elif args.initializers:
             diagnostic_trip.prove(Path(work), data, companion, quote(data, runtime=False)[0])

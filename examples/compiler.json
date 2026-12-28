@@ -1060,6 +1060,8 @@
   {"function": "opt_mut_mark", "module": "optimizer.goose", "auto": true},
   {"function": "opt_mut_finish", "module": "optimizer.goose", "auto": true},
   {"function": "diag_lower_byte", "module": "checker.goose", "auto": true},
+  {"function": "diag_edit_distance", "module": "checker.goose", "proofs": "checker/edit-distance",
+   "general": true, "contracts": "checker/edit-distance/conditions.json"},
   {"function": "check_effect_key", "module": "checker.goose", "auto": true,
    "contracts": "ready/check-effect-key.json"},
   {"function": "check_effect_remove", "module": "checker.goose", "auto": true,

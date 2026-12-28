@@ -62,9 +62,10 @@ def reject(path, name, original, changed):
             assert "\nobserved: " in test.stdout, test.stdout[:500]
 
 
-def reject_steps(work, book):
+def reject_steps(work, book, *, bindings=False):
     path = work / "CheckStep.bendtt"
-    for name, label in [("DistanceSeed_3a_step", "3"), ("DistanceRotate_3a_step", "2")]:
+    for module, label in [("DistanceSeed", "3"), ("DistanceRotate", "2")]:
+        name = f"BINDINGS_3a_{module.lower()}__step" if bindings else module + "_3a_step"
         reject(path, name, *variants(book, name, "Model_3a_loop0__" + label))
     print("BendTT rejected a seed indexed by the endpoint and a rotation reading prev twice")
 

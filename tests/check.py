@@ -550,6 +550,27 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_distance(work, folder):
+    import diagnostic_sweep
+    import diagnostic_total
+    import diagnostic_trip_backend
+    import diagnostic_trip_columns
+    record = json.loads((folder / "receipt.json").read_text())
+    assert record["verdict"] == "ALL PROOFS CHECK"
+    assert set(record["claims"]) == {"answer"} and "contracts" in record
+    assert "partial" not in record and "assumes" not in record
+    assert {"translation", "preservation", "total", "satisfiable",
+            "execution", "compiled", "certified"} <= record["checks"].keys()
+    case = work / "changed_distance"
+    case.mkdir()
+    book = (folder / "Proof.bendtt").read_text()
+    diagnostic_trip_backend.audit_receipt(book, (folder / "Module.wasm").read_bytes())
+    diagnostic_trip_backend.reject_initial(case, book)
+    diagnostic_total.reject_changes(case, book)
+    diagnostic_sweep.reject_steps(case, book, bindings=True)
+    diagnostic_trip_columns.reject_changes(case, book, diagnostic_trip_backend.symbol)
+
+
 def changed_live(work, folder):
     import pair_writes
     pair_writes.check_live(folder)
@@ -1868,6 +1889,7 @@ COMPILER_CASES = (
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
     ("life_set_live", changed_live),
+    ("diag_edit_distance", changed_distance),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
