@@ -7,8 +7,9 @@ import hashlib
 # hints only. New names need no entry and removed names schedule no work.
 HOMES = (
     """
-        cc_field_index cc_is_packed cc_flat_relative_image cc_helper_indirect cc_image_padding cc_indirect cc_map_value
-        cc_run_skip cc_run_writer cc_stage_leave cc_transfer_width cc_tuple_channels cg_callback_expression
+        cc_channel_target cc_field_index cc_is_packed cc_flat_relative_image cc_helper_indirect cc_image_padding cc_indirect
+        cc_inline_argument cc_map_value cc_queue_declaration cc_run_skip cc_run_writer cc_stage_leave
+        cc_transfer_width cc_tuple_channels cg_callback_expression
         cg_forward_result_channel cg_image_owner cg_inline_argument cg_named_result cg_region_value lex_float_integer life_mark_cell_read
         life_nearest_recursive_slow life_root_relation lin_real_fn parse_error parse_next
         source_spmd_find_file thread_queue_declaration validation_value_type
@@ -18,7 +19,7 @@ HOMES = (
         life_depth_note life_same_path life_summary_insert life_target_activation location_token
         operation_reject_if operation_return operation_variant_arm opt_kill_mutable_arrays
         wchk_commit_guses wchk_set_fn_syms
-        parse_accept parse_angle_end validation_thread_call_target ws_apply_post_cg_flags
+        parse_accept parse_angle_end validation_thread_call_target validation_checkfree ws_apply_post_cg_flags
     """.split(),
     """
         cg_branch cg_capture_arguments cg_closure cg_emit_coro_frame_ptr cg_emit_in_span

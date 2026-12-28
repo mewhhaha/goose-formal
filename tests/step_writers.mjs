@@ -517,6 +517,16 @@ const UPDATES = {
       if (word(4) > depth && word(3) >= 0n) print(f.out, `g_stage_regions[${word(3)}]=NULL;\n`);
     }
   },
+  cc_channel_target([, f], address, type, ordinal) {
+    const target = serial(f);
+    print(f.out, `GRef g_v${target}=0;\ng_v${target}=`);
+    if (f.channels.some(c => c.address === address && c.run_capability < 0n)) {
+      print(f.out, `((GRef*)g_address(g_v${address}))[${ordinal}];\n`);
+    } else {
+      print(f.out, `g_offset(g_v${address},offsetof(g_t${type},f${ordinal}));\n`);
+    }
+    return target;
+  },
   cc_run_skip([p, f], array) { print(f.out, `g_self_skip_${at(p.types, array).element}`); },
   cc_run_writer([f], header) {
     const raw = serial(f), array = `g_writer_array${raw}`;
