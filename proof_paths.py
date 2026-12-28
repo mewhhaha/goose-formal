@@ -1268,7 +1268,7 @@ class Search:
             return self.memo[key]
         if len(data) == 2 and (data[0] == data[1] or self.same(*data)):
             return "{==}"
-        if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (640 if self.remember else 160):
+        if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (3000 if self.remember else 160):
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         for t in data:
@@ -1359,7 +1359,7 @@ class Search:
             )
             value = name + "(" + ", ".join([*args, self.spell(pivot), *(["{==}"] if kept or floor else [])]) + ")"
         self.size += len(self.helpers[-1])
-        if self.size > (2_000_000 if self.remember else 800_000):
+        if self.size > (6_000_000 if self.remember else 800_000):
             raise Unsupported("proof generation limit reached")
         self.active.remove(data)
         self.memo[key] = value

@@ -2898,7 +2898,7 @@ class Projection(KnownCalls, GeneralLoops):
     def observe_field(self, decl, table):
         ty = decl["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 7, 8, 9)
+        require(decl["id"] in table["fields"] and ty in (1, 2, 3, 4, 5, 6, 7, 8, 9)
                 and self.types[ty]["size"] == (1 if ty == 1 else TYPES[ty][3] // 8), "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
@@ -2912,7 +2912,7 @@ class Projection(KnownCalls, GeneralLoops):
     def column_value(ty, cell):
         if ty == 1:
             return f"G.Binary{{S.Ne{{}}, {cell}, G.Integer{{0n}}}}"
-        return f"G.WrapI16{{{cell}}}" if ty == 3 else cell
+        return f"G.WrapI{8 if ty == 2 else 16}{{{cell}}}" if ty in (2, 3) else cell
 
     def column(self, access, index, scope):
         tab, table = self.row_index(index, scope)
@@ -4419,7 +4419,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.check_type(ty)
         label = self.record(part)
         size = 1 if ty == 1 else TYPES[ty][3] // 8
-        require(ty in ((1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
+        copied = self.steps and row(self.nodes, part["right"])["kind"] == 21
+        require(ty in ((1, 2, 4, 5, 6, 8) if copied else (1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
                 and part["kind"] == 48 and part["symbol"] == field["id"]
                 and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
                 and part["captures"] == part["coerced_type"] == -1
@@ -4438,8 +4439,8 @@ class Projection(KnownCalls, GeneralLoops):
                     "push default differs from declaration")
         if ty == 1:
             # A flag occupies one byte that holds zero or one.
-            require(value["type_id"] == 1 and value["kind"] in ((15,) if default else (15, 17)),
-                    "expected a local or literal flag")
+            require(value["type_id"] == 1 and value["kind"] in ((15,) if default else (15, 17, 21)),
+                    "expected a flag from a local, a literal or a column")
             flag = self.term(value["id"], scope)
             if value["kind"] == 15:
                 return f"G.Integer{{{int(flag == 'G.Boolean{True{}}')}n}}"
@@ -4451,6 +4452,11 @@ class Projection(KnownCalls, GeneralLoops):
                                                     or self.steps and self.builtin(value, "len"))
         if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (17, 8), (21, 5))):
             return self.term(value["id"], scope)
+        if not default and self.steps and value["kind"] == 21 and ty == value["type_id"] and ty in (2, 4, 6, 8):
+            # A cell of another row, unchanged. A signed byte keeps its bits.
+            cell = self.term(value["id"], scope)
+            require(ty != 2 or cell.startswith("G.WrapI8{"), "expected a copied byte column")
+            return cell[len("G.WrapI8{"):-1] if ty == 2 else cell
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
             require(value["type_id"] == 5 and value["integer"] == 22 and token["text"] == "-"

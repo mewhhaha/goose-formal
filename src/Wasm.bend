@@ -148,6 +148,8 @@ type Instr is Data:
   ByteOr{}
   Add32{}
   Load8{}
+  # i32.load8_s.
+  LoadS8{}
   LoadS16{}
   LoadU16{}
   Load64{}
@@ -964,6 +966,14 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
     case _ _:
       Trap{}
 
+# A signed load reads the same byte as an unsigned one, under another tag.
+def loaded8s(value: Slot) -> Slot:
+  match value:
+    case Small{v}:
+      Signed8{v}
+    case _:
+      Unknown{}
+
 def loaded16(value: Slot) -> Slot:
   match value:
     case Signed16{v}:
@@ -1509,6 +1519,18 @@ def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
     case 1n Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
     case _ _: Nil{}
 
+# A flag is read as zero or one, so a column of flags takes no other byte.
+def holds_flag(cols: Slot) -> Bool:
+  match cols:
+    case Column{_,_,Boolean{},_}: True{}
+    case _: False{}
+
+# A store keeps the low byte, which is what a signed byte holds.
+def column_cell(flag: Bool, width: Nat, value: Slot) -> List<&2,S.Cell>:
+  match flag width value:
+    case False{} 1n Signed8{x}: [S.Scalar{x}]
+    case _ n v: fresh_cell(n,v)
+
 def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +cap: Nat, top: Nat, mem: Locals,
                 +stride: Nat, layout: Slot, xs: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, ls: Locals, s: Stack) -> Flow:
   match cols new:
@@ -1523,7 +1545,8 @@ def next_column(cols: Slot, +at: Nat, +n: Nat, new: List<&2,S.Cell>, sp: Slot, +
 def fresh_column(at: Nat, +n: Nat, value: Slot, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Writing{sp,Nil{},Nil{},0n,0n,cap,Area{top,mem,Building{stride,1n,layout,cols,xs,+cells,False{},Nil{}}}}:
-      next_column(left_columns(cols,cells),at,n,fresh_cell(n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
+      +left = left_columns(cols,cells)
+      next_column(left,at,n,column_cell(holds_flag(left),n,value),sp,cap,top,mem,stride,layout,xs,cells,ls,s)
     case _: Trap{}
 
 # A fill or copy introduces a complete new region. Never put an i64
@@ -1988,6 +2011,16 @@ def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Fl
     case _ _ _:
       Trap{}
 
+# The next column of a row in the frame is a flag.
+def awaits_flag(state: State) -> Bool:
+  match state:
+    case Writing{_,_,_,_,_,_,Area{_,_,Building{_,_,_,cols,_,_,_,_}}}: holds_flag(cols)
+    case _: False{}
+
+# Store a byte that can be any number.
+def write_byte(x: Nat, at: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
+  Bool.pick(Flow,awaits_flag(state),Trap{},write_bytes(Parcel{[x]},Frame{at},ls,s,state))
+
 # The cursor and length are published only after the complete payload.
 def packed_cursor(+next: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
@@ -2279,6 +2312,15 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
       Run{ls, Push{Extended{B.low(32n,n)}, s}, Plain{sp}}
     case _:
       Trap{}
+
+def load8s(address: Slot, state: State) -> Slot:
+  match address state:
+    case Record{ptr, at, fields} _:
+      loaded8s(field(fields,at))
+    case Existing{i,RowData{stride,cols},at} Editing{sp,fields}:
+      loaded8s(slice_cell(fields,cols,i,at))
+    case _ _:
+      Unknown{}
 
 def load16(address: Slot, state: State) -> Slot:
   match address state:
@@ -2889,6 +2931,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case ReturnOne{} Push{x, EmptyStack{}}:
       Fork{pages(shared(ls)), Exited{x,state}, Trap{}}
+    case LoadS8{} Push{address, s}:
+      push(load8s(address,state), ls, s, state)
     case LoadS16{} Push{address, s}:
       push(load16(address,state), ls, s, state)
     case LoadU16{} Push{address, s}:
@@ -3008,9 +3052,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case StorePair{} Push{Parcel{a <> b <> Nil{}}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[a,b]}, Frame{at}, ls, s, state)
     case StoreByte{} Push{Small{x}, Push{Frame{at}, s}}:
-      write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
+      write_byte(x, at, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
+    case StoreByte{} Push{Signed8{x}, Push{Frame{at}, s}}:
+      write_byte(x, at, ls, s, state)
     case Fill{} Push{Large{size},Push{Flag{False{}},Push{Frame{at},s}}}:
       clear_span(at,size,state,ls,s)
     case Copy{} Push{Large{size},Push{Frame{src},Push{Frame{dst},s}}}:
@@ -3214,7 +3260,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Add32{} Push{Small{n}, Push{Offset{x}, s}}:
       Run{ls, Push{Offset{Nat.add(n,x)}, s}, state}
     case StoreByte{} Push{Offset{x}, Push{Frame{at}, s}}:
-      write_bytes(Parcel{[B.low(8n,B.low(32n,x))]}, Frame{at}, ls, s, state)
+      write_byte(B.low(8n,B.low(32n,x)), at, ls, s, state)
     case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
       Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
     case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
@@ -8939,6 +8985,7 @@ def keep_owner(k: Nat, value: Slot) -> Slot:
     case Large{n}: Large{n}
     case Full32{n}: Full32{n}
     case Pattern{bits}: Pattern{bits}
+    case Signed8{bits}: Signed8{bits}
     case Signed16{bits}: Signed16{bits}
     case Offset{n}: Offset{n}
     case Long{n}: Long{n}
@@ -9009,6 +9056,7 @@ def shared_step(st: State, i: Instr, s: Stack, ls: Locals, m: Nat, budget: Nat) 
 def takes_address(i: Instr) -> Bool:
   match i:
     case Load8{}: True{}
+    case LoadS8{}: True{}
     case LoadS16{}: True{}
     case Load32{_}: True{}
     case Load64{}: True{}
@@ -11143,6 +11191,7 @@ def work_close(part: ListPart, xs: List<&2,List<&2,Nat>>, ls: Locals, base: Stat
 def is_load(i: Instr) -> Bool:
   match i:
     case Load8{}: True{}
+    case LoadS8{}: True{}
     case LoadS16{}: True{}
     case LoadU16{}: True{}
     case LoadPair{}: True{}
@@ -11523,12 +11572,44 @@ def opened_stack(s: Stack) -> Stack:
     case Push{v,rest}: Push{stacked_slot(v),opened_stack(rest)}
     case EmptyStack{}: EmptyStack{}
 
+def seen_table(cols: Slot, table: Slot) -> Slot:
+  match table:
+    case Inline{Rows{base,width,_,rows}}: Rows{base,width,cols,rows}
+    case _: cols
+
+# While the part of a push is open, no other table changes. So this part can read
+# through a kept address, except for the table that it pushes to. The address then
+# carries the table until the next part opens.
+def seen(address: Slot, +fields: Slot, +growing: Nat) -> Slot:
+  match address:
+    case Existing{+i,RowData{+stride,SliceAt{+key,+cols}},+at}:
+      Bool.pick(Slot,Nat.is_eq(key,growing),Existing{i,RowData{stride,SliceAt{key,cols}},at},
+        Existing{i,RowData{stride,SliceAt{key,seen_table(cols,field(fields,key))}},at})
+    case other: other
+
+def unseen(address: Slot) -> Slot:
+  match address:
+    case Existing{i,RowData{stride,SliceAt{key,Rows{base,width,cols,rows}}},at}: Existing{i,RowData{stride,SliceAt{key,cols}},at}
+    case other: other
+
+def seen_locals(ls: Locals, +fields: Slot, +growing: Nat) -> Locals:
+  match ls:
+    case SetAt{i,Lasting{address},old}: SetAt{i,Lasting{seen(address,fields,growing)},seen_locals(old,fields,growing)}
+    case SetAt{i,v,old}: SetAt{i,v,seen_locals(old,fields,growing)}
+    case VariablesAt{places,v,old}: VariablesAt{places,v,seen_locals(old,fields,growing)}
+    case other: other
+
+def shown_locals(part: Section, ls: Locals, fields: Slot) -> Locals:
+  match part:
+    case Growing{at}: seen_locals(ls,fields,at)
+    case _: ls
+
 # The same for a part that opens with Retain. Only rows of the written record
 # have an address of this form.
 def retained_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
   match v:
     case Existing{i,RowData{stride,SliceAt{key,cols}},at}: Lasting{Existing{i,RowData{stride,SliceAt{key,cols}},at}}
-    case Lasting{address}: Lasting{address}
+    case Lasting{address}: Lasting{unseen(address)}
     case other: opened_slot(other,record,out)
 
 def retained_locals(ls: Locals, +record: Slot, +out: Slot) -> Locals:
@@ -11681,6 +11762,22 @@ def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow
 def borrowed_local(n: Nat, s: Stack, +ls: Locals, sp: Slot, fields: Slot) -> Flow:
   borrowed_row(get(ls,n),ls,s,sp,fields)
 
+# The same in the part of a push. The index is checked here too.
+def seen_row(v: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match v:
+    case Lasting{Existing{+i,RowData{+stride,SliceAt{key,Rows{base,width,cols,+rows}}},at}}:
+      Fork{Bool.and(Nat.is_eq(stride,width),Nat.is_lt(i,S.rows(rows))),
+        Run{ls,Push{Record{Nat.add(base,Nat.mul(i,stride)),at,RowData{stride,project(cols,S.row_at(rows,i))}},s},st},Trap{}}
+    case v: push(v,ls,s,st)
+
+def seen_local(n: Nat, s: Stack, +ls: Locals, st: State) -> Flow:
+  seen_row(get(ls,n),ls,s,st)
+
+def held_growing(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+  match i:
+    case Get{n}: seen_local(n,s,ls,st)
+    case i: held_ordinary(i,s,ls,st,m,budget)
+
 def held_borrow(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   match i st:
     case Get{n} Editing{sp,fields}: borrowed_local(n,s,ls,sp,fields)
@@ -11698,6 +11795,7 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
     case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
+    case Growing{at}: drive(~held_growing,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     # Outside a function with limits no loop has the form of a round mark:
     # its body would leave a value behind, which no valid module does.
     case _: drive(~held_ordinary,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
@@ -12216,7 +12314,7 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
       Walk{Active{f,part,top,room},code,rest,more}
     case Retain{+part,rest} code more:
       record = open_record(part,r,fields,room)
-      f : Flow = Run{retained_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
+      f : Flow = Run{shown_locals(part,retained_locals(ls,record,open_output(part,fields,room)),fields),opened_stack(s),open_state(part,fields,top,room)}
       Walk{Active{f,part,top,room},code,rest,more}
     case Rebind{+part,+i,+at,rest} code more:
       +record = open_record(part,r,fields,room)

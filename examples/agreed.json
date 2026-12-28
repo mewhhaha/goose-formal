@@ -29,5 +29,8 @@
   {"function": "cc_channel_target", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_number"]},
   {"function": "node_layout_aux", "module": "model.goose", "auto": true, "general": true, "partial": true},
   {"function": "cg_record_prefix", "module": "codegen.goose", "auto": true, "general": true, "partial": true, "known": ["cg_size", "node_extra_slot"]},
-  {"function": "cg_byte_record_bound", "module": "codegen.goose", "auto": true, "general": true, "partial": true, "known": ["cg_encoded_scalar", "cg_size", "node_extra_slot"]}
+  {"function": "cg_byte_record_bound", "module": "codegen.goose", "auto": true, "general": true, "partial": true, "known": ["cg_encoded_scalar", "cg_size", "node_extra_slot"]},
+  {"function": "check_flow_set", "module": "checker.goose", "auto": true, "partial": true},
+  {"function": "check_set_assigned", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_flow_set"]},
+  {"function": "check_set_narrowed", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_flow_set"]}
 ]
