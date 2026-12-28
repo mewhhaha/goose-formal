@@ -13850,7 +13850,8 @@ fn field_sequence(ir: IR, start: i64) -> bool {
     return false;
 }
 
-// Every action passes a byte buffer. Any other one needs the procedure rule.
+// Only inline byte writers. A call using another proof needs the
+// procedure rule to reserve space for that call.
 recursive fn only_bytes(ir: IR, start: i64) -> bool { return writes_bytes(ir, start, false); }
 
 // The same before a last statement that returns a number.
@@ -13865,7 +13866,8 @@ recursive fn writes_bytes(ir: IR, start: i64, number: bool) -> bool {
             for side in [n.right, n.third] {
                 if side >= 0 && !only_bytes(ir, ir.nodes[side].first) { return false; }
             }
-        } else if n.kind != N_CALL || !field_sequence(ir, id) { return false; }
+        } else if n.kind != N_CALL || !field_sequence(ir, id) ||
+                  known_reading(ir, ir.symbols[n.symbol].declaration) >= 0 { return false; }
         id = n.next;
     }
     return true;

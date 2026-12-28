@@ -1237,12 +1237,35 @@ four unused bytes separately.
 a 64-byte node, a 112-byte symbol and a 64-byte declaration into one
 240-byte frame. The destinations start at offsets 0, 64 and 176.
 `W.copy_row` checks that the destination is eight-byte aligned and
-the whole row fits in the frame. It keeps only the last copy's fields,
-so a load from a previous row faults unless the new copy supplies the
-requested field. [`shifted_lookup`](../src/Tables.bend) proves that each
-projected column appears at the destination offset plus its original
-byte offset. The depth test permits at most 130 active calls, requiring
-31,200 bytes of scratch space for the full bound.
+the whole row fits in the frame. [`shifted_lookup`](../src/Tables.bend)
+proves that each projected column appears at the destination offset
+plus its original byte offset. The depth test permits at most 130 active
+calls, requiring 31,200 bytes of scratch space for the full bound.
+
+When an immutable row is copied to a positive frame offset `base`,
+`W.row_prefix` also keeps earlier `Full32` cells at offsets `at` with
+`at + 4 <= base`. In `cc_queue_type` the 64-byte node precedes the
+112-byte symbol. The node's `first` and `left` indices at offsets 24
+and 36 therefore remain readable after copying the symbol at 64.
+An earlier four-byte cell starting at 61 would overlap by one byte.
+It is discarded even when the new row has no observed column there.
+The machine discards earlier pointers, other widths and any suffix of
+the old row. A copy to offset zero still replaces the entire projection.
+Mixed mutable-row staging keeps its separate replacement rule because
+the first cell determines its next write offset.
+
+[`CopyCases.bend`](../tests/CopyCases.bend) proves that the filter
+preserves a disjoint projected i32 and cannot change a lookup at or
+beyond the new base. It checks both loads in the node example, the
+symbol loads, and the behavior of overlapping and failed transfers.
+
+The [entry condition for `cc_queue_type`](../examples/loops/cc_queue_type.json)
+requires the input node to exist. It requires a symbol row only for a
+call with a nonnegative symbol index. Builtin 10 follows `first`, then
+the type's `element` links while the kind is 7. The condition rules out
+cycles and missing rows along that path. Builtins 11 through 13 follow
+`left` and then `first`, without reading the type table. Negative node
+links permit the early return of −1 on either path.
 
 For [life_alt_type](../examples/lifetimes/alt-type), `Lifetimes.roots`
 uses a header embedded at byte 64 of a 5048-byte root frame. Its type

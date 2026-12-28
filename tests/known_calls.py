@@ -23,7 +23,7 @@ PARTIAL = ROOT / "examples/known/partial.goose"
 # tests/wasm_functions.py runs these callers with the callees' real code.
 ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
 # These callers have full-memory checks in step_writers.mjs or record_writers.mjs.
-COMPILER = ENGINE | {"cg_resolve_pointer", "opt_collect_name",
+COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name",
                      "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
                      "cc_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays"}
 

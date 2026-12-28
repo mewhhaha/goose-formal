@@ -5653,7 +5653,10 @@ class Projection(KnownCalls, GeneralLoops):
                 for side in ("right", "third"):
                     if n[side] >= 0 and not self.only_bytes(list(chain(self.nodes, row(self.nodes, n[side])["first"]))):
                         return False
-            elif n["kind"] != 20 or not self.is_field_writer([n]):
+            elif (n["kind"] != 20 or not self.is_field_writer([n])
+                  or row(self.symbols, n["symbol"])["node"] in self.known):
+                # The procedure rule reserves space for each use of a
+                # separate writer proof, even for calls to the same writer.
                 return False
         return True
 
