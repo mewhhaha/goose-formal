@@ -264,7 +264,7 @@ class Rounds(Text):
     def show(self, term):
         if self.closing is not None and term.name == "Goose_3a_descend" and loop_body(term):
             return f"G.descend({self.show(term.args[0])}, {self.show(term.args[1])}, {self.closed.format(loop_number(self.closing, term.args[2]))})"
-        if term.name == "#" and self.apart is not None and not self.whole and self.LARGE <= term.args[0] < 1 << 14:
+        if term.name == "#" and self.pieces is not None and self.apart is not None and not self.whole and self.LARGE <= term.args[0] < 1 << 14:
             return self.number(term)
         kind = PIECES.get(term.name) or self.more.get(term.name)
         if self.pieces is not None and kind and term not in self.names and not self.closes(term) and term.name not in self.inline:
