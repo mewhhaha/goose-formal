@@ -7464,18 +7464,27 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
   observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
+# A row takes the place of row `i`, one column after the other.
+def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
+  match cells:
+    case Nil{}: xs
+    case S.Scalar{x} <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
+    # Large numbers wait for the table, as in a store of one column.
+    case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
+    case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
+
 # The frame holds every column of the row, in the order of the layout.
 # Only the first write may take this path, so no row is added and no cell
 # has changed. The staging area is empty again afterwards.
-def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fields: Slot,
-                xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
+def replace_row(st: State, size: Nat, at: Nat, +i: Nat, ls: Locals, s: Stack, fields: Slot,
+                +xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
   match st edit:
     case Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{+top,+mem,Building{+stride,1n,+layout,Unknown{},rows,cells,False{},Nil{}}}} Unknown{}:
       +size = size
       +at = at
       area : Workspace = Area{top,mem,Building{stride,1n,layout,layout,rows,Nil{},False{},Nil{}}}
       ok = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,1n,0n)),Nat.is_le(Nat.add(at,size),top)))
-      change : Slot = Existing{i,RowArgument{stride,S.materialize(ordered(cells,Nil{}))},0n}
+      change : Slot = Existing{i,Rows{0n,stride,Unknown{},placed_row(ordered(cells,Nil{}),i,xs,0n)},0n}
       Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
     case _ _: Trap{}
 
@@ -10787,14 +10796,6 @@ def whole_row(cols: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool:
       Bool.and(Bool.and(Nat.is_eq(off,at),Nat.is_eq(key,i)),whole_row(rest,Nat.add(at,column_size(w)),1n+i,stride))
     case Unknown{}: Nat.is_eq(at,stride)
     case _: False{}
-
-def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
-  match cells:
-    case Nil{}: xs
-    case S.Scalar{x} <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
-    # Large numbers wait for the table, as in a store of one column.
-    case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
-    case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
 
 def place_frame(cols: Slot, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
   +size = size

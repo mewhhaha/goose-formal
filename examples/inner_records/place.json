@@ -1,0 +1,4 @@
+[
+  {"function": "inner_place", "auto": true, "partial": true},
+  {"function": "inner_mark", "auto": true, "partial": true}
+]

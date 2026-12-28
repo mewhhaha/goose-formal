@@ -1079,7 +1079,9 @@ records is not modelled.
 
 The same rules hold for a slice of `bool`, `i32`, `i64`, `u32` or
 `u64`, listed in `integer_slices`. Each element is a row of one column,
-and any `bool` byte other than zero reads as true.
+and the caller supplies 0 or 1 in every `bool` byte. The compiled code
+can compare two such bytes directly, so another value would differ from
+the source.
 
 A slice can stand beside a record reference, as in
 [`life_isl_enc_cls_ord`](../examples/slice_queries/class_ordinal/LAWS.bend).

@@ -664,7 +664,9 @@ class Checked:
             behind = self.types[ty["element"]] if ty["kind"] == 7 else None
             require((behind or ty)["kind"] != 8 and not (behind and behind["kind"] == 6),
                     "a record or a slice behind a reference changes beside a name for a slice")
-        require(not {self.tokens[n["token"]]["text"] for n in stored if n["kind"] == 21} & {field[1] for _, field, _ in fields},
+        # A field of a record inside another one has a name of two parts. The store can name either.
+        last = lambda name: name.rpartition(".")[2]
+        require(not {last(self.tokens[n["token"]]["text"]) for n in stored if n["kind"] == 21} & {last(field[1]) for _, field, _ in fields},
                 "a slice with a name changes")
 
     def check_slot_helper(self, helper):

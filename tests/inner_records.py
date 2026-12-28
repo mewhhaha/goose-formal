@@ -28,6 +28,12 @@ WASM = {
         ("add a row that names the first one", "427f210a", "4200210a"),
         ("store the place as the count", "2002200837031120", "2002200837030420"),
         ("store the count as the first number", "200220083703290b0b", "200220083703210b0b")],
+    "inner_place": [
+        ("store the number behind the row", "2002370300200520023703082004", "2002370300200520023703102004"),
+        ("copy half of the row", "200420054110fc0a0000", "200420054108fc0a0000")],
+    "inner_mark": [
+        ("store one as the second number", "2005420037030820", "2005420137030820"),
+        ("copy half of the row", "200420054110fc0a0000", "200420054108fc0a0000")],
 }
 REFUSED = """
 struct Leaf { count: i64, last: i64 }
@@ -131,8 +137,9 @@ def refused(work, compiler):
 
 
 def verify():
-    output = subprocess.check_output(
-        [ROOT / "gooxedo", "batch", FOLDER / "inner.goose", FOLDER / "plan.json", "--wasm", "-O2"], text=True)
+    output = "".join(subprocess.check_output(
+        [ROOT / "gooxedo", "batch", FOLDER / program, FOLDER / plan, "--wasm", "-O2"], text=True)
+        for program, plan in (("inner.goose", "plan.json"), ("place.goose", "place.json")))
     receipts = [Path(line) for line in output.splitlines() if line.endswith("receipt.json")]
     assert len(receipts) == len(WASM)
     for path in receipts:

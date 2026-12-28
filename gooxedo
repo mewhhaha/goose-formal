@@ -1483,7 +1483,7 @@ def state_scope(receipt, captured):
             receipt["assumptions"].append(
                 "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
-                "and 8 for i64 or u64. Any bool byte other than zero reads as true.")
+                "and 8 for i64 or u64. Every bool byte is 0 or 1.")
         if captured.row_slices:
             receipt["assumptions"].append(
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
