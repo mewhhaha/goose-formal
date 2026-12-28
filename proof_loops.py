@@ -59,6 +59,13 @@ WRITTEN = {".Semantics_3a_Field": "S.Atom", ".Goose_3a_Bind": "G.Env", "Semantic
            ".Goose_3a_Step": "G.Expr"}
 
 
+# Traversing a linked table repeats the current environment, the checked
+# lookup and the value containing the next link in many call conditions.
+LINKS = {**WRITTEN, ".Semantics_3a_Pair": "S.Atom",
+         **dict.fromkeys(("Goose_3a_execute", "Semantics_3a_member", ".Semantics_3a_Good",
+                          "Semantics_3a_apply:column", "Semantics_3a_binary__with", "Semantics_3a_stage"), "S.Value")}
+
+
 # Large literals in a fill proof are repeated as unary integers in the kernel.
 FILLING = {**WRITTEN, "#": "Nat", "Bits_3a_masked": "Nat"}
 
@@ -778,6 +785,10 @@ class Loop(Search):
         self.text = Rounds(self.params, prefix, plan.local, plan.book.types)
         self.text.spelled = Rounds.whole or plan.alone and not inside
         self.text.sharing = plan.narrow and not self.text.spelled
+        if plan.linked_calls and prefix.startswith("calls"):
+            self.text.LONG = 178
+            self.text.lighten()
+            self.text.heavy = {**self.text.heavy, **LINKS}
         self.lemmas = lemmas
         # The loops whose induction hypothesis is available.
         self.around = inside
@@ -2867,6 +2878,7 @@ class Plan:
         # The same for each step on its own, and names for the loops in the steps before them. The answers of
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
+        self.linked_calls = False
         # Whether the loops of a writer have values of their own.
         self.several = False
         self.filling = self.nested_fill = False
@@ -3050,10 +3062,51 @@ def induct(plan, name, params, left, right, kind, source=None):
             goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first, origin=search.text)
             if helper:
                 before.append(helper)
+    if name == "calls" and plan.linked_calls and whole[1].name == proof_guards.DECIDE:
+        goal, before, proof = same_checked(plan, params, search, formal, whole, ends, goal, proof)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
              for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
     return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers, *before,
                         f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"])
+
+
+def same_checked(plan, params, search, formal, whole, ends, goal, proof):
+    """Expose the entry to a checked table walk one binding at a time.
+
+    The induction starts with the reduced tree. Comparing it directly
+    with G.eval(K.enforce(...)) unfolds the whole walk and every lookup
+    on the first step. Prove the expansion and the initial bindings
+    separately, then transport just the checked side of the equality.
+    """
+    raw, decision = whole
+    assert decision.name == proof_guards.DECIDE and decision.args[-1] == raw
+    checked = decision.args[1]
+    result = ends[1].args[1]
+    assert plan.normal(checked) == result
+    tree, inputs, policy = checked.args
+    prepared = Term("Goose_3a_prepare", (tree, inputs))
+    expanded = plan.normal(prepared)
+    reached = search.text.show(result)
+    show = Rounds({}, "", "").show
+    opened = Term("Goose_3a_execute", (var("_"), inputs, policy))
+    names = ", ".join(params)
+    args = ", ".join([*params, *plan.given.values()])
+    given = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    laws = [
+        f"def checked_calls({formal}) ->\n  {goal}:\n  {proof}",
+        *proof_unfolding.expanded("checked_expanded", params, tree, inputs, expanded, plan.normal, show),
+        *proof_unfolding.reached("checked_reached", params, expanded, inputs, policy, reached,
+                                 plan.normal, show, once=True),
+        f"def checked_entered({given}) ->\n  {{{show(checked)} == {reached} : S.Value}}:\n"
+        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},checked_expanded({names})) :\n"
+        f"    {{{show(opened)} == {reached} : S.Value}}\n"
+        f"  checked_reached({names})",
+    ]
+    wrapped = f"{{{show(raw)} == {show(decision)} : S.Value}}"
+    transport = f"{{{show(raw)} == {show(replace(decision,checked,var('_')))} : S.Value}}"
+    proof = (f"%Equal.sym(S.Value,{show(checked)},{reached},checked_entered({names})) :\n"
+             f"    {transport}\n  checked_calls({args})")
+    return wrapped, laws, proof
 
 
 def entered(plan, name, params, outer, given, whole, ends, query, kind, source, search, proof):
@@ -4468,6 +4521,11 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
     plan.narrow = bool(capture.known and eligible(capture))
+    # A probe before a loop needs no sharing with the loop's call step.
+    plan.linked_calls = (plan.narrow and "Semantics_3a_ready" in book.opaque
+                         and any(loop.name == ".Goose_3a_LimitedRows" and
+                                 any(t.name == ".Goose_3a_Call" for t in terms(loop))
+                                 for loop in terms(plan.normal(Term("Capture_3a_tree")))))
     if plan.filling:
         # Keep the whole scan out of each statement about a value
         # on the way from the sizing loop to that scan.
@@ -4493,7 +4551,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         plan.given, Rounds.inputs, plan.hidden, plan.digits, book.writers, book.instructions = before
         plan.alone = plan.long = False
         same = induct(plan, "same", params, model, answer, result, source(exact))
-    if plan.narrow:
+    # The call induction refers to the same checked table lookups.
+    # Emit their names only after both inductions have used them.
+    if plan.narrow and not plan.linked_calls:
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None
     plan.alone = False
@@ -4508,6 +4568,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
     elif contracts and contracts.calls:
         checked = guards(plan, params, source, present, allowed if condition else None)
+    if plan.linked_calls:
+        same = "\n\n".join([Rounds.written(), same])
+        Rounds.pieces = None
     # Without the total statement nothing says when the source has an answer.
     try:
         answers = "" if partial else induct(plan, "answers", params, total, Term(".True"), "Bool")
