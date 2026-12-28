@@ -2465,5 +2465,18 @@
   {"function": "cg_sp_load64", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_load64.json"},
   {"function": "cg_resolve_pointer", "module": "codegen.goose", "auto": true, "known": ["wb_u"]},
   {"function": "ws_pack", "module": "codegen.goose", "auto": true, "contracts": "step_writers/ws_pack.json"},
-  {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_mark_regions.json"}
+  {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_mark_regions.json"},
+  {"function": "opt_kill_mutable_arrays", "module": "optimizer.goose", "auto": true, "contracts": "known/opt_kill_mutable_arrays.json", "known": ["+opt_kill_mutable_arrays_only"]},
+  {"function": "cc_indirect", "module": "codegen_c_storage.goose", "auto": true, "contracts": "known/cc_indirect.json", "known": ["cc_frame_size"]},
+  {"function": "cc_run_skip", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_skip.json", "known": ["cc_number"]},
+  {"function": "cc_run_writer", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_run_writer.json", "known": ["cc_number"]},
+  {"function": "cc_image_padding", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_image_padding.json", "known": ["cc_number"]},
+  {"function": "cg_emit_in_span", "module": "codegen.goose", "auto": true, "contracts": "known/cg_emit_in_span.json", "known": ["cg_get", "wb_signed_op"]},
+  {"function": "life_mark_cell_read", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark-cell-read", "contracts": "lifetimes/mark-cell-read/conditions.json"},
+  {"function": "life_bump_gval_cell", "module": "checker_lifetimes.goose", "proofs": "lifetimes/bump-gval-cell", "contracts": "lifetimes/bump-gval-cell/conditions.json"},
+  {"function": "check_binding_at", "module": "checker.goose", "auto": true, "general": true, "contracts": "loops/check_binding_at.json"},
+  {"function": "check_mark_literal_binding", "module": "checker.goose", "auto": true, "contracts": "loops/check_mark_literal_binding.json"},
+  {"function": "check_interval_at", "module": "checker.goose", "auto": true, "general": true, "contracts": "loops/check_interval_at.json"},
+  {"function": "cc_transfer_width", "module": "codegen_c_threads.goose", "auto": true, "contracts": "known/cc_transfer_width.json", "known": ["cc_region_width"]},
+  {"function": "cc_map_value", "module": "codegen_c.goose", "auto": true, "contracts": "known/cc_map_value.json", "known": ["cc_number", "cc_region_width"]}
 ]

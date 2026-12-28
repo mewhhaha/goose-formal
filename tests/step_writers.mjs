@@ -197,12 +197,13 @@ function append(p, parent, child) {
   owner.last = word(last);
 }
 // The width of a region. A struct or an enum needs the layout of all its fields and is left out.
+class WidthLimit extends Fault {}
 function width(p, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new WidthLimit(); // The type contains itself.
   if (id < 0n || id >= BigInt(p.types.length)) return 0n;
   const type = p.types[Number(id)], done = 1n << 20n;
   if (type.cc_memo_id === id && type.cc_memo_flags & done) return type.cc_region_width_cache;
-  if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+  if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new WidthLimit();
   // Whether the type is an image is kept in two bits.
   const memo = (keep, bits) => {
     if (type.cc_memo_id !== id) Object.assign(type, {cc_memo_id: id, cc_memo_flags: 0n});
@@ -219,7 +220,7 @@ function width(p, id, depth = 0) {
   else if (type.kind === TY_TUPLE) {
     let turns = 0;
     for (let field = type.first; field >= 0n; field = at(p.nodes, field).next) {
-      if (++turns > 20) throw new Fault(); // It never ends.
+      if (++turns > 20) throw new WidthLimit(); // It never ends.
       result += width(p, at(p.nodes, field).type_id, depth + 1);
     }
   }
@@ -229,10 +230,13 @@ function width(p, id, depth = 0) {
   return result;
 }
 
+// A recursive layout beyond this small oracle is distinct from a reached bad read.
+class FrameLimit extends Fault {}
+
 // The nodes of a list, which are linked by numbers.
 function* linked(p, id) {
   for (let turns = 0; id >= 0n; id = at(p.nodes, id).next) {
-    if (++turns > 20) throw new Fault(); // It never ends.
+    if (++turns > 20) throw new FrameLimit(); // It never ends.
     yield at(p.nodes, id);
   }
 }
@@ -300,13 +304,13 @@ function recalled(p, id, shift, compute) {
 // Whether the size of a type is known, but not that of its value.
 function oneImage(p, id) {
   const known = own(p, id) & 3n;
-  if (!known) throw new Fault();
+  if (!known) throw new FrameLimit();
   return known === 2n;
 }
 const imageType = (p, id) => recalled(p, id, 2n, type => {
   if (type.kind === TY_ARRAY) return type.array_kind === A_VAR || type.array_kind === A_LIMITED && type.count < 0n;
   if (type.kind !== TY_STRUCT && type.kind !== TY_ENUM || !oneImage(p, id)) return false;
-  if (type.kind === TY_STRUCT) throw new Fault();
+  if (type.kind === TY_STRUCT) throw new FrameLimit();
   return true;
 });
 function selfRun(p, id) {
@@ -314,15 +318,15 @@ function selfRun(p, id) {
   const type = at(p.types, id);
   return type.kind === TY_ARRAY && type.array_kind === A_GROW && recalled(p, type.element, 4n, element => {
     if (element.kind !== TY_STRUCT || !oneImage(p, type.element)) return false;
-    throw new Fault();
+    throw new FrameLimit();
   });
 }
 const tailStruct = (p, id) => recalled(p, id, 24n, type => {
-  if (type.kind === TY_STRUCT) throw new Fault();
+  if (type.kind === TY_STRUCT) throw new FrameLimit();
   return false;
 });
 function frameSize(p, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (id < 0n || id >= BigInt(p.types.length)) return 0n;
   const type = at(p.types, id), done = 1n << 21n;
   if (own(p, id) & done) return type.cc_frame_size_cache;
@@ -330,7 +334,7 @@ function frameSize(p, id, depth = 0) {
   if (imageType(p, id)) size = 24n;
   else if (selfRun(p, id)) size = 32n;
   else {
-    if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+    if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new FrameLimit();
     if (tailStruct(p, id)) size = word64(8n + frameSize(p, at(p.nodes, type.tail).type_id, depth + 1));
     else if (type.kind !== TY_TUPLE) size = type.size;
     else for (const field of linked(p, type.first)) {
@@ -806,7 +810,7 @@ const UPDATES = {
     constant(f, low, false);
     if (low === high) { f.code.push(0x46n); return; }
     f.code.push(0x6bn);
-    constant(f, exact(high - low), false);
+    constant(f, word64(high - low), false);
     f.code.push(0x4dn);
   },
   cg_sp_call_fix([m, f], path, head, length, before, now, guarded, at) {
@@ -1613,11 +1617,18 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
-  if (slots || saves || abort) counts.outside = 0;
+  const span = name === "cg_emit_in_span";
+  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
+  const epochs = name === "life_bump_gval_cell";
+  const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
+  const frameCaller = !partial && name === "cc_indirect";
+  const sizes = [4096n, 4097n, -1n];
+  if (frameCaller || widthCaller) counts.unmodeled = 0;
+  if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
   const notes = new Set();
-  const rootMarks = new Set();
+  const rootMarks = new Set(), cellMarks = new Set();
   const contentsPaths = new Set();
   const outcomes = new Set();
   // The compiled code names a module variable by its address.
@@ -1707,6 +1718,18 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       f.params = (1n << 31n) - 1n - BigInt(f.locals.length);
       f.record_events = flags.cg_dynamic_heap = 1n;
     }
+    // Choose the size of a cached frame independently of the size of its type.
+    // The other cache entries rule out a special calling convention.
+    const size = frameCaller && model[0].types.length ? sizes.shift() : undefined;
+    if (size !== undefined) {
+      args ??= draw();
+      args[0] = 0n;
+      Object.assign(model[0].types[0], {
+        kind: TY_TUPLE, first: -1n, size: 8n, length_storage: 0n,
+        cc_memo_id: 0n, cc_memo_flags: 4n | 1n << 10n | 1n << 21n | 1n << 24n,
+        cc_frame_size_cache: size,
+      });
+    }
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
     if (stack) {
@@ -1742,8 +1765,34 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     // Keep checking wrapped answers and all memory even when the base
     // is a sentinel or the index of the next insertion could overflow.
-    const outside = outsideSlot || abort && (model[0].abort_base < 0n ||
+    let outside = outsideSlot || abort && (model[0].abort_base < 0n ||
       model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (span) {
+      const diff = args[1] - args[0], slot = model[0].coro_state;
+      if (word(slot) !== slot) outcomes.add("slot");
+      if (word64(diff) !== diff) outcomes.add("overflow");
+      outside ||= word(slot) !== slot || word64(diff) !== diff;
+      if (!outside) outcomes.add(diff === 0n ? "equal" : "range");
+    }
+    if (serialWriter) {
+      const increments = name === "cc_run_writer" ? 2n : args[1] > 0n ? 1n : 0n;
+      outside ||= model[0].serial + increments >= 1n << 63n;
+    }
+    if (epochs) {
+      const [{discovery, gcell_val_epoch, gcell_any_val_epoch}] = model;
+      if (discovery) outcomes.add("discovery");
+      else if (args[0] < 0n) outcomes.add("negative");
+      else {
+        // Only the active branch needs space. Keep the extreme indices on skipped calls.
+        if (args[0] >= BigInt(ROOM)) args[0] = BigInt(ROOM - 1);
+        outside ||= gcell_any_val_epoch === (1n << 63n) - 1n;
+        const i = Number(args[0]);
+        if (!outside) {
+          outcomes.add(i < gcell_val_epoch.length ? "overwrite" : i === gcell_val_epoch.length ? "append" : "gap");
+          if (i === ROOM - 1) outcomes.add("last");
+        }
+      }
+    }
     if (!outside && (abort || name === "check_note_literal_use")) {
       const match = abort
         ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
@@ -1757,6 +1806,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const opCount = name === "wchk_note_op_fn" ? model[0].watch_chk_op_recs.length : undefined;
     const oldIds = name === "wchk_note_op_fn" ? model[0].watch_chk_op_by_sym.length : undefined;
     const oldMarks = name === "life_mark_root_read" ? model[0].root_read_act.length : undefined;
+    const oldCells = name === "life_mark_cell_read" ? model[0].cell_read_act.length : undefined;
     const before = name === "life_set_contents" && {
       epoch: model[0].held_epoch, dirty: model[0].cls_self_dirty,
       published: model[0].dirty_groots.length, stamps: model[0].root_stamps.length,
@@ -1772,13 +1822,19 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       else if (c.dep_used === BigInt(c.dep_edges.length)) outcomes.add("overflow");
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
     }
+    const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
     let answer, fault = false;
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
+      // Omitted layouts and the width model's traversal limits say
+      // nothing about Wasm. A dangling tuple link must still trap.
+      if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
+      if (frameCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
+    if (size !== undefined) assert.equal(answer, Number(size > 4096n));
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
@@ -1797,6 +1853,20 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
     assert.equal(Buffer.compare(memory, expected), 0, `${name}(${args}) left other memory`);
+    if (widthCaller) {
+      const zero = name === "cc_transfer_width" ? answer === 1n : model[1].serial === priorSerial;
+      outcomes.add(zero ? "zero" : "nonzero");
+      // A checked increment would overflow. Wasm must still match the wrapped result.
+      outside ||= !zero && priorSerial === (1n << 63n) - 1n;
+    }
+    if (oldCells !== undefined) {
+      const [l] = model, [cell] = args;
+      if (l.cell_read_act.length > oldCells) {
+        cellMarks.add(cell === 0n ? "zero" : "grow");
+      } else if (l.cls_act > 0n && !l.cls_self_dirty && cell >= 0n && l.cells[cell].frame === l.island) {
+        cellMarks.add("in place");
+      }
+    }
     if (oldMarks !== undefined && model[0].root_read_act.length > oldMarks) {
       const {roots, island} = model[0];
       const {frame, class_frame} = roots[Number(args[0])];
@@ -1821,7 +1891,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     else counts.returns++;
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
-  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency", "life_fp_map_clear"].includes(name);
+  const indexed = linked || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
+                             "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read"].includes(name);
+  if (span) {
+    assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
+    assert(!counts.faults && counts.returns >= 18000);
+  }
+  if (epochs) assert.deepEqual(outcomes, new Set(["discovery", "negative", "overwrite", "append", "gap", "last"]));
+  if (serialWriter || epochs) assert(counts.outside > 0 && !counts.faults && counts.returns >= 19000);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
   if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");
@@ -1835,7 +1912,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
   const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation", "cg_canonical_address"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
-  const least = partial || indexed || total ? LEAST[name] ?? 19000 : 500;
+  if (widthCaller) {
+    assert.deepEqual(outcomes, new Set(["zero", "nonzero"]));
+    assert(counts.unmodeled > 0 && counts.faults > 0);
+  }
+  if (frameCaller) {
+    assert(!sizes.length && counts.unmodeled > 0 && counts.faults > 0);
+  }
+  const least = partial || indexed || total || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {
     assert.equal(pathCases.size, 5);
     assert.equal(counts.returns, 20000);
@@ -1843,6 +1927,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "wchk_note_op_fn") {
     assert.deepEqual(notes, new Set(["inactive", "negative", "duplicate", "vacant", "end", "gap"]));
     assert(counts.faults > 100 && counts.returns > 18000);
+  }
+  if (name === "life_mark_cell_read") {
+    assert.deepEqual(cellMarks, new Set(["zero", "grow", "in place"]));
   }
   if (name === "life_mark_root_read") {
     assert.deepEqual(rootMarks, new Set(["frame", "class_frame"]), "each frame must independently trigger growth");

@@ -1,0 +1,8 @@
+[
+  {"function": "cg_emit_in_span", "requires":
+    ["&&",
+      ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", ["field", "f", "coro_state"]]],
+      ["if", ["==", "lo", "hi"], true, ["sub-safe", "hi", "lo"]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]}
+]

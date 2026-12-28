@@ -1,0 +1,12 @@
+[
+  {"function": "check_mark_literal_binding", "requires":
+    ["while", ["item", "at"], ["field", "c", "binding_work"],
+      [["field", "bindings", "first"], 0],
+      ["&&", ["signed>=", "item", 0],
+        ["&&", ["<", "item", ["len", ["field", "c", "binding_work"]]],
+          ["!=", ["cell", ["field", "c", "binding_work"], "item", "parameter"], "parameter"]]],
+      [["cell", ["field", "c", "binding_work"], "item", "next"], ["i64.add", "at", 1]],
+      ["add-safe", "at", 1],
+      ["if", ["signed>=", "item", 0],
+        ["<", "item", ["len", ["field", "c", "binding_work"]]], true]]}
+]

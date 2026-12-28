@@ -1,0 +1,9 @@
+[
+  {"function": "check_binding_at", "requires":
+    ["while", ["item", "at"], ["field", "c", "binding_work"],
+      [["field", "list", "first"], 0],
+      ["&&", ["signed>=", "item", 0], ["signed<", "at", "index"]],
+      [["cell", ["field", "c", "binding_work"], "item", "next"], ["i64.add", "at", 1]],
+      ["&&", ["<", "item", ["len", ["field", "c", "binding_work"]]], ["add-safe", "at", 1]],
+      ["<", "item", ["len", ["field", "c", "binding_work"]]]]}
+]

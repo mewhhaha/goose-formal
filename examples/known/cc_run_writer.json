@@ -1,0 +1,7 @@
+[
+  {"function": "cc_run_writer", "requires":
+    ["&&",
+      ["add-safe", ["field", "f", "serial"], 1],
+      ["add-safe", ["i64.add", ["field", "f", "serial"], 1], 1]]},
+  {"function": "cc_ref_temp", "requires": ["add-safe", ["field", "f", "serial"], 1]}
+]

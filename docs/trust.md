@@ -1881,6 +1881,22 @@ in the new rows. The update then stores the activity at the selected index. Ever
 mark is preserved. The witness for the entry conditions starts with two roots and no marks
 and takes the growth path.
 
+[`life_mark_cell_read`](../examples/lifetimes/mark-cell-read) permits cell zero.
+The cell index must be in bounds and both tables must have fewer than 2³² rows.
+Only the cell's own frame is compared with the island. With a matching frame,
+a positive activity and a clear dirty flag, a missing mark grows the table to
+the cell count. The update stores the activity at that cell and preserves
+every other existing mark. Both proofs use the same
+[growth and store lemmas](../src/ReadMarks.bend).
+
+[`life_bump_gval_cell`](../examples/lifetimes/bump-gval-cell) leaves the record
+unchanged during discovery and for a negative cell. Otherwise the global
+epoch and the selected cell both receive the incremented epoch. Only a
+missing cell causes growth, with zeroes in any gap. Both additions must be
+safe, the old row count must be nonnegative as an i64 and the requested
+length must fit in a u32. These bounds apply only to the updating branch.
+The runtime comparison supplies space for the new length.
+
 [`life_set_contents`](../examples/lifetimes/set-contents) takes a nonnegative root
 index in bounds. Both the index and the new contents must fit signed 32 bits.
 The read and stamp lengths must fit signed 64 bits, the incremented index must
@@ -2621,6 +2637,27 @@ the two proofs. The summary doesn't count a caller whose function has no
 proof in the archive, or only a partial one while the caller claims a full
 proof.
 
+The [compiler plan](../examples/compiler.json) uses this rule for writers
+with the following entry conditions.
+
+* [`cc_run_skip`](../examples/known/cc_run_skip.json) reads the element type
+  only at a valid index in the type table. It passes the output including
+  `g_self_skip_` to `cc_number`.
+* [`cc_run_writer`](../examples/known/cc_run_writer.json) needs two signed
+  increments of the serial number. `cc_ref_temp` receives the value after
+  the first increment.
+* [`cc_image_padding`](../examples/known/cc_image_padding.json) needs one
+  increment for positive padding. Zero or negative sizes return without
+  consuming a number.
+* [`cg_emit_in_span`](../examples/known/cg_emit_in_span.json) checks the
+  event position and coroutine slot before `cg_get`. Distinct endpoints
+  also need a signed difference that fits in 64 bits.
+
+The [entry tests](../tests/step_entries.py) evaluate the conditions in the
+exported proofs. The [runtime tests](../tests/step_writers.mjs) compare
+the bytes with the compiled functions and count cases outside the stated
+bounds separately.
+
 A [partial proof](#proofs-without-the-total-statement) can use another
 function's full proof too. That proof shows for all inputs that the code
 gives every answer of its source, also where the entry condition fails, so
@@ -2869,17 +2906,24 @@ these give totality and the wrapped sum for every pair of inputs.
 The [controls](../tests/word_loops.py) change the bound in both
 directions, the carry, the step and the exit.
 
-A counted walk can return an input row by value. In `check_binding_at`
-and `check_interval_at`, each round follows a link and increments a
-counter. After the loop, the function indexes the table once more and
-returns all columns of that row. Both proofs use one more round than
-there are input rows, including the final test. The requested index
-can exceed that bound, the links can cycle, or the final subscript can
-be invalid. These are [partial proofs](../examples/agreed.json), with
-agreement only where the bounded source gives an answer. The
-[tests](../tests/counting_rows.py) change the limit, step, exit and
-final copy, and [run both bodies](../tests/counting_rows.mjs) with
-cyclic and terminating chains.
+A counted walk can return an input row by value. `check_binding_at`
+and `check_interval_at` start at `list.first`. Their [entry conditions](../examples/loops)
+check every row used to read `next`, each counter increment and the
+row copied after the loop. A nonpositive index returns the first row
+if it exists. The input table supplies one round per row plus the final
+test. A cycle is allowed when the requested index is reached in time.
+A missing row or an exhausted budget gives no permission to call the
+function. The [tests](../tests/counting_rows.py) check both admitted and
+rejected inputs and change the limit, step, exit and final copy. They
+[run both bodies](../tests/counting_rows.mjs) on cyclic and terminating chains.
+
+[`check_mark_literal_binding`](../examples/loops/check_mark_literal_binding.json)
+walks the same binding table but stops at the first matching parameter.
+It sets the literal flag only if the matching row lies at or beyond the
+typed prefix. The walk can end at a negative link. A missing row on the
+path fails the condition, but a bad link after a match is never followed.
+The [tests](../tests/literal_binding.py) check every row on return, including
+unchanged flags on other matches.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
 meaning with native runs, including programs that have to fault and loops

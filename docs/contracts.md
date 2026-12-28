@@ -1443,6 +1443,13 @@ must stay below 2^63, so no partial sum overflows. Unlike the other ranked
 conditions this one reads cached frames, because a stale frame can hold
 any number.
 
+The [indirect passing test](../examples/known/cc_indirect.json) requires
+this rank only for arrays, structs, enums and tuples. Missing type IDs
+and other kinds return false without a frame query. For a composite,
+the caller compares the signed answer with 4096 and keeps the returned
+type table on both sides of that threshold. The proof covers arbitrary
+answers for the requested program and type, including stale cache values.
+
 | Step | Proof |
 | --- | --- |
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
@@ -1549,6 +1556,15 @@ below 2³¹. This can exclude paths with cancellation or early returns.
 A direct hit can return −2³¹. The graph checks still apply on hits.
 The contract describes existing cache contents. A caller relying on
 agreement with a fresh computation must separately establish validity.
+
+Two callers require this same rank before asking for a width. Their
+conditions use the answer for the actual program tables and type ID.
+The [transfer width](../examples/known/cc_transfer_width.json) adds one,
+so the answer must permit that signed addition. A real admitted width
+fits an i32, but the caller's proof ranges over arbitrary answer lists.
+The [map writer](../examples/known/cc_map_value.json) needs a spare serial
+number only when the width is nonzero. A zero width leaves the output
+and serial unchanged, even if the serial has reached 2⁶³−1.
 
 From the repository root with the [pinned tools](../README.md#prove-a-standard-library-function)
 and `SELFHOST` set to the compiler's selfhost directory, run

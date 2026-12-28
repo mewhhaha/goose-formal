@@ -47,6 +47,13 @@ def check_group(report, module, archive):
         assert calls["conditional"] == 7 and calls["pairs"] == 28
 
 
+def writer_pair(folder, archive):
+    import known_calls
+    members = {fn["function"]: modulecheck.member(folder, fn["root"]).parent for fn in archive["functions"]}
+    with tempfile.TemporaryDirectory() as work:
+        known_calls.writers(members["cc_run_skip"], members["cc_number"], Path(work))
+
+
 def wrong_opcodes(checkout, report):
     # Change both the event and the actual emission. The compiler stays
     # type correct and the two outputs still agree with each other.
@@ -181,6 +188,8 @@ def check(path):
         checks = [(open_calls.check, source), (diagnostic_call.check, module.parent),
                   (record_diagnostic.check, module.parent), (table_parameters.check, source), *checks,
                   (bitmap_runtime.check, module), (line_count.check, module.parent)]
+        if "cc_run_skip" in report["functions"]:
+            checks.append((writer_pair, module.parent, archive))
     checks.append((altered_reports, report, checkout))
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

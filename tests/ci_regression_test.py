@@ -123,7 +123,7 @@ class PartialProofs(unittest.TestCase):
               patch.object(check, "batch", batch), patch.object(check, "run") as node,
               patch("read_rehash.check") as rehash, patch("list_rehash.check") as rebuild,
               patch("counting_rows.check") as counted, patch("fresh_remove.check") as fresh,
-              patch("known_calls.writers", return_value=(0, 0)) as forged, patch.object(check, "print", create=True)):
+              patch("known_calls.writers") as forged, patch.object(check, "print", create=True)):
             work = Path(tmp)
             for i in range(check.AGREED_PARTS):
                 ci.GROUPS[f"regression-agreed-{i + 1}"][0](work)
@@ -139,12 +139,32 @@ class PartialProofs(unittest.TestCase):
             self.assertCountEqual(dependencies, expected - own.keys())
             rehash.assert_called_once_with(work / "life_reads_rehash")
             rebuild.assert_called_once_with(work / "life_list_rehash")
-            self.assertCountEqual([c.args[0].name for c in counted.call_args_list],
-                                  ["check_binding_at", "check_interval_at"])
+            counted.assert_not_called()
             fresh.assert_called_once_with(work / "lin_fresh_remove")
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
-            forged.assert_called_once_with(work / "cc_run_skip", work / "cc_number", work)
+            forged.assert_not_called()
+
+    def test_counting_rows_use_full_plan(self):
+        for name in ("check_binding_at", "check_interval_at"):
+            with (self.subTest(name=name), patch("counting_rows.check") as counted,
+                  patch.object(check, "run") as node):
+                row = self.compiler[name]
+                self.assertTrue(row["general"] and row["auto"] and row["contracts"])
+                self.assertNotIn("partial", row)
+                folder = Path(name)
+                check.compiler_runtime(name, folder)
+                counted.assert_called_once_with(folder)
+                node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
+
+    def test_writer_pair_uses_assembled_members(self):
+        import compiler
+        archive = {"functions": [{"function": "cc_number", "root": 3},
+                                 {"function": "cc_run_skip", "root": 7}]}
+        with patch("known_calls.writers") as forged:
+            compiler.writer_pair(Path("joined"), archive)
+        forged.assert_called_once()
+        self.assertEqual(forged.call_args.args[:2], (Path("joined/function-7"), Path("joined/function-3")))
 
     def test_batch_forwards_proof_timings_but_not_other_output(self):
         timing = "case-ns bend proof:fixture 123"

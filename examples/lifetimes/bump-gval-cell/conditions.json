@@ -1,0 +1,9 @@
+[
+  {"function": "life_bump_gval_cell", "requires":
+    ["if", ["&&", ["!", ["field", "l", "discovery"]], ["signed>=", "cell", 0]],
+      ["&&", ["add-safe", ["field", "l", "gcell_any_val_epoch"], 1],
+      ["&&", ["add-safe", "cell", 1],
+      ["&&", ["signed>=", ["len", ["field", "l", "gcell_val_epoch"]], 0],
+             ["<=", ["i64.add", "cell", 1], 4294967295]]]],
+      true]}
+]

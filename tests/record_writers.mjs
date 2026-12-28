@@ -111,14 +111,16 @@ const UPDATES = {
     UPDATES.opt_kill_eq_mutable_only(bs);
   },
   opt_kill_mutable_arrays(bs) {
-    for (const name of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen"]) bs[name] = BigInt.asIntN(64, bs[name] + 1n);
+    more(bs, "mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen");
     UPDATES.opt_kill_mutable_arrays_only(bs);
   },
   check_mark_literal_binding(c, list, parameter, typed) {
     let at_ = 0n;
     for (let item = list.first; item >= 0n; item = at(c.binding_work, item).next, at_++) {
-      if (at_ > 9n) throw new Outside(); // The chain never ends.
       const row = at(c.binding_work, item);
+      // The table is unchanged until the first match. A repeated row
+      // before a match therefore means the chain never terminates.
+      if (at_ >= BigInt(c.binding_work.length)) throw new Outside();
       if (row.parameter !== parameter) continue;
       if (at_ >= typed) row.literal = 1n;
       return;
@@ -328,7 +330,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
   const checked = records.length > 1 ? records : records[0];
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
-  let shared = 0;
+  let shared = 0, validPrefixes = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
     let next = tables;
@@ -363,6 +365,14 @@ export function recordWriter(name, call, instance, signature, wasm) {
       });
       next += rows * stride + 13;
     }
+    if (name === "opt_kill_mutable_arrays" && run % 2 === 0) {
+      // Draw a valid prefix in each table together. Keep the independent
+      // draws for invalid counts and signed overflow on any generation.
+      const [bs] = models;
+      for (const [length, table] of [["glen", "guards"], ["alen", "aliases"], ["mlen", "mins"], ["elen", "eqs"]]) {
+        bs[length] = BigInt(pick(1 + bs[table].length));
+      }
+    }
     assert(next < tables + 9000 && next < memory.length);
     for (const [type, pos, read] of places) store(memory, type, pos, read());
     if (signature.keyed?.length) {
@@ -392,8 +402,21 @@ export function recordWriter(name, call, instance, signature, wasm) {
     });
     assert.equal(Buffer.compare(memory, before), 0, `${name}(${args}) left other memory`);
     counts.returns++;
+    // Independent draws may also return with a negative count. Only the
+    // coupled draws guarantee that all four prefixes satisfy the guard.
+    if (name === "opt_kill_mutable_arrays" && run % 2 === 0) validPrefixes++;
   }
   if (signature.keyed?.length && layouts.flatMap(l => l.observed).filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
+  if (name === "opt_kill_mutable_arrays") {
+    assert(counts.outside && counts.faults && validPrefixes >= 9500);
+    for (const key of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen", "glen", "alen", "mlen", "elen"]) {
+      assert(changed.has(key), key);
+    }
+  }
+  if (name === "check_mark_literal_binding") {
+    assert(counts.outside && counts.faults && counts.returns >= 5000);
+    assert.deepEqual(changed, new Set(["binding_work.literal"]));
+  }
   assert(counts.returns >= 500, `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts, "and changed", [...changed].sort().join(", "));
 }

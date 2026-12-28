@@ -1290,7 +1290,7 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
-    elif name == "life_mark_root_read":
+    elif name in ("life_mark_root_read", "life_mark_cell_read"):
         import root_read
         root_read.check(folder)
     elif name == "life_set_contents":
@@ -1757,14 +1757,23 @@ def compiler_runtime(name, folder):
         walk_set.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
     else:
-        if name == "coro_path_pop":
+        if name in ("check_binding_at", "check_interval_at"):
+            import counting_rows
+            counting_rows.check(folder)
+        elif name == "check_mark_literal_binding":
+            import literal_binding
+            literal_binding.check(folder)
+        elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)
         elif name in ("check_note_literal_use", "cg_abort_helper", "life_fp_map_clear",
                     "check_binding_push", "check_interval_push", "check_push_type_chain",
                     "opt_watch_dependency", "cg_value_array_adaptation", "cg_forward_span",
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer",
-                    "ws_pack", "cg_mark_regions"):
+                    "ws_pack", "cg_mark_regions",
+                    "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
+                    "cc_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
+                    "opt_kill_mutable_arrays"):
             import step_entries
             step_entries.check(name, folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
@@ -1881,6 +1890,11 @@ def compiler_examples(work, only=None, cost=lambda name: 0):
             with phase("source-predicate" if check is source_predicate else "example-negatives", case=case):
                 check(work, folders[name], *args)
             done.append(case)
+    # CI runs this pair on the assembled compiler. The two proofs may
+    # have different shards. A local full batch already has both.
+    if only is None and "cc_run_skip" in folders:
+        import known_calls
+        known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
     return folders, done
 
@@ -4704,16 +4718,9 @@ def agreed(work, index):
             elif name == "life_list_rehash":
                 import list_rehash
                 list_rehash.check(folder)
-            elif name in ("check_binding_at", "check_interval_at"):
-                import counting_rows
-                counting_rows.check(folder)
             elif name == "lin_fresh_remove":
                 import fresh_remove
                 fresh_remove.check(folder)
-    if "cc_run_skip" in own:
-        import known_calls
-        pairs, receipts = known_calls.writers(folders["cc_run_skip"], folders["cc_number"], work)
-        print(f"Calls of a writer with its own proof: {pairs} mismatched pairs and {receipts} forged receipts refused")
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")
