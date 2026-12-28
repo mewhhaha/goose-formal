@@ -1,0 +1,18 @@
+[
+  {"function": "ws_restore_pre_cg_flags", "requires":
+    ["&&",
+      ["each", "i", ["field", "ws", "cg_sym_ids"], 0, ["len", ["field", "ws", "cg_sym_ids"]],
+        ["if", ["signed<", ["widen", ["cell", ["field", "ws", "cg_sym_ids"], "i", "value"]],
+                ["len", ["field", "p", "symbols"]]],
+          ["&&", ["<", ["widen", ["cell", ["field", "ws", "cg_sym_ids"], "i", "value"]],
+                  ["len", ["field", "p", "symbols"]]],
+            ["<", "i", ["len", ["field", "ws", "cg_sym_pre"]]]],
+          true]],
+      ["each", "i", ["field", "ws", "cg_node_ids"], 0, ["len", ["field", "ws", "cg_node_ids"]],
+        ["if", ["signed<", ["widen", ["cell", ["field", "ws", "cg_node_ids"], "i", "value"]],
+                ["len", ["field", "p", "nodes"]]],
+          ["&&", ["<", ["widen", ["cell", ["field", "ws", "cg_node_ids"], "i", "value"]],
+                  ["len", ["field", "p", "nodes"]]],
+            ["<", "i", ["len", ["field", "ws", "cg_node_pre"]]]],
+          true]]]}
+]

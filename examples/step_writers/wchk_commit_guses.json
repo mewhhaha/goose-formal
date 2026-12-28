@@ -1,0 +1,18 @@
+[
+  {"function": "wchk_commit_guses", "requires":
+    ["&&",
+      ["signed>=", "undo_base", 0],
+      ["&&",
+        ["<=", "undo_base", 4294967295],
+        ["&&",
+          ["<=", ["i64.and", "undo_base", 4294967295],
+            ["len", ["field", "module", "watch_chk_guse_undo_vi"]]],
+          ["&&",
+            ["<=", ["i64.and", "undo_base", 4294967295],
+              ["len", ["field", "module", "watch_chk_guse_undo_lit"]]],
+            ["&&",
+              ["<=", ["i64.and", "undo_base", 4294967295],
+                ["len", ["field", "module", "watch_chk_guse_undo_nn"]]],
+              ["<=", ["i64.and", "undo_base", 4294967295],
+                ["len", ["field", "module", "watch_chk_guse_undo_wr"]]]]]]]]}
+]

@@ -2854,6 +2854,102 @@ separately. When `cg_sp_load64` calls the same function, it still uses
 the nested instruction sequence. Both readings produce the same Goose
 expression, including the two recorded events in their original order.
 
+### Updating compiler tables
+
+The [parameter-use entry](../examples/step_writers/cg_push_parameter_use.json)
+requires a nonnegative used count that can increase by one. A spare row
+is replaced. A count at or beyond the end appends just one row.
+The [region-call entry](../examples/step_writers/cg_region_call.json)
+has a different rule. Only equality with the length selects a push to
+the active batch. A larger count would write past the end. A disabled
+region, a negative callee or a call outside a batch needs no batch bound.
+
+[`life_summary_seen`](../examples/step_writers/life_summary_seen.json)
+needs the selected summary. It writes columns 6 through 9 from four
+different fields of the effect. Each input is already i32.
+[`life_summary_base_hash`](../examples/step_writers/life_summary_base_hash.json)
+checks the signed additions before the unsigned products. The offsets
+on the widened cell, type and field fit even at the i32 boundaries.
+The site starts at i64, so its increment rules out the largest signed value.
+
+[`wchk_commit_guses`](../examples/step_writers/wchk_commit_guses.json)
+shortens four undo tables to the same length. None supplies a fill value.
+The target must fit a u32 and cannot exceed the length of even the
+shortest table. Once the range checks hold, the low 32 bits used by
+each resize equal the requested length.
+
+[`wchk_set_fn_syms`](../examples/step_writers/wchk_set_fn_syms.json)
+ignores negative function IDs. Otherwise the two lengths must fit the
+signed comparisons and the required length, one more than the ID, must
+fit a u32. The [proof](../examples/checker/function-symbols/PROOF.bend)
+allows different initial lengths. Each table grows only if necessary.
+It fills gaps with `-1` for bases and zero for counts before writing
+both fields at the selected index. The
+[tests](../tests/record_entries.py) check every row of the resulting tables.
+
+### Advancing a token cursor
+
+[`parse_refresh`](../examples/loops/parse_refresh.json) reads the current
+token only before the exclusive end. While the kind is invalid (255)
+and the next position is still before the end, the loop checks that
+the next token exists. It advances the position first and reads the
+kind at that new position. A valid token stops the loop even if the
+advertised end is beyond the table.
+
+[`parse_next`](../examples/loops/parse_next.json) checks that the signed
+increment fits. It returns the old position, clears the half-angle
+flag and refreshes from the next position if it is before the end.
+At the end it refreshes from the **old** position.
+[`parse_accept`](../examples/loops/parse_accept.json) needs these checks
+only for a match. With a half-angle pending it compares the requested
+kind with 40, the kind of `>`. A mismatch leaves every field unchanged,
+even at the largest signed position.
+
+The optimizer can inline these helpers. The source proofs still check
+their calls. `parse_next` proves the entry condition for `parse_refresh`
+on the cursor it actually passes. `parse_accept` checks both that nested
+call and the call to `parse_next` on a match. The
+[cursor tests](../tests/parse_entries.py) check the guard, the result
+and the entire projected cursor.
+
+### Recording a summary and a depth
+
+[`life_summary_insert`](../examples/loops/life_summary_insert.json)
+uses two masks. The main table uses its length minus one. The guard
+follows the same masked probes until the signed index of a slot is
+negative. With three slots the mask is 2. A search starting at slot
+zero can repeat that slot forever even if slot one is empty. The
+second mask selects a row in a separate table. Both writes use the
+same signed 32-bit index and frame. The count must have room for one
+more entry.
+
+[`life_depth_note`](../examples/loops/life_depth_note.json) ignores a
+nonpositive depth. For a positive one, the length must fit an unsigned
+32-bit word and the starting index must lie between zero and the
+length, inclusive. Starting at the length appends immediately. Finding
+an equal depth leaves the table unchanged. Otherwise the
+[insertion proof](../examples/lifetimes/depth-note/PROOF.bend) shows
+that copying from right to left preserves every unread source row
+and puts the supplied depth into the vacated slot.
+The [lifetime tests](../tests/lifetime_entries.py) compare the complete
+tables in each case.
+
+### Restoring saved flags
+
+[`ws_restore_pre_cg_flags`](../examples/loops/ws_restore_pre_cg_flags.json)
+and [`ws_apply_post_cg_flags`](../examples/loops/ws_apply_post_cg_flags.json)
+walk the saved symbol IDs and then the saved node IDs. For either list,
+an ID at least as large as the destination table is skipped. A skipped
+ID still occupies a position in the list. For example, with two symbols
+and IDs `[2, 1]`, the write to symbol 1 reads the second saved flag.
+
+Each guard checks that the destination ID and the position in the
+selected snapshot are in bounds whenever a write occurs. A negative
+ID passes the source's signed comparison with the table length but
+cannot index the table. The unsigned bound excludes it. The
+[tests](../tests/watch_flags.py) cover repeated IDs, skipped trailing
+entries and overwrites in both columns.
+
 ### Saving a local and reading it again
 
 [`ws_pack`](../examples/step_writers/ws_pack.json) saves the count in

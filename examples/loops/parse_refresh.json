@@ -1,0 +1,15 @@
+[
+  {"function": "parse_refresh", "requires":
+    ["if",
+      ["signed<", ["field", "c", "at"], ["field", "c", "end"]],
+      ["&&",
+        ["<", ["field", "c", "at"], ["len", ["field", "c", "tokens"]]],
+        ["while", ["pos", "tag"], ["field", "c", "tokens"],
+          [
+            ["field", "c", "at"],
+            ["signed", ["cell", ["field", "c", "tokens"], ["field", "c", "at"], "kind"]]],
+          ["&&", ["==", "tag", 255], ["signed<", ["i64.add", "pos", 1], ["field", "c", "end"]]],
+          [["i64.add", "pos", 1], ["signed", ["cell", ["field", "c", "tokens"], "pos", "kind"]]],
+          ["<", ["i64.add", "pos", 1], ["len", ["field", "c", "tokens"]]]]],
+      true]}
+]

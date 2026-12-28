@@ -1,0 +1,13 @@
+[
+  {"function": "wchk_set_fn_syms", "requires":
+    ["if",
+      ["signed<", "fn_node", 0],
+      true,
+      ["&&",
+        ["add-safe", "fn_node", 1],
+        ["&&",
+          ["signed>=", ["len", ["field", "module", "watch_fn_sym_base"]], 0],
+          ["&&",
+            ["signed>=", ["len", ["field", "module", "watch_fn_sym_count"]], 0],
+            ["<=", ["i64.add", "fn_node", 1], 4294967295]]]]]}
+]

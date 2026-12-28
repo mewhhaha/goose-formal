@@ -875,6 +875,15 @@ Every edit is valid Wasm and must fail in the execution proof. Forms
 outside the table remain unsupported, such as u8 shifts with an i32
 count, i8 negation and i8 or i16 comparisons with a negated literal.
 
+A read from a table can widen an i32 even without an explicit cast.
+In `cc_field_index`, the result is i64. The proof splits on the two
+index checks before it sign extends the field. A missing field and a
+stored i32 with every bit set both return `-1`. The source represents
+one as a literal and the other as a widened word. The
+[lookup tests](../tests/layout_queries.py) distinguish the two and
+check the adjacent case of a Boolean column in `cc_is_packed`.
+Both functions have a result for every input in the model.
+
 ### Floating-point comparisons
 
 The [comparison examples](../examples/floats/compare/compare.goose) cover
@@ -1324,7 +1333,7 @@ follows can lower a frame address. An address that is computed from the copy
 becomes ordinary again once it reaches the copy's end.
 
 A local variable can hold a new row too. It can start as a literal such
-as `let x = Row { ... }` in [`life_summary_insert`](../examples/agreed.json)
+as `let x = Row { ... }` in [`life_summary_insert`](../examples/compiler.json)
 or as a `var` copy of a row whose fields the function sets later. These
 fields can include Booleans and numbers, including a two-byte unsigned
 index such as `Token.source` in `check_name_literal`. Goose packs the fields
@@ -1432,7 +1441,7 @@ in such an assignment or `if`. The loops follow the [general rule](#read-only-fu
 do the loops of the callees, also those that a loop calls in each round.
 
 Such a loop can also store to scalar fields and to existing rows of the
-written record, as in [`life_fp_map_clear`](../examples/agreed.json). The
+written record, as in [`life_fp_map_clear`](../examples/compiler.json). The
 value then holds the changed fields too, each one apart, so what the loop
 leaves alone is the same behind it. Both readers derive that list of fields
 from the assignments in the loop. They refuse such a loop if the function writes several
@@ -1452,8 +1461,15 @@ source rounds to spend, even when the conditional is skipped.
 
 The [checks](../tests/fresh_remove.py) reject a wrong limit, a reordered
 fill and changes to the scan, write cursor, resize guard and published
-length. This is a partial agreement proof under the procedure's storage
-assumptions. It does not claim that every input reaches an answer.
+length. The [entry condition](../examples/loops/lin_fresh_remove.json)
+allows any length for a negative node, which returns immediately.
+For other nodes the length must fit a u32. The
+[compaction proof](../examples/checker/linear-fresh/PROOF.bend) shows
+that the read cursor plus the number of unread rows stays equal to
+the original length. The write cursor never passes the read cursor,
+so each store is in bounds and the final resize can only shorten
+the array. The proof gives the entire resulting table. The usual
+storage assumptions still apply to the compiled code.
 
 The [read table rebuild](../tests/read_rehash.mjs) first sizes the bucket
 array. Its loop `while 2 * count <= l.reads.len { count <<= 1; }` has no
@@ -2760,12 +2776,8 @@ of the table that sets the limit to a next one that only the current index
 decides, so a loop that passes its limit never ends.
 In `location_token` each round of a binary search leaves at least one row
 fewer between its two ends, so the number of rows is enough.
-The loop of `parse_refresh`, `parse_next` and `parse_accept` goes one token further in each round.
 In `life_nearest_recursive_slow` the second loop follows the same chain as the
 first and changes other columns of its rows, so the chain stays the same.
-`validation_checkfree` gives up after 64 steps along a chain. If a chain with
-a cycle lies in a table of fewer than 64 rows, the source has an answer after
-the limit, and the theorem says nothing about that input.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.

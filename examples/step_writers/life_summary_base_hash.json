@@ -1,0 +1,10 @@
+[
+  {"function": "life_summary_base_hash", "requires":
+    ["&&",
+      ["add-safe", "site", 1],
+      ["&&",
+        ["add-safe", ["widen", ["field", "effect", "cell"]], 1],
+        ["&&",
+          ["add-safe", ["widen", ["field", "effect", "value.type_id"]], 1],
+          ["add-safe", ["widen", ["field", "effect", "field"]], 2]]]]}
+]

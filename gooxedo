@@ -242,7 +242,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
                      "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "RootMachine.bend", "RootKeys.bend",
-                     "ReadMarks.bend",
+                     "ReadMarks.bend", "RowCursors.bend",
                      "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
                      "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
                      "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
@@ -939,8 +939,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             backend = formatted[1] if formatted else proof_search.backend(captured, quoted)
         # A manual source proof can leave a report or stepwise resize to
         # the same execution search as an automatic proof.
-        derived = (not generate and (captured.report is not None or proof_paths.fits_table(captured.emission))
-                   and not supplied_backend)
+        # A resize at the end of a loop belongs to the loop induction.
+        derived = (not generate and not agreement and not supplied_backend
+                   and (captured.report is not None or proof_paths.fits_table(captured.emission)))
         external = split or derived or backend is not None or supplied_backend or agreement
         modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts, captured.placed))
         imports = "import ./Target.bend as Target\n"

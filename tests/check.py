@@ -1768,6 +1768,25 @@ def compiler_runtime(name, folder):
         if name in ("check_binding_at", "check_interval_at"):
             import counting_rows
             counting_rows.check(folder)
+        elif name in ("ws_restore_pre_cg_flags", "ws_apply_post_cg_flags"):
+            import watch_flags
+            watch_flags.check(folder)
+        elif name in ("cc_is_packed", "cc_field_index"):
+            import layout_queries
+            layout_queries.check(folder)
+        elif name in ("cg_push_parameter_use", "cg_region_call", "life_summary_seen",
+                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms"):
+            import record_entries
+            record_entries.check(folder)
+        elif name == "lin_fresh_remove":
+            import fresh_remove
+            fresh_remove.check(folder)
+        elif name in ("parse_refresh", "parse_next", "parse_accept"):
+            import parse_entries
+            parse_entries.check(folder)
+        elif name in ("life_summary_insert", "life_depth_note"):
+            import lifetime_entries
+            lifetime_entries.check(folder)
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
@@ -4726,9 +4745,6 @@ def agreed(work, index):
             elif name == "life_list_rehash":
                 import list_rehash
                 list_rehash.check(folder)
-            elif name == "lin_fresh_remove":
-                import fresh_remove
-                fresh_remove.check(folder)
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")

@@ -1,0 +1,4 @@
+[
+  {"function": "life_summary_seen", "requires":
+    ["<", "index", ["len", ["field", "l", "summaries"]]]}
+]
