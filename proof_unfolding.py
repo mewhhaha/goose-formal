@@ -120,8 +120,13 @@ def expanded(name, params, tree, env, to, normal, show):
     """The laws up to `name`, which says what G.prepare makes of the captured tree."""
     steps = Unfolding(name, params, normal, show)
     whole, inputs = normal(tree), normal(env)
-    proof = steps.lemma(whole, inputs, to)()
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    # A caller with only entry walks can have many locals in its
+    # source but no loop there for G.prepare to expand.
+    if whole == to:
+        return [f"def {name}({formal}) ->\n"
+                f"  {{G.prepare({show(tree)},{show(env)}) == {show(to)} : G.Expr}}:\n  {{==}}"]
+    proof = steps.lemma(whole, inputs, to)()
     return [*steps.definitions, f"def {name}({formal}) ->\n"
             f"  {{G.prepare({show(tree)},{show(env)}) == {show(to)} : G.Expr}}:\n"
             f"  Unfold.start({show(whole)},{show(tree)},{show(inputs)},{show(env)},{show(to)},{{==}},{{==}},{{==}},{proof})"]

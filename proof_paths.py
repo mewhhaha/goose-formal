@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 
 import proof_answers
+import proof_builders
 import proof_callees
 import proof_digits
 import proof_search
@@ -28,6 +29,28 @@ from trusted.contracts import shape_term
 
 
 _reduction_lock = Lock()
+
+
+# A recursive rank tests a whole traversal. When a known function requires
+# that rank, its caller can split on the same Boolean instead of expanding
+# the traversal, whose recursion is checked by the function's own proof.
+RANK_TESTS = {
+    "ranked-frame": "Semantics_3a_frame__allowed",
+    "ranked-region": "Semantics_3a_region__allowed",
+    "ranked-tail": "Semantics_3a_tail",
+    "ranked-storage": "Semantics_3a_storage",
+    "ranked-layout": "Semantics_3a_layout",
+    "ranked-image": "Semantics_3a_image",
+}
+
+
+def rank_tests(condition):
+    if isinstance(condition, list):
+        if condition and isinstance(condition[0], str) and condition[0] in RANK_TESTS:
+            yield RANK_TESTS[condition[0]]
+        else:
+            for part in condition:
+                yield from rank_tests(part)
 
 
 def terms(t):
@@ -292,6 +315,9 @@ def free_names(term):
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False, probe=False):
         self.probe = probe
+        # A chain of ranked calls repeats the previous answers inside
+        # the tests and both continuations of every later call.
+        self.compact = probe or (prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
         self.path = []
         self.share_records = share_records
         # A store can bring back a test that the path has already
@@ -349,9 +375,8 @@ class Search:
         # A resize followed by a row store repeats the intermediate record
         # in different branches, even if a single branch uses it once.
         record = self.share_records and term.name == ".Semantics_3a_Good" and term.args[0].name == ".Semantics_3a_Field"
-        # The probe itself and its arguments recur in both continuations
-        # of every branch. Share even the first occurrence of each.
-        if not self.probe and self.uses.get(term) != 2 and not (answer or record):
+        # For probes and ranked call chains, share even the first occurrence.
+        if not self.compact and self.uses.get(term) != 2 and not (answer or record):
             return compact
         result = {
             "Semantics_3a_cell": "Nat",
@@ -379,8 +404,9 @@ class Search:
                 ".Wasm_3a_Entry": "W.Slot",
                 ".Wasm_3a_Cell": "W.Slot",
             }.get(term.name, result)
-        if result is None and self.probe:
+        if result is None and self.compact:
             result = {
+                **dict.fromkeys(RANK_TESTS.values(), "Bool"),
                 "Semantics_3a_recall": "S.Atom",
                 "Goose_3a_execute": "S.Value",
                 "Goose_3a_walk": "G.Expr",
@@ -398,14 +424,25 @@ class Search:
                 "Semantics_3a_apply:pair": "S.Value",
                 "Semantics_3a_row__at": "List<&2,Nat>",
                 "RowEdit_3a_met": "S.Value",
+                # A guard on a newly built node can need the same table
+                # at several successive points in a series of calls.
+                "Bool.and": "Bool",
+                "Semantics_3a_same__rows": "Bool",
+                "Semantics_3a_answer__number": "Nat",
+                "Semantics_3a_chain": "S.Value",
+                "Semantics_3a_update": "S.Value",
+                ".Semantics_3a_Pair": "S.Atom",
+                "Semantics_3a_set__row": "S.Value",
+                "Semantics_3a_member": "S.Value",
+                "Semantics_3a_acyclic": "Bool",
             }.get(term.name)
         if result is None:
             return compact
         text = compact.pretty()
-        if len(text) < (78 if self.probe else 70):
+        if len(text) < (78 if self.compact else 70):
             return compact
-        names = free_names(compact) if self.probe else {a[1:] for a in variables(compact)}
-        types = {**self.params, **self.holes} if answer or self.probe else self.params
+        names = free_names(compact) if self.compact else {a[1:] for a in variables(compact)}
+        types = {**self.params, **self.holes} if answer or self.compact else self.params
         if not names.issubset(types):
             return compact
         args = [p for p in types if p in names]
@@ -426,7 +463,7 @@ class Search:
     def spell(self, term):
         """The text of a test. Only the answers of writers make it long."""
         answered = any(t.name == "Semantics_3a_answer__bytes" for t in terms(term))
-        return self.render(term) if answered or self.probe else term.pretty()
+        return self.render(term) if answered or self.compact else term.pretty()
 
     def simplify(self, t):
         if t not in self.reduced:
@@ -476,12 +513,17 @@ class Search:
                     if asked := next((f for f in terms(t) if f in chosen and self.params.get(f.name[1:]) == "Bool"), None):
                         return asked, "Bool", ["True", "False"]
                     return t, "Cmp", ["LT", "EQ", "GT"]
+                if t.name in self.book.opaque and t.name in RANK_TESTS.values():
+                    if self.compact and (answer := self.earlier_answer(data, t)):
+                        return answer, "Bool", ["True", "False"]
+                    return t, "Bool", ["True", "False"]
                 if t.name in (
                     "Bits_3a_test",
                     "Bits_3a_matches",
                     "Bits_3a_unsigned__below",
                     "Signed_3a_high",
                     "Signed_3a_fits",
+                    "Semantics_3a_acyclic",
                     "Semantics_3a_frame__allowed",
                     "Semantics_3a_region__allowed",
                     "Semantics_3a_safe",
@@ -1260,7 +1302,7 @@ class Search:
         if len(data) == 1 and data[0].name == ".Semantics_3a_Good":
             answer = data[0].args[0]
             if not self.predicate:
-                return f"({self.render(answer) if self.probe else answer.pretty()},{{==}})"
+                return f"({self.render(answer) if self.compact else answer.pretty()},{{==}})"
             if answer.name == ".Semantics_3a_Bit":
                 return f"({answer.args[0].pretty()},{{==}})"
         key = (data, tuple(self.facts.items())) if self.facts else data
@@ -1703,14 +1745,10 @@ import ./Assume.bend as U
 
     actual = evaluate(tree)
     if entry:
-        # A caller can use the same rank as a known callee. Split on the
-        # shared Boolean once and leave the recursive calculation to Bend.
         if capture.known:
             keep_probe_tests(book, contracts)
-            for query in ("frame", "region"):
-                if any(isinstance(rule["requires"], list) and rule["requires"][:1] == ["ranked-" + query]
-                       for rule in contracts.scope["calls"]):
-                    book.opaque.add(f"Semantics_3a_{query}__allowed")
+            for rule in contracts.scope["calls"]:
+                book.opaque.update(rank_tests(rule["requires"]))
         guard = evaluate(book.invoke("Requires_3a_entry", ()))
         repeat += f"  +env = C.inputs({args})\n"
 
@@ -1726,31 +1764,55 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    probe = vector_probe(capture.evidence)
+    requires = json.dumps(contracts.scope["entry"]["requires"]) if entry else ""
+    stores = '"after-i32-store"' in requires
+    sample = proof_builders.example(capture) if stores and capture.known else None
+    probe = vector_probe(capture.evidence) or sample is not None
     total = Search(book, params, "total", capture.predicate, remember, probe=probe)
-    partial = entry and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
-    if partial:
-        # Checked arithmetic in the condition can lack a value.
+    partial = stores or '"defined"' in requires
+    direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
+    if direct:
+        # A series of calls that return a table has a result even before
+        # using the entry. Their individual preconditions are proved below.
+        goal = book.quote(actual)
+    elif partial:
+        # A checked operation or a store in the condition can lack a value.
         met = book.invoke("RowEdit_3a_met", (guard,))
         goal = book.quote(book.invoke("Semantics_3a_choose", (met, actual, outside)))
         total.used_guards.add("edit")
     else:
         goal = guarded(actual, outside)
     result = total.obligation("Safety.total", goal)
-    if entry:
+    # The caller and its guarded calls need the same long sequence of
+    # updates. Relate its reduced guard to the actual entry just once.
+    entry_steps = []
+    if sample is not None and capture.evidence["function"] == "operation_reject_if":
+        reduced = total.render(book.quote(guard))
+        entry_steps = proof_builders.guarded_builder(book, params, reduced)
+        total.used_guards.add("unfold")
+        repeat += (f"  allowed = Equal.trans(S.Value,{reduced},{condition},S.bit(True{{}}),\n"
+                   f"    Equal.sym(S.Value,{condition},{reduced},entered_builder({args})),allowed)\n")
+        condition = reduced
+    if entry and not direct:
         method = "predicate" if capture.predicate else "value"
         lemma = f"E.allowed_{method}" if partial else f"U.{method}"
         result = f"{lemma}({condition},{observed},allowed,\n    {result})"
     script = [
         imports,
         *total.definitions,
+        *entry_steps,
         *total.helpers,
         proof_search.totality(binders, f"{repeat}  {result}", supplied_laws),
     ]
     if clears_many(capture):
         script += translated(book, params, book.quote(actual))
     if entry:
-        script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"], fitting(book, capture)))
+        if sample is not None:
+            script[0] += "import ./Edges.bend as Edge\nimport ./SignedGroups.bend as Sign\n"
+            share = Search(book, {"absent": "Nat"}, "sample", probe=True)
+            script.append(proof_builders.witness(book, sample, params, share))
+        else:
+            script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"], fitting(book, capture)))
     guards = set(total.used_guards)
     if contracts and contracts.calls:
         # Compare the instrumented tree to the original under exactly
@@ -2119,14 +2181,21 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     found = f"W.module_record({inputs})" if place is None else f"W.get({inputs},{place}n)"
     before = []
     if parts:
-        if stages is None and clears_many(capture):
+        # A long series of node allocations and links keeps the whole
+        # preceding table alive in each call. Name the intermediate states
+        # to avoid repeating the same prefix at every step.
+        if stages is None and (clears_many(capture) or capture.evidence["function"] == "operation_reject_if"):
             stages = Named(book, types)
         # The callable proof names what it needs of the result.
         named = isinstance(stages, Named) and not isinstance(stages, Sections) and not callable(run)
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
         if named:
-            lemmas, run = statements(book, types, result, Term(".Semantics_3a_Modulo", (abstract("m"),)))
-            before += lemmas
+            # Clears have a straight-line evaluation. A node store can
+            # fault on its index, so keep the path proof comparing the
+            # bounds checks on the two sides.
+            if clears_many(capture):
+                lemmas, run = statements(book, types, result, Term(".Semantics_3a_Modulo", (abstract("m"),)))
+                before += lemmas
             result = stages.reached(result)
         run = run(result) if callable(run) else run
         before.append(f"def agreed({binders}) ->\n  {{{apart.format(result.pretty())} ==\n    {source} : S.Value}}:\n  {run}")

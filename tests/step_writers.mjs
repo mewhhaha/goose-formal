@@ -212,7 +212,11 @@ function append(p, parent, child) {
   const owner = at(p.nodes, parent);
   if (owner.last < 0n) owner.first = word(child); else at(p.nodes, owner.last).next = word(child);
   let last = child;
-  for (let turns = 0; at(p.nodes, last).next >= 0n; last = at(p.nodes, last).next) if (++turns > 20) throw new Fault(); // It never ends.
+  // Check the link before counting a visit. A dangling child traps, but
+  // a repeated node would leave the Wasm loop running indefinitely.
+  for (let turns = 0; at(p.nodes, last).next >= 0n; last = at(p.nodes, last).next) {
+    if (++turns > p.nodes.length) throw new ProbeCycle();
+  }
   owner.last = word(last);
 }
 // The width of a region. A struct or an enum needs the layout of all its fields and is left out.
@@ -287,7 +291,7 @@ function byteRecord(p, frozen, id) {
 }
 const enumImage = (p, id) => kind(p, id) === TY_ENUM && (at(p.types, id).flags & F_VARIABLE_MODE) !== 0n;
 function recordImage(p, frozen, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (id < 13n || kind(p, id) !== TY_STRUCT || byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
   return remembered(p, frozen, id, 2n, type => {
     const tail = at(p.nodes, type.tail).type_id;
@@ -299,7 +303,7 @@ function recordImage(p, frozen, id, depth = 0) {
 function frameOwner(p, frozen, id) {
   if (kind(p, id) !== TY_STRUCT) return false;
   for (let turns = 0; kind(p, id) === TY_STRUCT; id = at(p.nodes, at(p.types, id).tail).type_id) {
-    if (++turns > 20) throw new Fault(); // It never ends.
+    if (++turns > 20) throw new FrameLimit(); // It never ends.
     if (byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
   }
   return owner(p, id) && [A_GROW, A_GROWSHRINK].includes(at(p.types, id).array_kind);
@@ -368,7 +372,7 @@ function frameSize(p, id, depth = 0) {
 }
 // Whether a value holds a reference that is relative to a place, or only one that is relative to its own.
 const relative = (p, id, own = false, depth = 0) => recalled(p, id, own ? 10n : 8n, type => {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (type.kind === TY_REF) return type.length_storage >= 0n && (!own || type.pool < 0n);
   if (type.kind === TY_ARRAY)
     return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && relative(p, type.element, own, depth + 1);
@@ -710,7 +714,8 @@ const UPDATES = {
   cc_indirect([p], id) { return Number(indirect(p, id)); },
   cc_helper_indirect([p], id) {
     if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
-    return Number(indirect(p, id) || composite(p, id) && relative(p, id, true));
+    const aggregate = composite(p, id);
+    return Number(indirect(p, id) || aggregate && relative(p, id, true));
   },
   // The place where a library node was inlined, found by a binary search.
   location_token([p], node) {
@@ -1667,14 +1672,21 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
   const epochs = name === "life_bump_gval_cell";
   const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
-  const frameCaller = !partial && name === "cc_indirect";
+  const helper = !partial && name === "cc_helper_indirect";
+  const frameCaller = !partial && (name === "cc_indirect" || helper);
+  const imageCaller = !partial && (name === "cg_image_owner" || name === "cg_region_value");
   const summary = name === "life_summary_insert";
+  const attaches = name === "operation_return" || name === "operation_reject_if";
+  if (attaches) counts.cycles = 0;
   if (summary) counts.cycles = counts.outside = 0;
   const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
   const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
   if (parameterUse || baseHash) counts.outside = 0;
-  const sizes = [4096n, 4097n, -1n];
-  if (frameCaller || widthCaller) counts.unmodeled = 0;
+  const frames = [[4096n, 0], [4097n, 1], [-1n, 0]];
+  // The first three queries can each stop a large frame from being passed
+  // indirectly. The last query can require it even at exactly 4096.
+  if (helper) frames.push([4097n, 0, "image"], [4097n, 0, "self"], [4097n, 0, "tail"], [4096n, 1, "relative"]);
+  if (frameCaller || widthCaller || imageCaller) counts.unmodeled = 0;
   if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
@@ -1774,14 +1786,17 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       f.record_events = flags.cg_dynamic_heap = 1n;
     }
     // Choose the size of a cached frame independently of the size of its type.
-    // The other cache entries rule out a special calling convention.
-    const size = frameCaller && model[0].types.length ? sizes.shift() : undefined;
-    if (size !== undefined) {
+    const example = frameCaller && model[0].types.length && frames.shift();
+    if (example) {
+      const [size, , positive] = example;
+      const memo = (query, bit) => (positive === query ? 2n : 1n) << bit;
       args ??= draw();
       args[0] = 0n;
       Object.assign(model[0].types[0], {
         kind: TY_TUPLE, first: -1n, size: 8n, length_storage: 0n,
-        cc_memo_id: 0n, cc_memo_flags: 4n | 1n << 10n | 1n << 21n | 1n << 24n,
+        ...(positive === "self" ? {kind: TY_ARRAY, array_kind: A_GROW, element: 0n} : {}),
+        cc_memo_id: 0n, cc_memo_flags: memo("image", 2n) | memo("relative", 10n) | 1n << 21n | memo("tail", 24n)
+          | (positive === "self" ? 2n << 4n : 0n),
         cc_frame_size_cache: size,
       });
     }
@@ -1898,15 +1913,16 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
+      if (example) throw error; // Every pinned frame case must run through the oracle.
       // Omitted layouts and the width model's traversal limits say
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
-      if (frameCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
-      if (summary && error instanceof ProbeCycle) { counts.cycles++; continue; }
+      if ((frameCaller || imageCaller) && error instanceof FrameLimit) { counts.unmodeled++; continue; }
+      if ((summary || attaches) && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
-    if (size !== undefined) assert.equal(answer, Number(size > 4096n));
+    if (example) assert.equal(answer, example[1]);
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
@@ -1964,9 +1980,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
-  if (symbols) assert.equal(counts.returns, 20000);
+  if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);
+  if (attaches) assert(counts.cycles > 0 && counts.faults > 0);
+  if (imageCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
-  const indexed = linked || summary || undo || parameterUse || name === "life_depth_note" ||
+  const indexed = linked || imageCaller || attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
                              "parse_refresh", "parse_next", "parse_accept"].includes(name);
@@ -1995,7 +2013,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.unmodeled > 0 && counts.faults > 0);
   }
   if (frameCaller) {
-    assert(!sizes.length && counts.unmodeled > 0 && counts.faults > 0);
+    assert(!frames.length && counts.unmodeled > 0 && counts.faults > 0);
   }
   const least = partial || indexed || total || baseHash || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {
