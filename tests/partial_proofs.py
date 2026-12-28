@@ -50,6 +50,13 @@ fn main() { }
 """
 
 
+# The code compares with the word that the constant stands for.
+CONSTANT = """let LOW: i64 = -%d;
+fn above(xs: const i64[:], at: i64) -> i64 { if xs[at] < LOW { return 0; } if xs[at] == LOW { return 1; } return 2; }
+fn main() { print(above([3, -5], 0)); }
+"""
+
+
 def command(*args):
     result = subprocess.run([sys.executable, ROOT / "gooxedo", *args], capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
@@ -120,8 +127,34 @@ def walks(work):
             raise AssertionError(f"accepted {name}, which changes the table it visits")
 
 
+def constants(work):
+    """A named constant can be minus a power of two, and nothing else below zero."""
+    source = work / "constant.goose"
+    flags = ("verify", source, "above", "--auto", "--partial", "--wasm", "-O2")
+    for magnitude in (1 << 31, 1 << 62):
+        source.write_text(CONSTANT % magnitude)
+        code, out = command(*flags)
+        assert code == 0, f"{magnitude}: {out[-3000:]}"
+    for magnitude in (1, 2, 1 << 62, 3, (1 << 31) + 1, (1 << 62) - 1):
+        source.write_text(CONSTANT % magnitude)
+        ir = json.loads(subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "--check", "--dump-ir", source]))
+        texts = {t["id"]: t["text"] for t in ir["tokens"]}
+        root = next(n["id"] for n in ir["nodes"] if n["kind"] == 3 and texts[n["token"]] == "above")
+        exponent = magnitude.bit_length() - 1
+        try:
+            tree = "".join(capture.capture_root(ir, root).definitions)
+        except ValueError as error:
+            assert magnitude != 1 << exponent and "minus a power of two" in str(error), (magnitude, error)
+        else:
+            assert magnitude == 1 << exponent and f"G.Boundary{{True{{}}, {exponent}n}}" in tree, (magnitude, tree)
+    source.write_text(CONSTANT % 3)
+    refused("the constant -3", "unsupported global", *flags)
+    print("Checked named constants that are minus a power of two, and refused others")
+
+
 def check(work):
     walks(work)
+    constants(work)
     source = work / "find.goose"
     source.write_text(SOURCE)
     flags = ("verify", source, "find_byte", "--auto", "--general", "--wasm", "-O2")
