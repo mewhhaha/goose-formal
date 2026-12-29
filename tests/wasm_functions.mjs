@@ -797,13 +797,18 @@ function compare(f, env, main, what, original) {
   layout.addresses = inputs
   if (f.name === 'life_fpw_field_ord') inputs['G.trips'] = fieldTrips(inputs)
   f.base = i => inputs[f.records[i].pointer]
-  let value
+  let value, testingChange = false
   try {
     // The engine has no limit of steps, so the function that it runs must end.
     if (original) { model.reset(steps); if (evaluate(f.run, { ...inputs, ...original }).$ === 'Fault') return false }
+    testingChange = Boolean(what)
     model.reset(steps); value = evaluate(f.run, inputs)
   } catch (error) {
-    if (error instanceof Unanswered) { counts.refused++; return false }
+    // A bad argument on the original code is a failure of this test.
+    if (error instanceof Unanswered || (testingChange && error instanceof WrongArgument)) {
+      counts.refused++
+      return false
+    }
     if (!/too many steps|call stack size/.test(error.message)) throw error
     counts.long++
     return false
@@ -880,21 +885,60 @@ function flat(given) {
   if (given.$ === 'Pair') return [...flat(given.first), ...flat(given.second)]
   if (given.$ === 'Field') return [...flat(given.value), ...flat(given.rest)]
   if (given.$ === 'EmptyRecord') return []
-  if (given.$ === 'Table') return [given.rows]
-  if (given.$ === 'View') return [given.buffer]
-  // A writer receives the bytes already in the output, including any
-  // emitted by its caller before this call, as one list argument.
-  if (given.$ === 'Buffer') return [list(items(given.prefix).concat(items(given.appended)))]
-  const scalar = given.$ === 'Bit' ? given.value : bitsOf(given)
-  assert.notStrictEqual(scalar, undefined, `missing argument for ${given.$}`)
-  return [scalar]
+  return [given]
+}
+
+class WrongArgument extends Error {}
+
+// Wasm gives a pointer and a Boolean the same i32 type. A mutation can
+// replace one with the other, even though their Bend values differ.
+function argument(type, given) {
+  switch (type) {
+    case 'List<&2, List<&2, Nat>>':
+      if (given.$ === 'Table') return given.rows
+      break
+    case 'List<&2, Nat>':
+      if (given.$ === 'View') return given.buffer
+      // Include bytes already emitted by the caller.
+      if (given.$ === 'Buffer') return list(items(given.prefix).concat(items(given.appended)))
+      break
+    case 'Bool':
+      if (given.$ === 'Bit') return given.value
+      break
+    case 'Nat': {
+      const n = bitsOf(given)
+      if (n !== undefined) return n
+      break
+    }
+    default: assert.fail(`unexpected callee parameter ${type}`)
+  }
+  throw new WrongArgument(`got ${given.$} for ${type}`)
+}
+
+function argumentsOf(callee, given) {
+  const values = flat(given), env = { ...callee.env, m: 1n << 64n }
+  for (const [name, type] of callee.params) {
+    if (type === 'S.Atom') env[name] = callee.known[name]
+    else if (/^p\d+$/.test(name)) {
+      assert(values.length, `missing ${name} of ${callee.name}`)
+      env[name] = argument(type, values.shift())
+    } else env[name] = 65536n // The answer is independent of the address.
+  }
+  assert.equal(values.length, 0, `arguments of ${callee.name}`)
+  return env
 }
 
 // The resolver writes the call opcode before handing the output to wb_u.
 for (const appended of [[], [0x10n]]) {
   const buffer = { $: 'Buffer', prefix: list([0n, 255n]), appended: list(appended) }
   const given = { $: 'Pair', first: buffer, second: { $: 'Word', value: 16384n } }
-  assert.deepStrictEqual(flat(given), [list([0n, 255n, ...appended]), 16384n])
+  const writer = { name: 'wb_u', params: [['p0', 'List<&2, Nat>'], ['p1', 'Nat'], ['ptr0', 'Nat']] }
+  const { p0, p1 } = argumentsOf(writer, given)
+  assert.deepStrictEqual([p0, p1], [list([0n, 255n, ...appended]), 16384n])
+  // A changed cg_vector_memory reuses the result of eqz as wb_u's output pointer.
+  for (const first of [build('S.Bit', true), build('S.Word', 0n)]) {
+    assert.throws(() => argumentsOf(writer, { ...given, first }), WrongArgument)
+  }
 }
 
 // W.emit returns (events, code), or ((slot, locals), (events, code))
@@ -942,10 +986,7 @@ class Unanswered extends Error {}
  * The engine runs the callee's real code, so this compares the two together. */
 function answersOf(callee) {
   return { $: 'EmptyRecord', ask(given) {
-    const env = { ...callee.env, m: 1n << 64n }, values = flat(given)
-    // The code gets the address of a record, but its answer doesn't depend on that.
-    for (const [name, type] of callee.params) env[name] = type === 'S.Atom' ? callee.known[name] : /^p\d+$/.test(name) ? values.shift() : 65536n
-    assert.equal(values.length, 0, `arguments of ${callee.name}`)
+    const env = argumentsOf(callee, given)
     env.inputs = evaluate(callee.inputs, env)
     const answer = evaluate(callee.run, env)
     if (answer.$ === 'Fault') throw new Unanswered(callee.name)
