@@ -52,6 +52,13 @@ class CallConditions(unittest.TestCase):
     def test_generated_instances_follow_their_origin(self):
         members = {1: member("load", entry=NEEDS), 2: member("caller", (1, 9, "load_copy"))}
         self.assertIn("load_copy has no call condition", errors(members, {9: 1})[0])
+        for condition in (canonical(True), NEEDS):
+            caller = member("caller", (1, 9, "load_copy"), rules={1: condition})
+            actual = errors({**members, 2: caller}, {9: 1})
+            if condition == NEEDS:
+                self.assertEqual(actual, [])
+            else:
+                self.assertIn("load_copy has a different call condition", actual[0])
         self.assertEqual(problems(members, {}), ([], {"load_copy"}))
 
     def test_return_summaries(self):

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from . import modulecheck, syntax, wasm
 from .capture import capture_root, row
+from .contracts import parse_contracts
 from .kernel import digest
 
 
@@ -44,25 +45,55 @@ def byte_writer(variant):
             and entry["params"][:1] == [writer["id"]] and variant.parameters[1:] == [12])
 
 
+def receiver_predicate(variant):
+    """The checked declaration supplies the spelling for one read-only receiver."""
+    entry = variant.evidence["functions"][0]
+    return (variant.results == [1] and "frozen_receiver" in entry and "same" not in entry
+            and "writer" not in entry and len(variant.evidence["functions"]) == 1)
+
+
+def compare_entry(variant, member, receipt, folder):
+    """Replay the origin's exact entry on the instance, including its projected field slots."""
+    scope = receipt.get("contracts", {})
+    entry = scope.get("entry")
+    if (not entry or "returns" in entry or scope.get("calls") != []
+            or not {"total", "satisfiable", "certified"} <= receipt["checks"].keys()):
+        raise ValueError("expected a conditional leaf predicate without summaries")
+    hashes = receipt["artifacts_sha256"]
+    raw = (folder / "contracts.json").read_bytes()
+    modulecheck.same(digest(raw), hashes["contracts.json"], "specialization conditions")
+    rules = parse_contracts(raw, variant.evidence)
+    # Do not let Python equate true with 1 or false with 0.
+    actual = json.dumps(rules.scope["entry"], sort_keys=True)
+    for expected in (entry, member["requires"]):
+        modulecheck.same(actual, json.dumps(expected, sort_keys=True), "specialization entry")
+    modulecheck.same(digest(rules.program().encode()), hashes["Requires.bend"], "specialization guard")
+
+
 def compare_variant(ir, binary, indices, archive, members, folder, root):
     node = row(ir["nodes"], root)
     origin = node["origin"]
-    if origin not in members or members[origin]["requires"] is not None:
-        raise ValueError(f"{root} needs a replayed, unconditional origin")
+    if origin not in members:
+        raise ValueError(f"{root} needs a replayed origin")
     original = row(ir["nodes"], origin)
     modulecheck.same(node["token"], original["token"], "specialization declaration")
     path = modulecheck.member(folder, origin)
     receipt = checked_json(path, members[origin]["receipt_sha256"])
-    if receipt.get("contracts") or receipt.get("returns") or "partial" in receipt or "compiled" not in receipt["checks"]:
-        raise ValueError("expected an unconditional compiled predicate without summaries")
+    if "returns" in receipt or "partial" in receipt or "compiled" not in receipt["checks"]:
+        raise ValueError("expected a compiled leaf without summaries")
     modulecheck.same(receipt["wasm"]["function_index"], indices[origin], "origin binding")
     compare_body(binary, indices[origin], indices[root])
 
     variant = capture_root(ir, root, specialization=True)
     functions = variant.evidence["functions"]
-    if (len(functions) != 1 or "frozen_slice_id" not in functions[0]
-            or not (byte_predicate(variant) or byte_writer(variant))):
-        raise ValueError("expected a leaf predicate over byte views, or a leaf that appends one")
+    receiver = receiver_predicate(variant)
+    if receiver:
+        compare_entry(variant, members[origin], receipt, path.parent)
+    elif members[origin]["requires"] is not None or receipt.get("contracts"):
+        raise ValueError(f"{root} needs a replayed, unconditional origin")
+    elif (len(functions) != 1 or "frozen_slice_id" not in functions[0]
+          or not (byte_predicate(variant) or byte_writer(variant))):
+        raise ValueError("expected a leaf over byte views or a read-only record predicate")
     # The frozen predicate must use sources already present in the
     # origin proof. In particular, offline replay never opens an IR path.
     saved = checked_json(path.parent / "Sources.json", receipt["artifacts_sha256"]["Sources.json"])
@@ -73,7 +104,7 @@ def compare_variant(ir, binary, indices, archive, members, folder, root):
         source[i] = saved[str(i)].encode()
         modulecheck.same(digest(source[i]), archive["sources_sha256"][ir["sources"][i]], "source")
     target = wasm.decode(ir, variant, Path(ir["sources"][functions[0]["source"]]), indices, binary)
-    syntax.check_syntax(variant.evidence, variant.checked_rows, source, target.metadata)
+    syntax.check_syntax(variant.evidence, variant.checked_rows, source, target.metadata, specialization=receiver)
 
     # Requote in a fresh frame, so slots start at zero just as in the
     # origin proof. Compare the entire terms, including input bindings.

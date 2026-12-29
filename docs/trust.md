@@ -680,6 +680,15 @@ checked instance. The input layout and Wasm call checks retain the
 read-only type. [Tests](../tests/node_origins.py) change the origin,
 receiver type, annotations and source declaration.
 
+At module replay, a generated predicate with this receiver can use
+the conditional proof of its origin if it is a leaf. The checker
+rebuilds the entry from the archived contract with the instance's
+field and slot bindings. It compares the entry in the member and
+receipt, the generated guard, both quoted trees, the Wasm signature
+and the entire function body. It checks the source from the archive.
+The caller still has to prove the same entry condition. The transfer
+does not cover a return summary or add a new top-level proof.
+
 ### Reusing a scalar return
 
 [`cg_hoist_array_types_disjoint`](../examples/codegen/array-disjoint)

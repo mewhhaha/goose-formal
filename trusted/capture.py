@@ -3871,7 +3871,8 @@ class Projection(KnownCalls, GeneralLoops):
             if same:
                 entry["same"] = [same[0], projected["fields"].index(same[2]), self.array_label(params[same[0]]["type_id"])]
             # Only a non-exported inline scalar query can use this spelling.
-            if (entry["index"] and not self.steps and fn["origin"] >= 0 and fn["flags"] & (4 | 1 << 21) == 1 << 21
+            if ((entry["index"] or self.specialization) and not self.steps and fn["origin"] >= 0
+                    and fn["flags"] & (4 | 1 << 21) == 1 << 21
                     and positions == [0] and projected["name"].startswith("const ") and not projected.get("variables")
                     and len(results) == 1 and all(t in TYPES and t != 12 for t in entry["params"][1:] + results)):
                 self.frozen_receiver(fn, params, entry)
