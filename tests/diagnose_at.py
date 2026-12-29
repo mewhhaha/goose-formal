@@ -558,7 +558,8 @@ def roots(folder, module):
     ns = root("parse_ns_error")
     namespace.origin(printer, ns, spelling, entry)
     angle_root = root("parse_angle_end")
-    kind = angle.origin(ir, printer, angle_root, root("parse_accept"), root("parse_kind"), entry)
+    kind = angle.origin(ir, printer, angle_root, root("parse_accept"), root("parse_kind"), entry,
+                        root("parse_next"), root("parse_refresh"))
     return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
             location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind))
 
@@ -674,6 +675,10 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticNames.bend", ROOT / "tests/DiagnosticQuote.bend",
                  ROOT / "tests/DiagnosticValue.bend",
                  ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
+                 ROOT / "tests/DiagnosticAccept.bend", ROOT / "tests/DiagnosticRefresh.bend",
+                 ROOT / "tests/DiagnosticAdvanceTrap.bend", ROOT / "tests/DiagnosticLast.bend",
+                 ROOT / "tests/DiagnosticLastTrap.bend",
+                 ROOT / "tests/DiagnosticRetry.bend", ROOT / "tests/DiagnosticReloadTrap.bend",
                  ROOT / "tests/DiagnosticNamespace.bend", ROOT / "tests/DiagnosticNamespaceLink.bend",
                  ROOT / "tests/DiagnosticMissing.bend",
                  ROOT / "tests/DiagnosticParser.bend", ROOT / "tests/DiagnosticParserLink.bend",
@@ -691,6 +696,13 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
         "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
     (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n"
+                                     "import ./DiagnosticAccept.bend as A\n"
+                                     "import ./DiagnosticRefresh.bend as E\n"
+                                     "import ./DiagnosticAdvanceTrap.bend as R\n"
+                                     "import ./DiagnosticLast.bend as L\n"
+                                     "import ./DiagnosticLastTrap.bend as C\n"
+                                     "import ./DiagnosticRetry.bend as Y\n"
+                                     "import ./DiagnosticReloadTrap.bend as U\n"
                                      "import ./DiagnosticRun.bend as H\n")
 
 
@@ -1181,6 +1193,8 @@ def check(folder):
         failure.reject_bytes(book, raw, entry)
         reject_location(book, raw, entry, formatter)
         reject_changes(work, book, raw, entry, index, callee)
+    print("parse_angle_end checked on split, fast acceptance, EOF, last-token and invalid-run refresh,",
+          "bad current row, bad successor, short reload and reporting paths")
     print("parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
     print("checked through recording at nonpositive depth,")

@@ -269,9 +269,105 @@ must match the active data at address 36680. The ordinary cursor,
 diagnostic and recording conditions still apply. The parser's fatal
 end check reads the current token row independently of the cached byte.
 
-A pending half-angle or a cached `T_GT` causes `parse_accept` to
-consume a token. The runtime control exercises both cases. This proof
-does not cover that inlined `parse_next` path or its refresh loop.
+[The acceptance proof](../tests/DiagnosticAccept.bend) starts on the
+same complete body. A cached `T_GT` or a pending half-angle, regardless
+of the cached kind, makes `parse_kind` return 40. Let `next` be the
+wrapping i64 sum of the old index and one. The proof requires `next`
+strictly below the signed cursor limit, inside the token slice under
+the unsigned bounds checks, and a kind other than `T_INVALID` (255)
+in that row. It follows the inlined `parse_next` through the old-index
+return, proves that `parse_accept` succeeds and that the caller returns
+without reporting. Only the index, cached kind and half-angle flag can
+change. The cursor now points to `next`, the cache holds its byte at
+row offset 30, and the flag is clear.
+
+[The EOF refresh proof](../tests/DiagnosticRefresh.bend) starts on that
+same quotation and accepts either form of `T_GT`. Here `next` is at or
+past the signed cursor limit, so `parse_next` calls `parse_refresh` with
+the old index. The old index must also be at or past the limit. The
+proof follows the refresh through both final stores, preserving the
+index and setting the cache to `T_EOF` (0). The half-angle flag stays
+clear. There is no token read, even when the slice is empty. The proof
+then follows the old-index return, acceptance and exit past `parse_error`.
+
+[The bad-successor proof](../tests/DiagnosticAdvanceTrap.bend) covers
+`next` below the signed limit but outside the token slice under the
+unsigned row guard. It proves that the same complete body traps before
+reading the token or calling the reporter. A trap has no state in this
+interpreter. The separate `moved` lemma checks the state just after
+the cursor write. The half-angle flag is clear, the index is `next`
+and the cache still holds the old byte. Runtime controls check the
+entire memory and the stack and channel globals after the abort.
+
+Both comparisons matter. On the last in-range token, `next` reaches
+the limit but refresh still reads the old row. At the maximum signed
+index, `next` wraps negative and can pass the signed test before
+trapping at the unsigned row guard. The controls exercise these cases,
+empty and short slices, and a negative signed limit. The checked-source
+guards verify the `parse_accept` and `parse_next` operands, stores,
+refresh calls and returns, plus the refresh bindings, entry guard,
+EOF cast and final stores. Kernel controls change the byte offsets,
+comparisons, branch depths and return values. Substituting the
+successor for the old index in the refresh claim must also fail.
+
+[The last-token proof](../tests/DiagnosticLast.bend) covers a readable
+old row below the signed limit when the successor reaches the limit.
+The refresh reads that row's kind at offset 30, keeping the index.
+For any kind except `T_INVALID`, the first loop test exits. For
+`T_INVALID`, the second test recomputes the signed successor bound
+and exits. The stored byte in this second case is still 255. Both paths
+clear the half-angle flag and accept without reporting.
+
+This proof uses `W.exec` on a second quotation of the entire function.
+The ordinary loop handler cannot repeat the emitted byte guard. Here the
+existing `Unentered` rule executes the loop guard once and traps if it
+reaches the quoted suffix. In the active refresh this suffix begins
+after **both** exit branches. The other refresh, reached only after
+advancing the cursor, stays behind the signed limit test and has a raw
+suffix after its first exit test. The two encoding proofs cover exactly
+the same optimized bytes. The audit checks both instruction spans,
+callee bindings and all raw instruction lists, including their block
+boundaries. Altering a byte after the active guard still invalidates
+the encoding and changing its local in the quoted piece breaks the
+split against the full body.
+
+[The missing-current-row proof](../tests/DiagnosticLastTrap.bend) uses
+that same whole-body quotation when the successor reaches the signed
+limit and the old index still compares below it. If the unsigned check
+rejects that old index, refresh traps before entering the loop. The
+half-angle flag has been cleared but the index and cache have not been
+updated. The runtime controls check these bytes, all other memory and
+the globals on abort.
+
+[The invalid-run proof](../tests/DiagnosticRetry.bend) covers a readable
+`next` below the signed limit when its kind is 255. This time the caller
+advances the index and stores that byte **before** entering refresh.
+The loop starts by rereading this row. For any finite number of taken
+backedges, each step requires the current kind to be 255, its wrapping
+successor to be below the signed limit, and that successor to pass both
+unsigned slice checks. The final row must have a different kind or no
+signed successor below the limit. The latter exit can leave 255 in the
+cache even if another row is physically present.
+
+The theorem runs `W.exec` on `W.budgeted` applied to the complete original
+quotation. For `n` taken backedges, the budget allows `n + 1` loop visits,
+including the exit tests. Callees keep their original code. The ordinary
+budgeter checks the single terminal backedge and keeps both outward
+branch depths intact. A backedge with a nonempty stack or a visit past
+the budget traps. The induction follows the real increment, slice guard
+and row load. During this walk the cursor still holds the first invalid
+index and byte. The two final stores publish the stopping row and byte,
+the half-angle stays clear, and `parse_next` returns the original index.
+Acceptance skips the reporter. This result is specific to the budgeted
+execution.
+
+[The short-slice proof](../tests/DiagnosticReloadTrap.bend) follows the
+same retry loop through any finite number of successful backedges.
+If the current kind is still 255 and the signed limit permits another
+step, the next unsigned slice check can fail. The proof follows this
+check to a trap in the complete budgeted caller. The trap carries no
+state. Runtime controls check the remaining memory and globals, including
+the stored first invalid index and byte and the cleared half-angle flag.
 
 ## Recording a message without notes
 
