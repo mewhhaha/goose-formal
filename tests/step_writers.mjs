@@ -406,9 +406,14 @@ const fixed = (p, id, depth = 0) => id < 0n || id >= BigInt(p.types.length) || r
   for (const {flags, type_id} of parts(p, type)) if (!(flags & F_PAD) && !fixed(p, type_id, depth + 1)) return false;
   return true;
 });
+// With no fields, a struct size miss stores class zero without making a recursive call.
+const emptyFields = (p, type) => type.declaration < 0n || p.nodes[Number(type.declaration)]?.first < 0n;
+
 // Whether a struct holds only numbers and relative references to parts whose image has a fixed size.
 const flat = (p, id) => recalled(p, id, 6n, type => {
-  if (type.kind !== TY_STRUCT || !oneImage(p, id)) return false;
+  if (type.kind !== TY_STRUCT) return false;
+  if (!(own(p, id) & 3n) && emptyFields(p, type)) mark(p, id, ~3n, 1n);
+  if (!oneImage(p, id)) return false;
   let found = false;
   for (const {flags, type_id} of linked(p, at(p.nodes, type.declaration).first)) {
     if (flags & F_PAD) continue;
@@ -1651,7 +1656,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1750,7 +1755,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const frameCaller = !partial && (name === "cc_indirect" || helper);
   const imageCaller = !partial && (name === "cg_image_owner" || name === "cg_region_value");
   const tupleCaller = !partial && name === "cc_tuple_channels";
-  const layoutCaller = frameCaller || imageCaller || tupleCaller;
+  const flatCaller = !partial && name === "cc_flat_relative_image";
+  const flatPaths = new Set();
+  const layoutCaller = frameCaller || imageCaller || tupleCaller || flatCaller;
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
   const storage = name === "check_names_storage";
@@ -1987,11 +1994,23 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
     }
     const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
+    // Check the full-proof entry separately from the other modeled paths.
+    let flatEntry;
+    if (flatCaller) {
+      const row = model[0].types[Number(args[0])];
+      if (row && args[0] >= 0n && args[0] < 2147483648n) {
+        const flags = row.cc_memo_id === args[0] ? row.cc_memo_flags : 0n;
+        const bits = flags >> 6n & 3n;
+        if (bits) flatEntry = bits === 2n ? "cached true" : "cached false";
+        else if (row.kind !== TY_STRUCT) flatEntry = "nonstruct miss";
+        else if (emptyFields(model[0], row) && (flags & 3n) !== 2n) flatEntry = "terminal size";
+      }
+    }
     let answer, fault = false;
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
-      if (example) throw error; // Every pinned frame case must run through the oracle.
+      if (example || flatEntry) throw error; // Each selected case must run through the oracle.
       // Omitted layouts and the width model's traversal limits say
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
@@ -2015,6 +2034,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       continue;
     }
     assert.equal(invoke(), answer, `${name}(${args})`);
+    if (flatEntry) flatPaths.add(flatEntry);
     answers.add(answer);
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
@@ -2063,7 +2083,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
   const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
-  const indexed = linked || imageCaller || tupleCaller || storage || flowWriter || name === "cc_stage_leave" ||
+  if (flatCaller) {
+    assert.deepEqual(flatPaths, new Set(["cached true", "cached false", "nonstruct miss", "terminal size"]));
+  }
+  const indexed = linked || imageCaller || tupleCaller || flatCaller || storage || flowWriter || name === "cc_stage_leave" ||
     attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",

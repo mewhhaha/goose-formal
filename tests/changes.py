@@ -224,6 +224,27 @@ def elaborate_bodies(case, sources):
     return book, dict(zip(sources, found, strict=True))
 
 
+def users_of_code(proof, code):
+    """Find every declaration that uses the body, directly or through a helper."""
+    # A large loop proof can contain thousands of execution lemmas. Walk
+    # their shared dependencies once, starting at the quoted instructions.
+    users = {}
+    pending = []
+    for name, declaration in proof.items():
+        if name == code or name.startswith(code + "__"):
+            pending.append(name)
+        for dep in set(reference.TOKEN.findall(declaration)):
+            if dep in proof:
+                users.setdefault(dep, []).append(name)
+    seen = set(pending)
+    for dep in pending:
+        for name in users.get(dep, ()):
+            if name not in seen:
+                pending.append(name)
+                seen.add(name)
+    return seen
+
+
 def execution_probe(folder, case, goal, *, group=None):
     """Check a linked execution theorem or one of its lemmas with a new body.
 
@@ -246,7 +267,8 @@ def execution_probe(folder, case, goal, *, group=None):
     if goal.endswith("*"):
         # The proof of a body with loops has a lemma for each part of it.
         start = "BACKEND_3a_" + targets[0].removesuffix("*")
-        targets = [name for name in proof if name.startswith(start) and executes(name)]
+        users = users_of_code(proof, code)
+        targets = [name for name in proof if name.startswith(start) and name in users]
         assert targets, f"no lemma {goal} about this body"
     elif targets[0] not in proof:
         targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]

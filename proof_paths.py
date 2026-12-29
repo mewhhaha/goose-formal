@@ -1719,25 +1719,28 @@ def printed(bend, run, source, modules, expected, *, share_numbers=False):
         return exported(bend, run, dest)
 
 
-def named_numbers(script, last="def ran(", *, keep_through=None):
+def named_numbers(script, last="def ran(", *, keep_through=None, minimum=None):
     """Give each larger number a name. BendTT writes a number in unary at every place where it occurs.
 
     The lemmas from `last` on keep their numbers. Their statements name the runner
     with the arguments of Target.bend, and the kernel sees that two runs are
     the same without running them only when the arguments are spelled alike.
     With a bound on those arguments the larger internal offsets can keep
-    their names all the way through the final lemma.
+    their names all the way through the final lemma. For smaller repeated
+    literals the caller can lower the naming threshold with `minimum`.
     """
     found = {}
 
     def name(match):
+        if minimum is not None and int(match[1]) < minimum:
+            return match[0]
         found[int(match[1])] = f"k{match[1]}"
         return f"k{match[1]}()"
 
     lines = script.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("def "))
     end = len(lines) if last is None else next(i for i, line in enumerate(lines) if line.startswith(last))
-    literal = r"\b(\d{2,})n\b(?!\+)"
+    literal = r"\b(\d{2,})n\b(?!\+)" if minimum is None else r"\b(\d+)n\b(?!\+)"
     body = re.sub(literal, name, "\n".join(lines[start:end]))
     tail = lines[end:]
     if keep_through is not None:
