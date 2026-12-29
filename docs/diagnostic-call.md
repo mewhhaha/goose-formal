@@ -126,9 +126,11 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from four of the original 66 roots under
-the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`
-and `cg_body_fail`. They do not prove the surrounding callers.
+standalone tests here start from seven of the original 66 roots under
+the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`,
+`cg_body_fail`, `parse_error`, `parse_ns_error` and `parse_angle_end`.
+The last two are among four roots with a shortest path through
+`parse_error`. The other two surrounding callers remain open.
 
 The two incomplete plans cover
 six distinct roots in this cohort. [Reported calls](../examples/reported.json)
@@ -137,6 +139,139 @@ lists `cg_branch`, `parse_angle_end`, `parse_error` and
 also lists that last function and adds `cg_fail` and `cc_fail`.
 These proofs stop at a reporting call. None of the 66 is included as
 a complete proof in the compiler plan.
+
+## Reporting parser errors
+
+[The parser proof](../tests/DiagnosticParser.bend) starts with the
+optimized `parse_error`. The 86-byte cursor has its current position
+and end at offsets 8 and 16, a packed token slice at 24, and the
+`tentative` and `failed` bytes at 72 and 73. The first store sets
+`failed` even if an earlier error already did so. No other field
+changes. A tentative parse returns immediately.
+
+Otherwise the code runs the inlined `parse_at_fatal_eof`. It reads a
+token only if the signed position is less than the signed end. In
+that case the position must lie in the cursor slice as an unsigned
+index. This is the only extra condition on the cursor read. The
+first load checks the token kind at offset 30 for zero. Only then
+can the second load test the low bit of the flag byte at 31. A
+fatal end token also returns without calling `diagnose`. The
+`denied` theorem checks that violating the token bound during a
+required read reaches the explicit trap in the interpreter.
+The trap carries no final record. The runtime control checks
+that the abort import is called and that the write to `failed`
+has already happened on those paths.
+
+The ordinary source projection records the call as a stop. The
+`projected` theorem checks both the exact result on an early return
+and that stop against the captured tree, including its helper. Its
+cursor input has exactly the five projected fields. The stronger
+`agreed` theorem allows arbitrary remaining fields in the cursor
+slot. Under the cursor condition it distinguishes a stop at the
+exact call from a trap and preserves those remaining fields.
+[The source check](../tests/diagnostic_parser.py) reads the stopped
+call's three arguments separately from the checked IR.
+
+[The handoff](../tests/DiagnosticParserLink.bend) runs the linked
+`diagnose` on those operands. The token index comes from the cursor
+but the source position comes from the program's token table. The
+two lengths need not agree. For example, a token in the cursor slice
+may reach the zero-position fallback. The four recording proofs
+use the same conditions on messages, positions and active frames
+as the corresponding paths below.
+
+The slot model assumes a well-formed cursor, with a readable packed
+token slice and a writable failure flag. The store must not change
+the arguments, backing slice or program data it reads later. The
+cursor must remain disjoint from the program's writes, the scratch
+frames and the fresh text channel. The handoff pops only the three
+arguments, so the callee does not own the writable cursor. These
+are layout assumptions. The proof does not establish physical
+separation in arbitrary linear memory.
+
+Runtime controls exercise both initial flag values, signed limits,
+a tentative parse with an empty slice and distinct cursor and program
+tables. They check all memory on each early return and the cursor
+and diagnostic buffers when reporting. The negative controls change
+the failed store, the tentative and fatal tests, the cursor reads,
+the helper's comparison, and the forwarded position and message.
+
+## Namespace errors
+
+When a namespace check fails, `parse_ns_error` builds a local
+message from two byte slices and the spelling of a name. The name
+token is an explicit argument. The cursor may refer to a different
+token. The [source checks](../tests/diagnostic_ns.py) read the
+declaration, empty initialization, three appends, call arguments and
+destinations from the pinned checked IR. The general reader does
+not capture this entire function. Its separate capture of
+`token_text` supplies the source meaning of the inlined lookup.
+
+The entry condition is [`Token.valid`](../src/Token.bend) on the name
+token, program text and token table. It covers both signed misses and
+valid in-range names.
+
+- A negative index skips the table length read. An index at or above
+  the signed length skips the row load after checking the length.
+  [The missing-name proof](../tests/DiagnosticMissing.bend) follows
+  both paths to the empty view at address 28160. The zero-length
+  copy must start within or at the end of initial memory. That append
+  preserves the first slice's bytes and advances the text revision.
+  The final message is the prefix followed immediately by the suffix.
+- [An in-range name](../tests/DiagnosticNamespace.bend) needs an
+  unsigned row bound. Its signed 32-bit start and end, widened to
+  words, must satisfy `start <= end <= text length` as unsigned values.
+  The name can be empty. The proof follows the inline comparisons and
+  the two field loads, checks the view against the captured spelling
+  and appends its bytes between the original prefix and suffix.
+  For a present row with invalid bounds, the same span hypothesis
+  proves a fault in the captured `token_text` and an optimized trap
+  before the second append.
+
+[The handoff](../tests/DiagnosticNamespaceLink.bend) reads the third
+revision of the local text and passes that slice to the same checked
+`parse_error`, together with the original program and cursor. It
+checks both saved channel counts and the 24-byte frame around the
+call. The ordinary cursor and recording conditions still apply.
+The scratch frame and the additional fresh channel are disjoint from
+the inputs and the nested diagnostic's own frame and channel. Each
+append must fit that channel and its unsigned 32-bit length. These
+are allocation assumptions.
+
+Runtime controls compare both live channels with the expected bytes.
+They include empty and binary arguments, empty and whole-file name
+spans, signed index extremes, skipped reports, duplicate notes and
+cursor positions beyond the token table. Separate instances exercise
+the real abort on reversed, out-of-range and negative byte offsets.
+The negative controls change a source argument, a name bound, the
+empty view, its exit depth, an append, the cursor argument and the
+text revision.
+
+## Closing a type argument list
+
+[The checked source](../tests/diagnostic_angle.py) of `parse_angle_end`
+first asks `parse_accept` for `T_GT` (40). When there is no pending
+half-angle and the cursor's cached byte `kind` differs from 40, the
+captured `parse_kind` returns the cached byte and `parse_accept` takes
+its early false return. The source checks inspect these operands,
+the early return and the two remaining statements in the checked IR.
+Only `parse_kind` has a general source capture in this check.
+
+[The proof](../tests/DiagnosticAngle.bend) quotes the entire optimized
+caller, including the unused loop. It follows the branch that bypasses
+`parse_next`, then reads both cursor fields again. For `T_SHR` (44)
+it proves the write to `half_angle` at offset 37 and the return with
+all other cursor fields intact. This path does not use a token row.
+For every other byte in the domain [the handoff](../tests/DiagnosticAngleLink.bend)
+passes the program, unchanged cursor and the 38-byte literal
+`expected > to close type argument list` to `parse_error`. The literal
+must match the active data at address 36680. The ordinary cursor,
+diagnostic and recording conditions still apply. The parser's fatal
+end check reads the current token row independently of the cached byte.
+
+A pending half-angle or a cached `T_GT` causes `parse_accept` to
+consume a token. The runtime control exercises both cases. This proof
+does not cover that inlined `parse_next` path or its refresh loop.
 
 ## Recording a message without notes
 
@@ -352,10 +487,11 @@ text, revision and previous token. There is no eight-frame restriction
 on this run because the number of notes shown stays at one.
 
 The `repeated` theorems use this induction at the `diagnose`, `cg_fail`,
-`cc_fail` and serial `cg_body_fail` handoffs. They include the formatter's
-ordinary input requirements and the recorder's position and capacity
-conditions. They do not handle multiple emissions or arbitrary mixtures
-of skips and repeats.
+`cc_fail`, serial `cg_body_fail` and reporting `parse_error`,
+`parse_ns_error` and `parse_angle_end` handoffs.
+They include the formatter's ordinary input requirements and the
+recorder's position and capacity conditions. They do not handle multiple
+emissions or arbitrary mixtures of skips and repeats.
 
 ## Rechecking the recording paths and location call
 
@@ -365,9 +501,9 @@ The caller and formatter source files listed in `Checked.json` must be available
 at their recorded paths. The test checks their syntax, replays the
 projection from the quoted rows, regenerates the proof and rechecks it
 in BendTT. It audits both the captured tree and the entry condition.
-The proof includes
-`diagnose` as its root and checks the nested instruction spans and links
-for both calls of `diagnose_at`.
+The proof starts at `diagnose` and checks nested instruction spans
+and links for both calls of `diagnose_at`. It checks the instructions of
+`parse_error` against its encoding and the link to this same `diagnose`.
 
 ```sh
 python3 tests/diagnose_at.py "$FOLDER"

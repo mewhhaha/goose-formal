@@ -484,7 +484,13 @@ def check_live(folder):
             altered = bytearray(data)
             altered[at:at + 3] = b"\x1a\x1a\x01"
             (case / "Module.wasm").write_bytes(altered)
-            run = subprocess.run(["node", ROOT / "tests/wasm.mjs", case], capture_output=True, text=True)
+            # A stalled child must fail its own check and identify the
+            # omitted store. Only the expected memory mismatch counts.
+            try:
+                run = subprocess.run(["node", ROOT / "tests/wasm.mjs", case],
+                                     capture_output=True, text=True, timeout=90)
+            except subprocess.TimeoutExpired as exc:
+                raise AssertionError(f"life_set_live store omission at byte {at} timed out after {exc.timeout}s") from exc
             mismatch = re.search(r"cell \d+ set to ([01])(?:, stale (\w+))?", run.stderr)
             assert run.returncode and mismatch, f"undetected or invalid store omission at {at}: {run.stderr}"
             return mismatch.groups() if mismatch[2] else None
