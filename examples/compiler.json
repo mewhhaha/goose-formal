@@ -60,6 +60,7 @@
   {"function": "validation_c_nested_ref", "module": "checker_validation.goose", "proofs": "lists/nested_ref", "contracts": "lists/nested_ref/conditions.json", "general": true},
   {"function": "life_holds_scan", "module": "checker_lifetimes.goose", "proofs": "lists/holds_scan", "contracts": "lists/holds_scan/conditions.json"},
   {"function": "life_holds_walk", "module": "checker_lifetimes.goose", "proofs": "lists/holds_walk", "contracts": "lists/holds_walk/conditions.json"},
+  {"function": "life_par_enc_root", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "integer_slices/encode-root.json"},
   {"function": "life_par_dec_root", "module": "checker_lifetimes.goose", "proofs": "integer_slices/root", "contracts": "integer_slices/root/conditions.json"},
   {"function": "life_paged_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged", "contracts": "tables/paged/conditions.json"},
   {"function": "life_par_sr_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/sr.json"},

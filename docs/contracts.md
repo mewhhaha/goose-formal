@@ -321,6 +321,22 @@ that observes only an array length cannot mention its elements in a
 contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
 follows an integer lookup into a record array and allows a missing row.
 
+[Encoding a lifetime root](../examples/integer_slices/encode-root.json)
+looks in an integer table before searching a slice. Zero maps to itself.
+For another nonnegative root, a nonnegative source in the table takes
+precedence over every entry in the slice. Otherwise the first matching
+index `i` gives `-2 - i`, with `-1000000000` for no match. The condition
+only checks the slice on the search path. It requires the length to fit
+a signed word and the subtraction to fit a signed i32 at every index.
+This is sufficient even when the first match is at the end of the slice.
+
+The model keeps the exponent in `-2` symbolic until the slice length is
+known. Both branches of `initial_power` return the given exponent. Before
+evaluating the loop, the proof checks that inserting this identity leaves
+the source tree, the entry condition and the Wasm instructions unchanged.
+This avoids expanding a 64-bit negative constant into a unary number
+while checking the first iteration.
+
 ## Check ordered output
 
 [announce.goose](../examples/output/announce.goose) writes its argument

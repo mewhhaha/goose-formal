@@ -1,0 +1,13 @@
+[
+  {"function": "life_par_enc_root", "requires":
+    ["if", ["==", "wl_r", 0], true,
+      ["&&", ["signed>=", "wl_r", 0],
+        ["if", ["&&",
+                 ["signed<", "wl_r", ["len", ["field", "st", "wl_root_to_src"]]],
+                 ["!", ["negative", ["cell", ["field", "st", "wl_root_to_src"], "wl_r", "value"]]]],
+          true,
+          ["&&", ["signed>=", ["len", "new_tr_ids"], 0],
+            ["each", "i", "new_tr_ids", 0, ["len", "new_tr_ids"],
+              ["&&", ["sub-safe", -2, "i"],
+                ["fits-i32", ["i64.sub", -2, "i"]]]]]]]]}
+]

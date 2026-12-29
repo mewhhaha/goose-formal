@@ -1777,6 +1777,10 @@ def compiler_runtime(name, folder):
         import queue_type
         queue_type.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_par_enc_root":
+        import encoded_roots
+        encoded_roots.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
         lifetime_scan.check(folder)

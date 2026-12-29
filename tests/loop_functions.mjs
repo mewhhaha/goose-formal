@@ -771,6 +771,18 @@ export const loopFunctions = {
       return function_node >= 0 && at(nodes, function_node).kind === 3 ? function_node : -1;
     },
   },
+  life_par_enc_root: {
+    columns: {value: [-1, -7, 0, 3, 5, 2147483647]},
+    answer({wl_root_to_src: roots}, root, ids) {
+      if (root === 0) return 0;
+      if (root < roots.length) {
+        const source = at(roots, root).value;
+        if (source >= 0) return source;
+      }
+      const index = ids.indexOf(root);
+      return index < 0 ? -1000000000 : -2 - index;
+    },
+  },
   life_class_slot: {
     columns: {class_frame: [0, 0, 1, 2, 3, 4, 5], class_base: [1, 2, 3, 5]},
     answer({roots, frames, class_roots}, root) {
@@ -933,7 +945,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       assert(bytes.equals(before));
       continue;
     }
-    if (slices.length) {
+    if (slices.length && !projected) {
       const bytes = Buffer.from(memory.buffer);
       const lists = params.map(type => type === I64 ? below(5) - 1 : Array.from({length: below(5)}, () => below(4) - 1));
       let start = bytes.length;
@@ -972,6 +984,18 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       return [id, {at, record: fill(at, observed)}];
     }));
     const tables = fill(p, projected.observed);
+    if (name === "life_par_enc_root") {
+      // The record holds an inline table, followed in the ABI by a word and a packed i32 slice.
+      const ids = Array.from({length: below(7)}, link);
+      const addr = 7001;
+      ids.forEach((value, i) => bytes.writeInt32LE(value, addr + 4 * i));
+      const slice = BigInt(ids.length) << 32n | BigInt(addr);
+      readOnly(() => {
+        for (const id of [-1, 0, 1, below(9), 2147483647, 2 ** 32 + 1])
+          compare(tables, [id, ids], [p, BigInt(id), slice]);
+      });
+      continue;
+    }
     const lists = [], packed = [];
     if (rowed.length) { // a slice of rows and a text
       const [{table: {stride, columns: shape}}] = rowed, count = below(4), size = below(4);

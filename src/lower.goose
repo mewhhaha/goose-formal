@@ -58,7 +58,7 @@ root struct Work {
     first_version: i64 = -1,
     copied: i64 = -1, copied_item: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
-    root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false,
+    root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false, initial_power: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -2191,6 +2191,29 @@ recursive fn format_parts(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     for i in closes { out.push(')'); }
 }
 
+// A negative power can be narrowed in the first turn before the proof
+// knows whether the turn is taken. Keep its exponent symbolic until the
+// length of the single read-only integer slice is known. Both cases of
+// initial_power return that exponent unchanged.
+fn power_table(c: Context, work: const Work&) -> i64 {
+    let result = c.function.left;
+    if !work.general || work.root >= 0 || result < 0 || c.ir.nodes[result].ty != I32 ||
+       c.ir.nodes[result].next >= 0 || !general_loop(c.ir, c.function) { return -1; }
+    var table: i64 = -1;
+    var at = c.function.first;
+    var slot: i64 = 0;
+    while at >= 0 {
+        let arg = c.ir.nodes[at];
+        if arg.ty >= 0 && integer_slice(c.ir.types[arg.ty]) {
+            if table >= 0 || slot >= c.bindings.len || c.bindings[slot].ty != arg.ty { return -1; }
+            table = slot;
+        }
+        at = arg.next;
+        slot++;
+    }
+    return table;
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false) {
     let ir = c.ir;
@@ -2429,7 +2452,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "expected built-in i64 negation");
         }
         if v.kind == N_INTEGER && v.integer > 0 && (v.integer & (v.integer - 1)) == 0 {
-            out.append(str("S.boundary(True{}, ", exponent(v.integer), "n)"));
+            let table = power_table(c, work);
+            if table >= 0 {
+                work.initial_power = true;
+                out.append(str("S.boundary(True{}, initial_power(Nat.sub(S.visits(v", table, "),1n),", exponent(v.integer), "n))"));
+            } else {
+                out.append(str("S.boundary(True{}, ", exponent(v.integer), "n)"));
+            }
         } else {
             work.arithmetic = true;
             out.append("S.calculate(S.Minus{}, False{}, S.Exact{}, S.word(0n), ");
@@ -15706,6 +15735,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     var trace = -1;
     var imports_rows = false;
     var initial_groups = false;
+    var initial_power = false;
     var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -15777,6 +15807,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         passes.append(work.passes);
         if work.row_push { imports_rows = true; }
         if work.initial_groups { initial_groups = true; }
+        if work.initial_power { initial_power = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
@@ -15804,6 +15835,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     facts.stored_bytes = stored_bytes;
     facts.cleared_bytes.append(cleared_bytes);
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
+    if initial_power {
+        out.append("def initial_power(n: Nat, power: Nat) -> Nat:\n  match n:\n    case 0n: power\n    case 1n+k: power\n\n");
+    }
     if initial_groups {
         out.append("def initial_groups(n: Nat, groups: List<&2,Nat>) -> List<&2,Nat>:\n  match n:\n    case 0n: groups\n    case 1n+k: groups\n\n");
     }
