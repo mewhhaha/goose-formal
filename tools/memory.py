@@ -21,7 +21,6 @@ USUAL = 3
 # Gigabytes for whichever phases overlap. The job log reports the
 # largest process as `peak-kb`. Large scripts run BendTT separately.
 LARGE = {
-    "cg_sroa_has_padding": 11,
     "cg_branch": 10,
     "check_effect_remove": 6,
     "operation_reject_if": 10,
@@ -67,6 +66,10 @@ LARGE = {
     "life_isl_watch_clear": 4,
     "operation_variant_arm": 4,
     "cg_image_owner": 4,
+    "check_names_storage": 4,
+    "cg_sroa_has_padding": 4,
+    "cg_record_prefix": 5,
+    "cg_byte_record_bound": 6,
     "cg_named_result": 4,
     "parse_accept": 7,
     "validation_c_nested_ref": 5,

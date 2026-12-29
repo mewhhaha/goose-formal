@@ -32,7 +32,11 @@ COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name
                      "operation_return", "operation_reject_if", "operation_variant_arm",
                      "cg_image_owner", "cg_region_value", "life_root_relation", "node_layout_aux",
                      "cc_tuple_channels", "cc_stage_leave", "cc_channel_target",
-                     "check_set_assigned", "check_set_narrowed"}
+                     "check_set_assigned", "check_set_narrowed", "check_names_storage",
+                     "cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding",
+                     "cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
+                     "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
+                     "wB_slice_repoint", "cg_sp_call_fix"}
 
 
 def command(*args):

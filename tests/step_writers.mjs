@@ -498,7 +498,7 @@ function placeRoot(p, node) {
     node = left;
   }
   // A cycle has no answer.
-  if (node >= 0n && [N_MEMBER, N_INDEX, N_SLICE, N_UNARY].includes(at(p.nodes, node).kind)) throw new Fault();
+  if (node >= 0n && [N_MEMBER, N_INDEX, N_SLICE, N_UNARY].includes(at(p.nodes, node).kind)) throw new ProbeCycle();
   return -2n;
 }
 function tokenText(p, token) {
@@ -526,7 +526,7 @@ function resolveComponent(p, id) {
   if (struct.kind !== N_STRUCT || !(struct.flags & F_ROOT) || size < 0n) return false;
   let field = struct.first;
   for (let steps = 0; field >= 0n; steps++) {
-    if (steps > p.nodes.length) throw new Fault();
+    if (steps > p.nodes.length) throw new ProbeCycle();
     const {flags, token, next} = at(p.nodes, field);
     if (!(flags & F_PAD) && sameName(p, token, symbol.name_token)) break;
     field = next;
@@ -1736,7 +1736,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const layoutCaller = frameCaller || imageCaller || tupleCaller;
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
-  if (attaches) counts.cycles = 0;
+  const storage = name === "check_names_storage";
+  if (attaches || storage) counts.cycles = 0;
   if (summary) counts.cycles = counts.outside = 0;
   const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
   const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
@@ -1977,7 +1978,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
       if (layoutCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
-      if ((summary || attaches) && error instanceof ProbeCycle) { counts.cycles++; continue; }
+      if ((summary || attaches || storage) && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
@@ -2040,11 +2041,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
   if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);
-  if (attaches) assert(counts.cycles > 0 && counts.faults > 0);
+  if (attaches || storage) assert(counts.cycles > 0 && counts.faults > 0);
   if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
   const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
-  const indexed = linked || imageCaller || tupleCaller || flowWriter || name === "cc_stage_leave" ||
+  const indexed = linked || imageCaller || tupleCaller || storage || flowWriter || name === "cc_stage_leave" ||
     attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",

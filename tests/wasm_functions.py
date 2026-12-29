@@ -155,8 +155,9 @@ def decoded_functions(cli, source, requests, folder, partial=False):
         answers = re.findall(r"(\w+): S\.Atom", found["inputs"][0])
         run = re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1]
         event_fields = None
-        if run.startswith("W.emit(") and not capture.emission["allocates"]:
-            event_fields = [capture.emission[k] for k in ("events", "code")]
+        if run.startswith("W.emit("):
+            keys = ("events", "code", "locals") if capture.emission["allocates"] else ("events", "code")
+            event_fields = [capture.emission[k] for k in keys]
         return dict(name=entry["function"], run=run, eventFields=event_fields,
                     params=found["inputs"][0], inputs=found["inputs"][1], records=records,
                     ownerBytes=(capture.writer or {}).get("growth_field", {}).get("bytes", 0),

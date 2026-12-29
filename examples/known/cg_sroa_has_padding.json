@@ -1,0 +1,22 @@
+[
+  {"function": "cg_sroa_has_padding", "requires":
+    ["&&",
+      ["<", "id", ["len", ["field", "p", "types"]]],
+      ["while", ["sum", "field"], ["field", "p", "nodes"],
+        [0, ["cell", ["field", "p", "types"], "id", "first"]],
+        ["&&",
+          ["signed>=", "field", 0],
+          ["!",
+            ["!=", ["mask", 64, ["cell", ["field", "p", "nodes"], "field", "flags"], 524288], 0]]],
+        [
+          ["i64.add", "sum",
+            ["answer",
+              ["cg_size", "p", ["widen", ["cell", ["field", "p", "nodes"], "field", "type_id"]]]]],
+          ["widen", ["cell", ["field", "p", "nodes"], "field", "next"]]],
+        ["&&",
+          ["<", "field", ["len", ["field", "p", "nodes"]]],
+          ["add-safe", "sum",
+            ["answer",
+              ["cg_size", "p", ["widen", ["cell", ["field", "p", "nodes"], "field", "type_id"]]]]]],
+        ["if", ["signed>=", "field", 0], ["<", "field", ["len", ["field", "p", "nodes"]]], true]]]}
+]

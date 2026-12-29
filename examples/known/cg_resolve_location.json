@@ -1,0 +1,24 @@
+[
+  {"function": "cg_resolve_location", "requires":
+    ["if",
+      ["signed<", ["field", "m", "resolver"], 0],
+      true,
+      ["&&",
+        ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "location"]],
+        ["after", ["cg_get", "f", "location"],
+          ["after", ["cg_resolve_pointer", "m", "f"],
+            ["&&",
+              ["add-safe", ["field", "f", "params"], ["len", ["field", "f", "locals"]]],
+              ["&&",
+                ["fits-i32", ["len", ["field", "f", "code"]]],
+                ["fits-i32",
+                  ["i64.add", ["field", "f", "params"], ["len", ["field", "f", "locals"]]]]]]]]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]},
+  {"function": "cg_save", "requires":
+    ["&&",
+      ["add-safe", ["field", "f", "params"], ["len", ["field", "f", "locals"]]],
+      ["&&",
+        ["fits-i32", ["len", ["field", "f", "code"]]],
+        ["fits-i32", ["i64.add", ["field", "f", "params"], ["len", ["field", "f", "locals"]]]]]]}
+]

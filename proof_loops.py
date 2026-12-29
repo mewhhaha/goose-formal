@@ -912,7 +912,7 @@ class Loop(Search):
 
     def is_test(self, term):
         return (super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
-                or term.name == "Semantics_3a_frame__allowed"
+                or term.name in ("Semantics_3a_frame__allowed", "Semantics_3a_intervals")
                 or self.plan.shared_entry and term.name == "Semantics_3a_acyclic")
 
     def prove(self, left, right):
@@ -3022,6 +3022,8 @@ class Plan:
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
         self.linked_calls = False
+        self.separate_walks = False
+        self.answered_entry = None
         self.shared_entry = False
         # Whether the loops of a writer have values of their own.
         self.several = self.one_call_loop = False
@@ -3218,6 +3220,57 @@ def induct(plan, name, params, left, right, kind, source=None):
                         f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"])
 
 
+def entered_walk(plan, params, label, call, reached, show):
+    """Expand a loop in its original environment, then expose its starting bindings."""
+    tree, inputs, policy = call.args
+    prepared = Term("Goose_3a_prepare", (tree, inputs))
+    expanded = plan.normal(prepared)
+    opened = Term("Goose_3a_execute", (var("_"), inputs, policy))
+    names = ", ".join(params)
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    return [
+        *proof_unfolding.expanded(f"{label}_expanded", params, tree, inputs, expanded, plan.normal, show),
+        *proof_unfolding.reached(f"{label}_reached", params, expanded, inputs, policy, reached,
+                                 plan.normal, show, once=True),
+        f"def {label}_entered({formal}) ->\n  {{{show(call)} == {reached} : S.Value}}:\n"
+        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},{label}_expanded({names})) :\n"
+        f"    {{{show(opened)} == {reached} : S.Value}}\n"
+        f"  {label}_reached({names})",
+    ]
+
+
+def lowered_entry(plan, params, entry, show):
+    """Expose the entry condition without reducing the first turn of its loop."""
+    tree, inputs, policy = entry.args
+    prepared = Term("Goose_3a_prepare", (tree, inputs))
+    expanded, reduced = plan.normal(prepared), plan.normal(entry)
+    bodies = [body for t in terms(expanded) if (body := loop_body(t))]
+    if len(bodies) != 1:
+        return None
+    # Parametrize the execution over the body of the loop. It is enough
+    # to evaluate the initial bindings and leave the first turn pending.
+    body, = bodies
+    hidden = replace(expanded, body, var("step"))
+    result = replace(reduced, body, var("step"))
+    if result == reduced or plan.normal(Term("Goose_3a_execute", (hidden, inputs, policy))) != result:
+        return None
+    args = ", ".join(params)
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+
+    def run(node):
+        return show(Term("Goose_3a_execute", (node, inputs, policy)))
+
+    laws = [
+        *proof_unfolding.expanded("guard_expanded", params, tree, inputs, expanded, plan.normal, show),
+        f"def guard_step({formal}, +step: G.Expr) ->\n  {{{run(hidden)} == {show(result)} : S.Value}}:\n  {{==}}",
+        f"def entered_guard({formal}) ->\n  {{{show(entry)} == {show(reduced)} : S.Value}}:\n"
+        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},guard_expanded({args})) :\n"
+        f"    {{{run(var('_'))} == {show(reduced)} : S.Value}}\n"
+        f"  guard_step({args},{show(body)})",
+    ]
+    return laws, show(reduced)
+
+
 def same_checked(plan, params, search, formal, whole, ends, goal, proof):
     """Expose the entry to a checked table walk one binding at a time.
 
@@ -3231,29 +3284,37 @@ def same_checked(plan, params, search, formal, whole, ends, goal, proof):
     checked = decision.args[1]
     result = ends[1].args[1]
     assert plan.normal(checked) == result
-    tree, inputs, policy = checked.args
-    prepared = Term("Goose_3a_prepare", (tree, inputs))
-    expanded = plan.normal(prepared)
     reached = search.text.show(result)
     show = Rounds({}, "", "").show
-    opened = Term("Goose_3a_execute", (var("_"), inputs, policy))
     names = ", ".join(params)
     args = ", ".join([*params, *plan.given.values()])
-    given = ", ".join(f"+{p}: {t}" for p, t in params.items())
     laws = [
         f"def checked_calls({formal}) ->\n  {goal}:\n  {proof}",
-        *proof_unfolding.expanded("checked_expanded", params, tree, inputs, expanded, plan.normal, show),
-        *proof_unfolding.reached("checked_reached", params, expanded, inputs, policy, reached,
-                                 plan.normal, show, once=True),
-        f"def checked_entered({given}) ->\n  {{{show(checked)} == {reached} : S.Value}}:\n"
-        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},checked_expanded({names})) :\n"
-        f"    {{{show(opened)} == {reached} : S.Value}}\n"
-        f"  checked_reached({names})",
+        *entered_walk(plan, params, "checked", checked, reached, show),
     ]
     wrapped = f"{{{show(raw)} == {show(decision)} : S.Value}}"
-    transport = f"{{{show(raw)} == {show(replace(decision,checked,var('_')))} : S.Value}}"
+    transport = f"{{{show(raw)} == {show(replace(decision, checked, var('_')))} : S.Value}}"
+    step = f"checked_calls({args})"
+    # With several known queries, converting either the original run
+    # or the entry to the induction's start can open all three walks.
+    # Prove these two equalities separately as well. Totality can then
+    # use the same proof about the entry as call agreement.
+    if plan.separate_walks and decision.args[0].name == "flag":
+        entry, = decision.args[0].args
+        exposed = lowered_entry(plan, params, entry, show)
+        if exposed:
+            extra, value = exposed
+            plan.answered_entry = value
+            laws.extend(extra)
+            plain = search.text.show(ends[0])
+            laws.extend(entered_walk(plan, params, "plain", raw, plain, show))
+            step = (f"%Equal.sym(S.Value,{show(entry)},{value},entered_guard({names})) :\n"
+                    f"    {{{show(raw)} == decide(flag(_),{reached},{show(raw)}) : S.Value}}\n"
+                    f"  %Equal.sym(S.Value,{show(raw)},{plain},plain_entered({names})) :\n"
+                    f"    {{_ == decide(flag({value}),{reached},_) : S.Value}}\n"
+                    f"  {step}")
     proof = (f"%Equal.sym(S.Value,{show(checked)},{reached},checked_entered({names})) :\n"
-             f"    {transport}\n  checked_calls({args})")
+             f"    {transport}\n  {step}")
     return wrapped, laws, proof
 
 
@@ -4644,19 +4705,55 @@ def witness(plan, capture, condition):
     # whole walk. Leave the other tables empty to avoid expanding
     # negative cells in every copy of the arguments of the known call.
     short = []
+    endings = []
     if plan.narrow and asks_answer(tree):
         head = pack([pack([var("low")] + [zero] * (width - 1))])
         short = [[*first[:i], head, *first[i + 1:]] for i, c in enumerate(choices) if c is rows]
+        # A linked walk can also take its first cursor from a full-width
+        # table column. End it there without populating the table it walks.
+        for term in terms(tree):
+            if (term.name != ".Goose_3a_Let" or term.args[1].name != ".Goose_3a_Column"
+                    or term.args[2].name != ".Goose_3a_LimitedRows"):
+                continue
+            key = term.args[1].args[1]
+            if key.name == ".Goose_3a_Pair" and key.args[1].name == ".Goose_3a_Integer":
+                ordinal = key.args[1].args[0]
+                if ordinal.name == "#" and ordinal.args[0] < width:
+                    cells = [zero] * width
+                    cells[ordinal.args[0]] = var("least")
+                    head = pack([pack(cells)])
+                    endings.extend([*first[:i], head, *first[i + 1:]] for i, c in enumerate(choices) if c is rows)
+    # A negative cursor never enters the body of this walk. When it
+    # contains every symbolic boundary, prove the short case for any
+    # body. Otherwise conversion also reduces each untaken helper call.
+    skipped = abstract = None
+    if edges and endings:
+        for t in terms(tree):
+            if t.name == ".Goose_3a_LimitedRows" and t.args[2].name == ".Goose_3a_If":
+                body = t.args[2].args[1]
+                abstract = replace(tree, body, var("skipped"))
+                if variables(abstract) == {"skipped"}:
+                    skipped = body
+                    break
     tried = set()
-    samples = (*positive, *short, *same, *one, *islice(product(*choices), 400),
+    start = len(positive) + len(short)
+    samples = (*positive, *short, *endings, *same, *one, *islice(product(*choices), 400),
                *islice(product(*wider), 400 if ones else 0), *beside)
     for index, sample in enumerate(samples):
         sample = tuple(sample)
+        hide = skipped is not None and start <= index < start + len(endings)
         if sample in tried:
             continue
-        tried.add(sample)
-        term = Term("Goose_3a_eval", (tree if edges else Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
-        search = Loop(plan, {"low": "Nat", "least": "Nat", "below": "Nat"}, "meets", "S.Value", {})
+        # The general search can still try a short input with the body visible.
+        if not hide:
+            tried.add(sample)
+        entry = abstract if hide else tree
+        if not edges:
+            entry = Term("Requires_3a_entry")
+        term = Term("Goose_3a_eval", (entry, Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
+        inputs = {"skipped": "G.Expr"} if hide else {edge.name[1:]: "Nat" for edge in edges.values()}
+        scope = {"low": "Nat", "least": "Nat", "below": "Nat", **inputs}
+        search = Loop(plan, scope, "meets", "S.Value", {})
         search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
                            var("least"): "wide",
                            var("below"): "one"}
@@ -4692,9 +4789,14 @@ def witness(plan, capture, condition):
   {proof}"""]
         if edges:
             # Then the constants of this condition, which are only compared as trees.
-            actual_tree = show(tree)
-            for bits, edge in edges.items():
-                actual_tree = re.sub(rf"\b{edge.name[1:]}\b", f"{bits - 1}n", actual_tree)
+            def concrete(part):
+                text = show(part)
+                for bits, edge in edges.items():
+                    text = re.sub(rf"\b{edge.name[1:]}\b", f"{bits - 1}n", text)
+                return text
+
+            actual_tree = concrete(tree)
+            arguments = [concrete(skipped)] if hide else [f"{k - 1}n" for k in edges]
             facts = [f"+{n}: {{{show(t)} == GT{{}} : Cmp}}" for t, n in clear.items()]
             bits_of = {edge: bits for bits, edge in edges.items()}
             known = []
@@ -4702,13 +4804,13 @@ def witness(plan, capture, condition):
                 x, k = t.args[0].args[0], bits_of[t.args[1].args[1].args[0]]
                 known.append(f"Count.beyond({k - 1}n,{63 - k}n,{x}n,{{==}},{{==}},{{==}})")
             formal = ", ".join(["+low: Nat", "+least: Nat", *lines.values()])
-            met = [f"""def met_with({", ".join([*(f"+{e.name[1:]}: Nat" for e in edges.values()), formal, *facts])}) ->
-  {{G.eval({show(tree)},C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+            met = [f"""def met_with({", ".join([*(f"+{n}: {t}" for n, t in inputs.items()), formal, *facts])}) ->
+  {{G.eval({show(entry)},C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
   {proof}""", f"""def met_tree() -> {{{actual_tree} == Requires.entry() : G.Expr}}:
   {{==}}""", f"""def met({formal}) ->
   {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
   %met_tree() : {{G.eval(_,C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}
-  {call("met_with", *(f"{k - 1}n" for k in edges), "low", "least", *lines, *known)}"""]
+  {call("met_with", *arguments, "low", "least", *lines, *known)}"""]
         return "\n\n".join([*search.text.definitions, *search.helpers, *met, f"""def Safety.satisfiable():
   {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least(),Count.minus_one()){")" * len(actual)}
 """])
@@ -4804,6 +4906,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
                          and any(loop.name == ".Goose_3a_LimitedRows" and
                                  any(t.name == ".Goose_3a_Call" for t in terms(loop))
                                  for loop in terms(plan.normal(Term("Capture_3a_tree")))))
+    plan.separate_walks = plan.linked_calls and len(capture.known) >= 3 and not (callee or premise)
     plan.shared_entry = not plan.narrow and entry_walk(capture, contracts)
     # A repeated call through another looped procedure duplicates the
     # nested environment in the source, safety and execution goals. A
@@ -4926,6 +5029,11 @@ def initial_allowed({formal}, ok: {{{entry} == S.bit(True{{}}) : S.Value}}) ->
         repeat += "  +ok = ok\n"
     if callee:
         checked.append(f"def Safety.calls({given}):\n{repeat}  calls({', '.join([names, *held])})\n")
+    if plan.answered_entry:
+        current = plan.answered_entry
+        assumption = (f"Equal.trans(S.Value,{current},{entry},S.bit(True{{}}),"
+                      f"Equal.sym(S.Value,{entry},{current},entered_guard({names})),{assumption})")
+        entry = current
     defined = (f"given(M.run({names}),flag({entry}),allows({entry},{assumption}),answers({', '.join([names, *held])}))" if condition else
                f"answered(M.run({names}),answers({names}))")
     laws = f"def {law}({given}):\n{repeat}  {defined}\n\n{alias}"
