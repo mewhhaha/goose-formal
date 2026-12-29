@@ -2580,10 +2580,12 @@ bounds check. It closes both rejecting paths and identifies the state
 entering the memo read. The memo proof covers all three matching
 nonzero codes for in-range keys. It checks the tag, bits 6 and 7,
 and the complete unchanged record. A miss preserves the receiver
-and key through the start of the size guard.
-The source proofs follow a false guard to the final write, including
-the rows returned by the recursive size query. One complete linked
-Wasm miss proof covers a break before the reference queries.
+and key through the start of the size guard. The miss proof follows
+the actual kind and size tests. Size writes remain visible both at
+the declaration load and on a negative reply. The caller initializes
+the loop cursor and flags, preserves traps and runs the final setter
+on the revised rows after a successful exit. The proof checks that
+a rejecting break overrides any earlier true relative flag.
 
 The source proof compares the captured code with the lowered model
 under exact evaluation on all inputs. It also compares the captured
@@ -2593,8 +2595,24 @@ successful reply of the checked rule, which tests the frame graph
 before the call. The binding test regenerates
 the frame example's nested contracts for the flat capture and checks
 their compiled definitions. Each selected reference query uses the
-rows returned by its predecessor. The source proofs leave general
-linked Wasm execution on a miss open.
+rows returned by its predecessor. The caller proof discharges
+each reached visit with the linked queries. The execution theorem
+compares the complete Wasm with wrapping source evaluation for all
+inputs, including faults. The compiled law preserves every successful
+exact model result. A separate theorem constructs such a result from
+an input check for the reached queries and links. The kernel checks
+that condition against the independent rule. It has no generated
+contract in the compiler plan yet.
+
+The test elaborates the source, loop and caller separately. It
+rejects unequal declarations under a shared name before combining
+the three proofs. The final BendTT run checks all the declarations
+and applies the caller to the actual source, loop and miss proofs
+with both captured frame bodies. The test checks the generated law
+signatures, nested frame contracts and interpreter profiles. It
+compares executable terms against both byte proofs and checks that
+the result theorem uses the linked queries. The input guard never
+consults the caller result, as the test checks separately.
 
 ### Callers of a recursive query
 
