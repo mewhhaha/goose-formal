@@ -2358,8 +2358,9 @@ relative flag stale in the lowered step.
 These reader examples cover concrete misses. The isolated `W.rounds`
 proof takes the selected child results as premises. The [linked loop
 proof](#two-guarded-loops-in-one-wasm-quote) establishes those results
-under `W.budgeted`. Joining that loop to the entry and final write on
-every miss remains open. This test adds no function receipt.
+under `W.budgeted`. The caller proof uses that result between the
+entry guard and the final write on a miss. The reader examples add
+no function receipt.
 
 ### Two guarded loops in one Wasm quote
 
@@ -2375,9 +2376,19 @@ of six more recursive queries.
 To limit memory use, the test checks byte laws and execution in
 separate BendTT runs. The first run covers all 14 original bodies,
 the call bindings and the loop and scratch bounds. The second covers
-the three edited callers. Four more runs check the concrete cases,
-the general entry proofs, the full source proof and the linked
-query proofs. Each verifies the interpreter profiles.
+the three edited callers. Five more runs check the concrete cases,
+the general entry proofs, the full source proof, the linked queries
+and the caller's use of the source and query results.
+
+An eighth run checks the complete caller proof. The test combines the
+last three BendTT books, retaining every declaration and requiring
+byte-for-byte agreement wherever a name occurs in more than one book.
+Two applications supply the miss handler and the linked loop proof
+at the same captured frame pair. Five more supply the source and
+execution proofs for each generated law and for the answer on admitted
+inputs. BendTT checks the whole book again, including each application
+at its stated type. The test checks the interpreter profiles on every
+run.
 
 The test compares the compiled declarations for every executable
 target definition, the capture, the model and all their dependencies.
@@ -2450,8 +2461,46 @@ It checks the receiver, key, cursor, relative and success flags, alias
 flag and shared base. There is no premise for a field after a break
 or fault. The [loop theorem](../tests/guarded_steps/FlatScanRawServed.bend)
 requires the field-entry locals and the original row count. The
-remaining caller proof must establish these at the first visit and
-join the loop result to the final write on every memo miss.
+[caller](../tests/guarded_steps/FlatScanTraverse.bend) initializes
+the cursor and flags from the declaration and proves that the
+size query preserves the row count. The
+[loop exit](../tests/guarded_steps/FlatScanStop.bend) reads the
+success flag before the relative flag. A rejecting break
+clears the answer even if an earlier field set the relative flag.
+
+The [caller theorem](../tests/guarded_steps/FlatScanTotal.bend) applies
+the linked loop proof at the installed frame pair for each reached visit.
+The [execution theorem](../tests/guarded_steps/FlatScanCorrespondence.bend)
+then compares the complete linked Wasm with the captured source under
+wrapping arithmetic for arbitrary tables, keys, ABI addresses and
+moduli. It includes faults and the revised record on every return.
+For each successful exact model result, the translation proof and
+`Refine.returned` transfer that result to wrapping source evaluation.
+The compiled law uses the execution theorem to show that the linked
+Wasm returns the same result. The test compares all four statements
+with the generated translation, preservation, execution and compiled
+laws. The test renders each generated binder as a function argument
+and qualifies the imported target in the two machine laws.
+
+The [input check](../tests/guarded_steps/FlatScanDomain.bend) tests
+the signed key and memo first. For a struct miss it checks the size
+graph. Class one requires a valid declaration and enough visits to
+reach a break or the end of the field chain. The check follows the
+rows from each selected query and requires room for the final write.
+It accepts exactly the inputs on which the checked rule gives an
+answer. From that condition alone, `succeeds` constructs the flag
+and updated rows and proves that the rule, exact model, exact source
+and linked Wasm all return them. The examples include a scalar miss
+and a cached false result on a struct without a declaration. Clearing
+that cache makes the same struct fail the check. In a separate
+two-visit example, a cached image sets the relative flag. A rejecting
+field then sets the answer to false and the setter records it. The
+same walk fails with just one visit available or with a malformed
+child graph. The kernel rejects four changes to the input check.
+These reject cache hits or accept malformed size graphs, failed
+visits or exhausted walks. The test also checks that the guard
+has no dependency on the result of the caller in the checked rule,
+the model, the captured source or the linked Wasm.
 
 The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
 captured expression, lowered model and linked Wasm on the same signed
@@ -2482,8 +2531,24 @@ retains the original receiver and binds zero to the memo result.
 The [Wasm proof](../tests/guarded_steps/FlatScanMemo.bend) splits the
 actual caller after the two memo blocks and checks that the receiver
 and key remain in locals 0 and 1, the stack is empty and the saved
-state contains the original type rows. This establishes the inputs
-for the next guard.
+state contains the original type rows.
+
+The [miss proof](../tests/guarded_steps/FlatScanMiss.bend) resets
+the Boolean to false. A non-struct row bypasses the size query.
+For a struct, the [linked size guard](../tests/guarded_steps/FlatScanQuery.bend)
+selects the field scan only on class one. Other classes keep the false
+answer and all writes by the size query. A failed query or missing
+declaration [traps](../tests/guarded_steps/FlatScanTraps.bend) before
+the setter. On every successful path the
+[setter](../tests/guarded_steps/FlatScanStore.bend) publishes the
+selected bit on the last returned rows. The kernel
+rejects reversing either guard, forcing a true result on a rejecting
+break, and losing the final write. The lost-write body has its own
+encoding proof. The other three edits change one instruction in the
+kernel input. Two further checks swap the column used to fetch the
+declaration or the first field. The
+[dispatcher](../tests/guarded_steps/FlatScanClosed.bend) proof
+fails on either substitution.
 
 The [cached fixture](../tests/guarded_steps/FlatScanCached.bend) runs
 the full caller on one struct whose key matches and whose code is 2.
@@ -2625,10 +2690,14 @@ check. The flat tests exercise 60 calls and reject 14 edits.
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose
 projection and one decoded target. All three are `cc_flat_relative_image`.
-Neither source reader projects any of the other seven. The quote ends
-before the general execution claim, so there are **zero new receipts**
-in this group. General linked Wasm correspondence on misses remains
-open, including the reference paths through the child queries.
+Neither source reader projects any of the other seven.
+
+The [agreement plan](../examples/agreed.json) also lists a partial
+proof of this caller with five known callees. That proof covers the
+answers reached by the source. The binding test checks all 14 linked
+bodies and establishes when the checked rule gives an answer. It adds
+**zero new compiler receipts**. A full receipt needs a generated
+contract for the input check and a proof connecting it to that contract.
 
 To repeat the projection count, use a raw directory with `Checked.json`,
 `Stats.json` and `Module.wasm` from the same optimized archive.
