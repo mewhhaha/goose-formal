@@ -1919,6 +1919,25 @@ the cell count. The update stores the activity at that cell and preserves
 every other existing mark. Both proofs use the same
 [growth and store lemmas](../src/ReadMarks.bend).
 
+[`life_par_vis_mark`](../examples/lifetimes/visit-page) accepts an empty
+directory and generation table. The [entry condition](../examples/lifetimes/visit-page/conditions.json)
+checks the signed additions and u32 lengths for each required enlargement.
+A missing key grows the directory to the chunk number plus 64 and fills
+the gap with signed i32 minus one. For a negative key, the old generation
+length must fit a signed i32. It becomes the base of a new page of 1,024 zeroes.
+An existing page needs only the requested slot to be in bounds.
+
+The [proof](../examples/lifetimes/visit-page/PROOF.bend) gives the Boolean
+answer and both tables in full. An equal generation returns false and keeps
+any allocations already made. A different generation stores the current
+value and returns true. The [tests](../tests/page_marks.py) include both ends
+of a page, a negative key and a first visit with generation zero.
+The [writer test](../tests/step_writers.mjs) covers growth by at least 64
+keys and by 1,024 generation slots. Both exceed the 60 spare rows in the
+[generic comparison](../tests/wasm_functions.mjs).
+Ten changes to the optimized code must fail both the proof check and
+the comparison of its return and tables with the source.
+
 [`life_bump_gval_cell`](../examples/lifetimes/bump-gval-cell) leaves the record
 unchanged during discovery and for a negative cell. Otherwise the global
 epoch and the selected cell both receive the incremented epoch. Only a
@@ -2793,10 +2812,13 @@ limit that is too small only loses the proof. Without it, nothing shows that
 the limit is large enough: `while xs[i & 0] > i { i += 1; }` can need more
 rounds than its limit allows, and then the theorem is empty for that input.
 So the claim is that the code gives every answer that the source reaches
-within its loop limits. For the listed functions the limits were read by
-hand. Each of their own loops counts through a slice or a table, or goes from one index
-of the table that sets the limit to a next one that only the current index
-decides, so a loop that passes its limit never ends.
+within its loop limits. Exhaustion alone says nothing about whether an
+unbounded execution would terminate. For example, the
+[three-row path comparison](../tests/paired_paths.py) has two cursors
+that each advance twice through the same chain of wrappers. The four
+rounds available for three rows run out just before comparing the two
+names. The [full proof of that walk](contracts.md#comparing-two-node-paths)
+requires its guard to finish within the limit.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.

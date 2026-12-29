@@ -640,6 +640,16 @@ export const loopFunctions = {
     },
   },
   life_same_path: {
+    // Following two wrappers from each side takes five tests. The
+    // unbounded code also answers when the fourth, unused row is absent.
+    examples: [3, 4].map(count => ({
+      args: [2, 2], result: true,
+      tables: {
+        nodes: [{kind: NAME, symbol: 0}, {kind: UNARY, integer: TIMES, left: 0},
+                {kind: UNARY, integer: 49, left: 1}, {kind: 0}].slice(0, count),
+        symbols: [{type_id: 0, flags: 0}], types: [{kind: 0}],
+      },
+    })),
     columns: {kind: [NAME, NAME, UNARY, MEMBER, MEMBER, TYPE_SLICE, STRUCT], integer: [TIMES, 49, 0], symbol: [0, 0, 1, 2, -1],
       flags: [0, MUTABLE, MUTABLE + 1], type_id: [-1, 0, 1, 2, 3], left: [0, 1, 2, 3, 4, 5, 6]},
     answer({nodes, symbols, types}, a, b) {
@@ -687,6 +697,17 @@ export const loopFunctions = {
     },
   },
   life_root_relation: {
+    // Eight alternatives switch life_find from linear to binary search.
+    // The final case stops before reading set 7. The shared count is zero
+    // and set 3 declares a count of one.
+    examples: [[0, 0, 2], [1, 0, 1], [2, 0, 0], [3, 7, 0]].map(([a, b, result]) => ({
+      args: [a, b], result,
+      tables: {
+        sets: [{first: 0, count: 8}, {first: 8, count: 2}, {first: 9, count: 1}, {first: -1, count: 1}],
+        alts: [-(2 ** 31), -2, -1, 0, 1, 7, 9, 2 ** 31 - 1, 1, 8]
+          .map((root, i) => ({root, next: i === 7 || i === 9 ? -1 : i + 1})),
+      },
+    })),
     columns: {first: [0, 0, 1, 2, 3], count: [0, 1, 1, 2, 2, 3], next: [-1, 1, 2, 3, 4], root: [0, 1, 2, 3, 4]},
     answer({sets, alts}, a, b) {
       const step = limited();
@@ -872,7 +893,9 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     seen.set(expected, 1 + (seen.get(expected) ?? 0));
   }
 
-  for (let round = 0; round < 1500; round++) {
+  const {examples = []} = loopFunctions[name];
+  const randomRounds = 1500;
+  for (let round = 0; round < randomRounds + examples.length; round++) {
     if (text) {
       const bytes = Buffer.from(memory.buffer), start = bytes.length - text.lengths[below(text.lengths.length)];
       for (let i = start; i < bytes.length; i++) {
@@ -926,7 +949,8 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
     let headers = 0;
-    // Write a random record and give its fields by name.
+    const example = round < randomRounds ? null : examples[round - randomRounds];
+    // Write a record and give its fields by name.
     const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
         const value = type === 1 ? below(2) : below(9) - 1;
@@ -934,7 +958,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
         return [field, value];
       }
       const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
-      const values = Array.from({length: below(12) ? most : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
+      const values = example ? example.tables[field] : Array.from({length: below(12) ? most : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
       })));
@@ -962,6 +986,12 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const short = Buffer.from(params.includes(TEXT) && !rowed.length ? Array.from({length: below(4)}, () => 97 + below(2)) : []);
     bytes.set(short, SHORT_TEXT);
     (alone || readOnly)(() => {
+      if (example) {
+        const {args, result} = example;
+        assert.equal(answer(tables, ...args), result);
+        assert.equal(text64(call(p, ...args.map(BigInt))), text64(result));
+        return;
+      }
       for (let i = 0; i < 6; i++) {
         if (rowed.length) {
           compare(tables, lists, [p, ...packed]);

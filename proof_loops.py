@@ -28,7 +28,7 @@ import proof_unfolding
 import proof_guards
 import proof_search
 from proof_export import exported
-from proof_paths import STORES, _reduction_lock, keep_probe_tests, replace, row_edit, terms
+from proof_paths import STORES, _reduction_lock, keep_entry_tests, replace, row_edit, terms
 from proof_recursion import ALIASES, COMPARE, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
@@ -314,7 +314,10 @@ class Rounds(Text):
 
     def closes(self, term):
         """Whether a part names a loop, so that its definition takes a parameter for it, see `with_loops`."""
-        return self.closing is not None and any(t.name == "Goose_3a_descend" and loop_body(t) for t in terms(term))
+        # A saved answer can bind a continuation that runs the loop.
+        # Its proof takes the loop body as a parameter even if the answer
+        # itself is closed and could be written as a global definition.
+        return self.closing is not None and any(loop_body(t) for t in terms(term, continuations=True))
 
     @classmethod
     def written(cls):
@@ -874,6 +877,7 @@ class Loop(Search):
 
     def is_test(self, term):
         return (super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
+                or term.name == "Semantics_3a_frame__allowed"
                 or self.plan.shared_entry and term.name == "Semantics_3a_acyclic")
 
     def prove(self, left, right):
@@ -2894,7 +2898,7 @@ class Plan:
         self.linked_calls = False
         self.shared_entry = False
         # Whether the loops of a writer have values of their own.
-        self.several = False
+        self.several = self.one_call_loop = False
         self.filling = self.nested_fill = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
@@ -4242,7 +4246,11 @@ def guards(plan, params, source, present, allowed):
     # This repeats the work on a hash even for a single loop. In either
     # case first prove agreement with the loops as variables.
     plain_tree = Term("Capture_3a_tree")
-    abstract = plan.several or any(map(literal_product, terms(plan.normal(plain_tree))))
+    # A single loop inside a callee can run in two environments with
+    # the same inputs. Keep its body visible so that proving the call
+    # condition cannot assign two independent answers to that scan.
+    abstract = ((plan.several and not plan.one_call_loop)
+                or any(map(literal_product, terms(plan.normal(plain_tree)))))
     opened = abstract and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
     program = plan.normal(opened.programs[0] if opened else checked)
     if allowed and not opened and any(t.name == ".Goose_3a_Abort" for t in terms(program)):
@@ -4357,6 +4365,10 @@ def procedure(capture, target, started, limits):
         Term("Target_3a_plan"), keys, room, number(target["procedure"]["stack"]), *limits))
 
 
+def asks_answer(tree):
+    return any(t.name == ".Goose_3a_Known" for t in terms(tree))
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -4421,8 +4433,15 @@ def witness(plan, capture, condition):
                         yield sample
 
     positive = list(islice(hits(), 64)) if reverse(condition) and capture.tables else []
+    # For a call inside a linked walk, a negative head can skip the
+    # whole walk. Leave the other tables empty to avoid expanding
+    # negative cells in every copy of the arguments of the known call.
+    short = []
+    if plan.narrow and asks_answer(tree):
+        head = pack([pack([var("low")] + [zero] * (width - 1))])
+        short = [[*first[:i], head, *first[i + 1:]] for i, c in enumerate(choices) if c is rows]
     tried = set()
-    samples = (*positive, *same, *one, *islice(product(*choices), 400),
+    samples = (*positive, *short, *same, *one, *islice(product(*choices), 400),
                *islice(product(*wider), 400 if ones else 0), *beside)
     for index, sample in enumerate(samples):
         sample = tuple(sample)
@@ -4532,8 +4551,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
           target_text="", agreement_only=False):
     plan = Plan(book, types)
     if capture.known and contracts:
-        keep_probe_tests(book, contracts)
+        keep_entry_tests(book, contracts, ranks=("Semantics_3a_frame__allowed",))
     loops = capture.evidence["functions"][0].get("loops", ())
+    plan.one_call_loop = len(loops) == 1 and "callee" in loops[0]
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
     Rounds.inline = ()
@@ -4590,7 +4610,24 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # A writer gives the values of all loops but its last one a name of their own.
     plan.several = any(t.name == proof_unfolding.LET and t.args[1].name == ".Goose_3a_Share" and any(x.name in (".Goose_3a_LimitedRows", ".Goose_3a_Across") for x in terms(t.args[1]))
                        for t in terms(plan.normal(Term("Capture_3a_tree"))))
-    if plan.narrow:
+    # A channel scan can pass the same emitted prefix to the number
+    # writer at several sites. Keep the saved buffer and answer together.
+    # A scan with a ranked frame repeats the row projections alone.
+    if plan.narrow and not plan.filling:
+        if plan.several and plan.one_call_loop and any("G.Append{" in body for body in capture.definitions):
+            Rounds.more = {**LINKS, ".Semantics_3a_Buffer": "S.Atom",
+                           "Semantics_3a_concat": "List<&2,Nat>", "Semantics_3a_answer__bytes": "List<&2,Nat>"}
+        elif "Semantics_3a_frame__allowed" in book.opaque:
+            Rounds.more = LINKS
+    # A guard that threads several cursors through an ordinary
+    # walk can repeat a call on each one. Name their shared branches
+    # across the agreement, call and totality proofs.
+    repeated = (isinstance(condition, list) and condition[:1] == ["while"]
+                and isinstance(condition[1], list) and len(condition[1]) > 1
+                and contracts.calls and eligible(capture) and not callee
+                and not (plan.narrow or plan.several or plan.filling or plan.long)
+                and sum(t.name == ".Goose_3a_Call" for t in terms(plan.normal(Term("Capture_3a_tree")))) > 1)
+    if plan.narrow or repeated:
         # The statement about a loop and the step that proves it name the same parts of the tree.
         Rounds.pieces, Rounds.inputs = {}, params
         Rounds.apart = Rounds(params, "", "", book.types)
@@ -4603,9 +4640,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         plan.given, Rounds.inputs, plan.hidden, plan.digits, book.writers, book.instructions = before
         plan.alone = plan.long = False
         same = induct(plan, "same", params, model, answer, result, source(exact))
-    # The call induction refers to the same checked table lookups.
-    # Emit their names only after both inductions have used them.
-    if plan.narrow and not plan.linked_calls:
+    # A linked walk repeats the checked table lookups. A guard that
+    # asks for a known answer repeats the calls in the program. Keep
+    # their names until both inductions have used them.
+    shared = plan.linked_calls or (plan.narrow and condition and contracts.calls
+                                   and asks_answer(plan.normal(requirement)))
+    if plan.narrow and not shared:
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None
     plan.alone = False
@@ -4620,7 +4660,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
     elif contracts and contracts.calls:
         checked = guards(plan, params, source, present, allowed if condition else None)
-    if plan.linked_calls:
+    if shared:
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None
     # Without the total statement nothing says when the source has an answer.
@@ -4631,6 +4671,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
             raise
         plan.given, held = proof_calls.granted(plan.normal(Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact))), book.types)
         answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
+    if repeated:
+        same = Rounds.written() + "\n\n" + same
+        Rounds.pieces = None
     plan.given = {}
     value = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
     if capture.predicate:
@@ -4722,7 +4765,7 @@ import ./Capture.bend as C
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""
     Rounds.whole = bool(plan.long or plan.several) and not plan.narrow
-    Rounds.pieces, Rounds.inputs = {} if Rounds.whole or plan.narrow else None, inputs_
+    Rounds.pieces, Rounds.inputs = {} if Rounds.whole or plan.narrow or repeated else None, inputs_
     Rounds.apart = Rounds(inputs_, "", "", book.types)
     Rounds.apart.spelled = True
     if writer:

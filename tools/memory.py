@@ -32,10 +32,11 @@ LARGE = {
         opt_kill_sym_only record_diagnostic warn_at cg_sp_call_fix
     """.split(), 8),
     **dict.fromkeys("""
-        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_same_path life_set_contents life_set_live node_extra_index
+        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_contents life_set_live node_extra_index
     """.split(), 6),
     **dict.fromkeys("""
-        cc_has_capture cc_inline_argument cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body cg_region_value
+        cc_has_capture cc_inline_argument cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
+        cc_tuple_channels cg_region_value
         cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body
         cg_sp_call_newnode cg_sp_dropnode cg_sp_slot_addr cg_ws_clear_pending life_body_or_globals life_depth_note
         check_flow_set life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_next thread_queue_declaration ws_pack
@@ -52,7 +53,11 @@ LARGE = {
     "lin_real_fn": 5,
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
+    "life_root_relation": 4,
+    "life_same_path": 7,
     "opt_add_bits": 4,
+    "cc_channel_target": 4,
+    "cc_stage_leave": 4,
     "cc_helper_indirect": 5,
     "location_token": 4,
     "life_nearest_recursive_slow": 4,

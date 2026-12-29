@@ -431,6 +431,14 @@ that a rebuild finds a free slot for every row with a negative node.
 
 ### Read the extra row of a known node
 
+[`node_layout_aux`](../examples/known/node_layout_aux.json) returns
+the signed offset directly unless it is −2³¹. Even a negative ID needs
+no table in that case. The sentinel selects a wide offset. For that
+case the condition uses the direct entry installed by
+`set_node_layout_aux`, with a nonnegative ID and a positive one-based
+index into the extra rows. The subtraction must be defined as an i32.
+The guarded call proof shows that this path needs no hash lookup.
+
 [`cg_inline_argument`](../examples/known/cg_inline_argument.json) and
 [`cg_callback_expression`](../examples/known/cg_callback_expression.json)
 inspect the origin only on the matching node kind. If the extra flag is
@@ -1503,6 +1511,14 @@ determines whether a further query about relative fields can run. When
 that frame is at most 4096 bytes, the storage rank is checked on the
 table returned with the frame size. The call proof checks the condition
 of the inlined `cc_indirect` as well as those of the five known queries.
+
+The [tuple channel test](../examples/known/cc_tuple_channels.json)
+asks for a frame only for a tuple. A signed size above 4096 ends the
+query. For smaller answers, the first link and every component kind
+come from the type table **after** the frame query. An invalid component
+type behaves like a scalar. An invalid field index fails the condition.
+Finding an array, struct, enum or tuple ends the walk without reading
+the next link. A cycle that finds no such field exhausts the row bound.
 
 | Step | Proof |
 | --- | --- |
@@ -2977,6 +2993,24 @@ the two walks despite their different local slots. The
 resulting table, including cases with a bad link behind a successful
 test.
 
+### Writing a channel target and leaving stages
+
+The [target writer](../examples/known/cc_channel_target.json) needs one
+more serial number. Its bounded channel scan increments the index
+safely. Only a matching address with a negative run capability selects
+the channel expression. All other paths emit a field offset.
+
+The [stage writer](../examples/known/cc_stage_leave.json) walks backward
+in steps of five. Each step reads its depth first. It needs the previous
+word only if that depth exceeds the exit depth. A negative mark leaves
+the output alone. A partial leading group is safe when all the words
+actually read are present.
+
+The [tests](../tests/channel_entries.py) supply a different byte buffer
+for each exact prefix and number sent to the decimal writer. The next
+call must use that answer, including its embedded zero. Separate engine
+tests compare the compiled writers with ordinary decimal formatting.
+
 ### Attaching a return statement
 
 [`operation_return`](../examples/known/operation_return.json) first checks
@@ -3077,6 +3111,44 @@ keeps the epoch, row count and every column except `chain_epoch` and
 `chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
 answer and all returned rows.
 
+### Comparing two node paths
+
+[`life_same_path`](../examples/loops/life_same_path.json) follows unary
+wrappers on the left before reading the right node. When it sees a
+matching pair of plain members it advances both sides. The guard saves
+the old left cursor because the right update depends on which step the
+left side took. A matching pair of names with a nonnegative symbol
+needs a symbol row. The [life_is_ref condition](../examples/tables/refs/life_is_ref.json)
+requires a type row only for a nonnegative type ID.
+
+The source and guard allow one round per node plus the final test.
+With a name and two unary wrappers, both cursors starting at the outer
+wrapper need four advances and then a fifth round to compare names.
+This acyclic case exhausts the limit with three rows. Adding an unused
+fourth row admits it. The [examples](../tests/paired_paths.py) check
+both cases, short-circuit stops, bad links and cycles. The
+[Wasm comparisons](../tests/loop_functions.mjs) also check that the
+optimized function returns true on both lengths.
+
+### Comparing root sets
+
+[`life_root_relation`](../examples/known/life_root_relation.json) starts
+from the first alternative of set `a` and follows `next` while the link
+is nonnegative. Every visited alternative must exist. At each visit the
+walk checks the [entry condition](../examples/tables/interval/conditions.json)
+of `life_find` for set `b`. A nonnegative answer increments the shared
+count and requires the increment to fit. A cycle exhausts the walk.
+
+An empty walk still compares the shared count with `a.count`. Only a
+match there reads `b.count`, so a missing second set need not cause a
+fault. The [examples](../tests/root_relations.py) check all three results
+and show how enforcing the call condition rules out invalid intervals
+even when an answer is supplied. This is a proof about a caller with a
+table of answers. A missing numeric answer defaults to zero. The
+[Wasm comparisons](../tests/loop_functions.mjs) use the actual callee and
+also reach the binary search in `life_find` with eight sorted alternatives
+spanning the signed 32-bit range.
+
 ### Recording a summary and a depth
 
 [`life_summary_insert`](../examples/loops/life_summary_insert.json)
@@ -3135,6 +3207,26 @@ numbers to fit signed 32 bits. Two two-byte global reads and the first
 save can precede the last event, so the bound is
 `len(f.code) + 15 < 2^31`. These conditions suffice even when an event
 is skipped or the second mark is unused.
+
+### Updating a variable's flow facts
+
+[`check_flow_set`](../examples/known/check_flow_set.json) first needs a
+variable at the given index. Only a change from a negative narrowing to a
+nonnegative one calls [`check_narrowed_add`](../examples/ready/check-narrowed-add.json).
+On that path the count must not exceed the length of the narrowed list
+and adding one must fit a signed i64. Equality appends an index. A
+smaller count reuses the next free slot.
+
+[`check_set_narrowed`](../examples/known/check_set_narrowed.json) keeps
+the assignment flags and checks the same transition.
+[`check_set_assigned`](../examples/known/check_set_assigned.json) passes
+the old narrowing unchanged, so it only requires the variable index.
+
+The [tests](../tests/flow_entries.py) check the entire result, including
+the undo record for a changed variable born before the mark. The two
+Boolean fields are written as zero or one. The signed byte for the old
+linear state is copied unchanged. A condition cannot use that byte in a
+`cell` expression.
 
 ### Appending a row
 

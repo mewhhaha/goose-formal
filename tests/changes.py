@@ -131,6 +131,31 @@ def reject_ir(ir, root, changes, *, general=False, known=()):
     print("Rejected", len(changes), "changes to checked IR")
 
 
+def reject_body_uses(folder, count):
+    """Break each binding, field access or call in this body, including row initializers."""
+    ir, root, original = checked_rows(folder)
+    assert original.modules()["Capture.bend"] == (folder / "Capture.bend").read_text()
+    # Follow the expression and statement links from just this declaration.
+    # This includes the else arm and leaves the separately proved bodies alone.
+    by_id = {node["id"]: node for node in original.evidence["nodes"]}
+    pending, seen, edits = [by_id[root]["right"]], set(), []
+    while pending:
+        ident = pending.pop()
+        if ident in seen or ident not in by_id:
+            continue
+        seen.add(ident)
+        node = by_id[ident]
+        if node["kind"] in (17, 20, 21, 48):
+            edits.append((ir["nodes"][ident], "symbol", -1))
+        if node["kind"] in (11, 19, 20, 26, 33):
+            pending.append(node["first"])
+        if node["kind"] in (10, 19, 20, 21, 22, 27, 28, 36, 48):
+            pending.extend((node["left"], node["right"], node["third"]))
+        pending.append(node["next"])
+    assert len(edits) == count
+    reject_ir(ir, root, edits, known=dict(original.order))
+
+
 def callee_prefix(text):
     """Stop before the first fragment of the root, even for split quotations."""
     if len(text) < SHARE_AT:

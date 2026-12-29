@@ -2514,5 +2514,15 @@
   {"function": "cg_image_owner", "module": "codegen.goose", "auto": true, "known": ["cg_byte_record", "cg_record_image"], "contracts": "known/cg_image_owner.json"},
   {"function": "cg_region_value", "module": "codegen.goose", "auto": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image"], "contracts": "known/cg_region_value.json"},
   {"function": "location_token", "module": "model.goose", "auto": true, "contracts": "loops/location_token.json"},
-  {"function": "life_nearest_recursive_slow", "module": "checker_lifetimes.goose", "contracts": "loops/life_nearest_recursive_slow.json", "proofs": "lifetimes/nearest-recursive"}
+  {"function": "life_nearest_recursive_slow", "module": "checker_lifetimes.goose", "contracts": "loops/life_nearest_recursive_slow.json", "proofs": "lifetimes/nearest-recursive"},
+  {"function": "cc_tuple_channels", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_frame_size"], "contracts": "known/cc_tuple_channels.json"},
+  {"function": "cc_stage_leave", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_stage_leave.json"},
+  {"function": "cc_channel_target", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_channel_target.json"},
+  {"function": "check_flow_set", "module": "checker.goose", "auto": true, "contracts": "known/check_flow_set.json"},
+  {"function": "check_set_assigned", "module": "checker.goose", "auto": true, "known": ["check_flow_set"], "contracts": "known/check_set_assigned.json"},
+  {"function": "check_set_narrowed", "module": "checker.goose", "auto": true, "known": ["check_flow_set"], "contracts": "known/check_set_narrowed.json"},
+  {"function": "life_par_vis_mark", "module": "checker_lifetimes.goose", "proofs": "lifetimes/visit-page", "contracts": "lifetimes/visit-page/conditions.json"},
+  {"function": "life_same_path", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "loops/life_same_path.json"},
+  {"function": "life_root_relation", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "known/life_root_relation.json", "known": ["life_find"]},
+  {"function": "node_layout_aux", "module": "model.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/node_layout_aux.json"}
 ]

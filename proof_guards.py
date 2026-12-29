@@ -423,12 +423,14 @@ class Closed(Search):
     """Compare two programs that wait for the same loops, with the result of each loop as a variable."""
 
     LONGEST = 12_000_000
+    TESTS = ("Semantics_3a_acyclic", "Semantics_3a_ready", "Semantics_3a_answer__bit",
+             "Semantics_3a_frame__allowed")
 
     def step(self, left, right):
         for side in self.difference(left, right):
             chain = self.chain(side)
             last = chain[-1]
-            if last.name in ("Semantics_3a_acyclic", "Semantics_3a_ready", "Semantics_3a_answer__bit"):
+            if last.name in self.TESTS:
                 # Expanding a record can expose the same Boolean reply a
                 # second time, after it was already decided on this path.
                 if last in self.seen:
@@ -447,8 +449,7 @@ class Closed(Search):
 
     def is_test(self, term):
         # Split a Boolean reply without enumerating every possible shape of the answer map.
-        return super().is_test(term) or term.name in (
-            "Semantics_3a_acyclic", "Semantics_3a_ready", "Semantics_3a_answer__bit")
+        return super().is_test(term) or term.name in self.TESTS
 
     def cases(self, left, right, value, kind):
         for side in (left, right):
@@ -475,7 +476,8 @@ class Closed(Search):
 def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
-    if nested:
+    ranked = "Semantics_3a_frame__allowed" in plan.book.opaque
+    if nested or ranked:
         # A check with several open loops repeats both the receiver and
         # its environment at every branch. Name those terms before joining.
         search.text.lighten()
@@ -486,6 +488,11 @@ def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False
             ".Semantics_3a_Field": "S.Atom", "Semantics_3a_stage": "S.Value",
             "Goose_3a_descend": "G.Expr", "Goose_3a_walk": "G.Expr",
         }
+        if ranked:
+            search.text.heavy.update({
+                "Semantics_3a_seq": "S.Value", "Semantics_3a_choose": "S.Value",
+                "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
+            })
     present = Term("reached", (wanted,))
     whole = Term(DECIDE, (present, checked, plain))
     left, right = plan.normal(whole), plan.normal(plain)

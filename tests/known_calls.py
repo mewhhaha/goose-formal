@@ -30,7 +30,9 @@ COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name
                      "cg_inline_argument", "cg_callback_expression", "cg_named_result", "cc_has_capture",
                      "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration",
                      "operation_return", "operation_reject_if", "operation_variant_arm",
-                     "cg_image_owner", "cg_region_value"}
+                     "cg_image_owner", "cg_region_value", "life_root_relation", "node_layout_aux",
+                     "cc_tuple_channels", "cc_stage_leave", "cc_channel_target",
+                     "check_set_assigned", "check_set_narrowed"}
 
 
 def command(*args):
