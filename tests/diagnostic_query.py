@@ -15,6 +15,7 @@ from trusted.contracts import parse_contracts
 
 NAME = "diag_edit_distance"
 PROOFS = HERE / "diagnostic_query_proofs"
+CONDITIONS = ROOT / "examples/checker/edit-distance/conditions.json"
 
 
 def projected(selector, ir, idx, indices, binary, files, data, folder, archive):
@@ -108,7 +109,7 @@ def prepare(work, companion):
 def prove(data, work, companion):
     cap, meta, declarations, _, _ = companion
     modules = prepare(work, companion)
-    raw = (PROOFS / "condition.json").read_bytes()
+    raw = CONDITIONS.read_bytes()
     contracts = parse_contracts(raw, cap.evidence)
     (work / "Requires.bend").write_text(contracts.program())
     quote(work, declarations)

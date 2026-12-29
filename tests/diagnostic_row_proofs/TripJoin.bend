@@ -153,6 +153,7 @@ def arms_in(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Building{_,_,_,_,_,_,_,_}: reject_in(t,m,limit,budget)
     case W.RefWord{_,_,_}: reject_in(t,m,limit,budget)
     case W.Existing{_,_,_}: reject_in(t,m,limit,budget)
+    case W.Lasting{_}: reject_in(t,m,limit,budget)
     case W.Changed{_,_,_}: reject_in(t,m,limit,budget)
     case W.Column{_,_,_,_}: reject_in(t,m,limit,budget)
     case W.RowBase{_,_,_,_}: reject_in(t,m,limit,budget)

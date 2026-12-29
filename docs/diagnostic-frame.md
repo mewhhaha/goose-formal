@@ -105,7 +105,7 @@ substituting local 22 or displacement 512 in a copy of the module.
 The same command checks all three checked row declarations, the four
 calls to `diag_lower_byte` and the optimized helper's standalone layout.
 It runs [the optimized distance function](../tests/diagnostic_distance.mjs)
-with 540 pairs of byte strings and limits. A full distance matrix predicts
+with 546 pairs of byte strings and limits. A full distance matrix predicts
 both the result and all 3,120 scratch bytes. The scratch starts dirty.
 Rejection before the initializers must leave it untouched. A cutoff in
 the outer loop must retain the previous two rows and the current row
@@ -114,7 +114,7 @@ the initializers. On success the last copied row occupies both `prev`
 and `curr`. The test checks the surrounding memory and globals as well.
 
 Inputs exercise empty and oversized slices, 64-byte boundaries, case
-folding, adjacent transpositions at both ends, negative limits, ties
+folding, adjacent transpositions at both ends, both signed limit extremes, ties
 and cutoffs. The test also checks all 256 standalone helper inputs,
 a one-byte-short reservation and eight executable mutations to row
 placement, indexing, rotation, cutoff and the final read.
@@ -254,7 +254,7 @@ compares the scheduled Wasm execution with modular source evaluation for
 arbitrary addresses, limits and moduli. These two equalities need
 no precondition and include the case where exact arithmetic faults.
 
-The [entry condition](../tests/diagnostic_query_proofs/condition.json)
+The [entry condition](../examples/checker/edit-distance/conditions.json)
 keeps both lengths in signed range. It requires a safe increment of the
 limit when either length is zero or exceeds 64. The
 [entry proofs](../tests/diagnostic_query_proofs/Entry.bend) show the
@@ -328,7 +328,7 @@ python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
 
 The `answer` law equates `M.run(xs, ys, limit)` with a successful word
 containing the [arithmetic result](../tests/diagnostic_query_proofs/DistanceSpec.bend).
-The [entry condition](../tests/diagnostic_query_proofs/condition.json)
+The [entry condition](../examples/checker/edit-distance/conditions.json)
 keeps both signed lengths nonnegative. It permits every limit when
 both lengths are in 1 through 64. Empty and oversized inputs require
 that adding one to the limit is safe.
@@ -500,14 +500,96 @@ for the ordinary and transposition reads. The kernel checks the original
 equations and rejects a model reading `curr[j]` in place of `prev[j]`
 and a current-row write using a four-byte stride.
 
-## Remaining work
+## Optimized verification and replay
 
-The source receipt establishes the result and totality under the entry
-condition. A whole-function optimized receipt still needs to join
-the initializers, seeding, column loop, cutoff, rotation and return
-under the outer loop schedule, including executions outside that
-condition. The operation checks and runtime cases issue no optimized
-`diag_edit_distance` receipt.
+The [optimized check](../tests/diagnostic_trip_backend.py) builds an
+ordinary proof directory from this archive. Give it a dedicated output
+directory for `BINDINGS.bend`, `LAWS.bend`, `PROOF.bend` and
+`BACKEND.bend`. The command runs the optimized examples, verifies the
+complete function and replays its receipt in the kernel. The four source
+and two column controls run against the receipt's proof.
+
+```sh
+make extractor
+export LEAN_STACK_SIZE_KB=4194304
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256" --optimized build/distance-optimized
+```
+
+The generated backend combines the [whole machine
+proof](../tests/diagnostic_row_proofs/TripWhole.bend) and the modular
+translation into the verifier's `Target.execution` theorem. Both
+equations quantify over the modulus, slices and limit. The machine
+equation also quantifies over both pointers. No length or increment
+assumption is needed to relate the executions, including faults. The
+separate source result and totality proof uses the entry condition
+described above.
+
+The [caller proof](../tests/diagnostic_row_proofs/TripCaller.bend) binds
+the initial frame, early exits and scratch operations to the quoted
+body. The [outer induction](../tests/diagnostic_row_proofs/TripOuter.bend)
+starts each row by storing the row index in column zero and folding the
+current and preceding bytes. It runs the inner loop with a fresh budget
+from the second slice. The [cutoff](../tests/diagnostic_row_proofs/TripCutoff.bend)
+exits with `limit + 1` before rotation only when the minimum exceeds
+the limit. Otherwise the two copies complete before the next row.
+The [return proof](../tests/diagnostic_row_proofs/TripAnswer.bend)
+loads the final column from the preceding row and handles frame
+restoration.
+
+The checker compares the fresh Wasm, model and capture with their
+archived counterparts. It also checks the standalone helper tree and
+encoding in the same proof and checks that the execution theorem
+depends on the lower-byte proof and the inductions over all four
+source loops. A kernel control changes the first initializer to
+read the base address of the second row, which is also in bounds.
+The match between the guard continuation and the first clear must fail.
+
+On a shared four-core Linux machine the complete `--optimized` check,
+including kernel replay and mutation controls, used about 36 CPU minutes
+and 79 minutes of elapsed time. The verifier and its subprocesses peaked
+at a combined 4.23 GB of resident memory. The resulting kernel proof
+was 37 MB.
+
+## Compiler plan
+
+The [compiler plan](../examples/compiler.json) uses the [manual proof
+directory](../examples/checker/edit-distance) generated by `--optimized`.
+The archived inputs are needed to regenerate those proof scripts.
+The usual batch command checks the committed scripts against a fresh
+compilation without using an archive.
+
+```sh
+export LEAN_STACK_SIZE_KB=4194304
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --wasm -O2 \
+  --only diag_lower_byte --only diag_edit_distance
+```
+
+Run `./gooxedo replay "$RECEIPT" --kernel-only` for each printed receipt.
+The compiler tests run the full distance matrix oracle, the short-frame
+check and all eight instruction mutations on the compiled module. They
+compare all four uses of the helper parameter in the caller's capture
+with the standalone proof after renaming slot 14 to slot zero. They
+also match the embedded helper encoding to the fresh bytes of function
+594 and replay the source, model, first-row and stride controls on the
+receipt's own kernel declarations. Two of these checks change a seed
+write to use the exclusive endpoint and make rotation read the previous
+row a second time.
+
+After regenerating the proof with the `--optimized` command above,
+compare the outputs with the plan directory.
+
+```sh
+for part in BINDINGS LAWS PROOF BACKEND
+do
+  cmp "build/distance-optimized/$part.bend" "examples/checker/edit-distance/$part.bend"
+done
+```
+
+To recompile the source and verify the checked artifacts byte for byte,
+run `./gooxedo replay "$RECEIPT" --require-current` on the distance receipt.
+
+## Standalone helper
 
 `diag_lower_byte` has a separate whole-function proof in
 [the compiler plan](../examples/compiler.json). To check and replay
