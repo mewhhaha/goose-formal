@@ -4,21 +4,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
+body = expose(body, Number(parser), 0, "u");
+body = expose(body, Number(namespace), 0, "v");
+body = expose(body, Number(angle), 0, "w");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
+const aborted = new Error("compiler abort");
 for (const { module: host, name } of WebAssembly.Module.imports(module)) {
-  (imports[host] ??= {})[name] = () => { throw Error("unexpected import " + name); };
+  (imports[host] ??= {})[name] = () => {
+    if (name === "abort") throw aborted;
+    throw Error("unexpected import " + name);
+  };
 }
-const { x, y, g, c, r, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
-assert(frame + 232 <= low && high - low > 8192);
-memory.grow(Math.max(0, Math.ceil(high / 65536) - memory.buffer.byteLength / 65536));
+const upper = edge(channel + 2);
+assert(frame + 256 <= low && high - low > 8192 && upper - high > 8192);
+memory.grow(Math.max(0, Math.ceil(upper / 65536) - memory.buffer.byteLength / 65536));
 const base = memory.grow(1) * 65536, bytes = Buffer.from(memory.buffer);
 const p = base + 13, text = Buffer.from("abc\ndef\n"), initial = Buffer.from([8, 29, 0, 7]);
 const slice = (ptr, length) => BigInt(length) << 32n | BigInt(ptr);
@@ -33,7 +41,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let runs = 0;
+let runs = 0, traps = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
@@ -65,7 +73,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     }
   }
   setup(3, 12, tokens, 3);
-  if (failure) {
+  if (failure && failure.fn !== u) {
     const nodes = Buffer.alloc(3 * 64, 0x7f);
     [0, 2, failure.last].forEach((value, i) => nodes.writeInt32LE(value, 64 * i + 20));
     if (failure.ident) nodes.writeInt32LE(failure.ident, 64 * Number(decl) + 16);
@@ -81,7 +89,10 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   });
   setup(5, 217, stack, frames.length);
   bytes.writeBigInt64LE(depth, p + 221);
-  message.copy(bytes, argument);
+  if (failure?.ns) {
+    failure.ns.prefix.copy(bytes, argument);
+    failure.ns.suffix.copy(bytes, argument + 1024);
+  } else message.copy(bytes, argument);
   const known = failure?.ident && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
@@ -100,7 +111,80 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     bytes[receiver + 97] = Number(!!failure.parallel);
     bytes[receiver + 98] = Number(failure.wasFailed);
   }
+  if (failure?.fn === u) {
+    // The cursor slice is independent of p.tokens. Only the cursor's
+    // kind and flags decide whether to report. Only p supplies positions.
+    const cursor = base + 62000;
+    const { end, size, kind, flags, tentative, before } = failure;
+    bytes.writeBigInt64LE(token, receiver + 8);
+    bytes.writeBigInt64LE(end, receiver + 16);
+    bytes.writeBigUInt64LE(slice(cursor, size), receiver + 24);
+    for (let i = 0; i < size; i++) {
+      const current = token === BigInt(i);
+      bytes[cursor + i * 32 + 30] = current ? kind : 0;
+      bytes[cursor + i * 32 + 31] = current ? flags : 1;
+    }
+    if (failure.cached !== undefined) {
+      bytes[receiver + 32] = failure.cached;
+      bytes[receiver + 37] = Number(!!failure.half);
+    }
+    bytes[receiver + 72] = Number(tentative);
+    bytes[receiver + 73] = Number(before);
+  }
   const expected = Buffer.from(bytes);
+  const local = failure?.ns;
+  function report() {
+    if (local) {
+      v(p, receiver, slice(argument, local.prefix.length), local.index, slice(argument + 1024, local.suffix.length));
+      // The first channel holds the message, even if the parser
+      // suppresses it. Its callee must write into a distinct channel.
+      assert.equal(bytes.readUInt32LE(high - 16), low + message.length);
+      assert(bytes.subarray(low, low + message.length).equals(message));
+    } else if (failure.cached !== undefined) w(p, receiver);
+    else u(p, receiver, slice(argument, message.length));
+  }
+  function unchanged(begin, end) {
+    assert(bytes.subarray(begin, end).equals(expected.subarray(begin, end)), "changed memory");
+  }
+  if (failure?.fn === u) {
+    if (failure.cached === 40 || failure.half || failure.cached === 44) {
+      if (failure.cached === 40 || failure.half) {
+        // A runtime control only. parse_next consumes one token here.
+        assert(token === 0n && failure.end === 2n && failure.size === 2);
+        expected[receiver + 37] = 0;
+        expected.writeBigInt64LE(1n, receiver + 8);
+        expected[receiver + 32] = 0;
+      } else expected[receiver + 37] = 1;
+      report();
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      assert(bytes.equals(expected), "wrong delimiter consumed or unexpected changes");
+      runs++;
+      return;
+    }
+    expected[receiver + 73] = 1;
+    const { end, size, kind, flags, tentative } = failure;
+    if (!tentative && token < end && (token < 0n || token >= BigInt(size))) {
+      // Outside the entry condition the cursor read traps, but only
+      // after the store. A stopped reporting call is a different result.
+      assert.throws(() => u(p, receiver, slice(argument, message.length)), error => error === aborted);
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      assert(bytes.equals(expected), "bad parser read skipped the store or changed other memory");
+      traps++;
+      return;
+    }
+    if (tentative || (token < end && kind === 0 && (flags & 1))) {
+      report();
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      if (local) {
+        unchanged(0, frame);
+        unchanged(frame + 24, low);
+        unchanged(low + message.length, high - 16);
+        unchanged(high, bytes.length);
+      } else assert(bytes.equals(expected), "parser skipped report but changed other memory");
+      runs++;
+      return;
+    }
+  }
   if (failure?.parallel) {
     expected[receiver + 98] = 1;
     r(p, receiver, failure.node, slice(argument, message.length));
@@ -119,16 +203,21 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   // With no more room for rows, the duplicate must return early.
   for (let i = 0; i < 2; i++) {
     const view = slice(argument, message.length);
-    if (failure?.fn === r) r(p, receiver, failure.node, view);
+    if (failure?.fn === u) report();
+    else if (failure?.fn === r) r(p, receiver, failure.node, view);
     else if (failure) failure.fn(p, failure.node, view);
     else if (token === undefined) x(p, 0n, 5n, 7n, view);
     else y(p, token, view);
     assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
-    assert.equal(bytes.readUInt32LE(high - 16), low + full.length);
-    assert(bytes.subarray(low, low + full.length).equals(full));
-    for (const [begin, end] of [[0, frame], [frame + 232, low], [low + full.length, high - 16], [high, bytes.length]]) {
-      assert(bytes.subarray(begin, end).equals(expected.subarray(begin, end)), "changed memory");
-    }
+    const start = local ? high : low;
+    const end = local ? upper : high;
+    assert.equal(bytes.readUInt32LE(end - 16), start + full.length);
+    assert(bytes.subarray(start, start + full.length).equals(full));
+    unchanged(0, frame);
+    unchanged(frame + (local ? 256 : 232), low);
+    if (local) unchanged(low + message.length, high - 16);
+    unchanged(start + full.length, end - 16);
+    unchanged(end, bytes.length);
     runs++;
   }
 }
@@ -238,4 +327,70 @@ for (const fn of [g, c, r]) {
     }
   }
 }
+// parse_error stores failed before either guard. Preserve every byte
+// of the cursor except that flag, including on an already failed cursor.
+for (const before of [false, true]) {
+  const ordinary = { fn: u, before, tentative: false, kind: 0, flags: 1, size: 0 };
+  for (const token of [-(1n << 63n), -1n, 0n, 2n, 3n, (1n << 63n) - 1n]) {
+    run(0n, binary, token, [], 0, false, -1n, { ...ordinary, end: token });
+    run(-1n, Buffer.alloc(0), token, [], 0, false, -1n, { ...ordinary, end: -(1n << 63n) });
+    run(1n, binary, token, [1], 0, false, -1n,
+        { ...ordinary, tentative: true, end: (1n << 63n) - 1n });
+  }
+  for (const token of [-(1n << 63n), -1n, 0n, 2n]) {
+    const size = token < 0n ? 1 : Number(token);
+    run(0n, binary, token, [], 0, false, -1n, { ...ordinary, end: token + 1n, size });
+  }
+  for (const token of [0n, 2n, 3n]) {
+    for (const [kind, flags] of [[0, 1], [0, 255], [0, 254], [1, 1], [255, 0]]) {
+      const probe = { ...ordinary, kind, flags, size: Number(token) + 1, end: token + 1n };
+      run(0n, binary, token, [], 0, false, -1n, probe);
+      run(1n, binary, token, [-1], 0, false, -1n, probe);
+      run(2n, binary, token, [1, 1], 1, true, -1n, probe);
+      // The exact same token and flags past a signed end must be ignored.
+      run(0n, binary, token, [], 0, false, -1n, { ...probe, end: token });
+    }
+  }
+}
+// parse_ns_error copies both argument views around the spelling in
+// p.text. The parser sees the third revision and a separate position.
+for (const [prefix, suffix] of [[binary, Buffer.from([255, 0, 3])], [Buffer.alloc(0), Buffer.alloc(0)]]) {
+  const ordinary = { fn: u, before: false, tentative: false, kind: 1, flags: 1, size: 3, end: 3n,
+                     ns: { prefix, suffix, index: 0n } };
+  const rendered = Buffer.concat([prefix, text.subarray(5, 7), suffix]);
+  for (const token of [0n, 2n, 3n]) {
+    run(0n, rendered, token, [], 0, false, -1n, ordinary);
+    run(1n, rendered, token, [-1], 0, false, -1n, { ...ordinary, before: true });
+    run(2n, rendered, token, [1, 1], 1, true, -1n, ordinary);
+    run(0n, rendered, token, [], 0, false, -1n, { ...ordinary, tentative: true });
+    run(0n, rendered, token, [], 0, false, -1n, { ...ordinary, kind: 0 });
+  }
+  // The token supplying the name need not be the cursor's current
+  // token. Include empty, suffix-only and whole-text name spans.
+  for (const start of [0, 4, 8]) {
+    const message = Buffer.concat([prefix, text.subarray(start, 8), suffix]);
+    run(0n, message, 3n, [], 0, { start }, -1n,
+        { ...ordinary, ns: { prefix, suffix, index: 1n } });
+  }
+}
+// parse_angle_end tests the cached kind. The separately loaded token
+// can suppress a diagnostic even when its kind differs from that cache.
+const delimiter = Buffer.from("expected > to close type argument list");
+for (const before of [false, true]) {
+  const ordinary = { fn: u, before, tentative: false, kind: 1, flags: 1, size: 2, end: 2n };
+  for (const cached of [0, 39, 41, 43, 45, 255]) {
+    const input = { ...ordinary, cached };
+    run(0n, delimiter, 0n, [], 0, false, -1n, input);
+    run(1n, delimiter, 0n, [-1], 0, false, -1n, input);
+    run(1n, delimiter, 0n, [1], 1, true, -1n, input);
+    run(2n, delimiter, 0n, [1, 1], 1, true, -1n, input);
+    run(0n, delimiter, 0n, [], 0, false, -1n, { ...input, tentative: true });
+    run(0n, delimiter, 0n, [], 0, false, -1n, { ...input, kind: 0 });
+  }
+  run(0n, delimiter, -1n, [], 0, false, -1n, { ...ordinary, cached: 44, size: 0 });
+  run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 40 });
+  run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 44, half: true });
+}
+assert.equal(traps, 8);
+console.log("parse_error traps outside its cursor condition", traps);
 console.log("diagnose_at matched", runs, "calls, including positive-depth controls");

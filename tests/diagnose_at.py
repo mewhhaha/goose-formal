@@ -1,5 +1,6 @@
 """Check no-note paths and an emitted note of diagnose_at in the pinned -O2 library."""
 from dataclasses import replace
+from functools import cache
 import json
 import os
 import re
@@ -14,6 +15,9 @@ sys.path.insert(0, str(ROOT))
 import diagnostic_call as caller
 import diagnostic_failure as failure
 import diagnostic_body as body_caller
+import diagnostic_parser as parser
+import diagnostic_ns as namespace
+import diagnostic_angle as angle
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -540,10 +544,17 @@ def roots(folder, module):
     syntax.check_syntax(text.evidence, text.checked_rows, syntax.collect(text.checked_rows, ir["sources"]))
     assert text.evidence["function"] == "token_text" and text.evidence["functions"][0]["slice_result"] == 420
     caller_data = (indices[body], body_caller.origin(ir, printer, body, root("cg_fail")), text)
-    return indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True), location, failures, caller_data
+    entry = root("parse_error")
+    parse = parser.origin(ir, printer, entry, root("parse_at_fatal_eof"), outer)
+    ns = root("parse_ns_error")
+    namespace.origin(printer, ns, spelling, entry)
+    angle_root = root("parse_angle_end")
+    kind = angle.origin(ir, printer, angle_root, root("parse_accept"), root("parse_kind"), entry)
+    return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
+            location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind))
 
 
-def target(raw, module, index, callee, formatter, outer, callers, caller_index):
+def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index, ns_index, angle_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -578,8 +589,13 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     bodies[outer] = 3, body
     extra, parents = failure.quotes(module, callers, outer, bodies, linked)
     extra_body, info = body_caller.quoted(module, caller_index, callers[0], bodies, linked)
-    return code + extra + extra_body, dict(entry, calls=body.calls, index_encoding="uleb2", callees=children,
-                                           static_views=images, note_views=notes, callers=parents, body_caller=info)
+    parser_body, parser_entry = parser.quoted(module, parse_index, outer, bodies, linked)
+    ns_body, ns_entry = namespace.quoted(module, ns_index, parse_index, bodies, linked)
+    angle_body, angle_entry = angle.quoted(module, angle_index, parse_index, bodies, linked)
+    target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
+                       note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
+                       namespace=ns_entry, angle=angle_entry)
+    return code + extra + extra_body + parser_body + ns_body + angle_body, target_info
 
 
 def image_slots(images, ls):
@@ -624,7 +640,9 @@ def invoke(tail: W.Code) -> W.Code:
 {caller.sections(code, linked=True)}{source}"""
 
 
-def prepare(work, code, formatter, images, outer, location, rules, failure_source, cap, text):
+def prepare(work, code, formatter, images, outer, location, rules, failure_source, cap, text, parse, kind):
+    (work / "KindSource.bend").write_text(kind.modules()["Capture.bend"])
+    (work / "ParserSource.bend").write_text(parse.modules()["Capture.bend"])
     (work / "TokenSource.bend").write_text(text.modules()["Capture.bend"])
     (work / "BodySource.bend").write_text(cap.modules()["Capture.bend"])
     (work / "FailureSource.bend").write_text(failure_source)
@@ -644,6 +662,9 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticToken.bend", ROOT / "tests/DiagnosticSplice.bend",
                  ROOT / "tests/DiagnosticNames.bend", ROOT / "tests/DiagnosticQuote.bend",
                  ROOT / "tests/DiagnosticValue.bend",
+                 ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
+                 ROOT / "tests/DiagnosticNamespace.bend", ROOT / "tests/DiagnosticNamespaceLink.bend",
+                 ROOT / "tests/DiagnosticParser.bend", ROOT / "tests/DiagnosticParserLink.bend",
                  ROOT / "tests/DiagnosticBridge.bend", ROOT / "tests/DiagnosticPositive.bend",
                  ROOT / "tests/DiagnosticSpelling.bend", ROOT / "tests/DiagnosticFailure.bend"):
         if path.name.startswith("Location"):
@@ -657,7 +678,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
     (work / "DiagnosticCall.bend").write_text((ROOT / "tests/DiagnosticCall.bend").read_text().replace(
         "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
-    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticBody.bend as F\n")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n")
 
 
 def prove(work):
@@ -675,8 +696,8 @@ def check_images(module, images):
             raise ValueError("changed diagnostic text in active data")
 
 
-def audit(work, raw, entry, location, rules, captures, cap, text):
-    check_images(layout(raw), entry["static_views"] + entry["note_views"])
+def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
+    check_images(layout(raw), entry["static_views"] + entry["note_views"] + [entry["angle"]["image"]])
     book = (work / "Proof.bendtt").read_text()
     reference.audit(work, book, target=True, contracts=True)
     modules = location.modules()
@@ -691,6 +712,10 @@ def audit(work, raw, entry, location, rules, captures, cap, text):
     terms = reference.declarations(book)
     failure.audit(terms, book, raw, captures, entry)
     body_caller.audit(terms, book, raw, cap, entry)
+    parser.audit(terms, book, raw, parse, entry)
+    namespace.audit(terms, book, raw, entry)
+    angle.audit(terms, book, raw, entry)
+    failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
             "DiagnosticSplice_3a_recorded"} <= reached(terms, ["DiagnosticIdentifier_3a_said"])
@@ -845,7 +870,7 @@ def variants(data, calls, callee):
 def reject_location(book, raw, entry, formatter):
     """Check the active data for the caller and formatter and both location call targets."""
     module = layout(raw)
-    for image in entry["static_views"] + entry["note_views"]:
+    for image in entry["static_views"] + entry["note_views"] + [entry["angle"]["image"]]:
         text = bytes(image["bytes"])
         different = b"!" + text[1:]
         data = module.data.replace(text, different)
@@ -903,8 +928,11 @@ def reject_changes(work, book, raw, root, index, callee):
         probe.write_text("\n\n".join(terms.values()) + "\n")
         return subprocess.run([kernel.kernel_path(), probe], capture_output=True, text=True)
 
-    def baseline(goal):
-        original = reached(proof, [goal])
+    # Each positive control sees this same immutable book. Check repeated
+    # goals once, while every changed premise gets its own fresh kernel.
+    @cache
+    def baseline(*goals):
+        original = reached(proof, goals)
         result = run({k: v for k, v in proof.items() if k in original})
         assert result.returncode == 0 and result.stdout.strip() == kernel.VERDICT, result
 
@@ -999,6 +1027,9 @@ def reject_changes(work, book, raw, root, index, callee):
     baseline("DiagnosticQuote_3a_right")
     failure.reject_steps(proof, baseline, reject)
     body_caller.reject_steps(proof, baseline, reject)
+    parser.reject_steps(proof, baseline, reject)
+    namespace.reject_steps(proof, baseline, reject)
+    angle.reject_steps(proof, baseline, reject)
 
     for at, name, _, lemma in variants(data, root["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
@@ -1032,22 +1063,27 @@ def reject_changes(work, book, raw, root, index, callee):
 def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     module = layout(raw)
-    index, callee, outer, formatter, origin, location, failures, (caller_index, cap, text) = roots(folder, module)
+    (index, callee, outer, formatter, origin, location, failures,
+     (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind)) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
-    code, entry = target(raw, module, index, callee, formatter, outer, callers, caller_index)
+    code, entry = target(raw, module, index, callee, formatter, outer, callers,
+                         caller_index, parse_index, ns_index, angle_index)
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
-                    *map(str, callers), str(caller_index)],
+                    *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
-        prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index), location, rules, common, cap, text)
+        prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index), location, rules,
+                common, cap, text, parse, kind)
         prove(work)
-        book = audit(work, raw, entry, location, rules, captures, cap, text)
+        book = audit(work, raw, entry, location, rules, captures, cap, text, parse, kind)
         failure.reject_bytes(book, raw, entry)
         reject_location(book, raw, entry, formatter)
         reject_changes(work, book, raw, entry, index, callee)
-    print("cg_body_fail, cg_fail, cc_fail, diagnose and diagnose_at checked through recording at nonpositive depth,")
+    print("parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
+          "cg_fail, cc_fail, diagnose and diagnose_at")
+    print("checked through recording at nonpositive depth,")
     print("with skipped sites or one note, including repeated call tokens")
 
 
