@@ -153,6 +153,15 @@ quantified pointer to the machine inputs. This includes the actual
 address as one instance and avoids expanding a large unary numeral.
 A view can use only a binding with exactly the same address and length.
 
+The same check applies when a procedure initializes a private frame
+with `memory.copy`. For example, the inlined `wb_copy` in
+[`cg_message_bytes`](../examples/known/cg_message_bytes.json) copies four
+bytes from a data segment. The decoder records the three-group address
+and a positive length up to 48 immediately before the copy. The machine
+looks up both in the input views and checks the end of the destination
+against the frame size before writing. A missing view or a copy past the
+frame boundary traps.
+
 As with input tables, the bytes must still be present when the function
 runs. In particular these proofs assume that no earlier write changed the
 literal. They do not establish that invariant for the whole compiler.

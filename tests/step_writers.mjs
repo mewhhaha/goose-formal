@@ -697,6 +697,16 @@ const UPDATES = {
     bases[Number(node)] = base;
     counts[Number(node)] = count;
   },
+  cg_message_bytes([f, text, {cg_wide: wide}], cursor) {
+    get(f, cursor);
+    get(f, text.data);
+    get(f, text.length);
+    f.code.push(0xfcn, 10n, 0n, 0n);
+    get(f, cursor);
+    get(f, text.length);
+    f.code.push(wide ? 0x7cn : 0x6an);
+    set(f, cursor);
+  },
   cg_index_add_scaled([f, {cg_wide: wide}], index, size) {
     get(f, index);
     if (!wide) f.code.push(0xa7n);
@@ -1567,6 +1577,7 @@ const COMMON = {
   cc_result_indirect: RESULTS,
   cc_tuple_channels: RESULTS,
   cg_publish_header: {arguments: [0n, 1n, 4n, 4n, 64n], header_helper: [0n, 5n, 127n, 128n, 20000n]},
+  cg_message_bytes: {arguments: [-1n, 0n, 127n, 128n, 16384n], data: [1n, 5n, 127n, 128n, 300n], length: [0n, 2n, 64n, 8191n, 8192n]},
   cg_index_add_scaled: {arguments: [0n, 1n, 2n, 4n, 8n, 16n, 32n, 64n, 65n, 128n, 256n, 300n, 20000n]},
   check_names_storage: {
     arguments: [0n, 0n, 1n, 2n, 3n], kind: [N_NAME, N_MEMBER, N_MEMBER, N_INDEX, N_SLICE, N_UNARY, N_STRUCT, TY_STRUCT, TY_STRUCT, T_IDENT],

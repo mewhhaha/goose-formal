@@ -104,6 +104,8 @@ class Static:
     longest: int = 48
     # A local append executes memory.copy even on an empty slice.
     empty_limit: int | None = None
+    # Direct static copies in a procedure need the same data check as packed views.
+    frame_copies: set | None = None
 
 
 def longest_text(evidence, messages):
@@ -224,7 +226,11 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         if images is not None and r.data[r.i:r.i+1] == b"\x41" and r.i + 2 <= len(r.data):
             # One byte holds the length of a copied text. The next group of a
             # longer number would be missed.
-            images.ranges.add((address, r.data[r.i+1]))
+            width = r.data[r.i+1]
+            images.ranges.add((address, width))
+            if (images.frame_copies is not None and 0 < width <= 48
+                    and r.data[r.i+2:r.i+6] == b"\xfc\x0a\x00\x00"):
+                images.frame_copies.add((address, width))
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         return f"Literal32{{[{n & 127}n, {second & 127}n, {third}n]}}"
     if op == 0x42:
@@ -1855,6 +1861,8 @@ def decode(ir, captured, source, indices, module):
             t.get("append") and t["fields"] and t["stride"] == 8 for t in captured.tables.values()):
         images = images or Static(set(), set(), empty_views)
         images.copies = True
+    if images and "steps" in (captured.emission or {}):
+        images.frame_copies = set()
 
     if captured.output:
         meta["streams"] = output_imports(module)
@@ -1992,6 +2000,8 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and (text_table or images and images.views)),
                "returned view needs one input buffer, a table of byte slices or static literals")
     views = set(images.views or ()) if images else set()
+    if images and images.frame_copies:
+        views.update(images.frame_copies)
     for _, needs in known.values():
         expect("views" not in needs or "steps" in (captured.emission or {}), "only a procedure can call a function that reads fixed bytes")
         views |= {(v["address"], len(v["bytes"])) for v in needs.get("views", [])}
