@@ -1500,14 +1500,25 @@ The theorem covers the projected fields of the rows. The runtime test compares
 the whole memory, including the answer byte of each row. This rebuild reads
 the original rows directly.
 
+The [read rehash proof](../examples/lifetimes/reads-rehash/PROOF.bend)
+assumes the input length is below `2^31`. It checks that the bucket
+count is a positive u32 and establishes the helper's positive-count
+condition at each call. The [result](../examples/lifetimes/reads-rehash/LAWS.bend)
+follows both tables from the initial fill. It preserves the previous
+bucket head in the current row before publishing its index.
+
 The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
 exceeds twice the next list count. It copies the old slots to an empty
 local array, clears the table, fills it and scans the copy. A collision
 starts a second loop that probes the new table. Each of the three source
 loops has a limit of one more than the number of input slots, independently
-of the count or the size of the new table. This is a partial agreement
-theorem. It gives no termination guarantee for arbitrary counts or full
-tables.
+of the count or the size of the new table. The
+[entry condition](../examples/lifetimes/list-rehash/conditions.json)
+bounds the count and the number of occupied rows separately. The
+[probe proof](../src/ListProbe.bend) checks at most one more slot than
+the number of rows already copied. It allows wraparound and a completely
+full result. The [result theorem](../examples/lifetimes/list-rehash/LAWS.bend)
+tracks the original count and the three fields of each copied row.
 
 Both readers require a single whole-table append into a fresh local and
 a single final scan of that local by value. The checked syntax includes

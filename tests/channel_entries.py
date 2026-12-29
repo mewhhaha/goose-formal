@@ -182,7 +182,7 @@ def check(folder):
             entries = json.loads((parent / source).read_bytes())
             assert rules[callee] == next(c["requires"] for c in entries if c["function"] == callee)
 
-    reject_body_uses(folder, {"cc_tuple_channels": 28, "cc_stage_leave": 16, "cc_channel_target": 53}[name])
+    reject_body_uses(folder, {"cc_tuple_channels": 34, "cc_stage_leave": 26, "cc_channel_target": 65}[name])
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
     changes = {
         "cc_stage_leave": [

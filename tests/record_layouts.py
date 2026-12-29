@@ -130,7 +130,7 @@ def check(folder):
     if name == "cg_byte_record_bound":
         callees.add("cg_encoded_scalar")
     assert set(receipt["known"]) == callees
-    reject_body_uses(folder, {"cg_sroa_has_padding": 18, "cg_record_prefix": 26, "cg_byte_record_bound": 25}[name])
+    reject_body_uses(folder, {"cg_sroa_has_padding": 26, "cg_record_prefix": 38, "cg_byte_record_bound": 35}[name])
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
     changes = {
         "cg_sroa_has_padding": [

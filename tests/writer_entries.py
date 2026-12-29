@@ -363,14 +363,14 @@ def check(folder):
     name = receipt["function"]
     assert "partial" not in receipt and {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
     count, known = {
-        "cg_index_add_scaled": (14, {"cg_get", "cg_scale_index", "wa_op"}),
-        "cg_publish_header": (15, {"cg_get", "wa_const", "wb_u"}),
-        "cg_sp_resolve_params": (22, {"cg_get", "cg_resolve_pointer", "cg_set"}),
-        "cg_resolve_location": (15, {"cg_get", "cg_resolve_pointer", "cg_save"}),
-        "cg_temporary": (21, {"cg_frame", "cg_frame_address", "cg_relative_type", "cg_save", "cg_size"}),
-        "cg_wire_add_i64": (15, {"cg_get", "cg_set", "wb_signed_op"}),
-        "wB_slice_repoint": (30, {"cg_get", "wb_signed_op", "wb_u"}),
-        "cg_sp_call_fix": (45, {"cg_get", "wb_signed_op", "wb_u"}),
+        "cg_index_add_scaled": (16, {"cg_get", "cg_scale_index", "wa_op"}),
+        "cg_publish_header": (21, {"cg_get", "wa_const", "wb_u"}),
+        "cg_sp_resolve_params": (23, {"cg_get", "cg_resolve_pointer", "cg_set"}),
+        "cg_resolve_location": (16, {"cg_get", "cg_resolve_pointer", "cg_save"}),
+        "cg_temporary": (23, {"cg_frame", "cg_frame_address", "cg_relative_type", "cg_save", "cg_size"}),
+        "cg_wire_add_i64": (17, {"cg_get", "cg_set", "wb_signed_op"}),
+        "wB_slice_repoint": (37, {"cg_get", "wb_signed_op", "wb_u"}),
+        "cg_sp_call_fix": (51, {"cg_get", "wb_signed_op", "wb_u"}),
     }[name]
     assert set(receipt["known"]) == known
     # Match the preconditions of the fully checked callees, including

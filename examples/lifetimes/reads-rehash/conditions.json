@@ -1,0 +1,4 @@
+[
+  {"function": "life_reads_rehash", "requires": ["<", ["len", ["field", "l", "reads"]], 2147483648]},
+  {"function": "life_read_bucket", "requires": ["positive", "count"]}
+]
