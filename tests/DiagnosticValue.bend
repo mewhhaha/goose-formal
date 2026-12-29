@@ -31,17 +31,17 @@ def read(+ns: H.Nodes,+node: Nat,tag: Nat,ls: W.Locals) -> W.Locals:
 def current(+places: E.Images,+t: Nat,+base: W.Locals,+ns: H.Nodes) -> W.Locals:
   W.SetAt{23n,H.table(ns),E.clear(places,t,base)}
 
-def loaded(+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+ns: H.Nodes,tag: Nat) -> W.Flow:
-  W.Run{read(ns,node,tag,current(places,t,base,ns)),W.EmptyStack{},E.memory(S.concat(xs,E.heading()),2n,node,t,row)}
+def loaded(+rev: Nat,+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+ns: H.Nodes,tag: Nat) -> W.Flow:
+  W.Run{read(ns,node,tag,current(places,t,base,ns)),W.EmptyStack{},E.memory(S.concat(xs,E.heading()),1n+rev,node,t,row)}
 
 def checked(high: Bool,+inside: Bool,yes: W.Flow) -> W.Flow:
   Bool.pick(W.Flow,high,W.Trap{},Bool.pick(W.Flow,inside,Bool.pick(W.Flow,inside,yes,W.Trap{}),W.Trap{}))
 
-def fields(+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
+def fields(+rev: Nat,+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
            +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat) ->
-  {D.ran(T.read_decl(),H.checked(places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,ns,True{}),m) ==
+  {D.ran(T.read_decl(),H.checked(rev,places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,ns,True{}),m) ==
    checked(Nat.is_ge(node,S.rows(H.rows(ns))),Nat.is_lt(node,S.rows(H.rows(ns))),
-     loaded(places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,ns,col(ns,node,2n))) : W.Flow}:
+     loaded(rev,places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,ns,col(ns,node,2n))) : W.Flow}:
   match ns:
     case H.Table{h,d,rs}: {==}
 
@@ -51,40 +51,40 @@ def value() -> List<&2,Nat>:
 def bytes(xs: List<&2,Nat>) -> List<&2,Nat>:
   S.concat(S.concat(S.concat(xs,E.heading()),value()),E.connector())
 
-def finished(+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>) -> W.Flow:
-  H.align(W.Run{E.final(places,t,base),W.EmptyStack{},E.memory(bytes(xs),4n,node,t,row)},places)
+def finished(+rev: Nat,+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>) -> W.Flow:
+  H.align(W.Run{E.final(places,t,base),W.EmptyStack{},E.memory(bytes(xs),3n+rev,node,t,row)},places)
 
 def say(f: W.Flow,places: E.Images,+m: Nat) -> W.Flow:
   H.align(D.ran(T.suffixes(),C.dispatch(f,m),m),places)
 
-def said(+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+ns: H.Nodes,+m: Nat) ->
-  {say(loaded(places,t,base,node,row,xs,ns,43n),places,m) == finished(places,t,base,node,row,xs) : W.Flow}:
+def said(+rev: Nat,+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+ns: H.Nodes,+m: Nat) ->
+  {say(loaded(rev,places,t,base,node,row,xs,ns,43n),places,m) == finished(rev,places,t,base,node,row,xs) : W.Flow}:
   {==}
 
-def body(+ns: H.Nodes,+node: Nat,+places: E.Images,+t: Nat,+base: W.Locals,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat) -> W.Flow:
-  H.align(E.suffix(H.checked(places,t,base,node,row,xs,ns,True{}),m),places)
+def body(+rev: Nat,+ns: H.Nodes,+node: Nat,+places: E.Images,+t: Nat,+base: W.Locals,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat) -> W.Flow:
+  H.align(E.suffix(H.checked(rev,places,t,base,node,row,xs,ns,True{}),m),places)
 
-def function(+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
+def function(+rev: Nat,+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
              +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
              low: {Nat.is_ge(node,S.rows(H.rows(ns))) == False{} : Bool},
              high: {Nat.is_lt(node,S.rows(H.rows(ns))) == True{} : Bool},
              tag: {col(ns,node,2n) == 43n : Nat}) ->
-  {body(ns,node,places,t,W.SetAt{0n,H.program(c,ns,other),ls},row,xs,m) ==
-   finished(places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs) : W.Flow}:
+  {body(rev,ns,node,places,t,W.SetAt{0n,H.program(c,ns,other),ls},row,xs,m) ==
+   finished(rev,places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs) : W.Flow}:
   +base : W.Locals = W.SetAt{0n,H.program(c,ns,other),ls}
-  +entry = H.checked(places,t,base,node,row,xs,ns,True{})
-  +yes = loaded(places,t,base,node,row,xs,ns,col(ns,node,2n))
-  +goal = finished(places,t,base,node,row,xs)
+  +entry = H.checked(rev,places,t,base,node,row,xs,ns,True{})
+  +yes = loaded(rev,places,t,base,node,row,xs,ns,col(ns,node,2n))
+  +goal = finished(rev,places,t,base,node,row,xs)
   +ge = Nat.is_ge(node,S.rows(H.rows(ns)))
   +lt = Nat.is_lt(node,S.rows(H.rows(ns)))
   %Equal.sym(W.Flow,D.ran(T.read_decl(),entry,m),checked(ge,lt,yes),
-    fields(c,ns,other,places,t,ls,node,row,xs,m)) :
+    fields(rev,c,ns,other,places,t,ls,node,row,xs,m)) :
     {say(_,places,m) == goal : W.Flow}
   %Equal.sym(Bool,ge,False{},low) : {say(checked(_,lt,yes),places,m) == goal : W.Flow}
   %Equal.sym(Bool,lt,True{},high) : {say(checked(False{},_,yes),places,m) == goal : W.Flow}
   %Equal.sym(Nat,col(ns,node,2n),43n,tag) :
-    {say(loaded(places,t,base,node,row,xs,ns,_),places,m) == goal : W.Flow}
-  said(places,t,base,node,row,xs,ns,m)
+    {say(loaded(rev,places,t,base,node,row,xs,ns,_),places,m) == goal : W.Flow}
+  said(rev,places,t,base,node,row,xs,ns,m)
 
 type Label is Data:
   Absent{}
@@ -93,10 +93,10 @@ type Label is Data:
 
 def classify(+c: N.Context,+kind: Nat,+tok: Nat) -> Label:
   match kind:
-    case 3n: Declared{L.Function{},tok,C.decide(c,tok)}
     case 5n: Declared{L.Struct{},tok,C.decide(c,tok)}
     case 7n: Declared{L.Enum{},tok,C.decide(c,tok)}
-    case _: Value{}
+    case 43n: Value{}
+    case tag: Declared{L.Plain{tag},tok,C.decide(c,tok)}
 
 def pick(+c: N.Context,+node: Nat,+ns: H.Nodes,valid: Bool) -> Label:
   match valid:
@@ -121,17 +121,22 @@ def named(+c: N.Context,+node: Nat) -> Label:
 def label(+c: N.Context) -> Label:
   named(c,N.decl(c,0n))
 
-def revision(name: Label) -> Nat:
+# The first note starts at revision one. Later notes start at
+# the revision left by the preceding location append.
+def advance(+rev: Nat,name: Label) -> Nat:
   match name:
     case Declared{k,tok,how}:
       match how:
-        case C.Quoted{}: 6n
-        case _: 4n
-    case _: 4n
+        case C.Quoted{}: 5n+rev
+        case _: 3n+rev
+    case _: 3n+rev
+
+def revision(name: Label) -> Nat:
+  advance(1n,name)
 
 def connector(k: L.Decl) -> List<&2,Nat>:
   match k:
-    case L.Function{}: E.connector()
+    case L.Plain{_}: E.connector()
     case _: [32n,114n,101n,102n,101n,114n,101n,110n,99n,101n,100n,32n,97n,116n,32n]
 
 def spelling(c: N.Context,xs: List<&2,Nat>,name: Label) -> List<&2,Nat>:
@@ -146,9 +151,9 @@ def spelling(c: N.Context,xs: List<&2,Nat>,name: Label) -> List<&2,Nat>:
 def message(+c: N.Context) -> List<&2,Nat>:
   spelling(c,V.message(N.site(c)),label(c))
 
-def target(+c: N.Context,+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+name: Label) -> W.Flow:
+def target(+rev: Nat,+c: N.Context,+places: E.Images,+t: Nat,+base: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+name: Label) -> W.Flow:
   +out = spelling(c,xs,name)
-  H.align(W.Run{E.final(places,t,base),W.EmptyStack{},E.memory(out,revision(name),node,t,row)},places)
+  H.align(W.Run{E.final(places,t,base),W.EmptyStack{},E.memory(out,advance(rev,name),node,t,row)},places)
 
 def Eligible(+c: N.Context,+node: Nat,+ns: H.Nodes,name: Label) -> Type:
   match name:
@@ -156,7 +161,7 @@ def Eligible(+c: N.Context,+node: Nat,+ns: H.Nodes,name: Label) -> Type:
     case Value{}: {col(ns,node,2n) == 43n : Nat}
     case Declared{k,+tok,how}:
       {col(ns,node,2n) == L.number(k) : Nat} & {col(ns,node,3n) == tok : Nat} &
-      C.Evidence(c,tok,how)
+      L.KindTests(k) & C.Evidence(c,tok,how)
 
 # No lookup occurs for a negative index. Otherwise the program has
 # a contiguous node table, whose length determines whether naming runs.
@@ -189,18 +194,18 @@ def marked(+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,+n
   +base : W.Locals = W.SetAt{0n,N.program(c),ls}
   read_at(ns,node,L.number(k),tok,current(places,t,base,ns))
 
-def carried(+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,
+def carried(+rev: Nat,+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,
             +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+k: L.Decl,+tok: Nat,how: C.Form) -> W.Flow:
   +loc = marked(c,ns,places,t,ls,node,k,tok)
   +prefix = S.concat(xs,E.heading())
-  C.end(c,k,tok,loc,prefix,E.fields(node,t,row),how)
+  C.end(rev,c,k,tok,loc,prefix,E.fields(node,t,row),how)
 
-def connected(+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,
+def connected(+rev: Nat,+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,
               +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,+k: L.Decl,+tok: Nat,+how: C.Form) ->
-  {H.align(D.ran(T.suffixes(),carried(c,ns,places,t,ls,node,row,xs,k,tok,how),m),places) ==
-   target(c,places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,Declared{k,tok,how}) : W.Flow}:
+  {H.align(D.ran(T.suffixes(),carried(rev,c,ns,places,t,ls,node,row,xs,k,tok,how),m),places) ==
+   target(rev,c,places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,Declared{k,tok,how}) : W.Flow}:
   match k:
-    case L.Function{}:
+    case L.Plain{_}:
       match how:
         case C.Negative{}: {==}
         case C.Beyond{}: {==}
@@ -219,108 +224,112 @@ def connected(+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals
         case C.Different{}: {==}
         case C.Quoted{}: {==}
 
-def identified(+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,
+def identified(+rev: Nat,+c: N.Context,+ns: H.Nodes,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,
                +xs: List<&2,Nat>,+m: Nat,+k: L.Decl,+tok: Nat,
                tag: {col(ns,node,2n) == L.number(k) : Nat},id: {col(ns,node,3n) == tok : Nat},
-               +how: C.Form,ok: C.Evidence(c,tok,how)) ->
-  {say(loaded(places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,ns,col(ns,node,2n)),places,m) ==
-   target(c,places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,Declared{k,tok,how}) : W.Flow}:
+               kind: L.KindTests(k),+how: C.Form,ok: C.Evidence(c,tok,how)) ->
+  {say(loaded(rev,places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,ns,col(ns,node,2n)),places,m) ==
+   target(rev,c,places,t,W.SetAt{0n,N.program(c),ls},node,row,xs,Declared{k,tok,how}) : W.Flow}:
   +base : W.Locals = W.SetAt{0n,N.program(c),ls}
-  +goal = target(c,places,t,base,node,row,xs,Declared{k,tok,how})
+  +goal = target(rev,c,places,t,base,node,row,xs,Declared{k,tok,how})
   +prefix = S.concat(xs,E.heading())
   +loc = marked(c,ns,places,t,ls,node,k,tok)
   +fields = E.fields(node,t,row)
-  +begin = C.selected(c,k,tok,loc,prefix,fields)
-  +end = carried(c,ns,places,t,ls,node,row,xs,k,tok,how)
+  +begin = C.selected(rev,c,k,tok,loc,prefix,fields)
+  +end = carried(rev,c,ns,places,t,ls,node,row,xs,k,tok,how)
   %Equal.sym(Nat,col(ns,node,2n),L.number(k),tag) :
-    {say(loaded(places,t,base,node,row,xs,ns,_),places,m) == goal : W.Flow}
+    {say(loaded(rev,places,t,base,node,row,xs,ns,_),places,m) == goal : W.Flow}
   %Equal.sym(Nat,col(ns,node,3n),tok,id) :
-    {say(W.Run{read_at(ns,node,L.number(k),_,current(places,t,base,ns)),W.EmptyStack{},E.memory(prefix,2n,node,t,row)},places,m) == goal : W.Flow}
-  %Equal.sym(W.Flow,C.spell(begin,m),end,C.complete(c,k,tok,loc,prefix,fields,m,how,ok)) :
+    {say(W.Run{read_at(ns,node,L.number(k),_,current(places,t,base,ns)),W.EmptyStack{},E.memory(prefix,1n+rev,node,t,row)},places,m) == goal : W.Flow}
+  %Equal.sym(W.Flow,C.spell(begin,m),end,C.complete(rev,c,k,tok,loc,prefix,fields,m,kind,how,ok)) :
     {H.align(D.ran(T.suffixes(),_,m),places) == goal : W.Flow}
-  connected(c,ns,places,t,ls,node,row,xs,m,k,tok,how)
+  connected(rev,c,ns,places,t,ls,node,row,xs,m,k,tok,how)
 
-def allowed(+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
+def allowed(+rev: Nat,+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
             +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
             owner: {H.program(c,ns,other) == N.program(c) : W.Slot},
             low: {Nat.is_ge(node,S.rows(H.rows(ns))) == False{} : Bool},
             high: {Nat.is_lt(node,S.rows(H.rows(ns))) == True{} : Bool},
             +name: Label,ok: Eligible(c,node,ns,name)) ->
-  {body(ns,node,places,t,W.SetAt{0n,H.program(c,ns,other),ls},row,xs,m) ==
-   target(c,places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,name) : W.Flow}:
+  {body(rev,ns,node,places,t,W.SetAt{0n,H.program(c,ns,other),ls},row,xs,m) ==
+   target(rev,c,places,t,W.SetAt{0n,H.program(c,ns,other),ls},node,row,xs,name) : W.Flow}:
   match name:
     case Absent{}: match ok:
-    case Value{}: function(c,ns,other,places,t,ls,node,row,xs,m,low,high,ok)
+    case Value{}: function(rev,c,ns,other,places,t,ls,node,row,xs,m,low,high,ok)
     case Declared{+k,+tok,+how}:
-      (kind,id,ready) = ok
+      (kind,id,ordinary,ready) = ok
       +base : W.Locals = W.SetAt{0n,H.program(c,ns,other),ls}
-      +entry = H.checked(places,t,base,node,row,xs,ns,True{})
-      +yes = loaded(places,t,base,node,row,xs,ns,col(ns,node,2n))
-      +goal = target(c,places,t,base,node,row,xs,Declared{k,tok,how})
+      +entry = H.checked(rev,places,t,base,node,row,xs,ns,True{})
+      +yes = loaded(rev,places,t,base,node,row,xs,ns,col(ns,node,2n))
+      +goal = target(rev,c,places,t,base,node,row,xs,Declared{k,tok,how})
       +ge = Nat.is_ge(node,S.rows(H.rows(ns)))
       +lt = Nat.is_lt(node,S.rows(H.rows(ns)))
       %Equal.sym(W.Flow,D.ran(T.read_decl(),entry,m),checked(ge,lt,yes),
-        fields(c,ns,other,places,t,ls,node,row,xs,m)) :
+        fields(rev,c,ns,other,places,t,ls,node,row,xs,m)) :
         {say(_,places,m) == goal : W.Flow}
       %Equal.sym(Bool,ge,False{},low) : {say(checked(_,lt,yes),places,m) == goal : W.Flow}
       %Equal.sym(Bool,lt,True{},high) : {say(checked(False{},_,yes),places,m) == goal : W.Flow}
       %Equal.sym(W.Slot,H.program(c,ns,other),N.program(c),owner) :
-        {say(loaded(places,t,W.SetAt{0n,_,ls},node,row,xs,ns,col(ns,node,2n)),places,m) ==
-         target(c,places,t,W.SetAt{0n,_,ls},node,row,xs,Declared{k,tok,how}) : W.Flow}
-      identified(c,ns,places,t,ls,node,row,xs,m,k,tok,kind,id,how,ready)
+        {say(loaded(rev,places,t,W.SetAt{0n,_,ls},node,row,xs,ns,col(ns,node,2n)),places,m) ==
+         target(rev,c,places,t,W.SetAt{0n,_,ls},node,row,xs,Declared{k,tok,how}) : W.Flow}
+      identified(rev,c,ns,places,t,ls,node,row,xs,m,k,tok,kind,id,ordinary,how,ready)
 
-def Described(+c: N.Context,+p: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,m: Nat,name: Label) -> Type:
+def Described(+rev: Nat,+c: N.Context,+p: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,m: Nat,name: Label) -> Type:
   +base : W.Locals = W.SetAt{0n,p,ls}
-  {H.align(E.describe(E.start(places,t,base,node,row,xs),m),places) ==
-   target(c,places,t,base,node,row,xs,name) : W.Flow}
+  {H.align(E.describe(E.start(places,t,base,node,row,xs,rev),m),places) ==
+   target(rev,c,places,t,base,node,row,xs,name) : W.Flow}
 
-def valid(+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
+def valid(+rev: Nat,+c: N.Context,+ns: H.Nodes,+other: W.Slot,+places: E.Images,+t: Nat,+ls: W.Locals,
           +node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,low: {H.sign(node) == True{} : Bool},
           owner: {H.program(c,ns,other) == N.program(c) : W.Slot},
           +b: Bool,eq: {H.valid(node,ns) == b : Bool},ok: InRange(c,ns,node,b)) ->
-  Described(c,H.program(c,ns,other),places,t,ls,node,row,xs,m,pick(c,node,ns,b)):
+  Described(rev,c,H.program(c,ns,other),places,t,ls,node,row,xs,m,pick(c,node,ns,b)):
   match b:
-    case False{}: H.upper(c,ns,other,places,t,ls,node,row,xs,m,low,eq)
+    case False{}: H.upper(rev,c,ns,other,places,t,ls,node,row,xs,m,low,eq)
     case True{}:
       (below,inside,elig) = ok
       +base : W.Locals = W.SetAt{0n,H.program(c,ns,other),ls}
-      +entry = E.start(places,t,base,node,row,xs)
-      +goal = target(c,places,t,base,node,row,xs,pick(c,node,ns,True{}))
-      %Equal.sym(W.Flow,H.test(entry,m),H.checked(places,t,base,node,row,xs,ns,H.valid(node,ns)),
-        H.searched(c,ns,other,places,t,ls,node,row,xs,m,low)) :
+      +entry = E.start(places,t,base,node,row,xs,rev)
+      +goal = target(rev,c,places,t,base,node,row,xs,pick(c,node,ns,True{}))
+      %Equal.sym(W.Flow,H.test(entry,m),H.checked(rev,places,t,base,node,row,xs,ns,H.valid(node,ns)),
+        H.searched(rev,c,ns,other,places,t,ls,node,row,xs,m,low)) :
         {H.align(E.suffix(_,m),places) == goal : W.Flow}
       %Equal.sym(Bool,H.valid(node,ns),True{},eq) :
-        {H.align(E.suffix(H.checked(places,t,base,node,row,xs,ns,_),m),places) == goal : W.Flow}
-      allowed(c,ns,other,places,t,ls,node,row,xs,m,owner,below,inside,pick(c,node,ns,True{}),elig)
+        {H.align(E.suffix(H.checked(rev,places,t,base,node,row,xs,ns,_),m),places) == goal : W.Flow}
+      allowed(rev,c,ns,other,places,t,ls,node,row,xs,m,owner,below,inside,pick(c,node,ns,True{}),elig)
 
 def agrees(+c: N.Context,+node: Nat,+ns: H.Nodes,+other: W.Slot) ->
   {found(c,node,W.Cell{16n,H.table(ns),other}) == pick(c,node,ns,H.valid(node,ns)) : Label}:
   match ns:
     case H.Table{h,d,xs}: {==}
 
-def for_fields(+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,m: Nat,+fields: W.Slot) -> Type:
-  Described(c,H.owner(c,fields),places,t,ls,node,row,xs,m,found(c,node,fields))
+def for_fields(+rev: Nat,+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,m: Nat,+fields: W.Slot) -> Type:
+  Described(rev,c,H.owner(c,fields),places,t,ls,node,row,xs,m,found(c,node,fields))
 
-def choose(+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
+def choose(+rev: Nat,+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
            +b: Bool,same: {H.sign(node) == b : Bool},ok: Branch(c,node,b)) ->
-  Described(c,N.program(c),places,t,ls,node,row,xs,m,active(found(c,node,V.others(N.site(c))),b)):
+  Described(rev,c,N.program(c),places,t,ls,node,row,xs,m,active(found(c,node,V.others(N.site(c))),b)):
   match b:
     case False{}:
       +base : W.Locals = W.SetAt{0n,N.program(c),ls}
-      %E.described(places,t,base,node,row,xs,m,same) :
-        {H.align(E.describe(E.start(places,t,base,node,row,xs),m),places) == H.align(_,places) : W.Flow}
+      %E.described(places,t,base,node,row,xs,rev,m,same) :
+        {H.align(E.describe(E.start(places,t,base,node,row,xs,rev),m),places) == H.align(_,places) : W.Flow}
       {==}
     case True{}:
       (+ns,+other,+eq,ready) = ok
       +v : W.Slot = W.Cell{16n,H.table(ns),other}
       %Equal.sym(W.Slot,V.others(N.site(c)),v,eq) :
-        for_fields(c,places,t,ls,node,row,xs,m,_)
+        for_fields(rev,c,places,t,ls,node,row,xs,m,_)
       %Equal.sym(Label,found(c,node,v),pick(c,node,ns,H.valid(node,ns)),agrees(c,node,ns,other)) :
-        Described(c,H.program(c,ns,other),places,t,ls,node,row,xs,m,_)
-      valid(c,ns,other,places,t,ls,node,row,xs,m,same,
+        Described(rev,c,H.program(c,ns,other),places,t,ls,node,row,xs,m,_)
+      valid(rev,c,ns,other,places,t,ls,node,row,xs,m,same,
         %Equal.sym(W.Slot,V.others(N.site(c)),v,eq) : {H.owner(c,v) == H.owner(c,_) : W.Slot} {==},
         H.valid(node,ns),{==},ready)
 
+def describe(+rev: Nat,+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
+              ok: Covered(c,node)) -> Described(rev,c,N.program(c),places,t,ls,node,row,xs,m,named(c,node)):
+  choose(rev,c,places,t,ls,node,row,xs,m,H.sign(node),{==},ok)
+
 def described(+c: N.Context,+places: E.Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: List<&2,Nat>,+m: Nat,
-              ok: Covered(c,node)) -> Described(c,N.program(c),places,t,ls,node,row,xs,m,named(c,node)):
-  choose(c,places,t,ls,node,row,xs,m,H.sign(node),{==},ok)
+              ok: Covered(c,node)) -> Described(1n,c,N.program(c),places,t,ls,node,row,xs,m,named(c,node)):
+  describe(1n,c,places,t,ls,node,row,xs,m,ok)

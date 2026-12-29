@@ -1,4 +1,5 @@
 import Base
+import ./DiagnosticRun.bend as Run
 import ./DiagnosticPositive.bend as Y
 import ./DiagnosticNote.bend as E
 import ./DiagnosticFirstNote.bend as First
@@ -157,3 +158,13 @@ def repeated(+a: X.Args,+n: N.Context,+c: P.Cursor,+i: Nat,+q: Nat,+places: E.Im
   %Equal.sym(W.Locals,call(a,n,c,q,m),A.sent(c,entry,q,m),connected(a,n,c,q,m,word)) :
     U.Goal(location(a,n,c),i,_,places,ptr,i0,i1,m,x,y,spare)
   A.repeated(c,entry,i,q,places,ptr,i0,i1,m,x,y,spare,go,ok)
+
+def interleaved(+mark: Run.Marks,+a: X.Args,+n: N.Context,+c: P.Cursor,+base: Nat,+sites: Nat,+q: Nat,
+                +places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,
+                +x: Nat,+y: Nat,+spare: Nat,word: Missing.valid(n,X.index(a)),go: A.forwards(c),
+                ok: Run.Valid(mark,location(a,n,c),base,sites,spare)) ->
+  Run.Recorded(mark,location(a,n,c),base,sites,call(a,n,c,q,m),places,ptr,i0,i1,m,x,y,spare):
+  +entry = context(a,n)
+  %Equal.sym(W.Locals,call(a,n,c,q,m),A.sent(c,entry,q,m),connected(a,n,c,q,m,word)) :
+    Run.Recorded(mark,location(a,n,c),base,sites,_,places,ptr,i0,i1,m,x,y,spare)
+  A.interleaved(mark,c,entry,base,sites,q,places,ptr,i0,i1,m,x,y,spare,go,ok)

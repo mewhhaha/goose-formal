@@ -242,10 +242,13 @@ def token_saved(+c: Context,+i: Nat) -> W.State:
   W.text_state(S.Good{S.Buffer{Nil{},V.message(site(c))}},1n,
     W.Copying{W.Saved{},72n,kept(decl(c,i),id(c,i),cells(c,i))})
 
-def at_token(+c: Context,+i: Nat,+ls: W.Locals) -> W.Locals:
+def token_locals(+c: Context,+i: Nat,ls: W.Locals) -> W.Locals:
   ptr = W.row_pointer(base(c),32n,token_fields(),tokens(c),id(c,i))
   W.SetAt{22n,ptr,W.SetAt{11n,W.Long{id(c,i)},W.SetAt{10n,entries(c),W.SetAt{22n,rows(c),
-    W.SetAt{21n,W.Frame{40n},visited(c,i,ls)}}}}}
+    W.SetAt{21n,W.Frame{40n},ls}}}}}
+
+def at_token(+c: Context,+i: Nat,ls: W.Locals) -> W.Locals:
+  token_locals(c,i,visited(c,i,ls))
 
 def found(+c: Context,+i: Nat,+ls: W.Locals) -> W.Flow:
   W.Run{at_token(c,i,ls),W.EmptyStack{},token_saved(c,i)}
@@ -261,10 +264,13 @@ def different_source(+c: Context,+i: Nat) -> Bool:
 def different_start(+c: Context,+i: Nat) -> Bool:
   Nat.is_ne(B.extend(31n,32n,S.cell(token(c,i),1n)),V.start(site(c)))
 
-def checked(+c: Context,+i: Nat,+ls: W.Locals) -> W.Flow:
-  +emit : W.Flow = W.Jump{0n,at_token(c,i,ls),token_saved(c,i)}
+def position(+c: Context,+i: Nat,+ls: W.Locals,+st: W.State) -> W.Flow:
+  +emit : W.Flow = W.Jump{0n,ls,st}
   Bool.pick(W.Flow,different_source(c,i),emit,
-    Bool.pick(W.Flow,different_start(c,i),emit,W.Jump{1n,at_token(c,i,ls),token_saved(c,i)}))
+    Bool.pick(W.Flow,different_start(c,i),emit,W.Jump{1n,ls,st}))
+
+def checked(+c: Context,+i: Nat,+ls: W.Locals) -> W.Flow:
+  position(c,i,at_token(c,i,ls),token_saved(c,i))
 
 def same_place(+c: Context,+i: Nat,+ls: W.Locals,+m: Nat) ->
   {ran(T.same_place(),found(c,i,ls),m) == checked(c,i,ls) : W.Flow}:

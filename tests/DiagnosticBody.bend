@@ -1,4 +1,5 @@
 import Base
+import ./DiagnosticRun.bend as Run
 import ./DiagnosticRevisit.bend as U
 import ./CodeJoin.bend as J
 import ./Goose.bend as G
@@ -149,4 +150,12 @@ def repeated(+c: N.Context,+ns: H.Nodes,+addr: Nat,+failed: Bool,+rest: W.Slot,+
              ok: U.Entry(A.location(c,ns,i),j,spare)) ->
   U.Goal(A.location(c,ns,i),j,serial(c,ns,addr,failed,rest,i,q,m),places,ptr,i0,i1,m,x,y,spare):
   U.linked(A.location(c,ns,i),j,serial(c,ns,addr,failed,rest,i,q,m),q,places,ptr,i0,i1,m,x,y,spare,
+    entered(c,ns,addr,failed,rest,i,q,m),ok)
+
+def interleaved(+mark: Run.Marks,+c: N.Context,+ns: H.Nodes,+addr: Nat,+failed: Bool,+rest: W.Slot,
+                +i: Nat,+base: Nat,+sites: Nat,+q: Nat,
+                +places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,+x: Nat,+y: Nat,+spare: Nat,
+                ok: Run.Valid(mark,A.location(c,ns,i),base,sites,spare)) ->
+  Run.Recorded(mark,A.location(c,ns,i),base,sites,serial(c,ns,addr,failed,rest,i,q,m),places,ptr,i0,i1,m,x,y,spare):
+  Run.linked(mark,A.location(c,ns,i),base,sites,serial(c,ns,addr,failed,rest,i,q,m),q,places,ptr,i0,i1,m,x,y,spare,
     entered(c,ns,addr,failed,rest,i,q,m),ok)

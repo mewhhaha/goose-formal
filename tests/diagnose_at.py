@@ -311,11 +311,16 @@ def note_source(printer, branch, params, local, formatter, spelling_root, same, 
     def category(test, name, number):
         arg, const = binary(test, 37)
         same(arg, kind)
-        decl = nodes[printer.symbols[const["symbol"]]["node"]]
-        need(const["kind"] == 17 and const["type_id"] == 5 and decl["symbol"] == const["symbol"]
+        symbol = printer.symbols[const["symbol"]]
+        decl = nodes[symbol["node"]]
+        need(symbol["owner"] == -1 and symbol["flags"] == 2 and symbol["name_token"] == decl["token"]
+             and decl["flags"] == 256 and decl["type_id"] == 5 and decl["symbol"] == const["symbol"]
+             and const["kind"] == 17 and const["type_id"] == 5
              and printer.text(decl) == printer.text(const) == name)
-        literal(binding(decl), number)
-        return binding(decl)
+        value = binding(decl)
+        literal(value, number)
+        need(printer.text(value) == str(number))
+        return value
 
     def enable(stmt, flag):
         need(stmt["kind"] == 36 and stmt["integer"] == 36)
@@ -420,6 +425,10 @@ def note_source(printer, branch, params, local, formatter, spelling_root, same, 
             (kind_slot, "integer", 20), (ref_slot, "integer", 16),
             (binding(kind), "symbol", ref_slot["id"]), (nodes[binding(ref)["left"]], "flags", record.FROM_BACK),
             (struct_id, "integer", 43), (enum_id, "integer", 43), (function_id, "integer", 44),
+            (struct_id, "token", enum_id["token"]), (struct, "aux", 4), (enum, "integer", 38),
+            (printer.symbols[nodes[enum["right"]]["symbol"]], "owner", kind["symbol"]),
+            (printer.symbols[nodes[struct["right"]]["symbol"]], "flags", 0),
+            (nodes[enum["left"]], "symbol", ref["symbol"]),
             (nodes[value_case["left"]], "integer", 38), (value_name, "token", heading["token"]),
             (nodes[mark["left"]], "symbol", is_type["symbol"]), (nodes[mark["right"]], "integer", 0),
             (in_table, "integer", 53), (lower, "integer", 40), (lower, "aux", 5), (signed, "symbol", kind["symbol"]),
@@ -656,6 +665,8 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend",
                  ROOT / "tests/DiagnosticSites.bend", ROOT / "tests/DiagnosticLocation.bend",
                  ROOT / "tests/DiagnosticRepeat.bend", ROOT / "tests/DiagnosticRevisit.bend",
+                 ROOT / "tests/DiagnosticBoundary.bend", ROOT / "tests/DiagnosticVisits.bend",
+                 ROOT / "tests/DiagnosticSeries.bend", ROOT / "tests/DiagnosticRun.bend",
                  ROOT / "tests/DiagnosticNote.bend", ROOT / "tests/DiagnosticFirstNote.bend",
                  ROOT / "tests/DiagnosticAvailable.bend", ROOT / "tests/DiagnosticBody.bend",
                  ROOT / "tests/DiagnosticChoice.bend", ROOT / "tests/DiagnosticIdentifier.bend",
@@ -679,7 +690,8 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
     (work / "DiagnosticCall.bend").write_text((ROOT / "tests/DiagnosticCall.bend").read_text().replace(
         "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
-    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n"
+                                     "import ./DiagnosticRun.bend as H\n")
 
 
 def prove(work):
@@ -744,16 +756,50 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
     assert {"DiagnosticValue_3a_fields", "DiagnosticValue_3a_said",
             "DiagnosticValue_3a_function", "DiagnosticValue_3a_identified",
             "DiagnosticValue_3a_connected", "DiagnosticChoice_3a_named", "DiagnosticChoice_3a_complete",
-            "DiagnosticNames_3a_absent", "DiagnosticNames_3a_beyond",
+            "DiagnosticNames_3a_absent", "DiagnosticNames_3a_beyond", "DiagnosticNames_3a_begins",
+            "DiagnosticNames_3a_KindTests", "DiagnosticValue_3a_classify",
             "DiagnosticIdentifier_3a_said", "DiagnosticNames_3a_choose",
             "DiagnosticSplice_3a_origin"} <= reached(terms, ["DiagnosticFirstNote_3a_described"])
     emitted = ("single", "skipped", "arrived", "selected", "described", "finished", "entered", "recorded")
     assert {"DiagnosticFirstNote_3a_" + name for name in emitted} <= terms.keys()
-    for caller_name in ("DiagnosticPositive", "DiagnosticFailure", "DiagnosticBody"):
-        assert {caller_name + "_3a_entered", "DiagnosticRevisit_3a_recorded", "DiagnosticRepeat_3a_walked",
-                "DiagnosticRepeat_3a_previous", "DiagnosticRevisit_3a_resumed", "DiagnosticFirstNote_3a_selected",
-                "DiagnosticValue_3a_identified", "DiagnosticSpelling_3a_rendered", "Record_3a_recorded"
-                } <= reached(terms, [caller_name + "_3a_repeated"])
+    # Follow the combined path from each caller through the skipped
+    # prefix, the unique note, older frames, then the actual recorder.
+    one_note = {"DiagnosticRevisit_3a_arrived", "DiagnosticFirstNote_3a_skipped", "DiagnosticSites_3a_counted__down",
+                "DiagnosticRevisit_3a_recorded", "DiagnosticRepeat_3a_walked", "DiagnosticRepeat_3a_previous",
+                "DiagnosticRepeat_3a_skip", "DiagnosticRepeat_3a_copied", "DiagnosticRepeat_3a_compared",
+                "DiagnosticRepeat_3a_cleared", "DiagnosticRevisit_3a_resumed", "DiagnosticFirstNote_3a_selected",
+                "DiagnosticValue_3a_identified", "DiagnosticSpelling_3a_rendered", "Record_3a_recorded"}
+    for caller_name in ("DiagnosticPositive", "DiagnosticFailure", "DiagnosticBody", "DiagnosticParserLink",
+                        "DiagnosticNamespaceLink", "DiagnosticAngleLink"):
+        handoff = "connected" if caller_name in {"DiagnosticNamespaceLink", "DiagnosticAngleLink"} else "entered"
+        assert one_note | {caller_name + "_3a_" + handoff} <= reached(terms, [caller_name + "_3a_repeated"])
+    assert "DiagnosticBoundary_3a_seven" in terms
+    assert {"DiagnosticBoundary_3a_limit", "DiagnosticBoundary_3a_eight", "DiagnosticBoundary_3a_handed",
+            "DiagnosticBoundary_3a_finished", "DiagnosticSpelling_3a_rendered", "DiagnosticLocation_3a_continued",
+            "Record_3a_recorded"} <= reached(terms, ["DiagnosticBoundary_3a_recorded"])
+    visits = {"DiagnosticRevisit_3a_arrived", "DiagnosticRevisit_3a_displayed", "DiagnosticRun_3a_walked",
+              "DiagnosticSeries_3a_frame", "DiagnosticSeries_3a_label", "DiagnosticSeries_3a_displayed",
+              "DiagnosticSeries_3a_finish", "DiagnosticVisits_3a_advanced", "DiagnosticVisits_3a_skipped",
+              "DiagnosticVisits_3a_continued", "DiagnosticVisits_3a_complete", "DiagnosticRepeat_3a_branch",
+              "DiagnosticRepeat_3a_counted", "DiagnosticRepeat_3a_previous", "DiagnosticRepeat_3a_compared",
+              "DiagnosticNote_3a_described", "DiagnosticLocation_3a_continued", "DiagnosticSpelling_3a_rendered",
+              "DiagnosticBoundary_3a_handed", "DiagnosticBoundary_3a_eight", "Record_3a_recorded"}
+    assert visits | {"DiagnosticPositive_3a_entered", "DiagnosticRun_3a_recorded", "DiagnosticRun_3a_counted"
+                     } <= reached(terms, ["DiagnosticRun_3a_diagnosed"])
+    for caller_name, link in (("Run", "Positive_3a_entered"), ("Failure", "Failure_3a_entered"),
+                              ("Body", "Body_3a_entered"), ("ParserLink", "ParserLink_3a_entered"),
+                              ("NamespaceLink", "NamespaceLink_3a_connected"), ("AngleLink", "AngleLink_3a_connected")):
+        chain = reached(terms, ["Diagnostic" + caller_name + "_3a_interleaved"])
+        assert visits | {"DiagnosticRun_3a_mixed", "Diagnostic" + link,
+                         "DiagnosticPositive_3a_entered", "DiagnosticCall_3a_passed"} <= chain
+        if caller_name in ("NamespaceLink", "AngleLink"):
+            assert "DiagnosticParserLink_3a_interleaved" in chain
+    # Reaching these from the first note alone would miss regressions
+    # that reset later labels to the unnamed fallback.
+    assert {"DiagnosticValue_3a_describe", "DiagnosticValue_3a_advance", "DiagnosticAvailable_3a_upper",
+            "DiagnosticValue_3a_function", "DiagnosticValue_3a_identified", "DiagnosticValue_3a_connected",
+            "DiagnosticChoice_3a_complete", "DiagnosticNames_3a_choose", "DiagnosticIdentifier_3a_said",
+            "DiagnosticSplice_3a_origin"} <= reached(terms, ["DiagnosticSeries_3a_label"])
     assert "LocationCases_3a_compiled" in terms
     assert {"DiagnosticCall_3a_" + name for name in ("split", "passed", "after")} <= terms.keys()
     assert {"DiagnosticBridge_3a_" + name for name in ("frames", "both", "entered", "recorded")} <= terms.keys()
@@ -789,7 +835,8 @@ def edits(data, callee):
     yield edit("201224030b200e", 1, 14, "exits")
     yield edit("200d24000b", 1, 17, "exits")
     yield edit("42002106427f2107", 5, 0, "begins")       # previous token
-    yield edit("20064208590d01", 3, 7, "limit")         # note limit
+    yield edit("20064208590d01", 3, 7, "limit")         # stop after seven
+    yield edit("20064208590d01", 4, 0x55, "limit")      # allow a ninth note
     yield edit("20084200570d01", 6, 0, "counted")       # loop exit
     yield edit("200842017d2108", 4, 0x7c, "read")        # increment instead
     yield edit("41d9016a410410fd17", 1, 0xd5, "read")  # stack field
@@ -817,6 +864,9 @@ def edits(data, callee):
     yield edit("410141ff017121150c01", 1, 0, "said")  # leave named false
     yield edit("2017ac4205510d00", 4, 6, "begins")  # struct tag
     yield edit("2017ac4207520d01", 4, 8, "begins")  # enum tag
+    yield edit("2017ac4205510d00", 5, 0x52, "begins")  # mark other kinds as types
+    yield edit("2017ac4207520d01", 5, 0x51, "begins")
+    yield edit("2017ac422b520d00200f", 5, 0x51, "begins")  # append the value literal on a non-value
     yield edit("201841004e047f", 4, 0x4a, "started")  # reject token zero
     yield edit("41970610ff170b42208853054100", 10, 0x55, "bound")  # upper bound
     yield edit("412010fd17411e6a4101", 6, 31, "read")  # token flags
@@ -1001,6 +1051,42 @@ def reject_changes(work, book, raw, root, index, callee):
     assert proof[piece].count(saved) == 1
     wrong = proof[piece].replace(saved, f"(Wasm_3a_get x1 +{kernel.nat(8)})")
     reject(goal, piece, wrong, "lost previous token")
+    # The outgoing view must still name the eighth note's revision.
+    goal, piece = "DiagnosticBoundary_3a_handed", "DiagnosticBoundary_3a_send"
+    baseline(goal)
+    saved = "(DiagnosticMessage_3a_handoff__at +x2 "
+    assert proof[piece].count(saved) == 1
+    wrong = proof[piece].replace(saved, "(DiagnosticMessage_3a_handoff__at +(.Succ, (x2, ())) ")
+    reject(goal, piece, wrong, "wrong final revision")
+    # The source count itself must reach eight, independently of the
+    # optimized increment checked by the displayed instruction edits.
+    goal, piece = "DiagnosticRun_3a_counted", "DiagnosticSeries_3a_following"
+    baseline(goal)
+    step = "(DiagnosticRepeat_3a_shown x2) "
+    assert proof[piece].count(step + kernel.nat(1)) == 1
+    wrong = proof[piece].replace(step + kernel.nat(1), step + kernel.nat(2))
+    reject(goal, piece, wrong, "double-counting an emitted note")
+    # A nonempty suffix of unvisited frames cannot be excused after
+    # just seven notes. Keep the actual target countdown unchanged.
+    goal, piece = "DiagnosticVisits_3a_complete", "DiagnosticVisits_3a_Done"
+    baseline(goal)
+    assert proof[piece].count(kernel.nat(8)) == 1
+    wrong = proof[piece].replace(kernel.nat(8), kernel.nat(7))
+    reject(goal, piece, wrong, "unvisited frames before the cutoff")
+    # Keep both target continuations intact but send a skip down the
+    # path for an emitted note, which accepts a different branch depth.
+    goal, piece = "DiagnosticVisits_3a_continued", "DiagnosticSeries_3a_finish"
+    baseline(goal)
+    assert "DiagnosticRevisit_3a_resume" in reached(proof, [piece])
+    wrong = proof[piece].replace("DiagnosticSites_3a_back", "DiagnosticRevisit_3a_resume")
+    reject(goal, piece, wrong, "treating a continue as a return from the formatter")
+    # The number shown and the message revision are both words. Only
+    # the latter includes each append, including the two quotes.
+    goal, piece = "DiagnosticSeries_3a_label", "DiagnosticSeries_3a_version"
+    baseline(goal)
+    assert proof[piece].count("DiagnosticRepeat_3a_version") == 1
+    wrong = proof[piece].replace("DiagnosticRepeat_3a_version", "DiagnosticRepeat_3a_shown")
+    reject(goal, piece, wrong, "starting a later label from the count instead of the revision")
     baseline("DiagnosticRepeat_3a_previous")
     baseline("DiagnosticValue_3a_said")
     goal, piece = "DiagnosticValue_3a_connected", "Target_3a_suffixes"
@@ -1032,6 +1118,8 @@ def reject_changes(work, book, raw, root, index, callee):
     namespace.reject_steps(proof, baseline, reject)
     angle.reject_steps(proof, baseline, reject)
 
+    baseline("DiagnosticNames_3a_begins")
+    after_note = {"unused": "previous", "read_token": "copied", "same_place": "compared"}
     for at, name, _, lemma in variants(data, root["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
         if lemma == "previous":
@@ -1040,7 +1128,7 @@ def reject_changes(work, book, raw, root, index, callee):
             law = "DiagnosticIdentifier"
         elif name.endswith("_id"):
             law = "DiagnosticToken"
-        elif name in {"type_test", "lower_token", "upper_token", "ident_token"}:
+        elif name in {"type_test", "lower_token", "upper_token", "ident_token"} or (name, lemma) == ("literal", "begins"):
             law = "DiagnosticNames"
         elif name in {"tick_left", "tick_right"}:
             law = "DiagnosticQuote"
@@ -1058,7 +1146,18 @@ def reject_changes(work, book, raw, root, index, callee):
             law = "DiagnosticMessage"
         goal = law + "_3a_" + lemma.replace("_", "__")
         alt = f"Target_3a_variant{at}"
-        reject(goal, piece, proof[alt].replace(alt, piece), at, alt)
+        changed = proof[alt].replace(alt, piece)
+        reject(goal, piece, changed, at, alt)
+        # Recheck the same instruction mutations in the state carrying
+        # the rendered text, its revision, and the previous call token.
+        if name == "countdown":
+            for other in ("DiagnosticBoundary_3a_limit", "DiagnosticRepeat_3a_counted"):
+                baseline(other)
+                reject(other, piece, changed, at, alt)
+        if name in after_note and law != "DiagnosticRepeat":
+            other = "DiagnosticRepeat_3a_" + after_note[name]
+            baseline(other)
+            reject(other, piece, changed, at, alt)
 
 
 def check(folder):
@@ -1085,7 +1184,10 @@ def check(folder):
     print("parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
     print("checked through recording at nonpositive depth,")
-    print("with skipped sites or one note, including repeated call tokens")
+    print("with skipped sites or one note, including mixed skips and repeated call tokens")
+    print("checked independently from the eighth location call through recording")
+    print("diagnose and diagnose_at checked through eight consecutive emissions")
+    print("all handoffs checked with interleaved skips and emissions, including later named declarations")
 
 
 if __name__ == "__main__":

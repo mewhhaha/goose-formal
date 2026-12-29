@@ -1,4 +1,5 @@
 import Base
+import ./DiagnosticRun.bend as Run
 import ./Signed.bend as Z
 import ./Semantics.bend as S
 import ./Wasm.bend as W
@@ -110,3 +111,9 @@ def repeated(+c: P.Cursor,+n: N.Context,+i: Nat,+q: Nat,+places: E.Images,+ptr: 
              +x: Nat,+y: Nat,+spare: Nat,go: forwards(c),ok: U.Entry(location(c,n),i,spare)) ->
   U.Goal(location(c,n),i,sent(c,n,q,m),places,ptr,i0,i1,m,x,y,spare):
   U.linked(location(c,n),i,sent(c,n,q,m),q,places,ptr,i0,i1,m,x,y,spare,entered(c,n,q,m,go),ok)
+
+def interleaved(+mark: Run.Marks,+c: P.Cursor,+n: N.Context,+base: Nat,+sites: Nat,+q: Nat,
+                +places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,
+                +x: Nat,+y: Nat,+spare: Nat,go: forwards(c),ok: Run.Valid(mark,location(c,n),base,sites,spare)) ->
+  Run.Recorded(mark,location(c,n),base,sites,sent(c,n,q,m),places,ptr,i0,i1,m,x,y,spare):
+  Run.linked(mark,location(c,n),base,sites,sent(c,n,q,m),q,places,ptr,i0,i1,m,x,y,spare,entered(c,n,q,m,go),ok)
