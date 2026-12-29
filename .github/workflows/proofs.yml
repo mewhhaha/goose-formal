@@ -149,6 +149,7 @@ jobs:
           python3 tests/workers.py
           python3 tests/proof_export.py
           python3 tests/test_term_rewrites.py
+          python3 tests/test_live_timeout.py
           python3 tests/memory.py
           python3 tools/ci_gate.py plan
       - *pins
