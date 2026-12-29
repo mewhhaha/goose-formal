@@ -871,13 +871,24 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     source = proof.read_text() if proof and proof.is_file() else ""
     manual = re.search(r"^def\s+translation\s*\(", source, re.M)
     agreement = bool(manual) and proof_loops.requests_agreement(captured, source)
+    supplied_laws = proofs is not None and proofs.is_file()
+    generate = proofs is None or supplied_laws
     # A recursive query has a generated proof by induction on its calls.
-    recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
+    recursive = generate and proof_recursion.eligible(captured)
     # A loop over the rows of a table has one by induction on its rounds.
-    looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
+    looping = generate and proof_loops.eligible(captured)
     # Many statements in one record have one with a step for each statement.
-    stepwise = (proofs is None or proofs.is_file()) and proof_paths.clears_many(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive or looping or stepwise)
+    stepwise = generate and proof_paths.clears_many(captured)
+    contracts = None
+    if conditions:
+        shutil.copyfile(conditions, folder / "contracts.json")
+        contracts = read_contracts(folder / "contracts.json", captured.evidence)
+        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
+        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+    # A wrapper can require induction for its entry walk while its
+    # instruction sequence remains straight-line.
+    walk = generate and not looping and proof_loops.entry_walk(captured, contracts)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping or stepwise or walk)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -887,23 +898,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if needed:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
-    supplied_laws = proofs is not None and proofs.is_file()
     law_source = None
-    generate = proofs is None or supplied_laws
-    contracts = None
     manual_calls = False
-    if conditions:
-        shutil.copyfile(conditions, folder / "contracts.json")
-        contracts = read_contracts(folder / "contracts.json", captured.evidence)
-        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
-        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+    if contracts:
         modules["Requires.bend"] = contracts.program()
         if contracts.calls and not generate and (proofs / "CALLS.bend").is_file():
             manual_calls = True
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or walk or "partial" in receipt or proof_paths.eligible(captured, contracts))
     formatted = None
     supplied_backend = not generate and (proofs / "BACKEND.bend").is_file()
     if target is not None:
@@ -976,10 +980,13 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 if calls is not None:
                     modules["CALLS.bend"] = calls
                     manual_calls = True
-            elif looping:
+            elif looping or walk:
+                machine = target and target[0].metadata
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                     contracts, expected, supplied_laws, target and target[0].metadata,
+                                                     contracts, expected, supplied_laws, None if walk else machine,
                                                      "partial" in receipt)
+                if walk and target:
+                    backend = proof_paths.backend(bend, run, ROOT / "src", modules, captured, machine)
             elif captured.built and "local" in captured.built:
                 total = not (contracts and contracts.calls) and post is None and not supplied_laws
                 proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)

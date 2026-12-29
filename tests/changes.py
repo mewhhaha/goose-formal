@@ -30,7 +30,9 @@ def checked_rows(folder):
         ir["module_record"] = rows["module_record"]
     evidence = json.loads((folder / "capture.json").read_bytes())
     root = evidence["root"]
-    original = capture.capture_root(ir, root, general=evidence.get("general", False))
+    # Reconstruct the reading of a caller with its transitive dependencies.
+    known = dict(evidence.get("order", [(callee, general) for callee, general, _ in evidence.get("known", ())]))
+    original = capture.capture_root(ir, root, general=evidence.get("general", False), known=known)
     return ir, root, original
 
 
@@ -113,13 +115,13 @@ def reached(proof, names):
     return seen
 
 
-def reject_ir(ir, root, changes, *, general=False):
+def reject_ir(ir, root, changes, *, general=False, known=()):
     for node, key, wrong in changes:
         prior = node[key]
         assert prior != wrong
         node[key] = wrong
         try:
-            capture.capture_root(ir, root, general=general)
+            capture.capture_root(ir, root, general=general, known=known)
         except ValueError:
             pass
         else:

@@ -2335,6 +2335,13 @@ def below64(top: Nat, width: Nat, bound: Nat, bits: List<&2,Bool>) -> Value:
     case 64n: bit(B.fits_below(top,6n,B.truncate(width,bits)))
     case _: Fault{}
 
+# A call such as node_origin can return a compact i32 -1.
+# Testing that result against zero only needs its sign bit.
+def below32(bound: Nat, bits: List<&2,Bool>) -> Value:
+  match bound:
+    case 0n: bit(B.at(31n,bits))
+    case k: below64(31n,32n,k,bits)
+
 # Preserve a union of named flags in bit form. Converting intermediate
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
@@ -2365,8 +2372,9 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.union(xs,B.unit64(n))}}
     case Good{Flags{ys}} BitOr{64n}:
       Good{Flags{B.union(xs,ys)}}
+    case Good{Word{n}} SignedGe32{}: within(Nat.is_eq(n,0n),bit(Bool.not(B.at(31n,xs))))
     case Good{Word{n}} SignedLt{}: below64(63n,64n,n,xs)
-    case Good{Word{n}} SignedLt32{}: below64(31n,32n,n,xs)
+    case Good{Word{n}} SignedLt32{}: below32(n,xs)
     case _ _:
       Fault{}
 

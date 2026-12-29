@@ -1808,6 +1808,10 @@ def compiler_runtime(name, folder):
         elif name in ("life_summary_insert", "life_depth_note"):
             import lifetime_entries
             lifetime_entries.check(folder)
+        elif name in ("cg_inline_argument", "cg_callback_expression", "cg_named_result",
+                      "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration"):
+            import node_origins
+            node_origins.check(folder)
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
