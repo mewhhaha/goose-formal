@@ -1243,10 +1243,32 @@ const UPDATES = {
   coro_reset([c]) { reset(c); },
   cc_scratch_reset([s]) { reset(s); },
   life_isl_clear_dec_tables([module]) { reset(module); },
+  life_isl_watch_clear([module]) {
+    reset(module, {watch_isl_dec_delta_count: 0n, watch_isl_dec_delta_bytes: 0n,
+                   watch_lfp_gen: -1n, watch_lfp_env0: 0n, watch_lfp_env1: 0n,
+                   watch_lisl_fp_gen: -1n, watch_lisl_fp_env0: 0n, watch_lisl_fp_env1: 0n});
+  },
   cg_ws_clear_pending([module]) {
     reset(module, {cg_ws_pend_active: 0n, cg_ws_pend_is_aot: 0n, cg_ws_pend_same_layout: 0n, cg_ws_pend_sid: -1n, cg_ws_pend_payload_len: 0n});
   },
   watch_chk_clear_syn_cache([module]) { reset(module); },
+  watch_chk_end_build([module]) {
+    reset(module, {watch_chk_rec_active: 0n, watch_chk_replay_active: 0n, watch_chk_dmem_cnt: 0n,
+                   watch_chk_dmem_built: 0n, watch_chk_op_ht_synced: 0n});
+  },
+  watch_chk_save_replay_marks([module]) {
+    for (const kind of ["fn", "scc", "cg"]) module[`watch_chk_added_${kind}_slots`] = [];
+    const source = {tuples: "tuple_elems", strs: "str_pool", mdeps: "mod_deps", scc_mems: "scc_members"};
+    for (const mark of ["types", "tuples", "fns", "scopes", "syms", "nodes", "extras", "binds", "calls", "effs",
+                        "rrs", "dtoks", "strs", "params", "specs", "mdeps", "guses", "sccs", "scc_mems", "cgs",
+                        "cg_edges", "req_tys"]) {
+      module[`watch_chk_mark_${mark}`] = BigInt(module[`watch_chk_${source[mark] ?? mark}`].length);
+    }
+  },
+  ws_life_clear([module]) {
+    reset(module, {ws_life_want_capture: 0n, ws_life_valid: 0n, ws_life_pend_valid: 0n, ws_life_pend_fn: -1n,
+                   ws_life_last_fast_hit: 0n, ws_life_last_used_extra: 0n, ws_life_dirty_base_prov: 0n});
+  },
   driver_stats_clear([module]) { reset(module, {ws_stats_valid: 0n, ws_stats_functions: 0n}); },
   cg_watch_wasm_clear([module]) {
     reset(module, {watch_wasm_valid: 0n, watch_wasm_mod_h0: 0n, watch_wasm_mod_h1: 0n, watch_wasm_live_bytes: 0n});

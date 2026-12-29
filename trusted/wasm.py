@@ -1894,13 +1894,19 @@ def decode(ir, captured, source, indices, module):
     # The bodies of the functions with their own proof, and the bytes that each can append.
     known = {}
 
+    def call_arity(i):
+        # Descriptions include the synthetic record of module variables.
+        # Only the actual arguments (and any result pointer) are on the stack.
+        meta = located[i][1]
+        return arities.get(i, len(meta["parameters"])) + int(meta.get("result_abi") == "indirect")
+
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
         if i not in bodies:
             if i in known:
                 bodies[i] = known[i][0]
                 located[i][1]["known"] = known[i][1]
-                return len(located[i][1]["parameters"])
+                return call_arity(i)
             active.add(i)
             reader, entry = located[i]
             if not entry.get("runtime") and saves_page_mark(reader):
@@ -1913,7 +1919,11 @@ def decode(ir, captured, source, indices, module):
                     return None
                 if (i == j and ((recursive and i == main) or i in nested or i == query)
                         or i == helper and j == query and j in active or i == query and j == helper == main):
-                    arity = len(functions[0]["params"]) if i == main else arities[i]
+                    # The recursive query laws count the receiver as a stack
+                    # argument. A projected module record occupies no slot.
+                    callee = functions[0] if j == main else candidates[j]
+                    expect(not holds_variables(callee), "expected an explicit receiver for a recursive query")
+                    arity = call_arity(j)
                     calls.append([j, arity])
                     return arity
                 if j not in located and j in candidates:
@@ -1964,8 +1974,7 @@ def decode(ir, captured, source, indices, module):
             if query != main and (i == query or i == helper != main):
                 bodies[i].rename(f"callee{query}()", f"return{query}()")
             active.remove(i)
-        meta = located[i][1]
-        return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
+        return call_arity(i)
 
     visit(main)
     meta = located[main][1]
