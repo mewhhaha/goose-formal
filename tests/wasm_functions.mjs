@@ -897,6 +897,45 @@ for (const appended of [[], [0x10n]]) {
   assert.deepStrictEqual(flat(given), [list([0n, 255n, ...appended]), 16384n])
 }
 
+// W.emit returns (events, code), or ((slot, locals), (events, code))
+// when it allocates a local. A known call looks up updated fields by
+// their source ordinals and expects the slot beside that record.
+function emissionAnswer(value, fields) {
+  assert(fields.length === 2 || fields.length === 3)
+  const [events, code, locals] = fields.map(BigInt)
+  assert.equal(new Set(fields).size, fields.length)
+  assert.equal(value.$, 'Pair')
+  let tail = build('S.EmptyRecord'), slot
+  if (locals !== undefined) {
+    const local = value.first
+    assert.equal(local.$, 'Pair')
+    assert.equal(local.first.$, 'Word')
+    assert.equal(local.second.$, 'Table')
+    slot = local.first
+    tail = build('S.Field', locals, local.second, tail)
+    value = value.second
+  }
+  assert.equal(value.$, 'Pair')
+  assert.equal(value.first.$, 'Table')
+  assert.equal(value.second.$, 'Buffer')
+  const record = build('S.Field', events, value.first, build('S.Field', code, value.second, tail))
+  return slot ? build('S.Pair', slot, record) : record
+}
+
+// Use different tables and nonconsecutive source ordinals. Swapping the
+// two updated tables would otherwise be invisible on an empty body.
+{
+  const events = build('S.Table', list([list([33n, 7n, 0n])]))
+  const locals = build('S.Table', list([list([126n])]))
+  const code = build('S.Buffer', list([32n]), list([33n, 7n]))
+  const slot = build('S.Word', 7n), updates = build('S.Pair', events, code)
+  const record = tail => build('S.Field', 8n, events, build('S.Field', 2n, code, tail))
+  assert.deepStrictEqual(emissionAnswer(updates, [8, 2]), record(build('S.EmptyRecord')))
+  const allocated = build('S.Pair', build('S.Pair', slot, locals), updates)
+  assert.deepStrictEqual(emissionAnswer(allocated, [8, 2, 0]),
+    build('S.Pair', slot, record(build('S.Field', 0n, locals, build('S.EmptyRecord')))))
+}
+
 class Unanswered extends Error {}
 
 /** The answers of a callee with its own proof, computed by its own interpreted code.
@@ -910,17 +949,15 @@ function answersOf(callee) {
     env.inputs = evaluate(callee.inputs, env)
     const answer = evaluate(callee.run, env)
     if (answer.$ === 'Fault') throw new Unanswered(callee.name)
-    // W.emit returns an event table and a byte buffer as a pair. A
-    // Known call selects the two updated fields by their source ordinals.
-    // Leaving the pair here would silently select two empty defaults.
-    if (/^W\.emit\(/.test(callee.call) && callee.eventFields) {
-      const [events, code] = callee.eventFields.map(BigInt)
-      const { first, second } = answer.value
-      assert.equal(answer.value.$, 'Pair')
-      assert.equal(first.$, 'Table')
-      assert.equal(second.$, 'Buffer')
-      assert.notEqual(events, code)
-      return build('S.Field', events, first, build('S.Field', code, second, build('S.EmptyRecord')))
+    if (callee.eventFields) return emissionAnswer(answer.value, callee.eventFields)
+    // A field writer returns its one updated buffer directly. Its
+    // caller selects that buffer by ordinal from the record answer.
+    if (/^W\.field_pairs\(/.test(callee.call)) {
+      assert.equal(callee.records.length, 1)
+      const { fields } = callee.records[0]
+      assert.equal(fields.length, 1)
+      assert.equal(answer.value.$, 'Buffer')
+      return build('S.Field', BigInt(fields[0].ordinal), answer.value, build('S.EmptyRecord'))
     }
     return answer.value
   } }
