@@ -1,0 +1,36 @@
+[
+  {"function": "cg_message_bytes", "requires":
+    ["&&",
+      ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "cursor"]],
+      ["after", ["cg_get", "f", "cursor"],
+        ["&&",
+          ["&&",
+            ["fits-i32", ["len", ["field", "f", "code"]]],
+            ["fits-i32", ["field", "text", "data"]]],
+          ["after", ["cg_get", "f", ["field", "text", "data"]],
+            ["&&",
+              ["&&",
+                ["fits-i32", ["len", ["field", "f", "code"]]],
+                ["fits-i32", ["field", "text", "length"]]],
+              ["after", ["cg_get", "f", ["field", "text", "length"]],
+                ["after-push",
+                  ["field", "f", "code"],
+                  252,
+                  10,
+                  0,
+                  0,
+                  ["&&",
+                    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "cursor"]],
+                    ["after", ["cg_get", "f", "cursor"],
+                      ["&&",
+                        ["&&",
+                          ["fits-i32", ["len", ["field", "f", "code"]]],
+                          ["fits-i32", ["field", "text", "length"]]],
+                        ["after", ["cg_get", "f", ["field", "text", "length"]],
+                          ["after", ["wa_op", ["field", "f", "code"], 106],
+                            ["fits-i32", ["len", ["field", "f", "code"]]]]]]]]]]]]]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]},
+  {"function": "cg_set", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]}
+]

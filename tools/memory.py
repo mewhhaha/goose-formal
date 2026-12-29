@@ -68,6 +68,7 @@ LARGE = {
     "cg_image_owner": 4,
     "check_names_storage": 4,
     "cg_sroa_has_padding": 4,
+    "cg_message_bytes": 6,
     "cg_record_prefix": 5,
     "cg_byte_record_bound": 6,
     "cg_named_result": 4,

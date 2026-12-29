@@ -467,6 +467,12 @@ returned by `wb_signed_op` before the add.
 pointer first in wide mode. In narrow mode it checks the byte count
 after the signed mask and the bitwise-and opcode.
 
+[`cg_message_bytes`](../examples/known/cg_message_bytes.json) reads the
+cursor, data and length slots. The inlined `wb_copy` appends the four
+bytes of the memory copy instruction. Two more reads use the buffer
+with that prefix. Finally `cg_set` checks the current length after the
+addition opcode, which depends on the address width.
+
 [`cg_sp_call_fix`](../examples/known/cg_sp_call_fix.json) checks each slot
 and the current code length just before each `cg_get`. A missing
 previous span (`was == -1`) emits zero. Other negative values of

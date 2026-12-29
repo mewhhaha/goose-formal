@@ -1801,7 +1801,7 @@ def compiler_runtime(name, folder):
             record_entries.check(folder)
         elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
                       "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
-                      "wB_slice_repoint", "cg_sp_call_fix"):
+                      "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes"):
             import writer_entries
             writer_entries.check(folder)
         elif name in ("cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding"):
