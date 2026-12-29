@@ -1,7 +1,7 @@
-"""Check the signed format sites in the pinned optimized selfhost.
+"""Check the integer format sites in the pinned optimized selfhost.
 
 The compiler suite checks the complete cache, storage type, stage, array argument and thread image writers.
-Running this file also checks the extracted sites in all five functions independently.
+Running this file also checks the extracted sites in all six functions independently.
 """
 import gc
 import json
@@ -20,6 +20,7 @@ import proof_format
 
 FUNCTIONS = {
     "cache_append_int_field": ("cache.goose", 1),
+    "cache_append_field": ("cache.goose", 1),
     "cc_stage_caught": ("codegen_c.goose", 2),
     "cc_storage_type": ("codegen_c_storage.goose", 2),
     "ci_array_args": ("codegen_c_images.goose", 3),
@@ -53,7 +54,7 @@ def check_writer(folder):
         ], goal="BACKEND.select")
         reject_wasm(folder, record, repeated_edits(module, target, name), goal="BACKEND.linked")
         return
-    assert name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
+    assert name in ("cache_append_int_field", "cache_append_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
     subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"]), name],
                    input=module, check=True)
     if name == "cc_storage_type":
@@ -62,14 +63,48 @@ def check_writer(folder):
         changes = repeated_edits(module, target, name)
         reject_wasm(folder, record, changes, goal="BACKEND.linked")
         return
-    assert target["scratch_bytes"] == 48 and target["spare_bytes"] == 66
-    assert target["spare_lengths"] == [1]
-    reject_wasm(folder, record, [
+    assert target["scratch_bytes"] == 48
+    # linked checks the digit loop. The other parts are cut from the
+    # actual program, so each edit must fail the lemma running its part.
+    changes = {"BACKEND.linked": [
         ("digit quotient", "420a80", "420a82"),
         ("digit remainder", "420a82", "420a80"),
         ("digit position", "41016b2207200a", "41016a2207200a"),
         ("minus sign", "412d3a", "412b3a"),
-    ], goal="BACKEND.linked")
+    ]}
+    if name == "cache_append_field":
+        assert "partial" not in record and {"total", "execution"} <= record["checks"].keys()
+        assert target["spare_bytes"] == 67 and target["spare_lengths"] == [1, 2]
+        cache_inputs(folder)
+        changes["InlineLength.prefix"] = [
+            ("print the tag length", "2002422088210a", "2001422088210a"),
+            ("replace the equals sign", "413d", "413f"),
+        ]
+        changes["InlineLength.bulk"] = [("repeat the tag as the payload", "2002220a422088a7", "2001220a422088a7")]
+        changes["InlineLength.separator"] = [("replace the colon", "413a", "413b")]
+        changes["InlineLength.newline"] = [("replace the newline", "410a", "410b")]
+    else:
+        assert target["spare_bytes"] == 66 and target["spare_lengths"] == [1]
+    reject_wasm(folder, record, changes)
+
+
+def cache_inputs(folder):
+    """Distinguish both packed views, every write receiver and all three separators."""
+    from changes import checked_rows, reject_ir, tell_apart
+
+    ir, root, capture = checked_rows(folder)
+    used = [ir["nodes"][n["id"]] for n in capture.evidence["nodes"]]
+    literals = [n for n in used if n["kind"] == 12]
+    assert [n["integer"] for n in literals] == [61, 58, 10]
+    views = [n for n in used if n["kind"] == 17 and n["type_id"] == 12]
+    tag, count, data = views
+    assert tag["symbol"] != count["symbol"] == data["symbol"]
+    tell_apart(ir, root, capture, [(n, "integer", n["integer"] + 1) for n in literals] + [
+        (tag, "symbol", data["symbol"]), (count, "symbol", tag["symbol"]), (data, "symbol", tag["symbol"]),
+    ])
+    out = [n for n in used if n["kind"] == 17 and n["type_id"] > 0 and n not in views]
+    assert len(out) == 6
+    reject_ir(ir, root, [(n, "symbol", data["symbol"]) for n in out])
 
 
 def storage_inputs(folder, record):

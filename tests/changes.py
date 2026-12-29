@@ -371,7 +371,14 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         source = path.read_text()
         # The probe requotes only the body itself, so a changed callee needs
         # a whole run of Bend.
-        probe = execution_probe(folder, case, goal, group=group) if callee is None else None
+        # A writer can have separate execution lemmas for several parts of
+        # its body. Quote once and check each edit against its own lemma.
+        goals = {}
+        if isinstance(cases, dict):
+            assert callee is None and goal == "Target.execution" and group is None and cases
+            goals = {label: name for name, edits in cases.items() for label, _, _ in edits}
+            cases = [edit for edits in cases.values() for edit in edits]
+            assert goals and len(goals) == len(cases)
         original = quote(body)
         assert source.count(original) == 1
         changed = []
@@ -382,7 +389,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
             subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                            input=data[:start] + altered + data[end:], check=True)
             modified = source.replace(original, quote(altered))
-            if probe is not None:
+            if callee is None:
                 changed.append((modified, label))
                 continue
             path.write_text(modified)
@@ -390,8 +397,13 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
             diagnostic = run.stdout + run.stderr
             if run.returncode == 0 or f"Location: {goal}\n" not in diagnostic:
                 raise AssertionError(f"unexpected {label} verdict: {diagnostic[-470:]}")
-        if probe is not None:
-            probe(changed)
+        if goals:
+            group = elaborate_bodies(case, [source, *(text for text, _ in changed)])
+            for name in dict.fromkeys(goals.values()):
+                execution_probe(folder, case, name, group=group)(
+                    [(text, label) for text, label in changed if goals[label] == name])
+        elif callee is None:
+            execution_probe(folder, case, goal, group=group)(changed)
     print(record["function"], "rejected", len(cases), "type-correct changes during Bend execution")
 
 

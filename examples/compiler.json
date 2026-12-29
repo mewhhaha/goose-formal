@@ -355,6 +355,7 @@
   {"function": "ci_array_args", "module": "codegen_c_images.goose", "proofs": "emission/array-args", "contracts": "emission/array-args/conditions.json"},
   {"function": "cc_thread_emit_image", "module": "codegen_c_threads.goose", "auto": true},
   {"function": "cache_append_int_field", "module": "cache.goose", "auto": true},
+  {"function": "cache_append_field", "module": "cache.goose", "auto": true},
   {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},
   {"function": "cache_rotl64", "module": "cache.goose", "proofs": "cache/rotl64"},
   {"function": "cache_sip_round", "module": "cache.goose", "proofs": "cache/round"},

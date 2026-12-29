@@ -698,6 +698,13 @@ decimal value and a newline. This includes zero and the most negative
 The compiled function needs 48 bytes of stack space, including its
 helpers. The prefix of the buffer and the input tag stay unchanged.
 
+`cache_append_field` writes `tag=length:value` followed by a newline.
+The decimal length counts bytes. The two slices can contain zeros,
+delimiters and arbitrary non-text bytes. The compiled writer reserves
+48 bytes of stack and the two slice lengths plus 67 output bytes.
+The proof keeps the value slice through formatting, copies it after
+the colon, and checks both buffer counters before adding the newline.
+
 `cc_thread_emit_image` writes five numbers between six literals.
 It prints the type twice, the packet once and the value twice.
 `cc_stage_caught` reads `stage_marks` from its record twice and writes
@@ -758,7 +765,8 @@ to the quotient, remainder, digit position, sign, input and frame slot.
 Each must fail at the link between the quoted code and the writer.
 
 Run `python3 tests/inline_digits.py` to check the individual fragments
-in `cache_append_int_field`, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
+in `cache_append_int_field`, `cache_append_field`, `cc_stage_caught`, `cc_storage_type`,
+`ci_array_args` and
 `cc_thread_emit_image`. The 13 sites use the same proof with different
 local numbers and source lines. This test keeps the byte encodings in
 sync with deliberate changes to the quotient, remainder and position.
