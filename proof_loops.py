@@ -4805,12 +4805,14 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
                                  any(t.name == ".Goose_3a_Call" for t in terms(loop))
                                  for loop in terms(plan.normal(Term("Capture_3a_tree")))))
     plan.shared_entry = not plan.narrow and entry_walk(capture, contracts)
-    # When several paths call the same looped procedure, every path repeats
-    # its whole environment in the source, safety and execution goals.
-    # Give the bindings and record fields the same names as in a writer.
-    Rounds.share_bound = (plan.long and capture.emission and not plan.narrow and not plan.filling
-                          and len(loops) > 1 and "callee" in loops[0]
-                          and all(loop == loops[0] for loop in loops))
+    # A repeated call through another looped procedure duplicates the
+    # nested environment in the source, safety and execution goals. A
+    # direct scan can keep its single execution lemma.
+    Rounds.share_bound = (
+        plan.long and capture.emission and not plan.narrow and not plan.filling
+        and len(loops) > 1 and "callee" in loops[0] and all(loop == loops[0] for loop in loops)
+        and any(fn["root"] == loops[0]["callee"] and any("callee" in step for step in fn.get("loops", ()))
+                for fn in capture.evidence["functions"][1:]))
     if Rounds.share_bound:
         book.shared_quotes = {}
         Rounds.whole = True
