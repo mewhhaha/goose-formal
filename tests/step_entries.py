@@ -26,6 +26,29 @@ def cases(name):
         for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
                            (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
             yield (table, symbol, ty), True, True
+    elif name == "warn":
+        def args(index, start, *warnings, source=0, origin=0):
+            token = rows(0, start, 2, 0, 0, 0, source)
+            return rows(10), rows(65), rows(rows(0, 0, origin)), rows(token), rows(*warnings), index, rows(65)
+
+        # A two-byte range runs past the only message byte. The location
+        # switches from (0,1) to (0,0) on either side of the token table.
+        bad = rows(0, 1, 0, 0, 0, 0, 2, 0)
+        zero = rows(0, 0, 0, 0, 0, 0, 2, 0)
+        match = rows(0, 1, 0, 0, 0, 0, 1, 0)
+        yield args(0, 1, bad), False, False
+        yield args(0, 1, zero), True, True
+        yield args(0, 1, match), True, True
+        # The sufficient condition checks rows beyond an early match.
+        yield args(0, 1, match, bad), False, True
+        for index in (MINUS_ONE, 1):
+            yield args(index, 1, bad), True, True
+            yield args(index, 1, zero), False, False
+        # Only an in-range source reads the text. A negative start skips it.
+        yield args(0, 2), False, False
+        yield args(0, 1, origin=MINUS_ONE), False, False
+        yield args(0, 2, source=1), True, True
+        yield args(0, 1 << 31), True, True
     elif name == "life_fp_map_clear":
         keys = rows(rows(17), rows(23))
         bad = (1 << 32) - 1
@@ -644,5 +667,11 @@ def check(name, folder):
             assert condition.pretty() == expected, (name, args, condition)
             value = outcome(book, args, "Capture_3a_tree")
             assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)
+            if name == "warn":
+                # The inlined warn_at must check the selected location on
+                # both paths, even when a match would end the scan early.
+                book.fuel, book.nodes = fuel, nodes
+                actual = outcome(book, args, "Capture_3a_tree", guard=True)
+                assert actual == (value if allowed else book.quote(wrap("Semantics_3a_Fault"))), (name, args, actual)
     finally:
         sys.setrecursionlimit(limit)

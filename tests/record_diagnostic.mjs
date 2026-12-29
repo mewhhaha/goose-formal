@@ -148,7 +148,9 @@ function checkAll(module, caller = "record_diagnostic") {
   const small = [[0n, 0n], [0n, 5n], [0n, 12n], [0n, 13n], [1n, 5n], [1n, 3n], [1n, 2n], [2n, 12n], [3n, 5n], [1n, -1n]];
   const wide = [[-1n, 5n], [min, 0n], [max, 9n], [1n << 32n, 7n]];
   if (caller === "warn") {
-    for (const [test, source, start, sent] of runs(small)) {
+    // The source is an unsigned halfword, but the byte offset is signed.
+    const edges = [[32768n, -(1n << 31n)], [65535n, (1n << 31n) - 1n]];
+    for (const [test, source, start, sent] of runs([...small, ...edges])) {
       const token = {index: start & 1n, count: 2};
       seen[run(api, page, test, [source, start, 99n, sent, 0n], caller, token)]++;
     }
