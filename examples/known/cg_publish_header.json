@@ -1,0 +1,11 @@
+[
+  {"function": "cg_publish_header", "requires":
+    ["if",
+      ["&&",
+        ["signed>=", ["field", "m", "header_helper"], 0],
+        ["!", ["field", "m", "omit_publications"]]],
+      ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "header"]],
+      true]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]}
+]

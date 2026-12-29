@@ -153,7 +153,7 @@ def reject_body_uses(folder, count):
             pending.extend((node["left"], node["right"], node["third"]))
         pending.append(node["next"])
     assert len(edits) == count
-    reject_ir(ir, root, edits, known=dict(original.order))
+    reject_ir(ir, root, edits, general=original.evidence.get("general", False), known=dict(original.order))
 
 
 def callee_prefix(text):
@@ -302,10 +302,13 @@ def execution_probe(folder, case, goal, *, group=None):
         rows = list(changes)
         common = callee_prefix(original[0])
         extra = len(common) if all(text.startswith(common) for text, _ in rows) else 0
+        # A split root carries its prefix and suffix encoding proofs in
+        # every variant. Leave room for their expanded byte lists.
+        limit = BODIES // 2 if "\ndef code_prefix_ok(" in original[0] else BODIES
         while rows:
             size = len(original[0]) + len(rows[0][0]) - extra
             count = 1
-            while count < len(rows) and size + len(rows[count][0]) - extra <= BODIES:
+            while count < len(rows) and size + len(rows[count][0]) - extra <= limit:
                 size += len(rows[count][0]) - extra
                 count += 1
             batch, rows = [original, *rows[:count]], rows[count:]

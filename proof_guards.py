@@ -424,7 +424,8 @@ class Closed(Search):
     """Compare two programs that wait for the same loops, with the result of each loop as a variable."""
 
     LONGEST = 12_000_000
-    TESTS = ("Semantics_3a_acyclic", "Semantics_3a_ready", "Semantics_3a_answer__bit",
+    TESTS = ("Semantics_3a_acyclic", "Semantics_3a_intervals", "Semantics_3a_ready",
+             "Semantics_3a_answer__bit",
              "Semantics_3a_frame__allowed")
 
     def step(self, left, right):

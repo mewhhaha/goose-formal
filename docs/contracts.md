@@ -431,6 +431,60 @@ that a rebuild finds a free slot for every row with a negative node.
 
 ### Read the extra row of a known node
 
+[`check_names_storage`](../examples/known/check_names_storage.json) can
+reject a negative pool or node before any lookup. For a pool without a
+component owner, its entry condition follows the same left links as
+`check_place_root`. Otherwise it checks the entry to
+`check_resolve_component`, including the token views that can be used
+in a name comparison. The resolver can replace the symbol table. The
+condition requires the pool to exist in that new table only when a
+successful resolution reaches a member. The member's left child must be
+readable only when its symbol matches the new component.
+
+[`cg_index_add_scaled`](../examples/known/cg_index_add_scaled.json) and
+[`cg_publish_header`](../examples/known/cg_publish_header.json) need a slot
+and a byte count that fit the signed 32-bit event fields only when they
+read a local. No header read occurs if publication is disabled or the
+helper is absent.
+
+[`cg_sp_resolve_params`](../examples/known/cg_sp_resolve_params.json)
+checks the byte count again before each get and set, on the function
+returned by the preceding call. An unchecked call or a missing resolver
+leaves both parameters untouched.
+[`cg_resolve_location`](../examples/known/cg_resolve_location.json)
+similarly checks the resolver's result before saving a local. A missing
+resolver returns the original slot without reading it.
+[`cg_temporary`](../examples/known/cg_temporary.json) checks the selected
+type and the space it occupies, then threads the current frame and byte
+buffer through the address and save calls. The saved slot includes the
+parameters and the existing locals.
+
+[`cg_wire_add_i64`](../examples/known/cg_wire_add_i64.json) checks the
+length used by `cg_set` after the get, the constant and the add opcode.
+Small constants append two bytes directly. Larger ones take the buffer
+returned by `wb_signed_op` before the add.
+[`wB_slice_repoint`](../examples/known/wB_slice_repoint.json) reads the
+pointer first in wide mode. In narrow mode it checks the byte count
+after the signed mask and the bitwise-and opcode.
+
+[`cg_sp_call_fix`](../examples/known/cg_sp_call_fix.json) checks each slot
+and the current code length just before each `cg_get`. A missing
+previous span (`was == -1`) emits zero. Other negative values of
+`was` emit the largest signed 64-bit integer. Any negative `now` emits
+zero. Only the checked call needs the location slot.
+
+[`cg_sroa_has_padding`](../examples/known/cg_sroa_has_padding.json),
+[`cg_record_prefix`](../examples/known/cg_record_prefix.json) and
+[`cg_byte_record_bound`](../examples/known/cg_byte_record_bound.json)
+follow links starting at the type's first field. Each guard checks the
+next addition against the running signed total before advancing the
+field cursor. The padding search can stop at the first padded field,
+even if the remaining links cycle. The prefix stops before the tail and
+does not read it. The byte bound uses ten bytes for an encoded scalar
+and returns at least one. Both size sums use the wide offset condition
+below only on padding fields with the sentinel. Ordinary fields use
+`cg_size` with the current width flag when a size is needed.
+
 [`node_layout_aux`](../examples/known/node_layout_aux.json) returns
 the signed offset directly unless it is −2³¹. Even a negative ID needs
 no table in that case. The sentinel selects a wide offset. For that
@@ -3363,6 +3417,8 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
+| `["after", [writer, buffer, ...], test]` | Evaluate `test` with the byte field set to the returned buffer. The answer key includes the entire old buffer. A buffer writer takes no result name |
+| `["after-push", buffer, byte, ..., test]` | Append one or more unsigned bytes to the named byte field, then check `test` on the updated record. Each computed byte must fit eight bits. The other fields keep their values |
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |

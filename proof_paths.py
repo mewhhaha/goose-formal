@@ -140,9 +140,14 @@ def full_width(t):
     Source and machine then test a parameter against the same term. Both
     sides are closed, so the kernel sees them as equal.
     """
-    if not t.args or t.name == "#":
+    # Later calls reuse the answers to earlier ones in several fields.
+    # Normalize each distinct part once, including below continuations.
+    return rebuilt(t, change=at_width)
+
+
+def at_width(t):
+    if not t.args:
         return t
-    t = Term(t.name, tuple(map(full_width, t.args)))
     if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
         return t.args[1]
     # The machine joins two words with the same function under another name.
@@ -358,12 +363,12 @@ class Facts(dict):
 
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False,
-                 probe=False, flag_stores=False):
+                 probe=False, flag_stores=False, share_updates=False):
         self.probe = probe
         self.flag_stores = flag_stores
         # A chain of ranked calls repeats the previous answers inside
         # the tests and both continuations of every later call.
-        self.compact = probe or flag_stores or (
+        self.compact = probe or flag_stores or share_updates or (
             prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
         self.path = []
         self.share_records = share_records
@@ -1848,7 +1853,7 @@ PRESERVED = """def preserved(+tree: G.Expr, +env: G.Env, +m: Nat, +a: S.Atom,
     R.returned(tree,env,m,a,Equal.sym(S.Value,S.Good{a},G.eval(tree,env,S.Exact{}),p)))"""
 
 
-def execution(book, capture, wasm, target, *, compact=False):
+def execution(book, capture, wasm, target, *, compact=False, share_updates=False):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -1865,8 +1870,9 @@ def execution(book, capture, wasm, target, *, compact=False):
         return cleared(book, capture, wasm, params, vs)
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence),
-                     flag_stores=stepwise(capture) and copies_flags(capture))
+                     remember=writes_record(capture), share_records=compact and not share_updates,
+                     probe=vector_probe(capture.evidence),
+                     flag_stores=stepwise(capture) and copies_flags(capture), share_updates=share_updates)
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
@@ -1898,9 +1904,12 @@ def execution(book, capture, wasm, target, *, compact=False):
     tree = book.invoke("Capture_3a_tree", ())
     source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))
     source_value = book.quote(source_value)
-    if stepwise(capture) and proof_answers.applies(source_value):
+    # After a branch between a writer and a direct push, a single
+    # comparison can share each intermediate buffer on both sides.
+    # Splitting the run at every call would repeat the branch tree.
+    if stepwise(capture) and not share_updates and proof_answers.applies(source_value):
         return answered(book, capture, wasm, machine, vs, source_value)
-    stages = Sections(book, machine.params, machine if reuse else None) if compact else None
+    stages = Sections(book, machine.params, machine if reuse else None, share_leaves=share_updates) if compact else None
     if reuse:
         def term(result):
             return machine.obligation("Target.execution", stages.expand(result), source_value)
@@ -2054,7 +2063,15 @@ import ./Assume.bend as U
     # An undo row copies the old flags before stores of the new ones.
     # Splitting on every encoding repeats the bounds and call proofs.
     flag_stores = remember and copies_flags(capture)
-    total = Search(book, params, "total", capture.predicate, remember, probe=probe, flag_stores=flag_stores)
+    # Branches that emit different constants repeat the same prefix
+    # when checking a later call. Name the intermediate byte buffers.
+    share_updates = stepwise(capture) and requires.count('"after-push"') > 1
+    # Four or more calls interleaved with these pushes can copy the
+    # accumulated buffer at each subsequent use. Prove the entry once
+    # per binding and check the compiled run one section at a time.
+    staged_updates = share_updates and requires.count('"after"') >= 4
+    total = Search(book, params, "total", capture.predicate, remember, probe=probe,
+                   flag_stores=flag_stores, share_updates=share_updates)
     partial = stores or '"defined"' in requires
     direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
     if direct:
@@ -2072,7 +2089,7 @@ import ./Assume.bend as U
     # The caller and its guarded calls need the same long sequence of
     # updates. Relate its reduced guard to the actual entry just once.
     entry_steps = []
-    if sample is not None and capture.evidence["function"] == "operation_reject_if":
+    if staged_updates or (sample is not None and capture.evidence["function"] == "operation_reject_if"):
         reduced = total.render(book.quote(guard))
         entry_steps = proof_builders.guarded_builder(book, params, reduced)
         total.used_guards.add("unfold")
@@ -2106,7 +2123,8 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls", remember=remember, probe=probe, flag_stores=flag_stores)
+        check = Search(book, params, "calls", remember=remember, probe=probe,
+                       flag_stores=flag_stores, share_updates=share_updates)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -2167,7 +2185,7 @@ import ./Assume.bend as U
         # interpreters evaluates the source again under modular arithmetic.
         # Give this phase one more reduction budget. Writers already have ten.
         book.allow()
-    backend = execution(book, capture, wasm, target) if target else None
+    backend = execution(book, capture, wasm, target, compact=staged_updates, share_updates=share_updates) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     return "\n\n".join(dict.fromkeys(script)) + "\n", backend
 

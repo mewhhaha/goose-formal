@@ -420,6 +420,21 @@ def known_call(expr, args):
             continue
         require(ty != 2, f"{name} takes an i8, which a condition can't ask about")
         kind, term = condition(value, args)
+        if "writer" in fn and not places:
+            # Byte writers use the complete buffer as the first part of
+            # their answer key. Ordinary byte arguments use a view.
+            require(ty == fn["writer"]["id"] and known["shape"] == "S.Octets{}"
+                    and kind == "bytes" and term[0] == "G.Member",
+                    f"{name} expects a byte buffer field")
+            receiver = term[1:]
+            values.append((fresh, term))
+            places.append(("G.Filled", fresh))
+            fresh += 1
+            continue
+        if "writer" in fn and ty == 6:
+            require(type(value) is not int or 0 <= value < 256, f"{name} expects a byte")
+            if type(value) is not int:
+                term = ("G.CheckedNarrow", 8, term)
         wanted = {1: "bit", 4: "i32", 5: "i64", 12: "bytes"}.get(ty, "word")
         require(kind == wanted or wanted == "i64" and type(value) is int and 0 <= value < 1 << 63,
                 f"{name} expects an argument of kind {wanted}")
@@ -454,6 +469,13 @@ def after_call(expr, args):
     _, call, *name, test = expr
     values, call, fn, receiver, fresh = known_call(call, args)
     require(receiver is not None, "after expects a function that changes a record")
+    if "writer" in fn:
+        require(not name and not fn["results"], "a buffer writer takes no result name")
+        kind, term = condition(test, args)
+        require(kind == "bit", "after expects a Boolean condition")
+        record, ordinal = receiver
+        update = ("G.Update", record, ordinal, ("G.Settle", call))
+        return "bit", bound([*values, (record, update)], term)
     known, inner, parts, steps = fn["known"], dict(args), fresh, [(fresh, ("G.Share", call))]
     if fn["results"]:
         parts = fresh + 1
@@ -663,6 +685,20 @@ def condition(expr, args):
         more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
         return "bit", rebind(firsts, (*rounds, (
             "G.If", going[1], more, end[1])))
+    if op == "after-push":
+        require(len(expr) >= 4, "after-push expects a buffer, at least one byte and a condition")
+        domain, buf = condition(expr[1], args)
+        require(domain == "bytes" and buf[0] == "G.Member", "after-push expects a byte buffer field")
+        record, ordinal = buf[1:]
+        for byte in expr[2:-1]:
+            ty, value = condition(byte, args)
+            require(ty == "word" and (type(byte) is not int or 0 <= byte < 256),
+                    "after-push expects unsigned bytes")
+            buf = ("G.Push", buf, ("G.CheckedNarrow", 8, value))
+        result, check = condition(expr[-1], args)
+        require(result == "bit", "after-push expects a Boolean condition")
+        update = ("G.Update", record, ordinal, ("G.Settle", buf))
+        return "bit", ("G.Let", record, update, check)
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -1063,6 +1099,8 @@ def describe(expr):
         slots, rows, column, key, start, free, found = operands
         return (f"probe({slots} from {start} for {rows}[$entry].{column} == {key}, "
                 f"if free: {free}, if found: {found})")
+    if op == "after-push":
+        return f"(after {operands[0]}.push({', '.join(operands[1:-1])}): {operands[-1]})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"

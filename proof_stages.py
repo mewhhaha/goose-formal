@@ -386,9 +386,10 @@ class Sections(Named):
     per turn can take hundreds of lemmas just to discharge the forks.
     """
 
-    def __init__(self, book, types, sharing=None):
+    def __init__(self, book, types, sharing=None, *, share_leaves=False):
         super().__init__(book, types)
         self.sharing = sharing
+        self.leaves = {} if sharing and share_leaves else None
 
     def place(self, at, fuel, walk, frame, code):
         if self.sharing and at not in self.places:
@@ -426,6 +427,16 @@ class Sections(Named):
             if not runs or any(map(starts, runs)) or stride == fuel:
                 # All arms stop with the same remaining fuel. The turn
                 # lemma leaves it variable and keeps the code concrete.
+                if not runs and self.leaves is not None:
+                    # Each final answer can mention every previous call
+                    # many times. Keep the abbreviated answer in the
+                    # turn and its joins. The path search needs the
+                    # original value, including any branch tests.
+                    self.sharing.count(value)
+                    short = self.sharing.abbreviate(value)
+                    if self.leaves.setdefault(short, value) != value:
+                        raise Unsupported("two different answers shared a name")
+                    value = short
                 return stride, value, runs, ({}, [], None)
             value = replaced(value, {r: self.turn(r.args[2], (r.args[0], *r.args[3:])) for r in runs})
 
@@ -451,7 +462,7 @@ class Sections(Named):
         values = {}
         for value, name in self.results.items():
             values[name] = replaced(value, values)
-        return values[result]
+        return replaced(values[result], self.leaves) if self.leaves else values[result]
 
     def fuel(self, count):
         # The initial fuel also occurs in the final, unabbreviated join.

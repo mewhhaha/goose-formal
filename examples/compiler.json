@@ -2529,5 +2529,17 @@
   {"function": "life_par_vis_mark", "module": "checker_lifetimes.goose", "proofs": "lifetimes/visit-page", "contracts": "lifetimes/visit-page/conditions.json"},
   {"function": "life_same_path", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "loops/life_same_path.json"},
   {"function": "life_root_relation", "module": "checker_lifetimes.goose", "auto": true, "general": true, "contracts": "known/life_root_relation.json", "known": ["life_find"]},
-  {"function": "node_layout_aux", "module": "model.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/node_layout_aux.json"}
+  {"function": "node_layout_aux", "module": "model.goose", "auto": true, "known": ["node_extra_slot"], "contracts": "known/node_layout_aux.json"},
+  {"function": "check_names_storage", "module": "checker.goose", "auto": true, "known": ["check_resolve_component"], "contracts": "known/check_names_storage.json"},
+  {"function": "cg_sroa_has_padding", "module": "codegen.goose", "auto": true, "general": true, "known": ["cg_size"], "contracts": "known/cg_sroa_has_padding.json"},
+  {"function": "cg_record_prefix", "module": "codegen.goose", "auto": true, "general": true, "known": ["cg_size", "node_extra_slot"], "contracts": "known/cg_record_prefix.json"},
+  {"function": "cg_byte_record_bound", "module": "codegen.goose", "auto": true, "general": true, "known": ["cg_encoded_scalar", "cg_size", "node_extra_slot"], "contracts": "known/cg_byte_record_bound.json"},
+  {"function": "cg_index_add_scaled", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_scale_index", "wa_op"], "contracts": "known/cg_index_add_scaled.json"},
+  {"function": "cg_publish_header", "module": "codegen.goose", "auto": true, "known": ["cg_get", "wa_const", "wb_u"], "contracts": "known/cg_publish_header.json"},
+  {"function": "cg_sp_resolve_params", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_resolve_pointer", "cg_set"], "contracts": "known/cg_sp_resolve_params.json"},
+  {"function": "cg_resolve_location", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_resolve_pointer", "cg_save"], "contracts": "known/cg_resolve_location.json"},
+  {"function": "cg_temporary", "module": "codegen.goose", "auto": true, "known": ["cg_frame", "cg_frame_address", "cg_relative_type", "cg_save", "cg_size"], "contracts": "known/cg_temporary.json"},
+  {"function": "cg_wire_add_i64", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_set", "wb_signed_op"], "contracts": "known/cg_wire_add_i64.json"},
+  {"function": "wB_slice_repoint", "module": "codegen.goose", "auto": true, "known": ["cg_get", "wb_signed_op", "wb_u"], "contracts": "known/wB_slice_repoint.json"},
+  {"function": "cg_sp_call_fix", "module": "codegen.goose", "auto": true, "known": ["cg_get", "wb_signed_op", "wb_u"], "contracts": "known/cg_sp_call_fix.json"}
 ]

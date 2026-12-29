@@ -1799,6 +1799,17 @@ def compiler_runtime(name, folder):
                       "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms"):
             import record_entries
             record_entries.check(folder)
+        elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
+                      "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
+                      "wB_slice_repoint", "cg_sp_call_fix"):
+            import writer_entries
+            writer_entries.check(folder)
+        elif name in ("cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding"):
+            import record_layouts
+            record_layouts.check(folder)
+        elif name == "check_names_storage":
+            import storage_names
+            storage_names.check(folder)
         elif name == "life_root_relation":
             import root_relations
             root_relations.check(folder)
