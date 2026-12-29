@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter, parser, namespace, angle] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
 body = expose(body, Number(parser), 0, "u");
 body = expose(body, Number(namespace), 0, "v");
 body = expose(body, Number(angle), 0, "w");
+body = expose(body, Number(expectation), 0, "j");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
 const aborted = new Error("compiler abort");
@@ -20,7 +21,7 @@ for (const { module: host, name } of WebAssembly.Module.imports(module)) {
     throw Error("unexpected import " + name);
   };
 }
-const { x, y, g, c, r, u, v, w, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, j: expectToken, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
@@ -41,7 +42,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let runs = 0, traps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
+let runs = 0, traps = 0, expectTraps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
@@ -171,6 +172,8 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       // suppresses it. Its callee must write into a distinct channel.
       assert.equal(bytes.readUInt32LE(high - 16), low + message.length);
       assert(bytes.subarray(low, low + message.length).equals(message));
+    } else if (failure.request !== undefined) {
+      assert.equal(expectToken(p, receiver, failure.request, slice(argument, message.length)), token);
     } else if (failure.cached !== undefined) w(p, receiver);
     else u(p, receiver, slice(argument, message.length));
   }
@@ -178,8 +181,10 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert(bytes.subarray(begin, end).equals(expected.subarray(begin, end)), "changed memory");
   }
   if (failure?.fn === u) {
-    if (failure.cached === 40 || failure.half || failure.cached === 44) {
-      if (failure.cached === 40 || failure.half) {
+    const consume = failure.request === undefined ? failure.cached === 40 || failure.half
+      : failure.request === BigInt(failure.half ? 40 : failure.cached);
+    if (consume || (failure.request === undefined && failure.cached === 44)) {
+      if (consume) {
         const next = BigInt.asIntN(64, token + 1n);
         expected[receiver + 37] = 0;
         if (failure.badCurrent) {
@@ -227,10 +232,11 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     if (!tentative && token < end && (token < 0n || token >= BigInt(size))) {
       // Outside the entry condition the cursor read traps, but only
       // after the store. A stopped reporting call is a different result.
-      assert.throws(() => u(p, receiver, slice(argument, message.length)), error => error === aborted);
+      assert.throws(report, error => error === aborted);
       assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
       assert(bytes.equals(expected), "bad parser read skipped the store or changed other memory");
-      traps++;
+      if (failure.request === undefined) traps++;
+      else expectTraps++;
       return;
     }
     if (tentative || (token < end && kind === 0 && (flags & 1))) {
@@ -397,6 +403,7 @@ for (let shown = 2; shown <= 8; shown++) {
   run(n, Buffer.concat([binary, text.subarray(5, 7), binary]), 0n, frames, notes, true, -1n,
       { ...input, ns: { prefix: binary, suffix: binary, index: 0n } });
   run(n, delimiter, 0n, frames, notes, true, -1n, { ...input, cached: 39 });
+  run(n, binary, 0n, frames, notes, true, -1n, { ...input, cached: 40, request: 44n });
 }
 // Each [token, declaration] pair in this trace is in visitation order.
 // Only the first eight different sites can contribute to the message.
@@ -418,6 +425,7 @@ for (const [take, shown] of [[6, 2], [11, 7], [13, 8]]) {
   render({ ...input, ns: { prefix: binary, suffix: binary, index: 0n } },
          Buffer.concat([binary, text.subarray(5, 7), binary]));
   render({ ...input, cached: 39 }, delimiter);
+  render({ ...input, cached: 44, half: true, request: 44n });
 }
 // cg_fail and cc_fail first select a signed token from p.nodes.
 // The two signed checks on the node and token are independent.
@@ -544,6 +552,39 @@ for (const [prefix, suffix] of [[binary, Buffer.from([255, 0, 3])], [Buffer.allo
         { ...ordinary, ns: { prefix, suffix, index: 1n } });
   }
 }
+// parse_expect snapshots c.at before the test. Compare all 64 bits
+// of the requested kind, including when a pending half masks the cache.
+for (const before of [false, true]) {
+  const ordinary = { fn: u, before, tentative: false, kind: 1, flags: 1, size: 3, end: 3n };
+  for (const [cached, half, request] of [[40, false, 44n], [44, true, 44n],
+      [255, false, -1n], [0, false, -(1n << 63n)], [39, false, (1n << 32n) + 39n]]) {
+    const input = { ...ordinary, cached, half, request };
+    run(0n, binary, 2n, [], 0, false, -1n, input);
+    run(1n, Buffer.alloc(0), 2n, [2], 0, false, -1n, input);
+    run(depth, binary, 2n, signed, 1, true, -1n, input);
+    run(0n, binary, 2n, [], 0, false, -1n, { ...input, kind: 0 });
+    run(0n, binary, -1n, [], 0, false, -1n, { ...input, tentative: true });
+    run(0n, binary, -1n, [], 0, false, -1n, input);
+    run(0n, binary, 2n, [], 0, false, -1n, { ...input, size: 2 });
+  }
+  // The pending half selects GT independently of the cached byte.
+  // Advancing from -1 to 0 requires no read of the old token.
+  for (const [cached, half, request] of [[0, false, 0n], [39, false, 39n], [40, false, 40n],
+      [255, false, 255n], [44, true, 40n]]) {
+    for (const tentative of [false, true]) {
+      for (const token of [-1n, 0n, 1n]) {
+        run(0n, binary, token, [], 0, false, -1n,
+            { ...ordinary, cached, half, request, tentative, kinds: [0, 40, 254] });
+      }
+    }
+  }
+  for (const [cached, half, request] of [[44, false, 44n], [39, true, 40n]]) {
+    run(0n, binary, 1n, [], 0, false, -1n,
+        { ...ordinary, cached, half, request, kinds: [31, 32, 254] });
+  }
+}
+assert.equal(expectTraps, 20);
+console.log("parse_expect traps outside its cursor condition", expectTraps);
 // parse_angle_end tests the cached kind. The separately loaded token
 // can suppress a diagnostic even when its kind differs from that cache.
 for (const before of [false, true]) {
