@@ -2174,6 +2174,28 @@ store in this order. This form has no raw branches. The audit infers the
 form from the number of raw quotes and rejects another claim, and
 `checkReceiver` compares the cursor with the end of the rows.
 
+[`life_set_refs`](../examples/lifetimes/set-refs.json) combines this
+arena push with updates to two existing tables. The call can change the
+reference count and dirty flag in `cells`, the parameter version in
+`frames`, the dirty list, three counters and the current observer's
+dirty flag. The agreement theorem compares the complete projected
+record. The entry and call proofs establish definedness under the
+[source conditions](contracts.md#updating-a-cells-reference-count).
+The caller still supplies a disjoint arena with room for one i32.
+The [memory tests](../tests/pair_writes.mjs) compare all bytes, including
+the untouched rows, and reject a stale cursor, a full arena and overlapping
+cell and key storage.
+
+For this update, reducing the entire `W.run` at once exhausts the
+kernel's fuel. The [proof generator](../proof_stages.py) proposes
+machine states at the ends of blocks. The section lemmas use
+[`CodeSplit`](../src/CodeSplit.bend) to run parts of the quotation with
+a variable tail. Each join supplies the actual tail and checks both
+the reconstructed section and its continuation against the quotation.
+Branches keep their separate states, including the locals, stack and
+modified record.
+The final theorem still compares `W.run` with `G.eval` on all inputs.
+
 #### Tables of an embedded record
 
 [`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in

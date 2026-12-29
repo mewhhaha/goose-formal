@@ -3410,6 +3410,23 @@ Boolean fields are written as zero or one. The signed byte for the old
 linear state is copied unchanged. A condition cannot use that byte in a
 `cell` expression.
 
+### Updating a cell's reference count
+
+The [entry condition for `life_set_refs`](../examples/lifetimes/set-refs.json)
+requires `refs` to fit a signed i32 and `cell` to index the cells table.
+An unchanged count needs no key or frame, even when every counter is
+already at its signed limit.
+
+A change requires a nonnegative cell index that fits an i32, a key at
+that index and room to increment the cell clock. The read-activity
+lookup has its own bounds test. A global key also needs room for both
+epoch increments. Only a parameter needs a valid frame whose version
+can be incremented. The call proof establishes the
+[dirty-list helper's condition](../examples/lifetimes/dirty-cell/conditions.json)
+after the count has changed. Its comparison with the live count uses the
+new value. The [closed examples](../tests/step_entries.py) check all
+eleven fields on success and each of the four possible counter overflows.
+
 ### Appending a row
 
 [`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)
