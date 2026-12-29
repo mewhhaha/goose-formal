@@ -13,6 +13,7 @@ import ./Visit.bend as V
 import ./Record.bend as R
 import ./Write.bend as O
 import ./DiagnosticNamespace.bend as X
+import ./DiagnosticMissing.bend as Missing
 import ./DiagnosticParser.bend as P
 import ./DiagnosticParserLink.bend as A
 import ./DiagnosticSites.bend as N
@@ -40,10 +41,10 @@ def split() ->
 def exits(+a: X.Args,+n: N.Context,+c: P.Cursor) ->
   {T.ns_leave() == W.Step{W.Get{12n},W.Step{W.WriteChannels{},W.End{}}} : W.Code} &
   {T.ns_restore() == W.Step{W.Get{10n},W.Step{W.WriteChannels{},W.Step{W.Get{9n},W.Step{W.WriteFrame{},W.End{}}}}} : W.Code} &
-  {W.get(X.final(a,n,c),12n) == W.Listed{W.ListChannels{}} : W.Slot} &
-  {W.get(X.final(a,n,c),10n) == W.Listed{W.ListChannels{}} : W.Slot} &
-  {W.get(X.final(a,n,c),9n) == W.Frame{0n} : W.Slot}:
-  ({==},{==},{==},{==},{==})
+  {W.get(Missing.final(a,n,c),12n) == W.Listed{W.ListChannels{}} : W.Slot} &
+  {W.get(Missing.final(a,n,c),10n) == W.Listed{W.ListChannels{}} : W.Slot} &
+  {W.get(Missing.final(a,n,c),9n) == W.Frame{0n} : W.Slot}:
+  ({==},{==},Missing.restored(a,n,c,Missing.missing(n,X.index(a)),X.low(X.index(a))))
 
 def message(+n: N.Context,xs: List<&2,Nat>) -> N.Context:
   +s = N.site(n)
@@ -52,7 +53,7 @@ def message(+n: N.Context,xs: List<&2,Nat>) -> N.Context:
   N.Chain{site,N.depth(n),N.stacks(n),N.data(n),N.frames(n),N.table(n),N.base(n),N.tokens(n)}
 
 def context(a: X.Args,+n: N.Context) -> N.Context:
-  message(n,X.full(a,n))
+  message(n,Missing.full(a,n))
 
 # Pop the program and the same mutable cursor, plus a view of the
 # channel after all three appends. Earlier revisions are unusable.
@@ -67,21 +68,21 @@ def outcome(a: X.Args,n: N.Context,c: P.Cursor,q: Nat,+m: Nat) -> P.Outcome:
   P.parse(handoff(X.send(X.inputs(a,n,c),m),q),m)
 
 def current(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat) ->
-  {handoff(W.Run{X.final(a,n,c),X.stack(n,c),X.held(X.full(a,n),3n)},q) ==
+  {handoff(W.Run{Missing.final(a,n,c),X.stack(n,c),X.held(Missing.full(a,n),3n)},q) ==
    P.inputs(c,P.program(A.data(context(a,n),q)),P.message(A.data(context(a,n),q))) : W.Locals}:
   {==}
 
-def supplied(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,word: X.NamedToken(n,X.index(a))) ->
+def supplied(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,word: Missing.valid(n,X.index(a))) ->
   {outcome(a,n,c,q,m) == P.called(c,A.data(context(a,n),q),m) : P.Outcome}:
-  +sent : W.Flow = W.Run{X.final(a,n,c),X.stack(n,c),X.held(X.full(a,n),3n)}
-  %Equal.sym(W.Flow,X.send(X.inputs(a,n,c),m),sent,X.passed(a,n,c,m,word)) :
+  +sent : W.Flow = W.Run{Missing.final(a,n,c),X.stack(n,c),X.held(Missing.full(a,n),3n)}
+  %Equal.sym(W.Flow,X.send(X.inputs(a,n,c),m),sent,Missing.passed(a,n,c,m,word)) :
     {P.parse(handoff(_,q),m) == P.called(c,A.data(context(a,n),q),m) : P.Outcome}
   %Equal.sym(W.Locals,handoff(sent,q),P.inputs(c,P.program(A.data(context(a,n),q)),P.message(A.data(context(a,n),q))),current(a,n,c,q)) :
     {P.parse(_,m) == P.called(c,A.data(context(a,n),q),m) : P.Outcome}
   {==}
 
 def reported(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,
-             word: X.NamedToken(n,X.index(a)),ok: P.permitted(c)) ->
+             word: Missing.valid(n,X.index(a)),ok: P.permitted(c)) ->
   {outcome(a,n,c,q,m) == P.branch(c,A.data(context(a,n),q),P.report(c)) : P.Outcome}:
   +d = A.data(context(a,n),q)
   %Equal.sym(P.Outcome,outcome(a,n,c,q,m),P.called(c,d,m),supplied(a,n,c,q,m,word)) :
@@ -91,7 +92,7 @@ def reported(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,
 def call(a: X.Args,n: N.Context,c: P.Cursor,q: Nat,+m: Nat) -> W.Locals:
   A.enter(outcome(a,n,c,q,m),m)
 
-def connected(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,word: X.NamedToken(n,X.index(a))) ->
+def connected(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+m: Nat,word: Missing.valid(n,X.index(a))) ->
   {call(a,n,c,q,m) == A.sent(c,context(a,n),q,m) : W.Locals}:
   +d = A.data(context(a,n),q)
   %Equal.sym(P.Outcome,outcome(a,n,c,q,m),P.called(c,d,m),supplied(a,n,c,q,m,word)) :
@@ -102,11 +103,11 @@ def location(a: X.Args,n: N.Context,c: P.Cursor) -> N.Context:
   A.location(c,context(a,n))
 
 def recorded(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+x: Nat,+y: Nat,+spare: Nat,+m: Nat,
-             word: X.NamedToken(n,X.index(a)),go: A.forwards(c),
+             word: Missing.valid(n,X.index(a)),go: A.forwards(c),
              +skip: {Cmp.is_le(Z.compare(N.depth(n),0n)) == True{} : Bool},
              +small: {Bool.not(Z.high(63n,S.rows(V.rows(N.site(n))))) == True{} : Bool},
              +ok: F.position(N.site(location(a,n,c))),
-             +room: {Nat.is_le(S.count(X.full(a,n)),spare) == True{} : Bool}) ->
+             +room: {Nat.is_le(S.count(Missing.full(a,n)),spare) == True{} : Bool}) ->
   {R.runs(B.run(call(a,n,c,q,m),m,V.message_at(N.site(n))),1n+Nat.add(S.rows(V.rows(N.site(n))),y),
     B.line(N.site(location(a,n,c)),x),spare,m) == B.output(N.site(location(a,n,c))) : O.Left}:
   +s = N.site(location(a,n,c))
@@ -116,12 +117,12 @@ def recorded(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+x: Nat,+y: Nat,+spar
   A.recorded(c,entry,q,x,y,spare,m,go,skip,small,ok,room)
 
 def quiet(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+x: Nat,+y: Nat,+spare: Nat,+m: Nat,
-          word: X.NamedToken(n,X.index(a)),go: A.forwards(c),
+          word: Missing.valid(n,X.index(a)),go: A.forwards(c),
           +positive: {Cmp.is_le(Z.compare(N.depth(n),0n)) == False{} : Bool},
           skipped: N.Quiet(location(a,n,c),N.depth(n)),
           +small: {Bool.not(Z.high(63n,S.rows(V.rows(N.site(n))))) == True{} : Bool},
           +ok: F.position(N.site(location(a,n,c))),
-          +room: {Nat.is_le(S.count(X.full(a,n)),spare) == True{} : Bool}) ->
+          +room: {Nat.is_le(S.count(Missing.full(a,n)),spare) == True{} : Bool}) ->
   {R.runs(Y.walk(location(a,n,c),call(a,n,c,q,m),m),1n+Nat.add(S.rows(V.rows(N.site(n))),y),
    B.line(N.site(location(a,n,c)),x),spare,m) == B.output(N.site(location(a,n,c))) : O.Left}:
   +loc = location(a,n,c)
@@ -132,7 +133,7 @@ def quiet(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+x: Nat,+y: Nat,+spare: 
   A.quiet(c,entry,q,x,y,spare,m,go,positive,skipped,small,ok,room)
 
 def formatted(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,
-              +x: Nat,+y: Nat,+spare: Nat,word: X.NamedToken(n,X.index(a)),go: A.forwards(c),
+              +x: Nat,+y: Nat,+spare: Nat,word: Missing.valid(n,X.index(a)),go: A.forwards(c),
               candidate: First.Candidate(location(a,n,c)),
               allowed: Spelling.Allowed(L.holding(location(a,n,c)),N.id(n,0n),First.prefix(location(a,n,c))),
               +small: {Bool.not(Z.high(63n,S.rows(V.rows(N.site(n))))) == True{} : Bool},
@@ -149,7 +150,7 @@ def formatted(+a: X.Args,+n: N.Context,+c: P.Cursor,+q: Nat,+places: E.Images,+p
   A.formatted(c,entry,q,places,ptr,i0,i1,m,x,y,spare,go,candidate,allowed,small,ok,room)
 
 def repeated(+a: X.Args,+n: N.Context,+c: P.Cursor,+i: Nat,+q: Nat,+places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,
-             +x: Nat,+y: Nat,+spare: Nat,word: X.NamedToken(n,X.index(a)),go: A.forwards(c),
+             +x: Nat,+y: Nat,+spare: Nat,word: Missing.valid(n,X.index(a)),go: A.forwards(c),
              ok: U.Entry(location(a,n,c),i,spare)) ->
   U.Goal(location(a,n,c),i,call(a,n,c,q,m),places,ptr,i0,i1,m,x,y,spare):
   +entry = context(a,n)
