@@ -113,6 +113,10 @@ class Stages:
         """The fuel before some turns that leave the given fuel."""
         return more(left, turns)
 
+    def turn_proof(self, at, walk, frame, following):
+        """Most turns reduce to the following walk by conversion."""
+        return "{==}"
+
     def run(self, fuel, walk, frame):
         depth, record, fields, keys, m, limit = frame
         return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
@@ -177,8 +181,9 @@ class Stages:
             given += f", fits{at}()"
             closed = replaced(fits, {name: code for name, code in real.items()})
             self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
-        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n"
-                            f"  {self.stated(goal, (at, walk, frame, stride), value, zip(runs, places), kept)}:\n  {proof}{{==}}")
+        claim = self.stated(goal, (at, walk, frame, stride), value, zip(runs, places), kept)
+        proof += self.turn_proof(at, walk, frame, zip(runs, places))
+        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {claim}:\n  {proof}")
         left = self.fuel(fuel - stride)
         following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in zip(runs, places)}
         middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
@@ -325,6 +330,9 @@ class Named(Stages):
         super().__init__(book, types)
         self.places, self.results = {}, {}
 
+    def walk_body(self, shape):
+        return shape.pretty()
+
     def place(self, at, fuel, walk, frame, code):
         """The run from this turn on. The function `code` spells each piece of code that is still ahead."""
         depth, record, fields, *rest = frame
@@ -337,7 +345,7 @@ class Named(Stages):
             shape = Term(walk.name, (called(state, lambda c: names.get(c, c)), names.get(start, start), plan,
                                      self.routes(routes, lambda c: names.get(c, c))))
             binders = self.binders + "".join(f", +{x.name[1:]}: W.Code" for x in names.values())
-            self.helpers.append(f"def walk{at}({binders}) -> W.Walk:\n  {shape.pretty()}")
+            self.helpers.append(f"def walk{at}({binders}) -> W.Walk:\n  {self.walk_body(shape)}")
             self.helpers.append(f"def fields{at}({self.binders}) -> W.Slot:\n  {fields.pretty()}")
             run = self.run(Term("$fuel"), Term(f"walk{at}", (*here, *names.values())), (depth, record, Term(f"fields{at}", here), *rest))
             self.helpers.append(f"def at{at}({binders}, +fuel: Nat) -> S.Value:\n  {run.pretty()}")
@@ -392,22 +400,25 @@ class Sections(Named):
             frame = (*frame[:2], short(frame[2]), *frame[3:])
         return super().place(at, fuel, walk, frame, code)
 
+    def boundary(self, state, plan):
+        if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
+                or plan.name != ".Wasm_3a_Keep"):
+            return False
+        if self.sharing:
+            # With a push and a resize, each earlier branch reaches
+            # its own final stores. Group them into the preceding
+            # lemma unless the next instruction starts a new resize.
+            return (plan.args[1] != Term(".Wasm_3a_Arrived")
+                    or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
+        # A single instruction often just closes a block.
+        return plan.args[0] != Term("#", (1,))
+
     def leap(self, fuel, walk, frame):
         def starts(run):
             if run.args[2].name != ".Wasm_3a_Walk":
                 raise Unsupported("a procedure section waits for a walk")
             state, _, plan, _ = run.args[2].args
-            if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
-                    or plan.name != ".Wasm_3a_Keep"):
-                return False
-            if self.sharing:
-                # With a push and a resize, each earlier branch reaches
-                # its own final stores. Group them into the preceding
-                # lemma unless the next instruction starts a new resize.
-                return (plan.args[1] != Term(".Wasm_3a_Arrived")
-                        or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
-            # A single instruction often just closes a block.
-            return plan.args[0] != Term("#", (1,))
+            return self.boundary(state, plan)
 
         value = self.turn(walk, frame)
         for stride in range(1, fuel + 1):

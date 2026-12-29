@@ -724,6 +724,24 @@ def recursive_edge(code, index, arity, marks=False):
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
 
 
+def audit_call_arities(module, target, callees):
+    """Check how many stack arguments each linked call consumes."""
+    # A callee can read the caller's module variables without receiving a
+    # pointer to them. For these callers count physical parameters in the
+    # binary, independently of the source projection used by the decoder.
+    parsed = layout(module) if target.get("variable_step") and target["calls"] else None
+    main = target["function_index"]
+    for i, arity in target["calls"]:
+        own = target.get("recursive") or "entered" in target and i == target["helper"]
+        bound = target if own and i == main else callees.get(i)
+        if bound is None or type(arity) is not int:
+            raise ValueError("missing Wasm callee or wrong arity")
+        count = (len(parsed.body(i)[1][0]) if parsed else
+                 len(bound["parameters"]) + int(bound.get("result_abi") == "indirect"))
+        if arity != count:
+            raise ValueError("missing Wasm callee or wrong arity")
+
+
 def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None, empty_limit=None):
     callees = {}
     for entry in target["callees"]:
@@ -809,11 +827,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("Wasm back-reference differs from the original function")
+    audit_call_arities(module, target, callees)
     for i, arity in target["calls"]:
-        bound = target if (recursive or "entered" in target and i == target["helper"]) and i == main else callees.get(i)
-        if (bound is None or type(arity) is not int or len(bound["parameters"]) +
-                int(bound.get("result_abi") == "indirect") != arity):
-            raise ValueError("missing Wasm callee or wrong arity")
         # Older archives bound a single natural below 256. New ones
         # bind both digits directly, independently of the decoder.
         if target.get("index_encoding") == "uleb2":

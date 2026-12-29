@@ -1,12 +1,10 @@
 """Both page allocations and the read that decides whether to store."""
 import json
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 import tempfile
 
-from changes import checked_rows, reached, reject_ir, reject_wasm
+from changes import changed_steps, checked_rows, reached, reject_ir, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
 from stack_scan import table
@@ -130,38 +128,6 @@ def wrong_results(folder):
     print("Rejected changes to the Boolean, written index and allocated page offset")
 
 
-def changed_visits(folder, receipt, edits):
-    """Run each changed body against the same table and return-value oracle."""
-    runner = Path(__file__).with_name("wasm.mjs")
-    target = receipt["wasm"]
-    start, end = target["instruction_offset"], target["end_offset"]
-    with tempfile.TemporaryDirectory() as work:
-        scratch = Path(work)
-        # Give the harness just its layout and signature. The proof and
-        # its hashes describe the original code only.
-        metadata = {k: receipt[k] for k in ("function", "signature", "wasm")}
-        (scratch / "receipt.json").write_text(json.dumps({"scratch": True, **metadata}))
-        module = scratch / "Module.wasm"
-        shutil.copyfile(folder / "Module.wasm", module)
-        with module.open("r+b") as data:
-            data.seek(start)
-            body = data.read(end - start)
-            for label, old, new in edits:
-                before, after = bytes.fromhex(old), bytes.fromhex(new)
-                assert len(before) == len(after) and body.count(before) == 1, label
-                offset = start + body.index(before)
-                data.seek(offset)
-                data.write(after)
-                data.flush()
-                run = subprocess.run(["node", runner, scratch], text=True, capture_output=True)
-                data.seek(offset)
-                data.write(before)
-                mismatch = ("[ERR_ASSERTION]: life_par_vis_mark(" in run.stderr
-                            or "Error: unexpected import call abort" in run.stderr)
-                assert run.returncode == 1 and "step_writers.mjs" in run.stderr and mismatch, (label, run.stderr[-500:])
-    print("Detected", len(edits), "changed page visits in Wasm")
-
-
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     assert {"total", "satisfiable", "execution"} <= set(receipt["checks"]) and "partial" not in receipt
@@ -182,4 +148,4 @@ def check(folder):
         ("write the address as the mark", "200336020041012102", "200436020041012102"),
     ]
     reject_wasm(folder, receipt, edits, goal="same")
-    changed_visits(folder, receipt, edits)
+    changed_steps(folder, receipt, edits, allow_abort=True)

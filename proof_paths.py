@@ -450,6 +450,7 @@ class Search:
                 ".Wasm_3a_Run": "W.Flow",
                 ".Wasm_3a_Entry": "W.Slot",
                 ".Wasm_3a_Cell": "W.Slot",
+                ".Wasm_3a_Place": "W.Places",
             }.get(term.name, result)
         if result is None and self.compact:
             result = {
@@ -1640,7 +1641,7 @@ def inspect(bend, run, source, modules, expected):
     return Book(printed(bend, run, source, modules, expected))
 
 
-def printed(bend, run, source, modules, expected):
+def printed(bend, run, source, modules, expected, *, share_numbers=False):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
@@ -1668,6 +1669,10 @@ def printed(bend, run, source, modules, expected):
                 "import Base\nimport ./Wasm.bend as W\nimport ./Semantics.bend as S\n\n"
                 + "\n".join(code)
             )
+            # Every occurrence of a module offset otherwise becomes another
+            # unary numeral, even in this temporary program for the search.
+            if share_numbers:
+                program = named_numbers(program, None)
             (dest / "Target.bend").write_text(program)
             imports += "import ./Target.bend as Target\nimport ./ProcedureRun.bend as ProcedureRun\n"
         if expected is not None:
@@ -1676,12 +1681,14 @@ def printed(bend, run, source, modules, expected):
         return exported(bend, run, dest)
 
 
-def named_numbers(script, last="def ran("):
+def named_numbers(script, last="def ran(", *, keep_through=None):
     """Give each larger number a name. BendTT writes a number in unary at every place where it occurs.
 
     The lemmas from `last` on keep their numbers. Their statements name the runner
     with the arguments of Target.bend, and the kernel sees that two runs are
     the same without running them only when the arguments are spelled alike.
+    With a bound on those arguments the larger internal offsets can keep
+    their names all the way through the final lemma.
     """
     found = {}
 
@@ -1691,10 +1698,14 @@ def named_numbers(script, last="def ran("):
 
     lines = script.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("def "))
-    end = next(i for i, line in enumerate(lines) if line.startswith(last))
-    body = re.sub(r"\b(\d{2,})n\b(?!\+)", name, "\n".join(lines[start:end]))
+    end = len(lines) if last is None else next(i for i, line in enumerate(lines) if line.startswith(last))
+    literal = r"\b(\d{2,})n\b(?!\+)"
+    body = re.sub(literal, name, "\n".join(lines[start:end]))
+    tail = lines[end:]
+    if keep_through is not None:
+        tail = [re.sub(literal, lambda m: m[0] if int(m[1]) <= keep_through else name(m), "\n".join(tail))]
     numbers = [f"def k{n}() -> Nat:\n  {n}n\n" for n in sorted(found)]
-    return "\n".join([*lines[:start], *numbers, body, *lines[end:]])
+    return "\n".join([*lines[:start], *numbers, body, *tail])
 
 
 # The modules with the lemmas of each kind of step.
@@ -1718,6 +1729,125 @@ def lemmas_of(guards):
     return "".join(line for guard, line in LEMMAS.items() if guard in guards)
 
 
+# Replacing the result of a nested run inside W.land_whole avoids running
+# the callee once for each field the caller needs. A block plan cannot be
+# the Arrived plan of a separately proved call.
+LENT = """def lent(+depth: Nat, +fuel: Nat, +r: Nat, +fields: W.Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat,
+         +want: List<&2,Nat>, +inner: List<&2,Nat>, +free: List<&2,Nat>, +k: Nat,
+         +inside: W.Plan, +next: W.Plan, +after: W.Plan, +fn: W.Code, +input: W.Locals,
+         +s: W.Stack, +ls: W.Locals, +top: Nat, +room: Nat, +code: W.Code, +plan: W.Plan, +rest: List<&2,W.Route>,
+         +to: S.Value, +n: Nat, size: {n == Nat.add(W.code_size(fn),W.plan_size(W.Within{inside,next})) : Nat},
+         run: {W.procedure_run(depth,n,W.Walk{W.Resting{W.EmptyStack{},input,0n,k},fn,W.Within{inside,next},Nil{}},
+                      r,W.borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top)) == to : S.Value}) ->
+  {W.procedure_run(1n+depth,1n+fuel,W.Walk{W.Starting{W.LendWhole{want,inner,free,k,W.Within{inside,next},after},
+                    fn,input,s,ls,top,room},code,plan,rest},r,fields,keys,m,limit) ==
+   W.procedure_run(1n+depth,fuel,W.Walk{W.Back{W.land_whole(to,fields,want,free,s),ls,top,room},code,plan,rest},
+                    r,fields,keys,m,limit) : S.Value}:
+  %P.spelled(depth,fn,input,m,W.Within{inside,next},inner,k,Nat.sub(limit,top),r,W.borrowed_fields(fields,want,free),
+             n,fn,input,W.Within{inside,next},to,size,{==},{==},{==},run) :
+    {W.procedure_run(1n+depth,1n+fuel,W.Walk{W.Starting{W.LendWhole{want,inner,free,k,W.Within{inside,next},after},
+                    fn,input,s,ls,top,room},code,plan,rest},r,fields,keys,m,limit) ==
+     W.procedure_run(1n+depth,fuel,W.Walk{W.Back{W.land_whole(_,fields,want,free,s),ls,top,room},code,plan,rest},
+                    r,fields,keys,m,limit) : S.Value}
+  {==}"""
+
+
+class ClearSections(Sections):
+    """Keep the plan's stretches between table clears, sharing their repeated calls and records."""
+
+    def boundary(self, state, plan):
+        # Switching to the next table refreshes every local address. Start
+        # with the last update proved, so it needn't run again at each one.
+        if state.name == ".Wasm_3a_Resting":
+            return plan.name in (".Wasm_3a_Switch", ".Wasm_3a_LendWhole")
+        # A turn that gives the callee its record gets a proof of its own.
+        return state.name in (".Wasm_3a_Starting", ".Wasm_3a_Back")
+
+    def turn_proof(self, at, walk, frame, following):
+        state = walk.args[0]
+        if state.name != ".Wasm_3a_Starting" or state.args[0].name != ".Wasm_3a_LendWhole":
+            return super().turn_proof(at, walk, frame, following)
+        call, body, inputs, stack, locals_, top, room = state.args
+        want, inner, free, spare, plan, after = call.args
+        if plan.name != ".Wasm_3a_Within":
+            return super().turn_proof(at, walk, frame, following)
+        depth, record, fields, keys, m, limit = frame
+        if depth.name != "#" or depth.args[0] == 0:
+            raise Unsupported("a call needs another level of the procedure")
+        if LENT not in self.helpers:
+            self.helpers.append(LENT)
+
+        # The callee starts above this frame with just its borrowed cells.
+        remaining = Term("#", (depth.args[0] - 1,))
+        lent = Term("Wasm_3a_borrowed__fields", (fields, want, free))
+        written = (remaining, record, lent, inner, m, Term("Nat.sub", (limit, top)))
+        child_frame = tuple(self.book.quote(self.book.unquote(term)) for term in written)
+        first = Term(".Wasm_3a_Resting", (Term(".Wasm_3a_EmptyStack"), inputs, Term("#", (0,)), spare))
+        child = Term(".Wasm_3a_Walk", (first, body, plan, Term(".Nil")))
+        size = Term("Nat.add", (Term("Wasm_3a_code__size", (body,)), Term("Wasm_3a_plan__size", (plan,))))
+        turns = self.book.quote(self.book.unquote(size)).args[0]
+        here = self.count
+        proof, result = self.prove(turns, child, child_frame)
+
+        # Relate the first section to the literal call with variable fuel.
+        # The kernel can then check their inputs without running the callee.
+        count = self.fuel(turns)
+        run = lambda n: self.run(n, self.spell(child), written).pretty()
+        named = lambda n: self.standing(here, n, child, child_frame).pretty()
+        total = f"Nat.add(W.code_size({self.named(body).pretty()}),W.plan_size({plan.pretty()}))"
+        self.helpers += [
+            f"def size{here}() -> {{{count.pretty()} == {total} : Nat}}:\n  {{==}}",
+            f"def opens{here}({self.binders}, +n: Nat) ->\n  {{{run(Term('$n'))} ==\n    {named(Term('$n'))} : S.Value}}:\n  {{==}}",
+            f"def child{here}({self.binders}) ->\n  {{{run(count)} == {result.pretty()} : S.Value}}:\n"
+            f"  Equal.trans(S.Value,{run(count)},\n    {named(count)},\n    {result.pretty()},\n"
+            f"    opens{here}({self.args},{count.pretty()}),{proof})"]
+        parts = (remaining, Term("$fuel"), record, fields, keys, m, limit, want, inner, free, spare,
+                 *plan.args, after, self.named(body), inputs, stack, locals_, top, room, *self.spell(walk).args[1:], result, count)
+        # Expose both ends of the parent step with *variable* fuel too.
+        # Converting the first walk after supplying one turn would run
+        # the child before the proof of that run can be applied.
+        (back, place), = following
+        n, fuel = Term("$n"), Term("$fuel")
+        raw = self.spell(walk)
+        landing = Term("Wasm_3a_land__whole", (result, fields, want, free, stack))
+        landed = Term(".Wasm_3a_Back", (landing, locals_, top, room))
+        resume = Term(".Wasm_3a_Walk", (landed, *raw.args[1:]))
+        end = lambda left: self.standing(place, left, back.args[2], (back.args[0], *back.args[3:])).pretty()
+        start = lambda left: self.run(left, raw, frame).pretty()
+        self.helpers += [
+            f"def calling{here}({self.binders}, +n: Nat) ->\n  {{{start(n)} ==\n"
+            f"    {self.standing(at, n, walk, frame).pretty()} : S.Value}}:\n  {{==}}",
+            f"def resumed{here}({self.binders}, +n: Nat) ->\n  {{{self.run(n, resume, frame).pretty()} ==\n"
+            f"    {end(n)} : S.Value}}:\n  {{==}}"]
+        return (f"%calling{here}({self.args},1n+fuel) : {{_ == {end(fuel)} : S.Value}}\n"
+                f"  %resumed{here}({self.args},fuel) : {{{start(Term('.Succ', (fuel,)))} == _ : S.Value}}\n"
+                f"  lent({', '.join(t.pretty() for t in parts)},size{here}(),child{here}({self.args}))")
+
+    def shorten(self, code):
+        for node in terms(code):
+            if node.name == ".Wasm_3a_Call":
+                self.named(node.args[2])
+        return code
+
+    def walk_body(self, shape):
+        # A local can hold an address into any field. Each such address
+        # carries the same updated record, with all its table pointers.
+        for node in terms(shape):
+            if node.name == ".Wasm_3a_Record":
+                fields = node.args[2]
+                return f"+cells = {fields.pretty()}\n  {replace(shape, fields, Term('$cells')).pretty()}"
+        return shape.pretty()
+
+
+# The staged source proof has already produced this exact record. A
+# successful evaluation keeps its value at every modulus (Refine.returned).
+PRESERVED = """def preserved(+tree: G.Expr, +env: G.Env, +m: Nat, +a: S.Atom,
+              p: {S.Good{a} == G.eval(tree,env,S.Exact{}) : S.Value}) ->
+  {S.Good{a} == G.eval(tree,env,S.Modulo{m}) : S.Value}:
+  Equal.sym(S.Value, G.eval(tree,env,S.Modulo{m}), S.Good{a},
+    R.returned(tree,env,m,a,Equal.sym(S.Value,S.Good{a},G.eval(tree,env,S.Exact{}),p)))"""
+
+
 def execution(book, capture, wasm, target, *, compact=False):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -1731,6 +1861,8 @@ def execution(book, capture, wasm, target, *, compact=False):
     if stated := re.search(r"^def inputs\((.*)\) -> W\.Locals:$", target or "", re.M):
         # The goal also names the address of every slice, wherever it stands.
         vs = re.findall(r"(\w+): ", stated[1])
+    if wide_clear(capture) and "W.Between{" not in target:
+        return cleared(book, capture, wasm, params, vs)
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
                      remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence),
@@ -1802,6 +1934,32 @@ def execution(book, capture, wasm, target, *, compact=False):
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
 
 
+def cleared(book, capture, wasm, params, names):
+    """Prove a straight-line run from its sections, without first running the entire body."""
+    ps = [*names, "m"]
+    types = {**dict.fromkeys(ps, "Nat"), **params}
+    machine = Search(book, types, "part", share_records=True)
+    stages = ClearSections(book, types, machine)
+    run = opened(book, capture, names)
+
+    def preserved(result):
+        actual = stages.expand(result)
+        if actual.name != ".Semantics_3a_Good":
+            raise Unsupported("a staged clear needs the resulting record")
+        args = ", ".join(params)
+        return f"preserved(C.tree(), C.inputs({args}), m, {actual.args[0].pretty()}, User.evaluation({args}))"
+
+    helpers, term = joined(book, capture, wasm, names, types, preserved, *run, stages=stages)
+    start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
+             "import ./Refine.bend as R\nimport ./PROOF.bend as User\n")
+    duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
+    script = "\n\n".join([start, *machine.definitions, PRESERVED, *helpers,
+                          f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
+    how = wasm["procedure"]
+    largest = max(*run[0], how["depth"], how["stack"], wasm["spare_bytes"])
+    return named_numbers(script, "def begins(", keep_through=largest)
+
+
 def agreement(book, capture, target, wasm):
     """Prove that the model, the captured tree and the code agree, without the inputs that have an answer."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -1813,7 +1971,7 @@ def agreement(book, capture, target, wasm):
     if clears_many(capture):
         env = book.invoke("Capture_3a_inputs", tuple(map(abstract, params)))
         actual = book.invoke("Goose_3a_eval", (book.invoke("Capture_3a_tree", ()), env, wrap("Semantics_3a_Exact")))
-        script += translated(book, params, book.quote(actual))
+        script += translated(book, params, book.quote(actual), nesting=wide_clear(capture))
         same = f"translation({names})"
     repeat = "".join(f"  +{n} = {n}\n" for n in params)
     script.append(f"def L.defined({names}):\n{repeat}  {same}")
@@ -1933,7 +2091,7 @@ import ./Assume.bend as U
         proof_search.totality(binders, f"{repeat}  {result}", supplied_laws),
     ]
     if clears_many(capture):
-        script += translated(book, params, book.quote(actual))
+        script += translated(book, params, book.quote(actual), nesting=wide_clear(capture))
     if entry:
         if sample is not None:
             script[0] += "import ./Edges.bend as Edge\nimport ./SignedGroups.bend as Sign\n"
@@ -2035,8 +2193,22 @@ def opened(book, capture, names):
     return keys, place, record, fields, (program, locals_, order)
 
 
+def wide_clear(capture):
+    """Long sequences of clears and scalar stores on the module's record.
+
+    Both kinds of statement leave another address into the same record.
+    Beyond two dozen updates, even a few clears can carry a long trail of
+    locals into every step of the execution proof.
+    """
+    e = capture.emission
+    return bool(stepwise(capture) and e.get("clears") and len(e["clears"]) + len(e.get("stores", ())) > 24
+                and not capture.known and not capture.results
+                and len(capture.records) == 1 and holds_variables(capture.evidence["functions"][0])
+                and not any(e.get(k) for k in ("pushes", "pops", "revises", "rows", "fits", "allocates")))
+
+
 def clears_many(capture):
-    return len((capture.emission or {}).get("clears", ())) > 6
+    return len((capture.emission or {}).get("clears", ())) > 6 or wide_clear(capture)
 
 
 def revises_many(capture):
@@ -2221,7 +2393,99 @@ def continued(+slot: Nat, +x: G.Expr, +rest: G.Expr, +env: G.Env, +policy: S.Pol
   settled(G.replaces(slot,x),slot,rest,env,policy,atom,result,next)"""
 
 
-def statements(book, types, result, policy, fold=lambda x: x):
+def let_steps(book, types, env, body, policy, fold, first, end, *, prefix="", nesting=False):
+    """Prove the lets in a block, giving the intermediate records and environments names."""
+    binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+    args, m = ", ".join(types), policy.pretty()
+    run = lambda e, scope: f"G.execute({e},{scope},{m})"
+    equal = lambda x, y: f"{{{x} ==\n    {y} : S.Value}}"
+    # The body of a call already has the caller's env as a parameter.
+    unknown = "more" if prefix else "env"
+    here = lambda i: f"{prefix}env{i}({args})" if i else first
+    trees, lemmas, turns, atom = [], [], [], None
+    while body.name == ".Goose_3a_Let" and env.name == ".Goose_3a_Bind":
+        slot, value, rest = body.args
+        execute = lambda env: fold(book.quote(book.invoke("Goose_3a_execute", tuple(map(book.unquote, (value, env, policy))))))
+        state = execute(env)
+        if state.name != ".Semantics_3a_Good":
+            break
+        # Most statements only read the newest record, whatever stands behind it.
+        k, newest = len(turns), env.args[1]
+        alone = execute(Term(env.name, (*env.args[:2], abstract(unknown)))) == state
+        current = here(k)
+        read = f"G.Bind{{{env.args[0].pretty()},{atom or newest.pretty()},{unknown}}}" if alone else current
+        tail = f", {here(k - 1)}" if k else f", {env.args[2].pretty()}"
+        sym, x, atom = slot.pretty(), value.pretty(), f"S.Good{{{prefix}atom{k + 1}({args})}}"
+        substeps, proof = [], "{==}"
+        if nesting and alone and k:
+            substeps, proof = call_steps(book, k, types, env, value, policy, fold, read, atom)
+            if substeps:
+                # The caller names its whole environment. Rewriting the
+                # name avoids comparing two runs of the nested call.
+                literal = f"G.Bind{{{env.args[0].pretty()},S.Good{{atom{k}({args})}},{here(k - 1)}}}"
+                substeps += [
+                    f"def scope{k}({binders}) -> {{{literal} == {current} : G.Env}}:\n  {{==}}",
+                    f"def called{k}({binders}, +env: G.Env) ->\n  {equal(atom, run(x, read))}:\n  {proof}"]
+                proof = f"%scope{k}({args}) : {equal(atom, run(x, '_'))}\n  called{k}({args}{tail})"
+                read, alone = current, False
+        trees.append(f"def {prefix}tree{k}() -> G.Expr:\n  G.Let{{{sym},{x},{prefix}tree{k + 1}()}}")
+        extra = f", +{unknown}: G.Env" if alone else ""
+        lemmas += [
+            f"def {prefix}atom{k + 1}({binders}) -> S.Atom:\n  {state.args[0].pretty()}",
+            f"def {prefix}env{k + 1}({binders}) -> G.Env:\n  G.Bind{{{sym},{atom},{current}}}",
+            *substeps,
+            f"def {prefix}value{k}({binders}{extra}) ->\n  {equal(atom, run(x, read))}:\n  {proof}",
+            f"def {prefix}turn_{k}({binders}, +result: S.Value, +rest: G.Expr,\n"
+            f"    next: {equal('result', run('rest', here(k + 1)))}) ->\n"
+            f"  {equal('result', run(f'G.Let{{{sym},{x},rest}}', current))}:\n"
+            f"  continued({sym},{x},rest,{current},{m},{prefix}atom{k + 1}({args}),result,{prefix}value{k}({args}{tail * alone}),next)",
+            f"def {prefix}unfolded{k}() -> {{G.Let{{{sym},{x},{prefix}tree{k + 1}()}} == {prefix}tree{k}() : G.Expr}}:\n  {{==}}",
+            f"def {prefix}statement{k}({binders},\n"
+            f"    next: {equal(end, run(f'{prefix}tree{k + 1}()', here(k + 1)))}) ->\n"
+            f"  {equal(end, run(f'{prefix}tree{k}()', current))}:\n"
+            f"  %{prefix}unfolded{k}() : {equal(end, run('_', current))}\n"
+            f"  {prefix}turn_{k}({args}, {end}, {prefix}tree{k + 1}(), next)"]
+        turns.append(f"{prefix}statement{k}")
+        env, body = Term(".Goose_3a_Bind", (slot, state, env)), rest
+    count = len(turns)
+    trees.append(f"def {prefix}tree{count}() -> G.Expr:\n  {body.pretty()}")
+    last = f"def {prefix}last({binders}) ->\n  {equal(end, run(f'{prefix}tree{count}()', here(count)))}:\n  {{==}}"
+    proof = reduce(lambda rest, turn: f"{turn}({args},\n    {rest})", reversed(turns), f"{prefix}last({args})")
+    return list(reversed(trees)), lemmas, last, proof
+
+
+def call_steps(book, k, types, env, value, policy, fold, read, atom):
+    """Apply the same construction inside a call that receives the newest record."""
+    if value.name != ".Goose_3a_Share" or value.args[0].name != ".Goose_3a_Call":
+        return [], "{==}"
+    ident, frame = value.args[0].args
+    if frame.name != ".Goose_3a_Let" or frame.args[1] != Term(".Goose_3a_Name", (env.args[0],)):
+        return [], "{==}"
+    slot, _, block = frame.args
+    if block.name != ".Goose_3a_Block":
+        return [], "{==}"
+    prefix, args, sym, old = f"nested{k}_", ", ".join(types), slot.pretty(), env.args[0].pretty()
+    entry = Term(env.name, (slot, env.args[1], Term(env.name, (*env.args[:2], abstract("env")))))
+    first = f"G.Bind{{{sym},S.Good{{atom{k}({args})}},{read}}}"
+    trees, lemmas, last, steps = let_steps(book, {**types, "env": "G.Env"}, entry, block.args[0], policy, fold,
+                                         first, atom, prefix=prefix)
+    call = lambda body: f"G.Share{{G.Call{{{ident.pretty()},G.Let{{{sym},G.Name{{{old}}},G.Block{{{body}}}}}}}}}"
+    outer = f"G.Bind{{{old},S.Good{{cell}},env}}"
+    inner = f"G.Bind{{{sym},S.Good{{cell}},{outer}}}"
+    start = f"{prefix}tree0()"
+    helpers = [
+        *trees, *lemmas, last,
+        f"def {prefix}named() -> {{{call(start)} == {value.pretty()} : G.Expr}}:\n  {{==}}",
+        f"def {prefix}entered(+cell: S.Atom, +env: G.Env, +body: G.Expr, +mode: S.Policy, +result: S.Value,\n"
+        f"    next: {{result == G.execute(body,{inner},mode) : S.Value}}) ->\n"
+        f"  {{result == G.execute({call('body')},{outer},mode) : S.Value}}:\n"
+        f"  continued({sym},G.Name{{{old}}},G.Block{{body}},{outer},mode,cell,result,{{==}},next)"]
+    proof = (f"%{prefix}named() : {{{atom} == G.execute(_,{read},{policy.pretty()}) : S.Value}}\n"
+             f"  {prefix}entered(atom{k}({args}),env,{start},{policy.pretty()},{atom},\n    {steps})")
+    return helpers, proof
+
+
+def statements(book, types, result, policy, fold=lambda x: x, *, nesting=False):
     """Evaluate the source tree one statement at a time, and compare what it leaves with a result.
 
     Each new record repeats the one before it, so the kernel cannot evaluate
@@ -2235,52 +2499,19 @@ def statements(book, types, result, policy, fold=lambda x: x):
     if body.name == ".Goose_3a_Block":
         body, = body.args
     binders, args, m = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types), policy.pretty()
-    run = lambda e, scope: f"G.execute({e},{scope},{m})"
     equal = lambda x, y: f"{{{x} ==\n    {y} : S.Value}}"
     first, known, end = f"env0({args})", f"C.inputs({', '.join(x.pretty() for x in inputs)})", f"reached({args})"
     lemmas = [STATEMENTS,
               f"def reached({binders}) -> S.Value:\n  {result.pretty()}",
               f"def env0({binders}) -> G.Env:\n  {env.pretty()}",
               f"def bound({binders}) ->\n  {{{first} == {known} : G.Env}}:\n  {{==}}"]
-    trees, turns, atom = [], [], None
-    while body.name == ".Goose_3a_Let" and env.name == ".Goose_3a_Bind":
-        slot, value, rest = body.args
-        execute = lambda env: fold(book.quote(book.invoke("Goose_3a_execute", tuple(map(book.unquote, (value, env, policy))))))
-        state = execute(env)
-        if state.name != ".Semantics_3a_Good":
-            break
-        # Most statements only read the newest record, whatever stands behind it.
-        k, newest = len(turns), env.args[1]
-        alone = execute(Term(env.name, (*env.args[:2], abstract("env")))) == state
-        here = f"env{k}({args})"
-        read = f"G.Bind{{{env.args[0].pretty()},{atom or newest.pretty()},env}}" if alone else here
-        tail = f", env{k - 1}({args})" if k else f", {env.args[2].pretty()}"
-        sym, x, atom = slot.pretty(), value.pretty(), f"S.Good{{atom{k + 1}({args})}}"
-        trees.append(f"def tree{k}() -> G.Expr:\n  G.Let{{{sym},{x},tree{k + 1}()}}")
-        lemmas += [
-            f"def atom{k + 1}({binders}) -> S.Atom:\n  {state.args[0].pretty()}",
-            f"def env{k + 1}({binders}) -> G.Env:\n  G.Bind{{{sym},{atom},{here}}}",
-            f"def value{k}({binders}{', +env: G.Env' * alone}) ->\n  {equal(atom, run(x, read))}:\n  {{==}}",
-            f"def turn_{k}({binders}, +result: S.Value, +rest: G.Expr,\n"
-            f"    next: {equal('result', run('rest', f'env{k + 1}({args})'))}) ->\n"
-            f"  {equal('result', run(f'G.Let{{{sym},{x},rest}}', here))}:\n"
-            f"  continued({sym},{x},rest,{here},{m},atom{k + 1}({args}),result,value{k}({args}{tail * alone}),next)",
-            f"def unfolded{k}() -> {{G.Let{{{sym},{x},tree{k + 1}()}} == tree{k}() : G.Expr}}:\n  {{==}}",
-            f"def statement{k}({binders},\n"
-            f"    next: {equal(end, run(f'tree{k + 1}()', f'env{k + 1}({args})'))}) ->\n"
-            f"  {equal(end, run(f'tree{k}()', here))}:\n"
-            f"  %unfolded{k}() : {equal(end, run('_', here))}\n"
-            f"  turn_{k}({args}, {end}, tree{k + 1}(), next)"]
-        turns.append(f"statement{k}")
-        env, body = Term(".Goose_3a_Bind", (slot, state, env)), rest
-    count = len(turns)
-    trees.append(f"def tree{count}() -> G.Expr:\n  {body.pretty()}")
-    lemmas[1:1] = reversed(trees)
+    trees, steps, last, proof = let_steps(book, types, env, body, policy, fold, first, end, nesting=nesting)
+    lemmas[1:1] = trees
+    lemmas += steps
     whole = "G.Block{tree0()}" if tree.name == ".Goose_3a_Block" else "tree0()"
     lemmas += [
         f"def prepared({binders}) ->\n  {{{whole} == G.prepare(C.tree(),{first}) : G.Expr}}:\n  {{==}}",
-        f"def last({binders}) ->\n  {equal(end, run(f'tree{count}()', f'env{count}({args})'))}:\n  {{==}}"]
-    proof = reduce(lambda rest, turn: f"{turn}({args},\n    {rest})", reversed(turns), f"last({args})")
+        last]
     goal = lambda x: equal(end, x)
     lemmas.append(f"def evaluation({binders}) ->\n  {goal(f'G.eval(C.tree(),{known},{m})')}:\n  " + "\n  ".join([
         f"%bound({args}) : {goal(f'G.eval(C.tree(),_,{m})')}",
@@ -2291,11 +2522,11 @@ def statements(book, types, result, policy, fold=lambda x: x):
     return lemmas, f"evaluation({args})"
 
 
-def translated(book, params, result):
+def translated(book, params, result, *, nesting=False):
     """The proof that the model of a function with many statements is the value of its source tree."""
     names, exact = ", ".join(params), Term(".Semantics_3a_Exact")
     binders = ", ".join(f"+{n}: {t}" for n, t in params.items())
-    lemmas, proof = statements(book, params, result, exact)
+    lemmas, proof = statements(book, params, result, exact, nesting=nesting)
     source = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
     return [*lemmas,
             f"def modeled({binders}) ->\n  {{reached({names}) == M.run({names}) : S.Value}}:\n  {{==}}",
@@ -2424,7 +2655,7 @@ def with_answers(book, capture, sample):
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False):
-    program = printed(bend, run, source, modules, expected)
+    program = printed(bend, run, source, modules, expected, share_numbers=wide_clear(capture))
 
     def attempt(book):
         if partial:
