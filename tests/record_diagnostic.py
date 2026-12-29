@@ -411,6 +411,147 @@ def prove(folder, target):
     return subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=folder, capture_output=True, text=True)
 
 
+def warning_search():
+    """Share equal terms and abstract only genuinely common loop budgets."""
+    import proof_unfolding as unfold
+    from proof_loops import Loop, LoopBook, Plan, Rounds
+    from proof_terms import Outgrown, Term
+
+    book = LoopBook("")
+    book.shared_quotes = {}
+    book.nodes = 4
+    first = book.quote(Term("Semantics_3a_bits64", (Term("$before"),)))
+    assert book.quote(Term("Semantics_3a_bits64", (Term("$before"),))) is first
+    assert book.quote(Term("Semantics_3a_bits64", (Term("$after"),))) != first
+    assert book.quote(Term("Semantics_3a_bits32", (Term("$before"),))) != first
+    assert len(book.shared_quotes) == 3 and LoopBook("").shared_quotes is None
+    try:
+        book.quote(first)
+    except Outgrown:
+        pass
+    else:
+        raise AssertionError("a shared quotation bypassed the term limit")
+
+    class Pieces(Rounds):
+        pieces = {
+            0: ("piece0()", "def piece0() -> Nat:\n  0n\n"),
+            1: ("piece1()", "def piece1() -> Nat:\n  1n\n"),
+            2: ("1n", None),
+            10: ("piece10()", "def piece10() -> Nat:\n  piece0()\n"),
+        }
+
+    # Keep a transitive dependency across roots. An unused prefix of a
+    # name doesn't also denote a dependency.
+    assert Pieces.written("", "piece10()") == "\n\n".join(Pieces.pieces[i][1] for i in (0, 10))
+    assert Pieces.written() == "\n\n".join(Pieces.pieces[i][1] for i in (0, 1, 10))
+
+    # A guard and the original source may use an identical expansion.
+    # A different local, binder type or failed expansion must not reuse it.
+    zero = Term("#", (0,))
+    body = Term(".Goose_3a_Name", (zero,))
+    tree = Term(".Goose_3a_Across", (zero, body))
+
+    def expansion(name, local, shared, *, kind="S.Value", bad=False):
+        types = {local: kind}
+        value = Term("$" + local)
+        env = Term(unfold.BIND, (zero, value, Term(".Goose_3a_EmptyEnv")))
+        source = tree
+        count = Term("Semantics_3a_visits", (value,))
+        target = Term(".Goose_3a_Expanded", (Term("Goose_3a_descend", (count, zero, body)),))
+        if bad:
+            # A failed second arm discards even the valid first one.
+            wrong = Term(".Goose_3a_Expanded", (Term("Goose_3a_descend", (zero, zero, body)),))
+            source = Term(".Goose_3a_If", (body, tree, tree))
+            target = Term(".Goose_3a_If", (body, target, wrong))
+        return unfold.expanded(name, types, source, env, target, lambda t: t, Rounds(types, "").show, shared=shared)
+
+    shared = {}
+    assert expansion("before", "x", shared) == expansion("before", "x", None)
+    reused = expansion("next", "x", shared.copy())
+    assert len(reused) == 1 and "before_unfold1(x)" in reused[0]
+    for local, kind in (("y", "S.Value"), ("x", "Nat")):
+        assert expansion("next", local, shared.copy(), kind=kind) == expansion("next", local, None, kind=kind)
+    prior = shared.copy()
+    try:
+        expansion("bad", "y", shared, bad=True)
+    except unfold.ChangedLimit:
+        assert shared == prior
+    else:
+        raise AssertionError("an expansion reused a different limit")
+
+    # Only the matching budget may be quantified. Neither an equal
+    # value used as data nor a different loop's limit should change.
+    budget = Term(".Succ", (Term("$bytes"),))
+    scan = Term("Goose_3a_descend", (budget, zero, body))
+    model = Term("Model_3a_loop1", (budget, budget))
+    run = Term("Goose_3a_execute", (scan, Term(".Goose_3a_EmptyEnv"), Term(".Semantics_3a_Exact")))
+    seq = Term("Semantics_3a_seq", (Term("$read"), run))
+    assert Loop.paired_loop(model, seq) == scan
+    assert Loop.any_rounds(model) == Term(model.name, (Term("$turns"), budget))
+    assert Loop.any_rounds(scan) == Term(scan.name, (Term("$turns"), zero, body))
+    assert Loop.paired_loop(model, run) is None
+    other = Term(".Succ", (Term("$rows"),))
+    assert Loop.paired_loop(Term(model.name, (other, budget)), seq) is None
+    assert Loop.paired_loop(Term(model.name, (zero, budget)), seq) is None
+
+    # A branch with another budget or a proof besides the call needs
+    # ordinary case analysis, before any terms are rendered.
+    search = Loop(Plan(LoopBook(""), None), {}, "start", "S.Value", {})
+    entries = [((".True", ".EQ", ".LT"), "hit"), ((".False", ".LT", ".LT"), "miss")]
+    search.entry_calls["hit"] = "loop0", Term(".Succ", (Term("$rows"),)), ()
+    assert search.entry_bounds((), (), entries) is None
+    search.entry_calls["miss"] = "loop1", Term(".Succ", (Term("$bytes"),)), ()
+    assert search.entry_bounds((), (), entries) is None
+    assert not search.helpers
+
+
+def warning(folder, receipt):
+    """Check both token branches, including the three fallback operands."""
+    import step_entries
+    from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
+    from tools.check_calls import canonical
+
+    assert {"satisfiable", "total", "calls", "execution"} <= receipt["checks"].keys()
+    assert "partial" not in receipt and receipt["contracts"]["entry"]
+    rule, = receipt["contracts"]["calls"]
+    entry, = json.loads((ROOT / "examples/loops/warn_at.json").read_bytes())
+    assert rule["function"] == "warn_at" and canonical(rule["requires"]) == canonical(entry["requires"])
+    warning_search()
+    step_entries.check("warn", folder)
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+    wrapper = nodes[nodes[root]["right"]]
+    branch = nodes[nodes[wrapper["first"]]["first"]]
+    guard = nodes[branch["left"]]
+    binding = nodes[nodes[branch["right"]]["first"]]
+    yes, no = nodes[binding["next"]], nodes[nodes[branch["third"]]["first"]]
+
+    def positions(call):
+        src = nodes[nodes[call["first"]]["next"]]
+        start = nodes[src["next"]]
+        return src, start, nodes[start["next"]]
+
+    _, first, last = positions(yes)
+    reject_ir(ir, root, [
+        (nodes[guard["left"]], "integer", 40), (nodes[guard["right"]], "integer", 41),
+        (first, "symbol", last["symbol"]), (last, "symbol", first["symbol"]),
+        *((arg, "integer", 1) for arg in positions(no)),
+    ])
+    # The reader can describe these shorter procedures. They cannot
+    # reuse the checked source of the two calls and the complete guard.
+    reject_stale_source(folder, ir, root, original, [
+        (branch, "left", guard["left"]), (branch, "left", guard["right"]),
+        (branch, "third", -1), (binding, "next", -1),
+    ])
+    reject_wasm(folder, receipt, [
+        ("guard admits count", "42208853054100", "42208857054100"),
+        ("short copy", "4120fc0a00002000", "4110fc0a00002000"),
+        ("signed source", "2f0100ad2107", "2e0100ad2107"),
+        ("start as end", "200720082009200a", "200720082008200a"),
+        ("fallback start", "4200420042002007", "4200420142002007"),
+    ], goal="BACKEND.runs_compiled")
+
+
 def runtime(folder):
     """Run the body of one receipt of the compiler plan."""
     receipt = json.loads((folder / "receipt.json").read_bytes())
@@ -418,6 +559,8 @@ def runtime(folder):
     where = {"index": index, "callers": {}} if name == NAME else {"callers": {name: index}}
     subprocess.run(["node", ROOT / "tests/record_diagnostic.mjs", folder / "Module.wasm"], check=True, timeout=120,
                    input=json.dumps({**where, "changes": []}).encode())
+    if name == "warn":
+        warning(folder, receipt)
 
 
 def check(folder):

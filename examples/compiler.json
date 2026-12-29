@@ -2438,6 +2438,7 @@
   {"function": "opt_snap_discard", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_snap_discard.json"},
   {"function": "record_diagnostic", "module": "model.goose", "auto": true, "contracts": "loops/record_diagnostic.json"},
   {"function": "warn_at", "module": "model.goose", "auto": true, "contracts": "loops/warn_at.json"},
+  {"function": "warn", "module": "model.goose", "auto": true, "contracts": "loops/warn.json"},
   {"function": "node_origin", "module": "model.goose", "auto": true, "contracts": "loops/node_origin.json"},
   {"function": "node_captures", "module": "model.goose", "auto": true, "contracts": "loops/node_captures.json"},
   {"function": "node_named_results", "module": "model.goose", "auto": true, "contracts": "loops/node_named_results.json"},

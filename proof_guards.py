@@ -8,6 +8,7 @@ conditions, in the order of the evaluation. In the second one no loop runs:
 if that value is there, then the conditions hold and the programs agree.
 """
 
+import proof_unfolding
 from proof_paths import replace, terms
 from proof_recursion import Search, call, var
 from proof_terms import Term, Unsupported
@@ -473,7 +474,25 @@ class Closed(Search):
         return call(name, *values, *(n for n, _ in facts), self.text.show(value))
 
 
-def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False):
+def spelled(checked, plain, wanted, show, formal, proof):
+    """Compare the two spellings of each tree before the caller runs its loops."""
+    first, inputs, policy = map(show, checked.args)
+    second = show(plain.args[0])
+    formal += (f", +guard: S.Value, +left: G.Expr, +right: G.Expr,"
+               f" same_guard: {{guard == {show(wanted)} : S.Value}},"
+               f" same_left: {{left == {first} : G.Expr}}, same_right: {{right == {second} : G.Expr}}")
+
+    def goal(value, a, b):
+        x, y = (call("G.execute", tree, inputs, policy) for tree in (a, b))
+        return f"{{decide(reached({value}),{x},{y}) == {y} : S.Value}}"
+
+    proof = (f"%Equal.sym(S.Value,guard,{show(wanted)},same_guard) :\n    {goal('_', 'left', 'right')}\n"
+             f"  %Equal.sym(G.Expr,left,{first},same_left) :\n    {goal(show(wanted), '_', 'right')}\n"
+             f"  %Equal.sym(G.Expr,right,{second},same_right) :\n    {goal(show(wanted), first, '_')}\n  {proof}")
+    return formal, goal("guard", "left", "right"), proof
+
+
+def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False, share=False):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
     ranked = "Semantics_3a_frame__allowed" in plan.book.opaque
@@ -493,11 +512,37 @@ def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False
                 "Semantics_3a_seq": "S.Value", "Semantics_3a_choose": "S.Value",
                 "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
             })
+    if share:
+        # A guard on a repeated call copies both continuations of the
+        # caller. Give a shared name to the value and what waits for it.
+        search.text.lighten()
+        search.text.sharing = True
     present = Term("reached", (wanted,))
     whole = Term(DECIDE, (present, checked, plain))
     left, right = plan.normal(whole), plan.normal(plain)
     proof = search.prove(left, right)
     show = search.text.show
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
-    law = f"def {name}({formal}) ->\n  {{{show(whole)} == {show(plain)} : S.Value}}:\n  {proof}\n"
+    if share:
+        # The raw executions still contain every occurrence of the calls.
+        # Evaluate each once, before applying the case analysis on their values.
+        evaluated = []
+        values = []
+        names = ", ".join(params)
+        for side, run in (("guarded", checked), ("plain", plain)):
+            value = show(plan.normal(run))
+            values.append(value)
+            evaluated += proof_unfolding.reached(f"{name}_{side}", params, *run.args, value,
+                                                  plan.normal, show, once=True, share=True)
+        a, b = values
+        decided = lambda x, y: f"{{decide({show(present)}, {x}, {y}) == {y} : S.Value}}"
+        proof = (f"%Equal.sym(S.Value,{show(checked)},{a},{name}_guarded({names})) :\n"
+                 f"    {decided('_', show(plain))}\n"
+                 f"  %Equal.sym(S.Value,{show(plain)},{b},{name}_plain({names})) :\n"
+                 f"    {decided(a, '_')}\n  {proof}")
+        search.helpers.extend(evaluated)
+        formal, goal, proof = spelled(checked, plain, wanted, show, formal, proof)
+    else:
+        goal = f"{{{show(whole)} == {show(plain)} : S.Value}}"
+    law = f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"
     return "\n\n".join([*search.text.definitions, *search.helpers, law])

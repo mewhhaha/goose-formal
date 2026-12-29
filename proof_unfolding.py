@@ -5,7 +5,7 @@ unfolds a whole tree. The laws in src/Unfolding.bend take one step each. The
 value of a local is a variable in what follows, unless it only names another.
 """
 
-from proof_recursion import var, variables
+from proof_recursion import Text, var, variables
 from proof_terms import Term, Unsupported
 
 LET, BIND = ".Goose_3a_Let", ".Goose_3a_Bind"
@@ -24,9 +24,10 @@ def number(term):
 
 
 class Unfolding:
-    def __init__(self, name, params, normal, show):
+    def __init__(self, name, params, normal, show, shared=None):
         self.name, self.types = name, dict(params)
         self.normal, self.show = normal, show
+        self.shared = shared
         self.definitions = []
 
     def looked(self, env, slot):
@@ -46,10 +47,15 @@ class Unfolding:
         proof = self.step(tree, env, to)
         free = variables(tree) | variables(env) | variables(to)
         used = [p for p in self.types if p in free]
-        fn = f"{self.name}_unfold{len(self.definitions)}"
         formal = ", ".join(f"+{p}: {self.types[p]}" for p in used)
-        self.definitions.append(f"def {fn}({formal}) ->\n  {{Unfold.unfold({self.show(tree)},{self.show(env)}) =="
-                                f" {self.show(to)} : G.Expr}}:\n  {proof}\n")
+        goal = (f"({formal}) ->\n  {{Unfold.unfold({self.show(tree)},{self.show(env)}) =="
+                f" {self.show(to)} : G.Expr}}")
+        key = (tuple(self.types.items()), tree, env, to, goal) if self.shared is not None else None
+        if self.shared and key in self.shared:
+            fn = self.shared[key]
+        else:
+            fn = f"{self.name}_unfold{len(self.definitions)}"
+            self.definitions.append((key, fn, f"def {fn}{goal}:\n  {proof}\n"))
         return lambda **values: f"{fn}({', '.join(values.get(p, p) for p in used)})"
 
     def law(self, name, terms, *proofs):
@@ -116,9 +122,9 @@ class Unfolding:
         raise Unsupported(f"no law that unfolds {tree.name}")
 
 
-def expanded(name, params, tree, env, to, normal, show):
+def expanded(name, params, tree, env, to, normal, show, *, shared=None):
     """The laws up to `name`, which says what G.prepare makes of the captured tree."""
-    steps = Unfolding(name, params, normal, show)
+    steps = Unfolding(name, params, normal, show, shared)
     whole, inputs = normal(tree), normal(env)
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     # A caller with only entry walks can have many locals in its
@@ -127,7 +133,11 @@ def expanded(name, params, tree, env, to, normal, show):
         return [f"def {name}({formal}) ->\n"
                 f"  {{G.prepare({show(tree)},{show(env)}) == {show(to)} : G.Expr}}:\n  {{==}}"]
     proof = steps.lemma(whole, inputs, to)()
-    return [*steps.definitions, f"def {name}({formal}) ->\n"
+    if shared is not None:
+        # A changed limit can discard a speculative branch. Share only
+        # declarations that survived the complete, successful expansion.
+        shared.update((key, fn) for key, fn, _ in steps.definitions)
+    return [*(text for _, _, text in steps.definitions), f"def {name}({formal}) ->\n"
             f"  {{G.prepare({show(tree)},{show(env)}) == {show(to)} : G.Expr}}:\n"
             f"  Unfold.start({show(whole)},{show(tree)},{show(inputs)},{show(env)},{show(to)},{{==}},{{==}},{{==}},{proof})"]
 
@@ -152,6 +162,7 @@ class Running:
 
     # A value with fewer characters needs no parts.
     SMALL = 1000
+    share = False
 
     def __init__(self, name, params, policy, normal, show):
         self.name, self.types, self.policy = name, dict(params), policy
@@ -212,6 +223,9 @@ class Running:
         both sides if the proof spells them in another way, so a law changes it.
         """
         text, proof, opened = self.parts(tree, env)
+        if self.share and len(text) > 250:
+            # Each enclosing binding mentions its whole continuation.
+            text = self.define("held", f"S.Value:\n  {text}")
         mine = self.spelled(tree) if opened else self.show(tree), self.show(env)
         if seen and any(x.replace(" ", "") != y.replace(" ", "") for x, y in zip(seen, mine)):
             proof = f"Unfold.spelled({', '.join([*seen, *mine, self.show(self.policy), text, '{==}', '{==}', proof])})"
@@ -272,7 +286,7 @@ class Running:
         return self.leaf(self.show(Term("Goose_3a_execute", (tree, env, self.policy))), goal)
 
 
-def reached(name, params, tree, inputs, policy, to, normal, show, named=False, once=False):
+def reached(name, params, tree, inputs, policy, to, normal, show, named=False, once=False, *, share=False):
     """The laws up to `name`, which says that a tree with its loops as variables runs to `to`.
 
     With `once`, the tree runs to a value that holds the value of each local
@@ -295,9 +309,20 @@ def reached(name, params, tree, inputs, policy, to, normal, show, named=False, o
                 f"  %Equal.sym(G.Expr,{show(whole)},{opened},{{==}}) : {{{named_run('_')} == {goal} : S.Value}}\n  {proof}"]
     begun = show(Term("Goose_3a_execute", (tree, inputs, policy)))
     if once:
-        text, proof = run.written(tree, env, (show(tree), show(env)))
+        helpers = []
+        if share:
+            # Give each new local a name in the scope that binds it.
+            # Retain both the tree and its environment as written in
+            # the caller's goal, so G.execute does not run to compare them.
+            printed = Text(run.types, name + "_scope")
+            printed.LONG = 80
+            printed.lighten()
+            printed.names[tree] = show(tree)
+            printed.names[inputs] = show(inputs)
+            run.show, helpers, run.share = printed.show, printed.definitions, True
+        text, proof = run.written(tree, env, (run.show(tree), run.show(env)))
         proof = run.law("entered", (tree, inputs, env, policy), text, "{==}", proof)
-        return [*run.definitions, f"def {name}_apart({run.formal()}) ->\n  {{{begun} == {text} : S.Value}}:\n  {proof}",
+        return [*helpers, *run.definitions, f"def {name}_apart({run.formal()}) ->\n  {{{begun} == {text} : S.Value}}:\n  {proof}",
                 f"def {name}({run.formal()}) ->\n  {{{begun} == {to} : S.Value}}:\n"
                 f"  %Equal.sym(S.Value,{begun},{text},{name}_apart({', '.join(params)})) : {{_ == {to} : S.Value}}\n"
                 f"  {{==}}"]
