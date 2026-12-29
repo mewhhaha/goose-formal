@@ -31,10 +31,18 @@ def files(v: W.Slot) -> W.Slot:
       W.Header{h,X.files(p,xs)}
     case _: W.Unknown{}
 
+# The diagnostic preserves token end and kind. The location call reads
+# just the start and source of rows in this same table.
+def tokens(v: W.Slot) -> W.Slot:
+  match v:
+    case W.Header{h,W.Rows{p,32n,W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Dword{},W.Column{28n,6n,W.Unsigned16{},W.Column{30n,7n,W.Byte{},W.Unknown{}}}}},xs}}:
+      W.Header{h,X.words(p,xs)}
+    case _: W.Unknown{}
+
 def owner(v: W.Slot) -> W.Slot:
   match v:
     case W.Record{p,0n,+fields}:
-      W.Record{p,0n,W.Cell{0n,W.field(fields,0n),W.Cell{8n,files(W.field(fields,8n)),W.Cell{12n,W.field(fields,12n),W.Unknown{}}}}}
+      W.Record{p,0n,W.Cell{0n,W.field(fields,0n),W.Cell{8n,files(W.field(fields,8n)),W.Cell{12n,tokens(W.field(fields,12n)),W.Unknown{}}}}}
     case _: W.Unknown{}
 
 def holding(+c: N.Context) -> X.Program:

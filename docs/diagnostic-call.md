@@ -45,10 +45,98 @@ stays reserved alongside the frames of `diagnose_at` and the recorder.
 All three fit in 232 bytes. The table must be contiguous, the resolver's
 alias list empty and the input slice disjoint from the fresh channel.
 
-This path does not cover callers of `diagnose` or the handoff at positive
-depth. The compiler plan covers `record_diagnostic` and
-`format_token_location`. Some callers have
-[incomplete proofs up to this call](wasm.md#errors-reported-to-an-unproved-function).
+At positive depth [DiagnosticPositive](../tests/DiagnosticPositive.bend)
+keeps the active stack at offset 217 and the same four token columns in
+both functions. The location call reads a projection of that table with
+the same address, stride and rows. The theorem `quiet` runs through
+recording when every active site is skipped. The theorem `recorded`
+covers a final active site emitting one note, with the conditions
+on the declaration index and location result described below. Both
+theorems compare sites against the position selected by the caller,
+including the zero position when either token bound fails.
+
+## From either code generator
+
+[DiagnosticFailure](../tests/DiagnosticFailure.bend) starts at two more
+callers of `diagnose`, the code generators’ `cg_fail` and `cc_fail`.
+Both functions receive a program, a signed node number and a message.
+They select a token number from `p.nodes` at offset 16 when the node is
+in bounds. It is the signed i32 column at offset 20 in a 64-byte row.
+Both failed tests supply the literal −1. The token can itself be
+negative or too large.
+
+The two captured source bodies must give the same projection, down
+to their environment bindings. The proof checks their exact evaluation
+and the three operands left on the Wasm stack. Theorem `entered` uses
+this equality to run the selected branch of `diagnose`, with the node
+table preserved alongside the token table and stack. Theorems
+`recorded`, `quiet` and `formatted` follow the same three paths through
+`diagnose_at` and recording. They require the same position, message
+and table conditions as those paths. The node table must be contiguous.
+The two segmented lookups in each quoted body trap in the interpreter.
+Neither is reached on the paths proved here.
+
+Each whole optimized caller is checked against its bytes. The two
+branches of the proof retain different site numbers in the unreachable
+lookups. Both final calls must have three arguments, name the original
+`diagnose` index and contain that exact linked body. As in the argument
+proof, the segments are connected according to their block structure.
+These results describe the handoff and recording, under the stated
+memory assumptions. They do not prove physical allocation or prove
+all paths through `diagnose_at`.
+
+## From the body emitter
+
+[DiagnosticBody](../tests/DiagnosticBody.bend) covers both branches of
+`cg_body_fail`. Only the body record `f` may change before the call. Its
+two byte flags are `parallel` at offset 97 and `failed` at offset 98.
+
+On the parallel path the write sets `failed` to true and exits without
+reporting. The proof preserves every other field and compares the
+projected return with exact evaluation of the captured source. This
+ordinary capture ends with `Abort` in the serial branch. To check the
+latter branch, [the caller test](../tests/diagnostic_body.py) separately
+checks the branch, both field bindings, the return, the direct callee
+and its three arguments in the live checked IR.
+
+The serial branch forwards the program, node number and message
+unchanged to the same linked `cg_fail`. The two body flags do not
+travel with the call. This extra caller has no local frame. The body
+record must be separate from the program, the message and any storage
+used for reporting. Under that condition the three recording results
+above also start from the serial arm of `cg_body_fail`.
+
+### Reach of the handoff
+
+The 66 roots in [issue #126](https://github.com/mewhhaha/goose-formal/issues/126)
+are a historical projection count. To reconstruct them, use the pinned
+`Checked.json` and the unplanned declarations at
+[40943df](https://github.com/mewhhaha/goose-formal/commit/40943df8757559fa2ad1d7da4e7aa8f051708ebb).
+Keep the 314 roots whose earlier `Projection.function` in its first
+parent failed with `expected a void action`. Of these, the reader at
+40943df reports `diagnose` as its innermost blocker for 66 roots.
+Following direct call edges in the checked IR gives the following shortest
+distances to `diagnose`.
+
+| Calls | 0 | 1 | 2 | 3 | 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Roots | 1 | 29 | 10 | 18 | 8 |
+
+The first root is `diagnose` itself. The 29 direct callers are among
+147 in the pinned program. Of the 36 indirect callers, 28
+have a shortest path through `cg_fail`. All 26 roots at distances
+three and four have a shortest path through `cg_body_fail`. The
+standalone tests here start from four of the original 66 roots under
+the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`
+and `cg_body_fail`. They do not prove the surrounding callers.
+
+The two incomplete plans cover
+six distinct roots in this cohort. [Reported calls](../examples/reported.json)
+lists `cg_branch`, `parse_angle_end`, `parse_error` and
+`validation_thread_call_target`. [Open calls](../examples/open_calls.json)
+also lists that last function and adds `cg_fail` and `cc_fail`.
+These proofs stop at a reporting call. None of the 66 is included as
+a complete proof in the compiler plan.
 
 ## Recording a message without notes
 
@@ -117,9 +205,22 @@ The updated local length must fit in a u32.
 ## One emitted note
 
 [DiagnosticFirstNote](../tests/DiagnosticFirstNote.bend) connects the
-entry of `diagnose_at` to recording with one active frame. Its call
-token must be in bounds and differ from the main diagnostic in source
-or start. A negative signed `decl_node` skips the declaration lookup.
+entry of `diagnose_at` to recording with one note. Site zero emits
+the note. Any higher active sites must pass the same skip checks
+as on the quiet path. The theorem `skipped` applies the actual
+countdown and continue steps in reverse stack order. It hands over
+the resulting live locals at a count of one. No upper bound of
+eight applies to this prefix. The theorem `single` gives the
+one-frame case with an empty prefix.
+
+Site zero's token must be in bounds and differ from the main diagnostic in source
+or start. A negative signed `decl_node` skips the length read entirely. Otherwise
+[DiagnosticAvailable](../tests/DiagnosticAvailable.bend) runs the signed
+upper test on the node table of the same program, including when it
+was used to select the original error token. A value equal to or above
+the table length exits without reading a row. Local 23 now holds the
+header. The proof carries the other live locals and the saved frames
+forward through the three appends.
 The source check matches the guards, flag initialization and three
 literal appends on this path.
 
@@ -130,24 +231,141 @@ word after checking the token. It checks the short circuit and both
 flags against the optimized code and appends the heading, `declaration`
 and ` called from ` using the active data segments.
 
-`Success` requires the location specification to return a buffer with
-that prefix and a suffix `ys`. The theorem derives the machine's result
-from this specification. It follows the backedge, checks the countdown
-exit, and passes the fifth text revision to `record_diagnostic`.
-`recorded` covers the duplicate and new-row results under the same
-conditions as before, with space for the entire message including `ys`.
+When both bounds pass, [DiagnosticValue](../tests/DiagnosticValue.bend)
+reads the node kind and token at offsets 16 and 20 in the same
+64-byte row. A kind of 43
+means that neither the struct nor enum branch is taken. It sets
+`named` and appends the active image of `function value` in place of
+`declaration`. No test of the declaration token runs, even if its value
+is negative or beyond the token table. The choice of label comes from
+the signed bounds on the declaration index and the checked kind.
+For functions, structs and enums with a valid identifier, the label
+uses the spelling of the declaration token between two backticks.
+The location still belongs to the call site, independently of that
+declaration token.
 
-The whole caller is re-encoded against the module. Nonnegative
-declaration indices on an emitting path, multiple active frames when
-a note is emitted, and the physical placement of the fresh channel
-remain outside these theorems.
+`Success` says the location specification returns a buffer with that
+prefix and a suffix `ys`. For any such result, `recorded` derives the
+machine's result, follows the backedge, checks the countdown exit and
+passes the fifth or seventh text revision to `record_diagnostic`.
+It covers both duplicate and new-row results, with space for the
+complete message.
+
+The stronger theorem `DiagnosticPositive.formatted` computes `ys` from
+the text and both tables. It needs the formatter's
+[ordinary entry condition](../examples/driver/location/conditions.json).
+For a known file its path must lie in the text, and its nonnegative
+text start must be at or before the call token's signed start, itself
+at or before the end of the text. An unknown source number from the
+token's u16 field selects `<source>` without requiring a source row.
+
+[DiagnosticSpelling](../tests/DiagnosticSpelling.bend) applies
+`LocationEntry.exact` to the captured formatter with the incoming note
+prefix. On a known file [the result](../src/LocationText.bend) comes
+from the path and the bytes between the file start and the token start.
+`Refine.returned` preserves this successful value under wrapping
+arithmetic. `LocationTree.source` identifies that value with the
+answer of the linked location proof, discharging `Success` before the
+recording step. The spelling theorem uses the same program, token and
+prefix throughout.
+
+The whole caller is re-encoded against the module. In-range declaration
+indices of other kinds, identifiers with invalid byte spans, multiple
+emissions and physical placement of the fresh channel remain outside
+these recording theorems.
 No compiler proof count changes.
+
+## Checking declaration tokens
+
+[DiagnosticNames](../tests/DiagnosticNames.bend) starts with the declaration
+kind and token in the locals read by the naming block. The test verifies
+the whole block split against the optimized code. The function case
+uses kind 3. Kinds 5 and 7 set `is_type` for structs and enums.
+
+The first guard compares the token as a signed i32 with zero. Only
+then may the code read the token header and compare the widened
+number with the length. On either failure it branches past both byte
+pushes. On success `choose` reads the `kind` byte at offset 30 of this
+32-byte token and selects the identifier path exactly for `T_IDENT`
+(value 1). The address calculation requires the unsigned row index to
+be in bounds too. The linked argument proof preserves this fourth
+column alongside `start`, `end` and `source`.
+
+A negative declaration token, a token at or past the upper bound or
+an in-range token of another kind gives the fallback label
+`declaration`. The proof checks each early exit and the corresponding
+live locals. None of these paths needs to compute a name slice.
+The struct or enum flag still selects ` referenced at `, while a
+function takes ` called from `. The backedge and recording follow
+with the fifth text revision.
+
+## Backticks around identifiers
+
+For declarations whose name is a token, [DiagnosticQuote](../tests/DiagnosticQuote.bend)
+checks the two optimized single-byte pushes on either side of the
+inlined `token_text` body. The two pushes use different locals. For
+each, the proof starts with an open text channel, its 24-byte header at
+frame offset zero and room for one more byte. It checks the header
+address and runs the push with the interpreter's output model, carrying
+the entire byte prefix. The length and cursor must both advance by one
+before the text path resumes. The byte is 96 and the revision advances
+once. The previous frame state stays live across each segment.
+
+[DiagnosticToken](../tests/DiagnosticToken.bend) runs the inlined
+`token_text` on the same program and declaration token. Both signed
+and unsigned bounds checks must pass. The signed `start` and `end`
+words in the row at offsets 8 and 12 must satisfy
+`0 <= start <= end <= len(text)`. Empty identifiers are allowed.
+[DiagnosticSplice](../tests/DiagnosticSplice.bend) proves that the
+packed view equals the result of the separately captured and evaluated
+`token_text`. Subtraction and addition on these bounds give its exact
+byte length and end. The append preserves all prior bytes and joins the
+slice of program text at those offsets.
+
+[DiagnosticIdentifier](../tests/DiagnosticIdentifier.bend) carries
+the live locals through both pushes, the splice and the `named` flag.
+[DiagnosticChoice](../tests/DiagnosticChoice.bend) runs this block
+after the guards and both loads. The active connector is
+` called from ` for a function and ` referenced at ` for a struct or
+enum. The message revision before the location call is six for a
+quoted identifier and four for the other proved paths. The recording
+proof checks the corresponding revision after appending the location.
+
+## Repeating the same call token
+
+[DiagnosticRevisit](../tests/DiagnosticRevisit.bend) covers a second
+kind of single-note report. At depth `1 + i`, the most recent active
+frame (index `i`) emits. It meets the declaration and token conditions
+above. Each lower frame is in bounds and has the same valid call token
+as frame `i`. Its declaration need not match. The note prefix, spelling
+and location are computed at index `i` alone.
+
+The loop carries the emitted token in local 7, the remaining count
+in local 8 and the number shown in local 6. The proof checks that the
+formatter returns with the correct revision, that the first two
+locals survive and that the number shown becomes one.
+[DiagnosticRepeat](../tests/DiagnosticRepeat.bend) then runs the
+countdown, the 16-byte site copy and the duplicate guard on each
+remaining iteration. The duplicate branch continues without a token
+copy or another append. It discards the obsolete row and retains the
+text, revision and previous token. There is no eight-frame restriction
+on this run because the number of notes shown stays at one.
+
+The `repeated` theorems use this induction at the `diagnose`, `cg_fail`,
+`cc_fail` and serial `cg_body_fail` handoffs. They include the formatter's
+ordinary input requirements and the recorder's position and capacity
+conditions. They do not handle multiple emissions or arbitrary mixtures
+of skips and repeats.
 
 ## Rechecking the recording paths and location call
 
 Run the separate check with `FOLDER` set to the directory containing
 `Module.wasm`, `Checked.json` and `Stats.json` from the pinned `-O2` build.
-It regenerates the proof and rechecks it in BendTT. The proof includes
+The caller and formatter source files listed in `Checked.json` must be available
+at their recorded paths. The test checks their syntax, replays the
+projection from the quoted rows, regenerates the proof and rechecks it
+in BendTT. It audits both the captured tree and the entry condition.
+The proof includes
 `diagnose` as its root and checks the nested instruction spans and links
 for both calls of `diagnose_at`.
 
@@ -157,13 +375,44 @@ python3 tests/diagnose_at.py "$FOLDER"
 
 [The test](../tests/diagnose_at.py) changes source operands and instruction
 bytes, checks for stale evidence and rechecks the affected execution
-lemmas with different instructions. [The runtime control](../tests/diagnose_at.mjs)
+lemmas with different instructions. Shifting the stack field or the
+token end column must also fail the program equality at the handoff.
+[The runtime control](../tests/diagnose_at.mjs)
 calls the original optimized bodies, both directly and through `diagnose`.
 It covers a repeated diagnostic with no remaining row capacity, empty
 and binary messages, negative depth, skipped sites and an inactive frame
 beyond the depth. The single-note cases exercise a real path with line
 and column, a fallback source and a minimum signed declaration index.
-Repeated sites and the eight-note limit are runtime controls.
+The caller also takes both positive-depth paths with an out-of-range
+token and with a valid token whose start and end are negative.
+The last emitting site is also tested after eleven skips. Processing
+that site as a further skip must fail the handoff proof. Repeated
+sites after emission are tested with a different declaration on older
+frames and an inactive frame after the top. Inverting the duplicate
+comparison or dropping the previous token from the live locals must
+fail the proof. Multiple emissions and the eight-note limit remain
+runtime controls.
+The location cases include a second source with a nonzero text start,
+an empty path at the end of the text and a token just after a newline.
+Changing the formatter's token table or its signed upper bound must
+break the corresponding proof. Additional controls for each code
+generator check negative and very large node numbers, signed token
+loads and duplicate handling. They also change the node bounds,
+token load and argument selection while retaining the proof goals.
+The declaration may be exactly the length of the node table or the
+largest signed word. Changing the field offset or the upper comparison
+must break the corresponding proof.
+The body emitter tests vary both flags, compare every byte of memory
+on the parallel path and check both reporting and duplicate suppression
+on the serial path. Changing an offset, the store value or the forwarded
+arguments must break a corresponding proof. Additional controls select
+a function value at the first and last nodes and require both loads,
+the exact kind comparison and the `named` flag update.
+Identifier cases include empty slices at either boundary, the whole
+text and interior spans. Controls change the byte column, the signed
+guards, the view bounds and packing, the captured end field, the
+append operands and both the fallback and connector addresses. A
+non-identifier with unusable byte offsets exercises the early exit.
 
 ## The unsigned load
 
