@@ -42,7 +42,7 @@ function setup(at, field, contents, count, spare = 0) {
   return { header, data, end };
 }
 let runs = 0, traps = 0, spanTraps = 0;
-function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null) {
+function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
   const buffer = setup(1, 4, initial, initial.length, 6144);
@@ -70,27 +70,35 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     tokens.writeInt32LE(start, 32 + 8);
     tokens.writeInt32LE(end, 32 + 12);
   }
-  if (failure?.ident) {
-    tokens[30] = failure.kind ?? 1;
-    if (failure.span) {
+  if (failure?.ident !== undefined || declarations) {
+    tokens[30] = declarations ? 1 : failure.kind ?? 1;
+    if (failure?.span) {
       tokens.writeInt32LE(failure.span[0], 8);
       tokens.writeInt32LE(failure.span[1], 12);
     }
   }
   setup(3, 12, tokens, 3);
-  if (failure && failure.fn !== u) {
+  if (declarations) {
+    const nodes = Buffer.alloc(declarations.length * 64, 0x7f);
+    declarations.forEach(([kind, tok], i) => {
+      nodes.writeInt32LE(kind, 64 * i + 16);
+      nodes.writeInt32LE(tok, 64 * i + 20);
+    });
+    setup(6, 16, nodes, declarations.length);
+  } else if (failure && failure.fn !== u) {
     const nodes = Buffer.alloc(3 * 64, 0x7f);
     [0, 2, failure.last].forEach((value, i) => nodes.writeInt32LE(value, 64 * i + 20));
-    if (failure.ident) nodes.writeInt32LE(failure.ident, 64 * Number(decl) + 16);
+    if (failure.ident !== undefined) nodes.writeInt32LE(failure.ident, 64 * Number(decl) + 16);
     if (failure.value) nodes.writeInt32LE(43, 64 * Number(decl) + 16);
     setup(6, 16, nodes, 3);
   }
   const dest = setup(4, 52, Buffer.alloc(0), 0, 64);
   const stack = Buffer.alloc(frames.length * 16);
   frames.forEach((value, i) => {
-    const older = BigInt(i + 1) < depth;
-    stack.writeBigInt64LE(older ? failure?.earlier ?? decl : decl, i * 16);
-    stack.writeBigInt64LE(BigInt(value), i * 16 + 8);
+    const selected = BigInt(i) === (failure?.emitter ?? depth - 1n);
+    const [tok, node] = declarations ? value : [value, selected ? decl : failure?.other ?? decl];
+    stack.writeBigInt64LE(BigInt(node), i * 16);
+    stack.writeBigInt64LE(BigInt(tok), i * 16 + 8);
   });
   setup(5, 217, stack, frames.length);
   bytes.writeBigInt64LE(depth, p + 221);
@@ -98,12 +106,15 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     failure.ns.prefix.copy(bytes, argument);
     failure.ns.suffix.copy(bytes, argument + 1024);
   } else message.copy(bytes, argument);
-  const known = failure?.ident && (failure.kind ?? 1) === 1 && failure.last === 0;
+  const known = failure?.ident !== undefined && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
   const relation = [5, 7].includes(failure?.ident) ? " referenced at " : " called from ";
   const note = "\n  note: while instantiating " + label + relation + (located ? located.expect ?? "abc:2:4" : "<source>");
-  const full = Buffer.concat([message, Buffer.from(note.repeat(notes))]);
+  const fallback = "\n  note: while instantiating declaration called from <source>";
+  const reportText = Array.isArray(notes) ? notes.join("")
+    : failure?.lastNamed ? fallback.repeat(notes - 1) + note : note.repeat(notes);
+  const full = Buffer.concat([message, Buffer.from(reportText)]);
   // Row 2 reaches the recorder with an unsigned u16 and two signed
   // i32 fields. Its source is outside the file table, so no scan runs.
   const position = token === undefined || token === 0n ? [0n, 5n, 7n, 2n, 2n]
@@ -284,9 +295,100 @@ run(2n, binary, 3n, [1, -1], 1, { path: 8, size: 0, from: 3, start: 3, expect: "
 // a single slot of the budget no matter how long the duplicate run.
 run(2n, binary, 0n, [1, 1], 1, true);
 run(10n, binary, 0n, Array(10).fill(1), 1);
-// Multiple emissions and the eight-note limit are runtime controls.
+// Scan in reverse. Token 1 emits, then repeats even across a token at
+// the main position and both signed misses. At least eight frames on each side.
+const mixed = [1, 0, 1, -(1n << 63n), 3, 1, 1, 0, 1, -1, 0, 3, 0, -1, 3, (1n << 63n) - 1n, 0, 0];
+const depth = BigInt(mixed.length);
+run(depth, binary, undefined, mixed, 1, true);
+run(depth, binary, 0n, mixed, 1);
+run(9n, binary, 0n, mixed, 1, true);
+// A different main position here comes from token 2. Only frame 8
+// has a name, so advancing to the wrong duplicate changes the text.
+const signed = mixed.map(t => t === 0 ? 2 : t);
+for (const fn of [g, c, r]) {
+  const fail = { fn, node: 1n, last: 0, wasFailed: false, emitter: 8n, other: -1n };
+  run(depth, binary, 2n, signed, 1, true, 0n, { ...fail, ident: 5 });
+  run(depth, binary, 2n, signed, 1, false, 0n, { ...fail, ident: 0 });
+}
+// The same declarations can contribute to multiple notes.
 run(6n, binary, 0n, [2, 1, 1, -1, 4, 0], 2);
 run(10n, binary, 0n, [1, 2, 1, 2, 1, 2, 1, 2, 1, 2], 8);
+// A distinct spelling on the eighth note makes both an early exit
+// and a ninth note observable, even with no change in main position.
+for (const n of [7, 8, 9, 17]) {
+  const frames = Array.from({ length: n }, (_, i) => 1 + (i % 2));
+  for (const fn of [g, c, r]) {
+    const shown = Math.min(n, 8);
+    const fail = { fn, node: 0n, last: 0, wasFailed: false, emitter: BigInt(n - shown), other: -1n,
+                   ident: 5, lastNamed: true };
+    run(BigInt(n), binary, 0n, frames, shown, false, 2n, fail);
+  }
+}
+// Consecutive emissions covered from entry. Alternate real and missing
+// file locations so the bytes pin visit order. Extra frames to the left
+// would emit further notes without the cutoff. The right edge skips.
+const here = "\n  note: while instantiating declaration called from abc:2:4";
+const away = "\n  note: while instantiating declaration called from <source>";
+const named = "\n  note: while instantiating `ef` referenced at abc:2:4";
+const delimiter = Buffer.from("expected > to close type argument list");
+const sequence = [here, away, here, away, here, away, here, away];
+const alternating = [2, 1, 2, 1, 2, 1, 2, 1];
+for (const token of [undefined, 0n]) {
+  run(8n, binary, token, alternating, sequence, true);
+  run(12n, binary, token, [1, ...alternating, 0, -1, 3], sequence, true);
+  run(17n, Buffer.alloc(4097, 0x7f), token, [...alternating, 1, ...alternating], sequence, true);
+}
+// The first label may also be a typed identifier, while all seven
+// subsequent declarations are missing.
+for (const fn of [g, c, r]) {
+  const fail = { fn, node: 0n, last: 0, wasFailed: false, emitter: 8n, other: -1n, ident: 5 };
+  run(10n, binary, 0n, [1, ...alternating, 0], [named, ...sequence.slice(1)], true, 2n, fail);
+}
+// Drive all reporting handoffs through 2..8 notes. Visit high indices
+// first. Duplicates after invalid and main-position tokens still refer
+// to the last emission. Each alternate token becomes eligible again.
+for (let shown = 2; shown <= 8; shown++) {
+  const visited = [3, 0, -1];
+  for (let i = 0; i < shown; i++) {
+    const at = i % 2 + 1;
+    visited.push(at, at, -1, 0, 3, at);
+  }
+  // With eight notes there is a further distinct emitting frame. With
+  // fewer the trailing skips lead to exhaustion and must not emit.
+  if (shown === 8) visited.push(1);
+  const frames = visited.reverse(), n = BigInt(frames.length), notes = sequence.slice(0, shown);
+  for (const token of [undefined, 0n]) run(n, binary, token, frames, notes, true);
+  for (const fn of [g, c, r]) {
+    const fail = { fn, node: 0n, last: 0, wasFailed: false, emitter: n - 4n, other: -1n, ident: 5 };
+    run(n, binary, 0n, frames, [named, ...notes.slice(1)], true, 2n, fail);
+  }
+  const input = { fn: u, before: false, tentative: false, kind: 1, flags: 1, size: 2, end: 2n };
+  run(n, binary, 0n, frames, notes, true, -1n, input);
+  run(n, Buffer.concat([binary, text.subarray(5, 7), binary]), 0n, frames, notes, true, -1n,
+      { ...input, ns: { prefix: binary, suffix: binary, index: 0n } });
+  run(n, delimiter, 0n, frames, notes, true, -1n, { ...input, cached: 39 });
+}
+// Each [token, declaration] pair in this trace is in visitation order.
+// Only the first eight different sites can contribute to the message.
+const rows = [[5, 0], [43, -1], [0, 0], [7, -1], [7, 0], [0, 12]];
+const trace = [[1, 0], [1, 1], [0, 0], [2, 1], [-1, 3], [2, 0], [1, 2], [2, 3],
+               [1, 4], [2, 5], [1, 6], [2, 0], [1, 4]];
+const lead = "\n  note: while instantiating ";
+const labels = [named, lead + "function value called from <source>", lead + "`ef` called from abc:2:4",
+                lead + "declaration referenced at <source>", named, away, here, lead + "`ef` referenced at <source>"];
+for (const [take, shown] of [[6, 2], [11, 7], [13, 8]]) {
+  const frames = trace.slice(0, take).reverse(), notes = labels.slice(0, shown);
+  const render = (failure, message = binary) =>
+    run(BigInt(take), message, 0n, frames, notes, true, -1n, failure, rows);
+  run(BigInt(take), binary, undefined, frames, notes, true, -1n, null, rows);
+  render(null);
+  for (const fn of [g, c, r]) render({ fn, node: 0n, wasFailed: false });
+  const input = { fn: u, before: false, tentative: false, kind: 1, flags: 1, size: 2, end: 2n };
+  render(input);
+  render({ ...input, ns: { prefix: binary, suffix: binary, index: 0n } },
+         Buffer.concat([binary, text.subarray(5, 7), binary]));
+  render({ ...input, cached: 39 }, delimiter);
+}
 // cg_fail and cc_fail first select a signed token from p.nodes.
 // The two signed checks on the node and token are independent.
 for (const fn of [g, c]) {
@@ -324,7 +426,9 @@ for (const wasFailed of [false, true]) {
 // Token zero is an identifier with a nonzero starting byte. Its spelling
 // is unrelated to the position of the call site in the second file.
 for (const fn of [g, c, r]) {
-  for (const ident of [3, 5, 7]) {
+  // Only 5 and 7 take the type connector. Include adjacent tags,
+  // the neighbors of function value (43), and signed field limits.
+  for (const ident of [0, 3, 4, 5, 6, 7, 8, 42, 44, -1, -0x80000000, 0x7fffffff]) {
     const failure = { fn, ident, node: 1n, last: 0, wasFailed: false };
     run(1n, binary, 2n, [1], 1, true, 0n, failure);
     run(3n, Buffer.alloc(0), 2n, [1, -1, 3], 1, false, 0n, failure);
@@ -335,8 +439,8 @@ for (const fn of [g, c, r]) {
     // second label on any serial entry. An extra frame is inactive.
     for (const n of [2, 3, 8, 17]) {
       const frames = [...Array(n).fill(1), 0];
-      run(BigInt(n), binary, 2n, frames, 1, true, 0n, { ...failure, earlier: -1n });
-      run(BigInt(n), binary, 2n, frames, 1, false, 0n, { ...failure, earlier: 2n, kind: 2 });
+      run(BigInt(n), binary, 2n, frames, 1, true, 0n, { ...failure, other: -1n });
+      run(BigInt(n), binary, 2n, frames, 1, false, 0n, { ...failure, other: 2n, kind: 2 });
     }
     // A non-identifier skips token_text, even if its byte span is unusable.
     run(1n, binary, 2n, [1], 1, true, 0n, { ...failure, kind: 2, span: [-1, 0x7fffffff] });
@@ -378,6 +482,7 @@ for (const [prefix, suffix] of [[binary, Buffer.from([255, 0, 3])], [Buffer.allo
   const ordinary = { fn: u, before: false, tentative: false, kind: 1, flags: 1, size: 3, end: 3n,
                      ns: { prefix, suffix, index: 0n } };
   const rendered = Buffer.concat([prefix, text.subarray(5, 7), suffix]);
+  run(depth, rendered, 0n, mixed, 1, true, -1n, ordinary);
   for (const token of [0n, 2n, 3n]) {
     run(0n, rendered, token, [], 0, false, -1n, ordinary);
     run(1n, rendered, token, [-1], 0, false, -1n, { ...ordinary, before: true });
@@ -411,9 +516,10 @@ for (const [prefix, suffix] of [[binary, Buffer.from([255, 0, 3])], [Buffer.allo
 }
 // parse_angle_end tests the cached kind. The separately loaded token
 // can suppress a diagnostic even when its kind differs from that cache.
-const delimiter = Buffer.from("expected > to close type argument list");
 for (const before of [false, true]) {
   const ordinary = { fn: u, before, tentative: false, kind: 1, flags: 1, size: 2, end: 2n };
+  run(depth, binary, 0n, mixed, 1, true, -1n, ordinary);
+  run(depth, delimiter, 0n, mixed, 1, true, -1n, { ...ordinary, cached: 39 });
   for (const cached of [0, 39, 41, 43, 45, 255]) {
     const input = { ...ordinary, cached };
     run(0n, delimiter, 0n, [], 0, false, -1n, input);

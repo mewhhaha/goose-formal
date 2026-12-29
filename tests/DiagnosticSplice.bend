@@ -138,69 +138,69 @@ def follows(+c: N.Context,+tok: Nat,+xs: List<&2,Nat>,word: SpellingRange(c,tok)
 def called(f: W.Flow,+m: Nat) -> W.Flow:
   D.ran(T.empty_id(),D.ran(T.past_id(),D.ran(T.neg_id(),D.ran(T.prepare_id(),f,m),m),m),m)
 
-def saved(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,
+def saved(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,
           low: {I.sign(tok) == False{} : Bool},high: {I.high(c,tok) == False{} : Bool}) ->
-  {called(I.run(I.after(c,tok,ls),xs,base),m) == W.Jump{0n,I.number(c,tok,ls),I.state(xs,base)} : W.Flow}:
-  +begin = I.run(I.after(c,tok,ls),xs,base)
+  {called(I.run(rev,I.after(c,tok,ls),xs,base),m) == W.Jump{0n,I.number(c,tok,ls),I.state(rev,xs,base)} : W.Flow}:
+  +begin = I.run(rev,I.after(c,tok,ls),xs,base)
   +live = I.ready(c,tok,ls)
-  +ready = I.run(live,xs,base)
+  +ready = I.run(rev,live,xs,base)
   +end = I.number(c,tok,ls)
-  +goal : W.Flow = W.Jump{0n,end,I.state(xs,base)}
-  %Equal.sym(W.Flow,D.ran(T.prepare_id(),begin,m),ready,I.prepared(c,tok,ls,xs,base,m)) :
+  +goal : W.Flow = W.Jump{0n,end,I.state(rev,xs,base)}
+  %Equal.sym(W.Flow,D.ran(T.prepare_id(),begin,m),ready,I.prepared(rev,c,tok,ls,xs,base,m)) :
     {D.ran(T.empty_id(),D.ran(T.past_id(),D.ran(T.neg_id(),_,m),m),m) == goal : W.Flow}
-  %Equal.sym(W.Flow,D.ran(T.neg_id(),ready,m),I.result(live,I.sign(tok),xs,base),I.signed(c,tok,ls,xs,base,m)) :
+  %Equal.sym(W.Flow,D.ran(T.neg_id(),ready,m),I.result(rev,live,I.sign(tok),xs,base),I.signed(rev,c,tok,ls,xs,base,m)) :
     {D.ran(T.empty_id(),D.ran(T.past_id(),_,m),m) == goal : W.Flow}
   %Equal.sym(Bool,I.sign(tok),False{},low) :
-    {D.ran(T.empty_id(),D.ran(T.past_id(),I.result(live,_,xs,base),m),m) == goal : W.Flow}
-  %Equal.sym(W.Flow,D.ran(T.past_id(),I.result(live,False{},xs,base),m),I.result(end,I.high(c,tok),xs,base),
-    I.tested(c,tok,ls,xs,base,m)) :
+    {D.ran(T.empty_id(),D.ran(T.past_id(),I.result(rev,live,_,xs,base),m),m) == goal : W.Flow}
+  %Equal.sym(W.Flow,D.ran(T.past_id(),I.result(rev,live,False{},xs,base),m),I.result(rev,end,I.high(c,tok),xs,base),
+    I.tested(rev,c,tok,ls,xs,base,m)) :
     {D.ran(T.empty_id(),_,m) == goal : W.Flow}
-  %Equal.sym(Bool,I.high(c,tok),False{},high) : {D.ran(T.empty_id(),I.result(end,_,xs,base),m) == goal : W.Flow}
+  %Equal.sym(Bool,I.high(c,tok),False{},high) : {D.ran(T.empty_id(),I.result(rev,end,_,xs,base),m) == goal : W.Flow}
   {==}
 
 def got(f: W.Flow,+m: Nat) -> W.Flow:
   D.ran(T.text_id(),D.ran(T.row_id(),W.leave(called(f,m)),m),m)
 
-def read(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,
+def read(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,
          low: {I.sign(tok) == False{} : Bool},high: {I.high(c,tok) == False{} : Bool},
          below: {Nat.is_ge(I.index(tok),S.rows(N.tokens(c))) == False{} : Bool},
          hit: {Nat.is_lt(I.index(tok),S.rows(N.tokens(c))) == True{} : Bool}) ->
-  {got(I.run(I.after(c,tok,ls),xs,base),m) == I.run(I.bounds(c,tok,ls),xs,base) : W.Flow}:
-  +entry = I.run(I.after(c,tok,ls),xs,base)
+  {got(I.run(rev,I.after(c,tok,ls),xs,base),m) == I.run(rev,I.bounds(c,tok,ls),xs,base) : W.Flow}:
+  +entry = I.run(rev,I.after(c,tok,ls),xs,base)
   +here = I.number(c,tok,ls)
-  +run = I.run(here,xs,base)
+  +run = I.run(rev,here,xs,base)
   +ge = Nat.is_ge(I.index(tok),S.rows(N.tokens(c)))
   +lt = Nat.is_lt(I.index(tok),S.rows(N.tokens(c)))
-  +found = I.run(I.found(c,tok,ls),xs,base)
+  +found = I.run(rev,I.found(c,tok,ls),xs,base)
   +inside = Bool.pick(W.Flow,lt,found,W.Trap{})
-  +goal = I.run(I.bounds(c,tok,ls),xs,base)
-  %Equal.sym(W.Flow,called(entry,m),W.Jump{0n,here,I.state(xs,base)},saved(c,tok,ls,xs,base,m,low,high)) :
+  +goal = I.run(rev,I.bounds(c,tok,ls),xs,base)
+  %Equal.sym(W.Flow,called(entry,m),W.Jump{0n,here,I.state(rev,xs,base)},saved(rev,c,tok,ls,xs,base,m,low,high)) :
     {D.ran(T.text_id(),D.ran(T.row_id(),W.leave(_),m),m) == goal : W.Flow}
-  %Equal.sym(W.Flow,D.ran(T.row_id(),run,m),Bool.pick(W.Flow,ge,W.Trap{},inside),I.inside(c,tok,ls,xs,base,m)) :
+  %Equal.sym(W.Flow,D.ran(T.row_id(),run,m),Bool.pick(W.Flow,ge,W.Trap{},inside),I.inside(rev,c,tok,ls,xs,base,m)) :
     {D.ran(T.text_id(),_,m) == goal : W.Flow}
   %Equal.sym(Bool,ge,False{},below) : {D.ran(T.text_id(),Bool.pick(W.Flow,_,W.Trap{},inside),m) == goal : W.Flow}
   %Equal.sym(Bool,lt,True{},hit) : {D.ran(T.text_id(),Bool.pick(W.Flow,_,found,W.Trap{}),m) == goal : W.Flow}
-  I.loaded(c,tok,ls,xs,base,m)
+  I.loaded(rev,c,tok,ls,xs,base,m)
 
 def returned(f: W.Flow,+m: Nat) -> W.Flow:
   W.leave(D.ran(T.pack_id(),D.ran(T.span_id(),got(f,m),m),m))
 
-def viewed(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,word: SpellingRange(c,tok)) ->
-  {returned(I.run(I.after(c,tok,ls),xs,base),m) == I.run(I.packed(c,tok,ls),xs,base) : W.Flow}:
+def viewed(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,word: SpellingRange(c,tok)) ->
+  {returned(I.run(rev,I.after(c,tok,ls),xs,base),m) == I.run(rev,I.packed(c,tok,ls),xs,base) : W.Flow}:
   (low,high,below,hit,+ok,end) = word
   +end : {Nat.is_le(K.stop(I.entry(c,tok)),S.count(I.data(c))) == True{} : Bool} = end
-  +entry = I.run(I.after(c,tok,ls),xs,base)
-  +bounds = I.run(I.bounds(c,tok,ls),xs,base)
-  +pass : W.Flow = W.Jump{0n,I.packed(c,tok,ls),I.state(xs,base)}
-  +goal = I.run(I.packed(c,tok,ls),xs,base)
-  %Equal.sym(W.Flow,got(entry,m),bounds,read(c,tok,ls,xs,base,m,low,high,below,hit)) :
+  +entry = I.run(rev,I.after(c,tok,ls),xs,base)
+  +bounds = I.run(rev,I.bounds(c,tok,ls),xs,base)
+  +pass : W.Flow = W.Jump{0n,I.packed(c,tok,ls),I.state(rev,xs,base)}
+  +goal = I.run(rev,I.packed(c,tok,ls),xs,base)
+  %Equal.sym(W.Flow,got(entry,m),bounds,read(rev,c,tok,ls,xs,base,m,low,high,below,hit)) :
     {W.leave(D.ran(T.pack_id(),D.ran(T.span_id(),_,m),m)) == goal : W.Flow}
   %Equal.sym(W.Flow,D.ran(T.span_id(),bounds,m),Bool.pick(W.Flow,I.outside(c,tok),W.Trap{},bounds),
-    I.checked(c,tok,ls,xs,base,m)) : {W.leave(D.ran(T.pack_id(),_,m)) == goal : W.Flow}
+    I.checked(rev,c,tok,ls,xs,base,m)) : {W.leave(D.ran(T.pack_id(),_,m)) == goal : W.Flow}
   %Equal.sym(Bool,I.outside(c,tok),False{},within(c,tok,(ok,end))) :
     {W.leave(D.ran(T.pack_id(),Bool.pick(W.Flow,_,W.Trap{},bounds),m)) == goal : W.Flow}
   %Equal.sym(W.Flow,D.ran(T.pack_id(),bounds,m),Bool.pick(W.Flow,I.fits(c,tok),pass,W.Trap{}),
-    I.formed(c,tok,ls,xs,base,m)) : {W.leave(_) == goal : W.Flow}
+    I.formed(rev,c,tok,ls,xs,base,m)) : {W.leave(_) == goal : W.Flow}
   %Equal.sym(Bool,I.fits(c,tok),True{},safe(c,tok,(ok,end))) :
     {W.leave(Bool.pick(W.Flow,_,pass,W.Trap{})) == goal : W.Flow}
   {==}
@@ -222,26 +222,26 @@ def value(+c: N.Context,+tok: Nat,+xs: List<&2,Nat>,word: SpellingRange(c,tok)) 
 def execute(f: W.Flow,+m: Nat) -> W.Flow:
   D.ran(T.add_id(),returned(f,m),m)
 
-def result(+c: N.Context,+tok: Nat,ls: W.Locals,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
+def result(+rev: Nat,+c: N.Context,+tok: Nat,ls: W.Locals,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
   +buf : S.Value = S.Good{S.Buffer{Nil{},S.concat(xs,bytes(c,tok))}}
-  W.Run{I.locals(c,tok,ls),W.EmptyStack{},W.text_state(buf,4n,W.Copying{W.Saved{},72n,base})}
+  W.Run{I.locals(c,tok,ls),W.EmptyStack{},W.text_state(buf,3n+rev,W.Copying{W.Saved{},72n,base})}
 
-def recorded(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,word: SpellingRange(c,tok)) ->
-  {execute(I.run(I.after(c,tok,ls),xs,base),m) == result(c,tok,ls,xs,base) : W.Flow}:
+def recorded(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat,word: SpellingRange(c,tok)) ->
+  {execute(I.run(rev,I.after(c,tok,ls),xs,base),m) == result(rev,c,tok,ls,xs,base) : W.Flow}:
   (+low,+high,+below,+hit,+ok,end) = word
   +end : {Nat.is_le(K.stop(I.entry(c,tok)),S.count(I.data(c))) == True{} : Bool} = end
-  +begin = I.run(I.after(c,tok,ls),xs,base)
-  +view = I.run(I.packed(c,tok,ls),xs,base)
+  +begin = I.run(rev,I.after(c,tok,ls),xs,base)
+  +view = I.run(rev,I.packed(c,tok,ls),xs,base)
   +out = I.locals(c,tok,ls)
   +base_state : W.State = W.Copying{W.Saved{},72n,base}
-  +goal = result(c,tok,ls,xs,base)
-  %Equal.sym(W.Flow,returned(begin,m),view,viewed(c,tok,ls,xs,base,m,(low,high,below,hit,ok,end))) :
+  +goal = result(rev,c,tok,ls,xs,base)
+  %Equal.sym(W.Flow,returned(begin,m),view,viewed(rev,c,tok,ls,xs,base,m,(low,high,below,hit,ok,end))) :
     {D.ran(T.add_id(),_,m) == goal : W.Flow}
-  %Equal.sym(W.Flow,D.ran(T.add_id(),view,m),W.Run{out,W.EmptyStack{},W.text_state(I.value(c,tok,xs),4n,base_state)},
-    I.appended(c,tok,ls,xs,base,m)) : {_ == goal : W.Flow}
+  %Equal.sym(W.Flow,D.ran(T.add_id(),view,m),W.Run{out,W.EmptyStack{},W.text_state(I.value(c,tok,xs),3n+rev,base_state)},
+    I.appended(rev,c,tok,ls,xs,base,m)) : {_ == goal : W.Flow}
   %Equal.sym(S.Value,I.value(c,tok,xs),consumed(c,tok,xs),follows(c,tok,xs,(low,high,below,hit,ok,end))) :
-    {W.Run{out,W.EmptyStack{},W.text_state(_,4n,base_state)} == goal : W.Flow}
+    {W.Run{out,W.EmptyStack{},W.text_state(_,3n+rev,base_state)} == goal : W.Flow}
   %Equal.sym(S.Value,consumed(c,tok,xs),S.Good{S.Buffer{Nil{},S.concat(xs,bytes(c,tok))}},
     value(c,tok,xs,(low,high,below,hit,ok,end))) :
-    {W.Run{out,W.EmptyStack{},W.text_state(_,4n,base_state)} == goal : W.Flow}
+    {W.Run{out,W.EmptyStack{},W.text_state(_,3n+rev,base_state)} == goal : W.Flow}
   {==}

@@ -1,4 +1,5 @@
 import Base
+import ./Bounds.bend as A
 import ./DiagnosticChoice.bend as C
 import ./Signed.bend as Z
 import ./Semantics.bend as S
@@ -27,27 +28,35 @@ def prior(n: Nat,f: W.Flow,+m: Nat) -> W.Flow:
     case 0n: f
     case 1n+i: prior(i,N.turn(f,m),m)
 
-def Goal(+n: Nat,+c: N.Context,+m: Nat) -> Type:
-  @+ls: W.Locals -> @ok: Prior(c,n) ->
-  N.Next(c,1n,prior(n,N.active(c,1n+n,ls),m))
+# Walk a prefix of n skipped frames. At any positive base the next
+# frame is base - 1. This also covers a note above still older sites.
+def Goal(+base: Nat,+n: Nat,+c: N.Context,+m: Nat) -> Type:
+  @+ls: W.Locals -> @ok: N.Skips(c,base,n) ->
+  N.Next(c,base,prior(n,N.active(c,Nat.add(base,n),ls),m))
 
-def next_site(+i: Nat,+c: N.Context,+m: Nat,ih: Goal(i,c,m),+ls: W.Locals,
-              step: N.Next(c,1n+i,N.turn(N.active(c,2n+i,ls),m)),rest: Prior(c,i)) ->
-  N.Next(c,1n,prior(1n+i,N.active(c,2n+i,ls),m)):
+def next_site(+base: Nat,+i: Nat,+c: N.Context,+m: Nat,ih: Goal(base,i,c,m),+ls: W.Locals,
+              step: N.Next(c,Nat.add(base,i),N.turn(N.active(c,1n+Nat.add(base,i),ls),m)),
+              rest: N.Skips(c,base,i)) ->
+  N.Next(c,base,prior(1n+i,N.active(c,Nat.add(base,1n+i),ls),m)):
   (+next,back) = step
-  %Equal.sym(W.Flow,N.turn(N.active(c,2n+i,ls),m),N.active(c,1n+i,next),back) :
-    N.Next(c,1n,prior(i,_,m))
+  +index = Nat.add(base,i)
+  %Equal.sym(Nat,Nat.add(base,1n+i),1n+index,A.right_succ(base,i)) :
+    N.Next(c,base,prior(1n+i,N.active(c,_,ls),m))
+  %Equal.sym(W.Flow,N.turn(N.active(c,1n+index,ls),m),N.active(c,index,next),back) :
+    N.Next(c,base,prior(i,_,m))
   ih(next,rest)
 
-def one(+i: Nat,+c: N.Context,+m: Nat,ih: Goal(i,c,m),+ls: W.Locals,ok: Prior(c,1n+i)) ->
-  N.Next(c,1n,prior(1n+i,N.active(c,2n+i,ls),m)):
+def one(+base: Nat,+i: Nat,+c: N.Context,+m: Nat,ih: Goal(base,i,c,m),+ls: W.Locals,ok: N.Skips(c,base,1n+i)) ->
+  N.Next(c,base,prior(1n+i,N.active(c,Nat.add(base,1n+i),ls),m)):
   (positive,below,inside,skip,rest) = ok
-  next_site(i,c,m,ih,ls,N.counted_down(c,1n+i,ls,m,positive,below,inside,skip),rest)
+  next_site(base,i,c,m,ih,ls,N.counted_down(c,Nat.add(base,i),ls,m,positive,below,inside,skip),rest)
 
-def skipped(+n: Nat,+c: N.Context,+m: Nat) -> Goal(n,c,m):
+def skipped(+base: Nat,+n: Nat,+c: N.Context,+m: Nat) -> Goal(base,n,c,m):
   match n:
-    case 0n: +ls => ok => (ls,{==})
-    case 1n+ +i: +ls => ok => one(i,c,m,skipped(i,c,m),ls,ok)
+    case 0n: +ls => ok =>
+      (ls,%Equal.sym(Nat,Nat.add(base,0n),base,A.right_zero(base)) :
+        {N.active(c,_,ls) == N.active(c,base,ls) : W.Flow} {==})
+    case 1n+ +i: +ls => ok => one(base,i,c,m,skipped(base,i,c,m),ls,ok)
 
 def nonzero(+c: N.Context,+n: Nat,ok: Prior(c,n)) ->
   {Cmp.is_le(Z.compare(1n+n,0n)) == False{} : Bool} & Prior(c,n):
@@ -78,7 +87,7 @@ def arrived(+c: N.Context,+n: Nat,+q: Nat,+m: Nat,+eq: {N.depth(c) == 1n+n : Nat
   %Equal.sym(W.Flow,N.opening(c,q,m),N.active(c,N.depth(c),N.initial(c,q)),N.opened(c,q,m,positive(c,n,eq,pos))) :
     N.Next(c,1n,prior(count(N.depth(c)),_,m))
   %Equal.sym(Nat,N.depth(c),1n+n,eq) : N.Next(c,1n,start(c,_,q,m))
-  skipped(n,c,m)(N.initial(c,q),rest)
+  skipped(1n,n,c,m)(N.initial(c,q),rest)
 
 # The final call token is usable and differs in source or start
 # from the main diagnostic. Only the named or fallback cases are allowed.

@@ -28,11 +28,11 @@ def ptr(c: N.Context) -> Nat:
 def after(c: N.Context,tok: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{24n,W.Full32{tok},W.SetAt{0n,N.program(c),W.SetAt{15n,W.Frame{0n},ls}}}
 
-def state(xs: List<&2,Nat>,base: W.Slot) -> W.State:
-  W.text_state(S.Good{S.Buffer{Nil{},xs}},3n,W.Copying{W.Saved{},72n,base})
+def state(+rev: Nat,xs: List<&2,Nat>,base: W.Slot) -> W.State:
+  W.text_state(S.Good{S.Buffer{Nil{},xs}},2n+rev,W.Copying{W.Saved{},72n,base})
 
-def run(ls: W.Locals,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
-  W.Run{ls,W.EmptyStack{},state(xs,base)}
+def run(+rev: Nat,ls: W.Locals,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
+  W.Run{ls,W.EmptyStack{},state(rev,xs,base)}
 
 def index(tok: Nat) -> Nat:
   B.extend(31n,32n,tok)
@@ -44,12 +44,12 @@ def saved(c: N.Context,tok: Nat,ls: W.Locals) -> W.Locals:
 def ready(+c: N.Context,+tok: Nat,ls: W.Locals) -> W.Locals:
   saved(c,tok,after(c,tok,ls))
 
-def prepared(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.prepare_id(),run(after(c,tok,ls),xs,base),m) == run(ready(c,tok,ls),xs,base) : W.Flow}:
+def prepared(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.prepare_id(),run(rev,after(c,tok,ls),xs,base),m) == run(rev,ready(c,tok,ls),xs,base) : W.Flow}:
   {==}
 
-def result(ls: W.Locals,b: Bool,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
-  W.Run{ls,W.Push{W.Flag{b},W.EmptyStack{}},state(xs,base)}
+def result(+rev: Nat,ls: W.Locals,b: Bool,xs: List<&2,Nat>,base: W.Slot) -> W.Flow:
+  W.Run{ls,W.Push{W.Flag{b},W.EmptyStack{}},state(rev,xs,base)}
 
 def sign(tok: Nat) -> Bool:
   Cmp.is_lt(Z.compare(index(tok),0n))
@@ -60,13 +60,13 @@ def high(c: N.Context,tok: Nat) -> Bool:
 def number(+c: N.Context,tok: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{27n,N.rows(c),ready(c,tok,ls)}
 
-def signed(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.neg_id(),run(ready(c,tok,ls),xs,base),m) == result(ready(c,tok,ls),sign(tok),xs,base) : W.Flow}:
+def signed(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.neg_id(),run(rev,ready(c,tok,ls),xs,base),m) == result(rev,ready(c,tok,ls),sign(tok),xs,base) : W.Flow}:
   {==}
 
-def tested(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.past_id(),result(ready(c,tok,ls),False{},xs,base),m) ==
-   result(number(c,tok,ls),high(c,tok),xs,base) : W.Flow}:
+def tested(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.past_id(),result(rev,ready(c,tok,ls),False{},xs,base),m) ==
+   result(rev,number(c,tok,ls),high(c,tok),xs,base) : W.Flow}:
   {==}
 
 def row(+c: N.Context,tok: Nat) -> W.Slot:
@@ -75,10 +75,10 @@ def row(+c: N.Context,tok: Nat) -> W.Slot:
 def found(+c: N.Context,+tok: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{27n,row(c,tok),W.SetAt{11n,N.entries(c),W.SetAt{27n,N.rows(c),number(c,tok,ls)}}}
 
-def inside(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.row_id(),run(number(c,tok,ls),xs,base),m) ==
+def inside(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.row_id(),run(rev,number(c,tok,ls),xs,base),m) ==
    Bool.pick(W.Flow,Nat.is_ge(index(tok),S.rows(N.tokens(c))),W.Trap{},
-     Bool.pick(W.Flow,Nat.is_lt(index(tok),S.rows(N.tokens(c))),run(found(c,tok,ls),xs,base),W.Trap{})) : W.Flow}:
+     Bool.pick(W.Flow,Nat.is_lt(index(tok),S.rows(N.tokens(c))),run(rev,found(c,tok,ls),xs,base),W.Trap{})) : W.Flow}:
   {==}
 
 def entry(c: N.Context,tok: Nat) -> List<&2,Nat>:
@@ -92,17 +92,17 @@ def bounds(+c: N.Context,+tok: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{12n,W.Long{K.stop(r)},W.SetAt{11n,W.Long{K.start(r)},W.SetAt{10n,text(c),
     W.SetAt{25n,W.Header{ptr(c),text(c)},found(c,tok,ls)}}}}
 
-def loaded(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.text_id(),run(found(c,tok,ls),xs,base),m) == run(bounds(c,tok,ls),xs,base) : W.Flow}:
+def loaded(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.text_id(),run(rev,found(c,tok,ls),xs,base),m) == run(rev,bounds(c,tok,ls),xs,base) : W.Flow}:
   {==}
 
 def outside(+c: N.Context,tok: Nat) -> Bool:
   +r = entry(c,tok)
   Bool.or(W.greater(K.start(r),K.stop(r)),W.greater(K.stop(r),S.count(data(c))))
 
-def checked(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.span_id(),run(bounds(c,tok,ls),xs,base),m) ==
-   Bool.pick(W.Flow,outside(c,tok),W.Trap{},run(bounds(c,tok,ls),xs,base)) : W.Flow}:
+def checked(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.span_id(),run(rev,bounds(c,tok,ls),xs,base),m) ==
+   Bool.pick(W.Flow,outside(c,tok),W.Trap{},run(rev,bounds(c,tok,ls),xs,base)) : W.Flow}:
   {==}
 
 def len(+r: List<&2,Nat>) -> Nat:
@@ -119,9 +119,9 @@ def fits(+c: N.Context,tok: Nat) -> Bool:
   +r = entry(c,tok)
   Nat.is_le(Nat.add(K.start(r),len(r)),S.count(data(c)))
 
-def formed(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.pack_id(),run(bounds(c,tok,ls),xs,base),m) ==
-   Bool.pick(W.Flow,fits(c,tok),W.Jump{0n,packed(c,tok,ls),state(xs,base)},W.Trap{}) : W.Flow}:
+def formed(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.pack_id(),run(rev,bounds(c,tok,ls),xs,base),m) ==
+   Bool.pick(W.Flow,fits(c,tok),W.Jump{0n,packed(c,tok,ls),state(rev,xs,base)},W.Trap{}) : W.Flow}:
   {==}
 
 def locals(+c: N.Context,+tok: Nat,ls: W.Locals) -> W.Locals:
@@ -131,7 +131,7 @@ def locals(+c: N.Context,+tok: Nat,ls: W.Locals) -> W.Locals:
 def value(+c: N.Context,+tok: Nat,xs: List<&2,Nat>) -> S.Value:
   S.apply(~S.splice,S.Good{S.Buffer{Nil{},xs}},S.part(W.result(W.Push{view(c,tok),W.EmptyStack{}})))
 
-def appended(+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
-  {D.ran(T.add_id(),run(packed(c,tok,ls),xs,base),m) ==
-   W.Run{locals(c,tok,ls),W.EmptyStack{},W.text_state(value(c,tok,xs),4n,W.Copying{W.Saved{},72n,base})} : W.Flow}:
+def appended(+rev: Nat,+c: N.Context,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+base: W.Slot,+m: Nat) ->
+  {D.ran(T.add_id(),run(rev,packed(c,tok,ls),xs,base),m) ==
+   W.Run{locals(c,tok,ls),W.EmptyStack{},W.text_state(value(c,tok,xs),3n+rev,W.Copying{W.Saved{},72n,base})} : W.Flow}:
   {==}

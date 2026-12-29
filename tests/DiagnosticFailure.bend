@@ -1,4 +1,5 @@
 import Base
+import ./DiagnosticRun.bend as Run
 import ./DiagnosticRevisit.bend as U
 import ./Bits.bend as Bits
 import ./CodeJoin.bend as J
@@ -314,4 +315,11 @@ def repeated(+cc: Bool,+c: N.Context,+ns: H.Nodes,+i: Nat,+j: Nat,+q: Nat,
              ok: U.Entry(location(c,ns,i),j,spare)) ->
   U.Goal(location(c,ns,i),j,start(cc,c,ns,i,q,m),places,ptr,i0,i1,m,x,y,spare):
   U.linked(location(c,ns,i),j,start(cc,c,ns,i,q,m),q,places,ptr,i0,i1,m,x,y,spare,
+    entered(cc,c,ns,i,q,m),ok)
+
+def interleaved(+mark: Run.Marks,+cc: Bool,+c: N.Context,+ns: H.Nodes,+i: Nat,+base: Nat,+sites: Nat,+q: Nat,
+                +places: E.Images,+ptr: Nat,+i0: Nat,+i1: Nat,+m: Nat,+x: Nat,+y: Nat,+spare: Nat,
+                ok: Run.Valid(mark,location(c,ns,i),base,sites,spare)) ->
+  Run.Recorded(mark,location(c,ns,i),base,sites,start(cc,c,ns,i,q,m),places,ptr,i0,i1,m,x,y,spare):
+  Run.linked(mark,location(c,ns,i),base,sites,start(cc,c,ns,i,q,m),q,places,ptr,i0,i1,m,x,y,spare,
     entered(cc,c,ns,i,q,m),ok)

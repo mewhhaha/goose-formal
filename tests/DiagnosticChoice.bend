@@ -37,60 +37,60 @@ def spell(f: W.Flow,+m: Nat) -> W.Flow:
 def live(c: N.Context,+k: L.Decl,tok: Nat,ls: W.Locals) -> W.Locals:
   L.marked(k,L.ready(c,k,tok,ls))
 
-def selected(c: N.Context,k: L.Decl,tok: Nat,ls: W.Locals,xs: List<&2,Nat>,fields: W.Slot) -> W.Flow:
-  W.Run{L.ready(c,k,tok,ls),W.EmptyStack{},L.text(xs,fields)}
+def selected(+rev: Nat,c: N.Context,k: L.Decl,tok: Nat,ls: W.Locals,xs: List<&2,Nat>,fields: W.Slot) -> W.Flow:
+  W.Run{L.ready(c,k,tok,ls),W.EmptyStack{},L.text(rev,xs,fields)}
 
-def reached(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat) ->
-  {spell(selected(c,k,tok,ls,xs,fields),m) ==
-   write(L.inspect(L.start(c,tok,live(c,k,tok,ls),xs,fields),m),m) : W.Flow}:
-  +entry = selected(c,k,tok,ls,xs,fields)
+def reached(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,kind: L.KindTests(k)) ->
+  {spell(selected(rev,c,k,tok,ls,xs,fields),m) ==
+   write(L.inspect(L.start(rev,c,tok,live(c,k,tok,ls),xs,fields),m),m) : W.Flow}:
+  +entry = selected(rev,c,k,tok,ls,xs,fields)
   +here = live(c,k,tok,ls)
-  +goal = write(L.inspect(L.start(c,tok,here,xs,fields),m),m)
-  %Equal.sym(W.Flow,begin(entry,m),W.Jump{0n,here,L.text(xs,fields)},L.begins(c,k,tok,ls,xs,fields,m)) :
+  +goal = write(L.inspect(L.start(rev,c,tok,here,xs,fields),m),m)
+  %Equal.sym(W.Flow,begin(entry,m),W.Jump{0n,here,L.text(rev,xs,fields)},L.begins(rev,c,k,tok,ls,xs,fields,m,kind)) :
     {finish(_,m) == goal : W.Flow}
   %Equal.sym(W.Locals,L.bring(here),L.on(c,tok,here),L.kept(c,k,tok,ls)) :
-    {write(L.inspect(W.Run{_,W.EmptyStack{},L.text(xs,fields)},m),m) == goal : W.Flow}
+    {write(L.inspect(W.Run{_,W.EmptyStack{},L.text(rev,xs,fields)},m),m) == goal : W.Flow}
   {==}
 
 def loaded(+c: N.Context,k: L.Decl,+tok: Nat,ls: W.Locals) -> W.Locals:
   L.loaded(c,tok,L.extra(c,L.on(c,tok,live(c,k,tok,ls))))
 
-def read(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,
+def read(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,kind: L.KindTests(k),
          low: {L.sign(tok) == True{} : Bool},high: {L.valid(c,tok) == True{} : Bool},
          hit: {Nat.is_lt(L.word(tok),S.rows(N.tokens(c))) == True{} : Bool}) ->
-  {spell(selected(c,k,tok,ls,xs,fields),m) ==
-   write(L.selected(loaded(c,k,tok,ls),L.text(xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m) : W.Flow}:
-  +entry = selected(c,k,tok,ls,xs,fields)
+  {spell(selected(rev,c,k,tok,ls,xs,fields),m) ==
+   write(L.selected(loaded(c,k,tok,ls),L.text(rev,xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m) : W.Flow}:
+  +entry = selected(rev,c,k,tok,ls,xs,fields)
   +here = live(c,k,tok,ls)
-  +goal = write(L.selected(loaded(c,k,tok,ls),L.text(xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m)
-  %Equal.sym(W.Flow,spell(entry,m),write(L.inspect(L.start(c,tok,here,xs,fields),m),m),
-    reached(c,k,tok,ls,xs,fields,m)) : {_ == goal : W.Flow}
-  %L.choose(c,tok,here,xs,fields,m,low,high,hit) : {write(L.inspect(L.start(c,tok,here,xs,fields),m),m) == write(_,m) : W.Flow}
+  +goal = write(L.selected(loaded(c,k,tok,ls),L.text(rev,xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m)
+  %Equal.sym(W.Flow,spell(entry,m),write(L.inspect(L.start(rev,c,tok,here,xs,fields),m),m),
+    reached(rev,c,k,tok,ls,xs,fields,m,kind)) : {_ == goal : W.Flow}
+  %L.choose(rev,c,tok,here,xs,fields,m,low,high,hit) : {write(L.inspect(L.start(rev,c,tok,here,xs,fields),m),m) == write(_,m) : W.Flow}
   {==}
 
-def prepared(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot) ->
-  {R.keep(W.Run{loaded(c,k,tok,ls),W.EmptyStack{},L.text(xs,fields)}) == R.entered(c,tok,loaded(c,k,tok,ls),xs,fields) : W.Flow}:
+def prepared(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot) ->
+  {R.keep(W.Run{loaded(c,k,tok,ls),W.EmptyStack{},L.text(rev,xs,fields)}) == R.entered(rev,c,tok,loaded(c,k,tok,ls),xs,fields) : W.Flow}:
   match k:
-    case L.Function{}: {==}
+    case L.Plain{_}: {==}
     case L.Struct{}: {==}
     case L.Enum{}: {==}
 
-def named(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,
+def named(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,kind: L.KindTests(k),
           low: {L.sign(tok) == True{} : Bool},high: {L.valid(c,tok) == True{} : Bool},
           tag: {Nat.is_eq(L.kind(c,tok),1n) == True{} : Bool},word: M.SpellingRange(c,tok)) ->
-  {spell(selected(c,k,tok,ls,xs,fields),m) ==
-   Q.entry(R.marked(c,tok,loaded(c,k,tok,ls),xs),R.bytes(c,tok,xs),5n,R.base(fields)) : W.Flow}:
+  {spell(selected(rev,c,k,tok,ls,xs,fields),m) ==
+   Q.entry(R.marked(c,tok,loaded(c,k,tok,ls),xs),R.bytes(c,tok,xs),4n+rev,R.base(fields)) : W.Flow}:
   (s,p,b,+hit,o,e) = word
-  +entry = selected(c,k,tok,ls,xs,fields)
+  +entry = selected(rev,c,k,tok,ls,xs,fields)
   +here = loaded(c,k,tok,ls)
-  +goal = Q.entry(R.marked(c,tok,here,xs),R.bytes(c,tok,xs),5n,R.base(fields))
-  %Equal.sym(W.Flow,spell(entry,m),write(L.selected(here,L.text(xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m),
-    read(c,k,tok,ls,xs,fields,m,low,high,hit)) : {_ == goal : W.Flow}
+  +goal = Q.entry(R.marked(c,tok,here,xs),R.bytes(c,tok,xs),4n+rev,R.base(fields))
+  %Equal.sym(W.Flow,spell(entry,m),write(L.selected(here,L.text(rev,xs,fields),Nat.is_eq(L.kind(c,tok),1n)),m),
+    read(rev,c,k,tok,ls,xs,fields,m,kind,low,high,hit)) : {_ == goal : W.Flow}
   %Equal.sym(Bool,Nat.is_eq(L.kind(c,tok),1n),True{},tag) :
-    {write(L.selected(here,L.text(xs,fields),_),m) == goal : W.Flow}
-  %Equal.sym(W.Flow,R.keep(W.Run{here,W.EmptyStack{},L.text(xs,fields)}),R.entered(c,tok,here,xs,fields),
-    prepared(c,k,tok,ls,xs,fields)) : {R.execute(_,m) == goal : W.Flow}
-  R.said(c,tok,here,xs,fields,m,(s,p,b,hit,o,e))
+    {write(L.selected(here,L.text(rev,xs,fields),_),m) == goal : W.Flow}
+  %Equal.sym(W.Flow,R.keep(W.Run{here,W.EmptyStack{},L.text(rev,xs,fields)}),R.entered(rev,c,tok,here,xs,fields),
+    prepared(rev,c,k,tok,ls,xs,fields)) : {R.execute(_,m) == goal : W.Flow}
+  R.said(rev,c,tok,here,xs,fields,m,(s,p,b,hit,o,e))
 
 # The naming code uses the two fields and the local header and
 # program. Take all four values from the actual incoming locals.
@@ -129,53 +129,53 @@ def Evidence(+c: N.Context,+tok: Nat,how: Form) -> Type:
       {L.sign(tok) == True{} : Bool} & {L.valid(c,tok) == True{} : Bool} &
       {Nat.is_eq(L.kind(c,tok),1n) == True{} : Bool} & M.SpellingRange(c,tok)
 
-def end(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,how: Form) -> W.Flow:
+def end(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,how: Form) -> W.Flow:
   match how:
-    case Negative{}: W.Run{L.on(c,tok,live(c,k,tok,ls)),W.EmptyStack{},L.text(xs,fields)}
-    case Beyond{}: W.Run{L.extra(c,L.on(c,tok,live(c,k,tok,ls))),W.EmptyStack{},L.text(xs,fields)}
-    case Different{}: W.Run{loaded(c,k,tok,ls),W.EmptyStack{},L.text(xs,fields)}
-    case Quoted{}: Q.entry(R.marked(c,tok,loaded(c,k,tok,ls),xs),R.bytes(c,tok,xs),5n,R.base(fields))
+    case Negative{}: W.Run{L.on(c,tok,live(c,k,tok,ls)),W.EmptyStack{},L.text(rev,xs,fields)}
+    case Beyond{}: W.Run{L.extra(c,L.on(c,tok,live(c,k,tok,ls))),W.EmptyStack{},L.text(rev,xs,fields)}
+    case Different{}: W.Run{loaded(c,k,tok,ls),W.EmptyStack{},L.text(rev,xs,fields)}
+    case Quoted{}: Q.entry(R.marked(c,tok,loaded(c,k,tok,ls),xs),R.bytes(c,tok,xs),4n+rev,R.base(fields))
 
-def complete(+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,
+def complete(+rev: Nat,+c: N.Context,+k: L.Decl,+tok: Nat,+ls: W.Locals,+xs: List<&2,Nat>,+fields: W.Slot,+m: Nat,kind: L.KindTests(k),
              +how: Form,ok: Evidence(c,tok,how)) ->
-  {spell(selected(c,k,tok,ls,xs,fields),m) == end(c,k,tok,ls,xs,fields,how) : W.Flow}:
+  {spell(selected(rev,c,k,tok,ls,xs,fields),m) == end(rev,c,k,tok,ls,xs,fields,how) : W.Flow}:
   match how:
     case Negative{}:
-      +begin = selected(c,k,tok,ls,xs,fields)
+      +begin = selected(rev,c,k,tok,ls,xs,fields)
       +place = live(c,k,tok,ls)
-      +next = L.inspect(L.start(c,tok,place,xs,fields),m)
+      +next = L.inspect(L.start(rev,c,tok,place,xs,fields),m)
       +base = L.on(c,tok,place)
-      +memory = L.text(xs,fields)
-      +goal = end(c,k,tok,ls,xs,fields,Negative{})
-      %Equal.sym(W.Flow,spell(begin,m),write(next,m),reached(c,k,tok,ls,xs,fields,m)) :
+      +memory = L.text(rev,xs,fields)
+      +goal = end(rev,c,k,tok,ls,xs,fields,Negative{})
+      %Equal.sym(W.Flow,spell(begin,m),write(next,m),reached(rev,c,k,tok,ls,xs,fields,m,kind)) :
         {_ == goal : W.Flow}
-      %Equal.sym(W.Flow,next,W.Jump{0n,base,memory},L.absent(c,tok,place,xs,fields,m,ok)) :
+      %Equal.sym(W.Flow,next,W.Jump{0n,base,memory},L.absent(rev,c,tok,place,xs,fields,m,ok)) :
         {write(_,m) == goal : W.Flow}
       {==}
     case Beyond{}:
       (low,high) = ok
-      +begin = selected(c,k,tok,ls,xs,fields)
+      +begin = selected(rev,c,k,tok,ls,xs,fields)
       +place = live(c,k,tok,ls)
-      +next = L.inspect(L.start(c,tok,place,xs,fields),m)
+      +next = L.inspect(L.start(rev,c,tok,place,xs,fields),m)
       +base = L.on(c,tok,place)
-      +memory = L.text(xs,fields)
-      +goal = end(c,k,tok,ls,xs,fields,Beyond{})
-      %Equal.sym(W.Flow,spell(begin,m),write(next,m),reached(c,k,tok,ls,xs,fields,m)) :
+      +memory = L.text(rev,xs,fields)
+      +goal = end(rev,c,k,tok,ls,xs,fields,Beyond{})
+      %Equal.sym(W.Flow,spell(begin,m),write(next,m),reached(rev,c,k,tok,ls,xs,fields,m,kind)) :
         {_ == goal : W.Flow}
-      %Equal.sym(W.Flow,next,W.Jump{0n,L.extra(c,base),memory},L.beyond(c,tok,place,xs,fields,m,low,high)) :
+      %Equal.sym(W.Flow,next,W.Jump{0n,L.extra(c,base),memory},L.beyond(rev,c,tok,place,xs,fields,m,low,high)) :
         {write(_,m) == goal : W.Flow}
       {==}
     case Different{}:
       (low,high,hit,other) = ok
-      +begin = selected(c,k,tok,ls,xs,fields)
-      +memory = L.text(xs,fields)
-      +goal = end(c,k,tok,ls,xs,fields,Different{})
+      +begin = selected(rev,c,k,tok,ls,xs,fields)
+      +memory = L.text(rev,xs,fields)
+      +goal = end(rev,c,k,tok,ls,xs,fields,Different{})
       +here = loaded(c,k,tok,ls)
       %Equal.sym(W.Flow,spell(begin,m),write(L.selected(here,memory,Nat.is_eq(L.kind(c,tok),1n)),m),
-        read(c,k,tok,ls,xs,fields,m,low,high,hit)) : {_ == goal : W.Flow}
+        read(rev,c,k,tok,ls,xs,fields,m,kind,low,high,hit)) : {_ == goal : W.Flow}
       %Equal.sym(Bool,Nat.is_eq(L.kind(c,tok),1n),False{},other) :
         {write(L.selected(here,memory,_),m) == goal : W.Flow}
       {==}
     case Quoted{}:
       (low,high,ident,word) = ok
-      named(c,k,tok,ls,xs,fields,m,low,high,ident,word)
+      named(rev,c,k,tok,ls,xs,fields,m,kind,low,high,ident,word)

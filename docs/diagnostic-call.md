@@ -374,7 +374,7 @@ means that neither the struct nor enum branch is taken. It sets
 `declaration`. No test of the declaration token runs, even if its value
 is negative or beyond the token table. The choice of label comes from
 the signed bounds on the declaration index and the checked kind.
-For functions, structs and enums with a valid identifier, the label
+For every other kind with a valid identifier, the label
 uses the spelling of the declaration token between two backticks.
 The location still belongs to the call site, independently of that
 declaration token.
@@ -404,18 +404,21 @@ answer of the linked location proof, discharging `Success` before the
 recording step. The spelling theorem uses the same program, token and
 prefix throughout.
 
-The whole caller is re-encoded against the module. In-range declaration
-indices of other kinds, identifiers with invalid byte spans, multiple
-emissions and physical placement of the fresh channel remain outside
-these recording theorems.
-No compiler proof count changes.
+The whole caller is re-encoded against the module. The single-note
+theorems here leave the additional declaration cases and multiple
+emissions to the extensions below. Invalid identifier spans and the
+physical placement of the fresh channel remain outside the recording
+proofs. No compiler proof count changes.
 
 ## Checking declaration tokens
 
 [DiagnosticNames](../tests/DiagnosticNames.bend) starts with the declaration
 kind and token in the locals read by the naming block. The test verifies
-the whole block split against the optimized code. The function case
-uses kind 3. Kinds 5 and 7 set `is_type` for structs and enums.
+the whole block split against the optimized code. Kinds 5 and 7 set
+`is_type` for structs and enums. Kind 43 takes the function-value
+path. For all other i32 kinds, `begins` uses the sign-extended field
+in the three comparisons with 5, 7 and 43. It proves that the
+type flag stays clear and the function-value literal is skipped.
 
 The first guard compares the token as a signed i32 with zero. Only
 then may the code read the token header and compare the widened
@@ -430,8 +433,8 @@ A negative declaration token, a token at or past the upper bound or
 an in-range token of another kind gives the fallback label
 `declaration`. The proof checks each early exit and the corresponding
 live locals. None of these paths needs to compute a name slice.
-The struct or enum flag still selects ` referenced at `, while a
-function takes ` called from `. The backedge and recording follow
+The struct or enum flag still selects ` referenced at `. The other
+declarations take ` called from `. The backedge and recording follow
 with the fifth text revision.
 
 ## Backticks around identifiers
@@ -461,37 +464,133 @@ slice of program text at those offsets.
 the live locals through both pushes, the splice and the `named` flag.
 [DiagnosticChoice](../tests/DiagnosticChoice.bend) runs this block
 after the guards and both loads. The active connector is
-` called from ` for a function and ` referenced at ` for a struct or
-enum. The message revision before the location call is six for a
+` referenced at ` for a struct or enum and ` called from ` otherwise.
+The message revision before the location call is six for a
 quoted identifier and four for the other proved paths. The recording
 proof checks the corresponding revision after appending the location.
 
-## Repeating the same call token
+## One note among skipped and repeated sites
 
-[DiagnosticRevisit](../tests/DiagnosticRevisit.bend) covers a second
-kind of single-note report. At depth `1 + i`, the most recent active
-frame (index `i`) emits. It meets the declaration and token conditions
-above. Each lower frame is in bounds and has the same valid call token
-as frame `i`. Its declaration need not match. The note prefix, spelling
-and location are computed at index `i` alone.
+[DiagnosticRevisit](../tests/DiagnosticRevisit.bend) covers a single
+note at any active index `i`. The proof checks that the signed depth
+is positive and equals `1 + i` plus the length of the skipped prefix.
+It walks the newer frames first, from `depth - 1` through `i + 1`.
+Each must have a negative or out-of-range token or point to the main
+diagnostic's source and start. Frame `i` meets the declaration and
+token conditions above. Only this frame supplies the note prefix,
+spelling and location. The proof uses the locals that the walk left
+at this frame.
 
 The loop carries the emitted token in local 7, the remaining count
 in local 8 and the number shown in local 6. The proof checks that the
 formatter returns with the correct revision, that the first two
 locals survive and that the number shown becomes one.
 [DiagnosticRepeat](../tests/DiagnosticRepeat.bend) then runs the
-countdown, the 16-byte site copy and the duplicate guard on each
-remaining iteration. The duplicate branch continues without a token
-copy or another append. It discards the obsolete row and retains the
-text, revision and previous token. There is no eight-frame restriction
-on this run because the number of notes shown stays at one.
+countdown, the 16-byte site copy and the token guards on each remaining
+iteration. In addition to the skips allowed above, an older frame may
+repeat the token from frame `i` even with a different declaration.
+The duplicate branch continues without copying the token. For a
+different in-range token, the proof checks the 32-byte copy and
+compares both source and signed start with the main position. Each
+continue discards the obsolete row and retains the text, revision and
+previous token. The shown count stays at one however many frames
+remain. All visited frames must be in bounds.
 
 The `repeated` theorems use this induction at the `diagnose`, `cg_fail`,
 `cc_fail`, serial `cg_body_fail` and reporting `parse_error`,
 `parse_ns_error` and `parse_angle_end` handoffs.
 They include the formatter's ordinary input requirements and the
-recorder's position and capacity conditions. They do not handle multiple
-emissions or arbitrary mixtures of skips and repeats.
+recorder's position and capacity conditions. Multiple emissions remain
+outside these theorems.
+
+## From the eighth location call through recording
+
+[DiagnosticBoundary](../tests/DiagnosticBoundary.bend) starts with
+seven notes already shown. It assumes the live program, call token,
+remaining frame index, saved channels and frame, and the current
+message and revision. The bytes supplied to the theorem include the
+earlier notes and the heading, label and connector of the eighth.
+How those bytes were produced is outside this proof.
+
+Given the formatter's entry condition, `finished` appends the location
+computed from the program, advances the revision and takes the
+backedge with eight notes shown. The guard proof checks both sides of
+the cutoff. With seven shown, a positive signed frame count permits
+another visit. With eight shown, `eight` exits before any further row
+read even when the remaining count is positive. No condition on older
+frames is needed. The handoff checks the saved channels, frame and
+final revision. Under the recorder's ordinary position and space
+conditions, `recorded` proves the duplicate or new-row result for
+these exact bytes.
+
+## Eight consecutive emissions from entry
+
+[DiagnosticRun](../tests/DiagnosticRun.bend) proves a more specific
+case all the way from `diagnose_at` and from `diagnose`. Here the
+theorem constructs the message that reaches the eighth location call.
+
+* Any number of newer frames may be skipped before the first note.
+  The first emitting frame is at index `base + 7`. It can use any of
+  the covered labels including a quoted identifier.
+* Each of the next seven frames emits. Its token is in range, differs
+  from the previous emitting token and points away from the main
+  diagnostic in source or start. It meets the same declaration
+  conditions as the first frame. Each visit checks the signed
+  countdown and the bounds of its frame. Skips between these emissions
+  are outside this case.
+* The earlier `base` frames go unread. The theorem derives the count
+  of eight from the first emission and seven i64 increments. It uses
+  the cutoff and recording handoff above, without any condition on
+  these earlier rows.
+
+[DiagnosticSeries](../tests/DiagnosticSeries.bend) runs each later
+visit on the text, revision, count and previous token returned by its
+predecessor. The label and linked formatter together advance the
+revision six times for a quoted identifier and four times otherwise.
+Each formatter call has its own entry condition
+on the accumulated bytes. The recorder's position, row and capacity
+conditions apply to the final message. Only `diagnose` and
+`diagnose_at` have this specialized theorem deriving the final count.
+
+## Interleaved notes and skips
+
+The `mixed` theorem in [DiagnosticRun](../tests/DiagnosticRun.bend)
+starts at `diagnose_at` and allows skips before, between and after
+the emissions. Every note may use any of the covered labels.
+The `interleaved` theorems use this result at the same seven reporting
+handoffs as the one-note case above.
+
+The first label starts at revision one. The later labels start at the
+revision of the accumulated message, even across intervening skips.
+[DiagnosticValue](../tests/DiagnosticValue.bend) carries that arbitrary
+starting revision through the bounds checks, declaration lookup,
+token spelling and connector. It uses the same program and node table
+on each visit. A quoted identifier appends the heading, opening quote,
+token bytes, closing quote and connector. Function values and fallback
+labels append a heading, label and connector. The formatter adds the
+location in one more revision in either case.
+
+After the first emission at index `base + n`, the proof visits
+`n` frames in descending order. The first `Site` marker describes frame
+`base`, the next describes `base + 1`, and `All` marks every remaining
+index as emitting. [DiagnosticVisits](../tests/DiagnosticVisits.bend)
+checks each prediction against the source values. Each visit needs
+a positive signed countdown, room for another note and a frame in
+bounds. A predicted skip must satisfy the invalid-token, duplicate
+or main-position test. A predicted emission must pass all the token,
+declaration and formatter tests for the current text. The prediction
+determines only the expected output and its conditions. Target execution
+uses the jump depth from the actual token tests to choose between
+appending and continuing. The recording handoff checks the expected
+revision against the one left by this execution.
+
+The induction carries the resulting text, revision, count and last
+emitted token through every step. A duplicate of that token stays
+suppressed across skips, but becomes eligible after a different token
+emits. If `base` is zero, the countdown exits at exhaustion. Otherwise
+the entry condition requires the computed number shown to be eight,
+so no row of the unused prefix is read. In both cases the ordinary
+recorder conditions apply to the resulting text.
 
 ## Rechecking the recording paths and location call
 
@@ -524,10 +623,29 @@ token and with a valid token whose start and end are negative.
 The last emitting site is also tested after eleven skips. Processing
 that site as a further skip must fail the handoff proof. Repeated
 sites after emission are tested with a different declaration on older
-frames and an inactive frame after the top. Inverting the duplicate
-comparison or dropping the previous token from the live locals must
-fail the proof. Multiple emissions and the eight-note limit remain
-runtime controls.
+frames and an inactive frame after the top. A mixed case puts the
+named frame at index eight, after nine skips in visit order. Invalid
+tokens and main-position tokens separate the remaining duplicates.
+Inverting the duplicate comparison or dropping the previous token from
+the live locals must fail the proof. The test rechecks changes to the
+bounds, token copy, position comparisons and continue targets in the
+state after emission as well as before it. Stopping at seven, allowing
+a ninth note and handing off the wrong revision each fail a kernel
+check. Calls through the two code generators and the serial body
+reporter use chains of 7, 8, 9 and 17 emitting sites with a distinct
+label on the last allowed note. These calls are runtime controls for
+the eighth-note proof's initial state. The consecutive-emission tests
+from entry alternate real locations and `<source>` to check visit
+order. A separate kernel control changes the source count increment.
+All eight entry points also run through two to eight interleaved
+notes with skipped duplicate, invalid and main-position tokens.
+With eight notes the next eligible frame must go unread. A kernel
+control rejects a condition allowing unread frames with only seven
+notes shown. Another rejects a continue handled as a return from
+the formatter. The controls also mix struct, enum, function-value,
+plain identifier and fallback labels at two, seven and eight notes.
+Starting a later label from the shown count instead of the incoming
+message revision must break the proof.
 The location cases include a second source with a nonzero text start,
 an empty path at the end of the text and a token just after a newline.
 Changing the formatter's token table or its signed upper bound must
@@ -543,7 +661,9 @@ on the parallel path and check both reporting and duplicate suppression
 on the serial path. Changing an offset, the store value or the forwarded
 arguments must break a corresponding proof. Additional controls select
 a function value at the first and last nodes and require both loads,
-the exact kind comparison and the `named` flag update.
+the exact kind comparison and the `named` flag update. The tests
+change the three kind comparisons individually. They exercise the
+neighboring tags, zero and both signed i32 extremes on the real body.
 Identifier cases include empty slices at either boundary, the whole
 text and interior spans. Controls change the byte column, the signed
 guards, the view bounds and packing, the captured end field, the
