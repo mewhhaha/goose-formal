@@ -119,7 +119,7 @@ def check(folder):
         "check_resolve_component": json.loads(
             (source / "checker/resolve-component/conditions.json").read_bytes())[0]["requires"],
     }
-    reject_body_uses(folder, 25)
+    reject_body_uses(folder, 45)
     examples(ClosedBook((folder / "Proof.bendtt").read_text()))
     reject_wasm(folder, receipt, [
         ("allow negative pools", "20014200530d00", "20014200590d00"),

@@ -146,7 +146,7 @@ def check(folder):
     rules = {c["function"]: c["requires"] for c in receipt["contracts"]["calls"]}
     assert rules == {callee: json.loads(path.read_bytes())[0]["requires"]}
 
-    reject_body_uses(folder, {"check_flow_set": 45, "check_set_assigned": 9, "check_set_narrowed": 11}[name])
+    reject_body_uses(folder, {"check_flow_set": 65, "check_set_assigned": 10, "check_set_narrowed": 13}[name])
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
     changes = {
         "check_flow_set": [

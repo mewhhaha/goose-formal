@@ -1825,6 +1825,12 @@ def compiler_runtime(name, folder):
         elif name in ("parse_refresh", "parse_next", "parse_accept"):
             import parse_entries
             parse_entries.check(folder)
+        elif name == "life_reads_rehash":
+            import read_rehash
+            read_rehash.check(folder)
+        elif name == "life_list_rehash":
+            import list_rehash
+            list_rehash.check(folder)
         elif name == "life_nearest_recursive_slow":
             import nearest_frames
             nearest_frames.check(folder)
@@ -4803,12 +4809,6 @@ def agreed(work, index):
             raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in own:
             run("node", ROOT / "tests/wasm.mjs", folder)
-            if name == "life_reads_rehash":
-                import read_rehash
-                read_rehash.check(folder)
-            elif name == "life_list_rehash":
-                import list_rehash
-                list_rehash.check(folder)
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")

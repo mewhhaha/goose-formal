@@ -384,6 +384,12 @@ function last(fields) {
   return at
 }
 
+// Both rebuilds allocate at least 1,024 rows, even for these empty inputs.
+const EMPTY_REHASH = new Map([
+  ['life_reads_rehash', { p0: list([]), p1: list([]) }],
+  ['life_list_rehash', { p0: list([]), p1: 0n }],
+])
+
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
 class Layout {
   constructor(f, env) {
@@ -461,7 +467,8 @@ class Layout {
 
   /** Room for an array, more elements and the control block behind them. */
   pool(stride, elements, spare) {
-    const more = spare !== undefined && below(2) ? spare : stride === 1 ? 700 : 60
+    const rows = EMPTY_REHASH.has(this.f.name) ? 1024 : 60
+    const more = spare !== undefined && below(2) ? spare : stride === 1 ? 700 : rows
     const size = stride * ((elements.$ ? items(elements).length : 0) + more), at = this.take(size + 16)
     this.ends.set(Number(at), Number(at) + size)
     return at
@@ -1014,6 +1021,10 @@ const attempt = (f, action) => {
 let own = functions('functions.jsonl').filter(mine).flatMap(f => attempt(f, () => prepare(f)))
 for (let i = 0; i < 4 * same; i++) for (const f of own) if (!unknown[f.name]) attempt(f, () => record(compare(f, f.env, f.linked, '')))
 own = own.filter(f => !unknown[f.name])
+for (const f of own) if (EMPTY_REHASH.has(f.name)) {
+  const env = { ...f.env, ...EMPTY_REHASH.get(f.name) }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', `${f.name} must rebuild the empty table`)
+}
 const silent = own.filter(f => !answered.has(f.name)).map(f => f.name)
 if (own.length > 50) {
   const seen = new Set()

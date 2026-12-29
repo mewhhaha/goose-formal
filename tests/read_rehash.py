@@ -3,10 +3,16 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 
 from trusted import capture
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_body_uses, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from proof_terms import wrap
+from rehash_results import full, reject_result
+from stack_scan import table
+from step_entries import outcome
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = """struct Row { key: i32, next: i32 }
@@ -131,12 +137,81 @@ MUTATIONS = [
 ]
 
 
+def examples(book):
+    # A full answer includes 1,024 new heads. Use a short chain at each end.
+    mask = (1 << 64) - 1
+    empty = (1 << 32) - 1
+    enabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("True")))
+    disabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("False")))
+    policy = wrap("Semantics_3a_Exact")
+
+    def word(i):
+        return wrap("Semantics_3a_Good", wrap("Semantics_3a_Word", i & mask))
+
+    # Substitute a scalar length at the signed i32 boundary without allocating
+    # a two-billion-row input. Check the actual parameter and right operand.
+    entry = book.quote(book.invoke("Requires_3a_entry", ()))
+    assert entry == book.quote(wrap("Goose_3a_Binary", wrap("Semantics_3a_Lt"),
+        wrap("Goose_3a_Length", wrap("Goose_3a_Member", 0, 17)), wrap("Goose_3a_Power", 31)))
+    for n, want in [(0, enabled), ((1 << 31) - 1, enabled), (1 << 31, disabled), (1 << 32, disabled)]:
+        got = book.invoke("Semantics_3a_binary", (wrap("Semantics_3a_Lt"), policy, word(n),
+                                                   book.invoke("Semantics_3a_power", (31,))))
+        assert book.quote(got) == book.quote(want), n
+
+    # A zero or negative count must still reject an attempted bucket call.
+    rules = book.invoke("Requires_3a_rules", ())
+    frame = wrap("Goose_3a_Block", wrap("Goose_3a_Integer", 73))
+    guard = book.invoke("Contracts_3a_guard", (rules, 1, frame))
+    for n in (0, -1, 1, 1024, 1 << 31):
+        env = wrap("Goose_3a_Bind", 11, word(n), wrap("Goose_3a_EmptyEnv"))
+        got = book.invoke("Goose_3a_eval", (guard, env, policy))
+        assert book.quote(got) == book.quote(word(73) if n > 0 else wrap("Semantics_3a_Fault")), n
+
+    zero = (0, 0, 0, 47, 1)
+    last = (998, 7, (-9) & empty, 53, 0)
+    cases = [([], []), ([zero, zero], [(99,), (29,)]), ([last, zero, last], [(7,), (999,)])]
+    fuel, nodes, limit = book.fuel, book.nodes, sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(limit, 20000))
+        for rows, old in cases:
+            args = table(*rows), table(*old)
+            assert outcome(book, args, "Requires_3a_entry") == book.quote(enabled)
+            links, heads = [], [(empty,)] * 1024
+            for i, row in enumerate(rows):
+                slot = 0 if row == zero else 1023
+                links.append((*row[:3], *heads[slot], row[4]))
+                heads[slot] = (i,)
+            following = wrap("Semantics_3a_Field", 37, wrap("Semantics_3a_Table", table(*heads)),
+                             wrap("Semantics_3a_EmptyRecord"))
+            result = wrap("Semantics_3a_Field", 17, wrap("Semantics_3a_Table", table(*links)), following)
+            want = book.quote(wrap("Semantics_3a_Good", result))
+            for fn in ("Model.run", "Capture.tree", "guarded"):
+                book.fuel, book.nodes = fuel, nodes
+                if fn == "Model.run":
+                    got = book.quote(book.invoke("Model_3a_run", args))
+                else:
+                    got = outcome(book, args, "Capture_3a_tree", guard=fn == "guarded")
+                assert got == want, (rows, old, fn)
+    finally:
+        sys.setrecursionlimit(limit)
+    print("Checked read rehash bounds, bucket calls and full rebuilt tables")
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
-    assert receipt["partial"] and "total" not in receipt["checks"]
+    full(receipt)
+    assert "calls" in receipt["checks"]
+    examples(ClosedBook((folder / "Proof.bendtt").read_text(), budget=4))
     shifts()
     readers()
     controls(folder, receipt["wasm"])
+    reject_body_uses(folder, 41)
+    reject_result(folder, "ReadBuckets_3a_saved", "ReadBuckets_3a_Trace", [
+        ("prior head", "ReadBuckets_3a_first x2 x6", "ReadBuckets_3a_first x2 x4"),
+        ("bucket head", "Semantics_3a_replaced x2 x6 (.Zero, ()) x4",
+         "Semantics_3a_replaced x2 x6 (.Zero, ()) x6"),
+        ("link bound", "Nat.is__lt x6 x3", "Nat.is__lt x6 x4"),
+    ])
     # The proof executes the initial instructions and exposes the first
     # loop with a symbolic budget, including the rest of the machine code.
     reject_wasm(folder, receipt, MUTATIONS, "BACKEND.runs_started")

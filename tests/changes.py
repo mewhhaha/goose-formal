@@ -147,11 +147,9 @@ def reject_body_uses(folder, count):
         node = by_id[ident]
         if node["kind"] in (17, 20, 21, 48):
             edits.append((ir["nodes"][ident], "symbol", -1))
-        if node["kind"] in (11, 19, 20, 26, 33):
-            pending.append(node["first"])
-        if node["kind"] in (10, 19, 20, 21, 22, 27, 28, 36, 48):
-            pending.extend((node["left"], node["right"], node["third"]))
-        pending.append(node["next"])
+        # Follow every syntax link, including loop bodies, ranges and
+        # expressions under a cast. The symbol is a separate reference.
+        pending.extend((node["first"], node["left"], node["right"], node["third"], node["next"]))
     assert len(edits) == count
     reject_ir(ir, root, edits, general=original.evidence.get("general", False), known=dict(original.order))
 

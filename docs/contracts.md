@@ -3234,6 +3234,43 @@ keeps the epoch, row count and every column except `chain_epoch` and
 `chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
 answer and all returned rows.
 
+### Rebuilding lifetime read buckets
+
+[`life_reads_rehash`](../examples/lifetimes/reads-rehash/conditions.json)
+requires fewer than `2^31` reads. This keeps the scan indices within
+signed 32-bit links. The original heads and links may be stale.
+The sizing loop starts at 1,024 and doubles while twice its value
+fits in the number of reads. The [proof](../src/ReadCapacity.bend)
+keeps the result positive and within a u32.
+
+Every call to [`life_read_bucket`](../examples/buckets/read_index/conditions.json)
+has a positive count. The [trace](../src/ReadBuckets.bend) records
+the bucket for each row, the old head stored in its link and the new
+head. Reads sharing a bucket are linked newest first.
+The [theorem](../examples/lifetimes/reads-rehash/LAWS.bend) determines
+both resulting tables, including the empty heads.
+
+### Rebuilding lifetime list slots
+
+For [`life_list_rehash`](../examples/lifetimes/list-rehash/conditions.json),
+let `N` be the original number of slots and `c` the saved list count.
+The guard requires `N < 2^32`, `c ≤ N` and `c + 1 < 2^30`. The
+[sizing loop](../src/ListCapacity.bend) doubles from 1,024 until the
+size exceeds `2 * (c + 1)`. The guard also bounds the number of rows
+with a nonnegative `set` by `max(1024, 2 * (c + 1))`. This is a
+sufficient bound and can exclude some tables that would fit after
+rounding the size up to a power of two.
+
+The count need not match the number of live rows. For example, 1,025
+old slots with a zero count fit if at least one slot is vacant. The
+[copy proof](../src/ListCopy.bend) counts visits and writes separately.
+Each write increases the number of occupied slots in any
+[circular interval](../src/ListWindow.bend) of at most one revolution
+by at most one. After `j` writes, the next live row finds room in its
+first `j + 1` probes. This also fits the original scan's loop budget.
+The [result](../examples/lifetimes/list-rehash/LAWS.bend) gives the
+entire table and preserves the saved count.
+
 ### Comparing two node paths
 
 [`life_same_path`](../examples/loops/life_same_path.json) follows unary
