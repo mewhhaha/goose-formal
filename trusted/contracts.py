@@ -14,6 +14,9 @@ from .capture import packed_bytes, projected_records, record_positions, slice_ta
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
 SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 7: "word", 8: "word", 9: "word"}
+# A projected row can carry a signed byte unchanged between two
+# tables. This does not give the contract language signed-byte arithmetic.
+COLUMN_DOMAINS = {**SCALAR_DOMAINS, 2: "i8"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 
@@ -812,6 +815,7 @@ def condition(expr, args):
             column = (*expr[1][1:], expr[3])
             require(column in args, f"unknown or unobserved column {expr[3]!r}")
             domain, ordinal = args[column]
+        require(domain != "i8", "cell cannot read a copied signed byte")
         kind, key = condition(expr[2], args)
         # An unsigned column can hold an index as well.
         indirect = kind == "word" and isinstance(expr[2], list) and expr[2][0] == "cell"
@@ -1159,7 +1163,7 @@ def argument_types(fn, params, capture):
             continue  # This table has no input of its own. Conditions name the field of the record.
         args[param["name"]] = (kind, param["slot"])
         for col in table["columns"] if table else []:
-            args[(param["name"], col.get("name", "value"))] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+            args[(param["name"], col.get("name", "value"))] = (COLUMN_DOMAINS[col["type"]], col["ordinal"])
         if position in records and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
@@ -1175,7 +1179,7 @@ def argument_types(fn, params, capture):
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")
-                    args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+                    args[key] = (COLUMN_DOMAINS[col["type"]], col["ordinal"])
                     # The width cache distinguishes u32 from other unsigned columns.
                     args[(*key, None)] = col["type"]
     for flag in capture.get("globals", []):

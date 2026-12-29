@@ -1799,6 +1799,15 @@ def compiler_runtime(name, folder):
                       "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms"):
             import record_entries
             record_entries.check(folder)
+        elif name == "life_root_relation":
+            import root_relations
+            root_relations.check(folder)
+        elif name == "life_same_path":
+            import paired_paths
+            paired_paths.check(folder)
+        elif name == "life_par_vis_mark":
+            import page_marks
+            page_marks.check(folder)
         elif name == "lin_fresh_remove":
             import fresh_remove
             fresh_remove.check(folder)
@@ -1814,13 +1823,19 @@ def compiler_runtime(name, folder):
         elif name in ("life_summary_insert", "life_depth_note"):
             import lifetime_entries
             lifetime_entries.check(folder)
-        elif name in ("cg_inline_argument", "cg_callback_expression", "cg_named_result",
+        elif name in ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cg_named_result",
                       "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration"):
             import node_origins
             node_origins.check(folder)
         elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):
             import operation_entries
             operation_entries.check(folder)
+        elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed"):
+            import flow_entries
+            flow_entries.check(folder)
+        elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target"):
+            import channel_entries
+            channel_entries.check(folder)
         elif name in ("cg_image_owner", "cg_region_value"):
             import image_owner
             image_owner.check(folder)

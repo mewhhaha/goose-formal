@@ -1703,12 +1703,15 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
   const span = name === "cg_emit_in_span";
-  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
+  const channelTarget = name === "cc_channel_target";
+  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding" || channelTarget;
   const epochs = name === "life_bump_gval_cell";
   const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
   const helper = !partial && name === "cc_helper_indirect";
   const frameCaller = !partial && (name === "cc_indirect" || helper);
   const imageCaller = !partial && (name === "cg_image_owner" || name === "cg_region_value");
+  const tupleCaller = !partial && name === "cc_tuple_channels";
+  const layoutCaller = frameCaller || imageCaller || tupleCaller;
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
   if (attaches) counts.cycles = 0;
@@ -1720,7 +1723,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   // The first three queries can each stop a large frame from being passed
   // indirectly. The last query can require it even at exactly 4096.
   if (helper) frames.push([4097n, 0, "image"], [4097n, 0, "self"], [4097n, 0, "tail"], [4096n, 1, "relative"]);
-  if (frameCaller || widthCaller || imageCaller) counts.unmodeled = 0;
+  if (layoutCaller || widthCaller) counts.unmodeled = 0;
   if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
@@ -1895,8 +1898,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       if (!outside) outcomes.add(diff === 0n ? "equal" : "range");
     }
     if (serialWriter) {
-      const increments = name === "cc_run_writer" ? 2n : args[1] > 0n ? 1n : 0n;
-      outside ||= model[0].serial + increments >= 1n << 63n;
+      const increments = name === "cc_run_writer" ? 2n : channelTarget || args[1] > 0n ? 1n : 0n;
+      outside ||= model[channelTarget ? 1 : 0].serial + increments >= 1n << 63n;
     }
     if (epochs) {
       const [{discovery, gcell_val_epoch, gcell_any_val_epoch}] = model;
@@ -1951,7 +1954,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // Omitted layouts and the width model's traversal limits say
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
-      if ((frameCaller || imageCaller) && error instanceof FrameLimit) { counts.unmodeled++; continue; }
+      if (layoutCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
       if ((summary || attaches) && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
@@ -2016,9 +2019,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
   if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);
   if (attaches) assert(counts.cycles > 0 && counts.faults > 0);
-  if (imageCaller) assert(counts.unmodeled > 0);
+  if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
-  const indexed = linked || imageCaller || attaches || summary || undo || parameterUse || name === "life_depth_note" ||
+  const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
+  const indexed = linked || imageCaller || tupleCaller || flowWriter || name === "cc_stage_leave" ||
+    attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
                              "parse_refresh", "parse_next", "parse_accept"].includes(name);

@@ -53,8 +53,8 @@ def rank_tests(condition):
                 yield from rank_tests(part)
 
 
-def terms(t):
-    """The different subterms that do not mention the variable of a waiting continuation.
+def terms(t, *, continuations=False):
+    """The distinct subterms, skipping the scopes of waiting continuations by default.
 
     Terms share their arguments, so this visits each one once.
     """
@@ -65,7 +65,7 @@ def terms(t):
             continue
         seen.add(t)
         yield t
-        if t.name not in ("#", FUNCTION):
+        if t.name != "#" and (continuations or t.name != FUNCTION):
             waiting.extend(reversed(t.args))
 
 
@@ -357,11 +357,14 @@ class Facts(dict):
 
 
 class Search:
-    def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False, probe=False):
+    def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False,
+                 probe=False, flag_stores=False):
         self.probe = probe
+        self.flag_stores = flag_stores
         # A chain of ranked calls repeats the previous answers inside
         # the tests and both continuations of every later call.
-        self.compact = probe or (prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
+        self.compact = probe or flag_stores or (
+            prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
         self.path = []
         self.share_records = share_records
         # A store can bring back a test that the path has already
@@ -614,6 +617,26 @@ class Search:
                    if t.name == "Semantics_3a_answer__bit" and t.args[0].name == "Semantics_3a_left__part" and t.args[0].args[0] in records}
         # The call that no other one of them comes before.
         return next((t for call, t in answers.items() if not any(other != call and other in terms(call) for other in answers)), None)
+
+    def written_flag(self, data):
+        """Keep an assignment bit as one word instead of duplicating the remaining path."""
+        if not self.flag_stores:
+            return
+
+        def word(n):
+            return Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (n,)),))
+
+        one, zero = Term("#", (1,)), Term("#", (0,))
+        encoded = word(one), word(zero)
+        for t in (t for arg in data for t in terms(arg)):
+            if t.name != "Semantics_3a_choose" or t.args[1:] != encoded:
+                continue
+            test = t.args[0]
+            if test.name == ".Semantics_3a_Good" and test.args[0].name == ".Semantics_3a_Bit":
+                value = test.args[0].args[0]
+                self.used_guards.add("written-flag")
+                result = word(Term("Bool.pick", (Term("Nat"), value, one, zero)))
+                return t, result, f"written_flag({self.spell(value)})"
 
     def compared_flags(self, data):
         if self.prefix != "post":
@@ -1404,7 +1427,8 @@ class Search:
         """Add the proof of a goal, and give its name and its arguments before and after the facts."""
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data)
+        aligned = (self.written_flag(data) or self.byte_read(data) or self.row_edit(data) or self.read_back(data)
+                   or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data))
         # Equal numbers in the questions to a callee make them the same question.
         aligned = aligned or self.literal_number(data, only=("Signed_3a_compare",))
         if not flags and not aligned:
@@ -1490,6 +1514,13 @@ class Search:
             return name, args, [self.spell(pivot), *(["{==}"] if kept or floor else [])]
 
 
+WRITTEN_FLAG = """def written_flag(+b: Bool) ->
+  {S.word(Bool.pick(Nat,b,1n,0n)) == S.choose(S.bit(b),S.word(1n),S.word(0n)) : S.Value}:
+  match b:
+    case True{}: {==}
+    case False{}: {==}"""
+
+
 SIGN = """def signs(+below: Bool, +x: Nat) -> {Bool.pick(Cmp,below,LT{},Nat.cmp(x,0n)) == Z.order(below,False{},x,0n) : Cmp}:
   match below:
     case True{}: {==}
@@ -1542,6 +1573,12 @@ def edits_table(capture):
 def stepwise(capture):
     """A function that was read one statement at a time, with the callees that write its record."""
     return bool(capture.emission and capture.emission.get("procedure"))
+
+
+def copies_flags(capture):
+    """A row copies several Boolean fields before the same record is revised."""
+    return (any("G.Revise{" in body for body in capture.definitions)
+            and sum(body.count("G.RowCell{G.If{") for body in capture.definitions) > 1)
 
 
 def fits_table(emission):
@@ -1696,7 +1733,8 @@ def execution(book, capture, wasm, target, *, compact=False):
         vs = re.findall(r"(\w+): ", stated[1])
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence))
+                     remember=writes_record(capture), share_records=compact, probe=vector_probe(capture.evidence),
+                     flag_stores=stepwise(capture) and copies_flags(capture))
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
@@ -1755,6 +1793,8 @@ def execution(book, capture, wasm, target, *, compact=False):
     if stepwise(capture):
         start += "import ./ProcedureRun.bend as P\n"
     start += lemmas_of(machine.used_guards)
+    if "written-flag" in machine.used_guards:
+        start += "\n" + WRITTEN_FLAG
     script = "\n\n".join([start, *machine.definitions, *machine.helpers,
                           f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
     if compact:
@@ -1781,12 +1821,16 @@ def agreement(book, capture, target, wasm):
         book, capture, wasm, target, compact=revises_many(capture) and not wasm["procedure"]["depth"]) if target else None
 
 
-def keep_probe_tests(book, contracts):
+def keep_entry_tests(book, contracts, *, ranks=None):
+    """Leave a shared recursive check intact when caller and callee use the same test."""
     # A probe enters the slot table only on the fallback path.
     # Keep its power-of-two and vacancy tests together.
     if any(isinstance(rule["requires"], list) and rule["requires"][:1] == ["linear-table"]
            for rule in contracts.scope["calls"]):
         book.opaque.add("Semantics_3a_ready")
+    for rule in contracts.scope["calls"]:
+        tests = rank_tests(rule["requires"])
+        book.opaque.update(term for term in tests if ranks is None or term in ranks)
 
 
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
@@ -1829,9 +1873,7 @@ import ./Assume.bend as U
     actual = evaluate(tree)
     if entry:
         if capture.known:
-            keep_probe_tests(book, contracts)
-            for rule in contracts.scope["calls"]:
-                book.opaque.update(rank_tests(rule["requires"]))
+            keep_entry_tests(book, contracts)
         guard = evaluate(book.invoke("Requires_3a_entry", ()))
         repeat += f"  +env = C.inputs({args})\n"
 
@@ -1851,7 +1893,10 @@ import ./Assume.bend as U
     stores = '"after-i32-store"' in requires
     sample = proof_builders.example(capture) if stores and capture.known else None
     probe = vector_probe(capture.evidence) or sample is not None
-    total = Search(book, params, "total", capture.predicate, remember, probe=probe)
+    # An undo row copies the old flags before stores of the new ones.
+    # Splitting on every encoding repeats the bounds and call proofs.
+    flag_stores = remember and copies_flags(capture)
+    total = Search(book, params, "total", capture.predicate, remember, probe=probe, flag_stores=flag_stores)
     partial = stores or '"defined"' in requires
     direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
     if direct:
@@ -1903,7 +1948,7 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls", remember=remember, probe=probe)
+        check = Search(book, params, "calls", remember=remember, probe=probe, flag_stores=flag_stores)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -1957,6 +2002,8 @@ import ./Assume.bend as U
         script[0] += "import ./Appended.bend as Appended\n"
     if "constant" in guards:
         script[0] += "import ./ConstantCall.bend as Constant\n"
+    if "written-flag" in guards:
+        script.insert(1, WRITTEN_FLAG)
     if target and not remember:
         # A query has proved its source obligations. Comparing both
         # interpreters evaluates the source again under modular arithmetic.

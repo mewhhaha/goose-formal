@@ -163,6 +163,22 @@ def thread_answer(tables, start, answer):
 
 def inputs(name):
     empty = wrap("Semantics_3a_EmptyRecord")
+    if name == "node_layout_aux":
+        wide = -(1 << 31)
+        # Ordinary signed offsets need neither an ID nor an extra.
+        for value in (wide + 1, -7, -1, 0, 1, (1 << 31) - 1):
+            for i in (-1, 0, 8):
+                yield (table(), table(), table(), i & MASK, value & I32, empty), value & MASK
+        for i, direct, extras, answer in (
+            (-1, [1], [4], None), (1, [1], [4], None), (0, [], [9], None),
+            (0, [0], [9], None), (0, [I32], [9], None), (0, [1 << 31], [9], None),
+            (0, [1], [], None), (0, [2], [4], None), (0, [1], [-1], MASK),
+            (1, [2, 1], [0, 9], 0), (1, [0, 2], [5, 1 << 40], 1 << 40),
+            (0, [2], [7, -(1 << 40)], (-1 << 40) & MASK),
+        ):
+            rows = table(*[(0, 1, 2, 3, 4, 5, n) for n in extras])
+            yield (table(), table(*[(e,) for e in direct]), rows, i & MASK, wide & I32, empty), answer
+        return
     if name in ("thread_queue_declaration", "cc_queue_declaration"):
         for i, nodes, direct, extras, answer in declarations():
             start = i & MASK
@@ -252,7 +268,7 @@ def check_source(folder):
     assert original.modules()["Capture.bend"] == (folder / "Capture.bend").read_text()
     # Corrupt each operator and index in the caller and its inlined helpers.
     edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (19, 22)]
-    counts = {"cg_inline_argument": 34, "cg_callback_expression": 45,
+    counts = {"node_layout_aux": 24, "cg_inline_argument": 34, "cg_callback_expression": 45,
               "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
               "thread_queue_declaration": 32, "cc_queue_declaration": 32}
     assert len(edits) == counts[name]
@@ -281,6 +297,11 @@ def check(folder):
         rule, = rules
         assert rule["function"] == "thread_queue_declaration"
         assert rule["requires"] == receipt["contracts"]["entry"]["requires"]
+    elif name == "node_layout_aux":
+        path = Path(__file__).resolve().parents[1] / "examples/tables/probe/requires.json"
+        rule, = rules
+        assert rule["function"] == "node_extra_slot"
+        assert rule["requires"] == json.loads(path.read_bytes())[0]["requires"]
     else:
         calls = {rule["function"]: rule["requires"] for rule in rules}
         accessor = {"cc_has_capture": "node_captures", "cg_named_result": "node_named_results"}
@@ -293,6 +314,13 @@ def check(folder):
     check_source(folder)
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
     changes = {
+        "node_layout_aux": [
+            ("use the next offset as the sentinel", "42808080807851", "42818080807851"),
+            ("swap the wide and narrow cases", "8078510d00", "8078520d00"),
+            ("compare without sign extension", "2002ac4280", "2002ad4280"),
+            ("return a zero-extended offset", "2002ac2103", "2002ad2103"),
+            ("read the previous field of the extra", "41186a410810fd17", "41106a410810fd17"),
+        ],
         "cg_inline_argument": [
             ("skip node zero", "590d0041", "550d0041"),
             ("test for a block", "420a51047f", "420b51047f"),
@@ -335,6 +363,6 @@ def check(folder):
             ("ignore the returned declaration", "21020c000b20020b", "21020c000b20010b"),
         ],
     }
-    direct = ("cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
+    direct = ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
     goal = "Target.execution" if name in direct else "runs*"
     reject_wasm(folder, receipt, changes[name], goal=goal)
