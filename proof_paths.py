@@ -2063,13 +2063,16 @@ import ./Assume.bend as U
     # An undo row copies the old flags before stores of the new ones.
     # Splitting on every encoding repeats the bounds and call proofs.
     flag_stores = remember and copies_flags(capture)
-    # Branches that emit different constants repeat the same prefix
-    # when checking a later call. Name the intermediate byte buffers.
-    share_updates = stepwise(capture) and requires.count('"after-push"') > 1
+    # Even a single literal copy can put the same buffer into several
+    # later calls. Share it in the source witness and the call guards.
+    share_updates = stepwise(capture) and '"after-push"' in requires
+    # With several pushes, the machine comparison also repeats the
+    # prefix across branches that emit different constants.
+    repeated = share_updates and requires.count('"after-push"') > 1
     # Four or more calls interleaved with these pushes can copy the
     # accumulated buffer at each subsequent use. Prove the entry once
     # per binding and check the compiled run one section at a time.
-    staged_updates = share_updates and requires.count('"after"') >= 4
+    staged_updates = repeated and requires.count('"after"') >= 4
     total = Search(book, params, "total", capture.predicate, remember, probe=probe,
                    flag_stores=flag_stores, share_updates=share_updates)
     partial = stores or '"defined"' in requires
@@ -2185,7 +2188,7 @@ import ./Assume.bend as U
         # interpreters evaluates the source again under modular arithmetic.
         # Give this phase one more reduction budget. Writers already have ten.
         book.allow()
-    backend = execution(book, capture, wasm, target, compact=staged_updates, share_updates=share_updates) if target else None
+    backend = execution(book, capture, wasm, target, compact=staged_updates, share_updates=repeated) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     return "\n\n".join(dict.fromkeys(script)) + "\n", backend
 

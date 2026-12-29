@@ -2252,6 +2252,11 @@ def returned_cells(data: Slot, +i: Nat) -> Slot:
     case Cell{at,value,rest}: Entry{at,i,value,returned_cells(rest,1n+i)}
     case _: Unknown{}
 
+def copy_view(dst: Slot, view: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match dst view:
+    case Frame{at} Packed{ptr,size,xs}: write_frame(st,xs,at,ls,s)
+    case _ _: Trap{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case RowArgument{size,values} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{0n,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
@@ -2306,6 +2311,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       source = Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
       fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),source)
       Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),table_copy(prefix,suffix,copy_to_frontier(dst,pos,flow)),Trap{}}
+    # The code can initialize its private frame from an immutable data
+    # segment. The input must supply exactly this address and byte count.
+    case Static{a,b,c} Writing{sp,prefix,suffix,len,cursor,cap,Area{top,mem,Unknown{}}} width:
+      +ls = ls
+      st : State = Writing{sp,prefix,suffix,len,cursor,cap,Area{top,mem,Unknown{}}}
+      copy_view(dst,read_view(ls,a,b,c,width),ls,s,st)
     case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 

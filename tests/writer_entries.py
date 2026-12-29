@@ -271,6 +271,24 @@ def fixes():
     yield case(1, 1, True, helper=20000)
 
 
+def messages():
+    for position in range(3):
+        for slot in SLOTS:
+            for wide in (False, True):
+                values = [5, 6, 7]
+                values[position] = slot
+                data, length, cursor = values
+                b = Body()
+                for index in (cursor, data, length):
+                    b.access(index)
+                b.data += b"\xfc\x0a\0\0"
+                b.access(cursor)
+                b.access(length)
+                b.write("op", (buffer(b.data), word(106), bit(wide)), ())
+                b.access(cursor, "set")
+                yield b.case([n & MINUS_ONE for n in values], ["get", "set", "op"], wide=wide)
+
+
 def examples(book, name):
     cases = {
         "cg_index_add_scaled": scaled,
@@ -281,6 +299,7 @@ def examples(book, name):
         "cg_wire_add_i64": wire,
         "wB_slice_repoint": repoint,
         "cg_sp_call_fix": fixes,
+        "cg_message_bytes": messages,
     }[name]
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
@@ -358,6 +377,63 @@ def shared_prefixes():
         normal = left
     assert normal == literal
 
+def literal_image(folder, receipt):
+    """The quoted frame bytes must still agree with the module's active segments."""
+    from trusted.layout import audit_layout
+    functions = json.loads((folder / "capture.json").read_bytes())["functions"]
+    module = (folder / "Module.wasm").read_bytes()
+    target = receipt["wasm"]
+    view, = target["static_views"]
+    assert view["bytes"] == [252, 10, 0, 0]
+    audit_layout(module, target, functions)
+    for wrong in (dict(view, bytes=[252, 11, 0, 0]), dict(view, address=view["address"] + 1)):
+        try:
+            audit_layout(module, dict(target, static_views=[wrong]), functions)
+        except ValueError as error:
+            assert "saved byte view" in str(error) or "absent from active segments" in str(error)
+        else:
+            raise AssertionError("accepted changed memory.copy bytes")
+
+
+def private_copy(book):
+    """The image must cover this exact copy and the destination must fit in the frame."""
+    def wasm(name, *args):
+        return wrap("Wasm_3a_" + name, *args)
+
+    def state(memory):
+        area = wasm("Area", 5, memory, wasm("Unknown"))
+        return wasm("Writing", wasm("Saved"), rows(3), rows(4), 2, 1, 7, area)
+
+    initial = wasm("SetAt", 0, wasm("Small", 36), wasm("BaseLocals"))
+    stack = wasm("Push", wasm("Long", 123), wasm("EmptyStack"))
+    payload = (252, 10, 0, 0)
+    old = wasm("BaseLocals")
+    view = wasm("ImageAt", 4, 7, 5, 63, rows(*payload), old)
+    local = wasm("SetAt", 1, wasm("Long", 5), view)
+    trap = wasm("Trap")
+
+    def copy(dst, *, source=(4, 7, 5), length=4, saved=local):
+        args = (wasm("Static", *source), state(initial), length, dst, saved, stack)
+        return book.quote(book.invoke("Wasm_3a_transfer", args))
+
+    def expected(at, fits):
+        memory = initial
+        for offset, byte in enumerate(payload, at):
+            memory = wasm("SetAt", offset, wasm("Small", byte), memory)
+        after = wasm("Run", local, stack, state(memory))
+        return book.quote(wasm("Fork", flag(fits), after, trap))
+
+    target = wasm("Frame", 1)
+    assert copy(target) == expected(1, True)
+    assert copy(wasm("Frame", 2)) == expected(2, False)
+    assert copy(wasm("Small", 1)) == book.quote(trap)
+    assert copy(target, saved=old) == book.quote(trap)
+    for address in ((3, 7, 5), (4, 6, 5), (4, 7, 4)):
+        assert copy(target, source=address) == book.quote(trap)
+    for size in (0, 3, 5):
+        assert copy(target, length=size) == book.quote(trap)
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
@@ -371,6 +447,7 @@ def check(folder):
         "cg_wire_add_i64": (17, {"cg_get", "cg_set", "wb_signed_op"}),
         "wB_slice_repoint": (37, {"cg_get", "wb_signed_op", "wb_u"}),
         "cg_sp_call_fix": (51, {"cg_get", "wb_signed_op", "wb_u"}),
+        "cg_message_bytes": (35, {"cg_get", "wa_op", "cg_set"}),
     }[name]
     assert set(receipt["known"]) == known
     # Match the preconditions of the fully checked callees, including
@@ -389,8 +466,24 @@ def check(folder):
     if name == "cg_sp_call_fix":
         shared_prefixes()
     reject_body_uses(folder, count)
-    examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
+    book = ClosedBook((folder / "Proof.bendtt").read_text())
+    if name == "cg_message_bytes":
+        literal_image(folder, receipt)
+        private_copy(book)
+    examples(book, name)
     changes = {
+        "cg_message_bytes": [
+            ("write the initial cursor", "02402000200110e50e", "02402000200110e60e"),
+            ("read the first object for data", "2002411010fd17410810fd17", "2000411010fd17410810fd17"),
+            ("move the length field", "29030010e50e20002002411010fd174108", "29030010e50e20002002411010fd174104"),
+            ("read the neighboring four bytes", "41848705", "41858705"),
+            ("copy only three literal bytes", "4104fc0a0000", "4103fc0a0000"),
+            ("lose the second cursor", "0b20002001", "0b20004200"),
+            ("use data again instead of length", "200110e50e20002002411010fd1741086a", "200110e50e20002002411010fd1741006a"),
+            ("emit to a neighboring field", "41056a410410fd17410410fd1728020042ea00", "41066a410410fd17410410fd1728020042ea00"),
+            ("change addition to subtraction", "42ea0010eb0e", "42eb0010eb0e"),
+            ("read instead of saving the advanced cursor", "10e60e0b", "10e50e0b"),
+        ],
         "cg_index_add_scaled": [
             ("read the scale as the index", "200110e50e", "200210e50e"),
             ("skip scaling in wide mode", "0d0042a701", "0d0242a701"),
@@ -468,5 +561,5 @@ def check(folder):
             ("use the checked helper for an unchecked call", "41fc036a", "41d4046a"),
         ],
     }
-    goal = "BACKEND.same" if name in ("cg_sp_resolve_params", "cg_sp_call_fix") else "BACKEND.ran"
+    goal = "BACKEND.same" if name in ("cg_sp_resolve_params", "cg_sp_call_fix", "cg_message_bytes") else "BACKEND.ran"
     reject_wasm(folder, receipt, changes[name], goal=goal)
