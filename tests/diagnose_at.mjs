@@ -41,7 +41,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let runs = 0, traps = 0, spanTraps = 0;
+let runs = 0, traps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
@@ -137,7 +137,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     bytes.writeBigUInt64LE(slice(cursor, size), receiver + 24);
     for (let i = 0; i < size; i++) {
       const current = token === BigInt(i);
-      bytes[cursor + i * 32 + 30] = current ? kind : 0;
+      bytes[cursor + i * 32 + 30] = failure.kinds ? failure.kinds[i] : current ? kind : 0;
       bytes[cursor + i * 32 + 31] = current ? flags : 1;
     }
     if (failure.cached !== undefined) {
@@ -180,11 +180,41 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (failure?.fn === u) {
     if (failure.cached === 40 || failure.half || failure.cached === 44) {
       if (failure.cached === 40 || failure.half) {
-        // A runtime control only. parse_next consumes one token here.
-        assert(token === 0n && failure.end === 2n && failure.size === 2);
+        const next = BigInt.asIntN(64, token + 1n);
         expected[receiver + 37] = 0;
-        expected.writeBigInt64LE(1n, receiver + 8);
-        expected[receiver + 32] = 0;
+        if (failure.badCurrent) {
+          // No advance, no publication. Only the half-angle flag
+          // can change before the old row fails the slice check.
+          assert.throws(report, error => error === aborted);
+          assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+          assert(bytes.equals(expected), "wrong cursor at failed refresh entry");
+          currentTraps++;
+          return;
+        }
+        if (failure.badIndex) {
+          // The cursor moves before the row bound is checked. Neither
+          // a failed read nor the cache write can reach the reporter.
+          expected.writeBigInt64LE(next, receiver + 8);
+          assert.throws(report, error => error === aborted);
+          assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+          assert(bytes.equals(expected), "wrong cursor at failed consume");
+          advanceTraps++;
+          return;
+        }
+        if (failure.badReload) {
+          // Refresh keeps scanning in locals. A failed subsequent read
+          // leaves the first invalid index and byte in the cursor.
+          expected.writeBigInt64LE(next, receiver + 8);
+          expected[receiver + 32] = 255;
+          assert.throws(report, error => error === aborted);
+          assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+          assert(bytes.equals(expected), "published an incomplete refresh");
+          reloadTraps++;
+          return;
+        }
+        const [index, kind] = failure.refresh ?? [next, failure.kinds[Number(next)]];
+        expected.writeBigInt64LE(index, receiver + 8);
+        expected[receiver + 32] = kind;
       } else expected[receiver + 37] = 1;
       report();
       assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
@@ -530,9 +560,55 @@ for (const before of [false, true]) {
     run(0n, delimiter, 0n, [], 0, false, -1n, { ...input, kind: 0 });
   }
   run(0n, delimiter, -1n, [], 0, false, -1n, { ...ordinary, cached: 44, size: 0 });
-  run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 40 });
-  run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 44, half: true });
+  // The pending half wins even when the ordinary cache disagrees.
+  for (const [cached, half] of [[40, false], [44, true], [39, true], [255, true]]) {
+    const take = (token, kinds, options = {}) =>
+      run(0n, delimiter, token, [], 0, false, -1n, {
+        ...ordinary, half, cached, kinds, size: kinds.length, end: BigInt(kinds.length), ...options
+      });
+    take(0n, [31, 0]);
+    take(1n, [31, 32, 254], { tentative: true });
+    take(-1n, [42, 43]);
+    // When the old index and the signed successor both reach the
+    // limit, refresh sets EOF without reading any row. The original
+    // index must survive, even outside the physical slice.
+    take(0n, [], { refresh: [0n, 0] });
+    take(2n, [31], { tentative: true, refresh: [2n, 0] });
+    take(-2n, [], { end: -3n, refresh: [-2n, 0] });
+    take(0x7fffffffffffffffn, [], { end: -0x8000000000000000n, refresh: [0x7fffffffffffffffn, 0] });
+    // With only the successor at the limit, the old row is still
+    // read. Either loop test can exit. A final invalid byte is retained.
+    take(0n, [31], { refresh: [0n, 31] });
+    take(0n, [255], { refresh: [0n, 255] });
+    take(1n, [31, 0], { tentative: true, refresh: [1n, 0] });
+    take(1n, [31, 255, 7], { end: 2n, refresh: [1n, 255] });
+    take(0n, [], { end: 1n, badCurrent: true });
+    take(1n, [31], { end: 2n, tentative: true, badCurrent: true });
+    take(-1n, [31], { end: 0n, badCurrent: true });
+    take(-0x8000000000000000n, [], { end: -0x7fffffffffffffffn, badCurrent: true });
+    // Retry an invalid successor. The signed end can prevent a load
+    // even when a valid row physically follows the last invalid one.
+    take(0n, [31, 255, 255, 46], { refresh: [3n, 46] });
+    for (const n of [1, 2, 3, 17, 64]) {
+      const bad = Array(n).fill(255);
+      take(0n, [31, ...bad, 46, 99], { refresh: [BigInt(n + 1), 46] });
+      take(0n, [31, ...bad], { refresh: [BigInt(n), 255] });
+      take(0n, [31, ...bad, 7], { end: BigInt(n + 1), refresh: [BigInt(n), 255] });
+      take(-1n, [...bad, 0, 7], { tentative: true, refresh: [BigInt(n), 0] });
+      take(0n, [31, ...bad], { end: BigInt(n + 2), badReload: true });
+    }
+    take(0n, [31], { end: 2n, badIndex: true });
+    take(2n, [31, 32], { end: 4n, badIndex: true });
+    take(-2n, [31], { tentative: true, badIndex: true });
+    take(0x7fffffffffffffffn, [31], { badIndex: true });
+  }
 }
+assert.equal(currentTraps, 32);
+console.log("parse_angle_end traps on missing current rows", currentTraps);
+assert.equal(reloadTraps, 40);
+console.log("parse_angle_end traps on short refresh slices", reloadTraps);
+assert.equal(advanceTraps, 32);
+console.log("parse_angle_end traps on bad next indices", advanceTraps);
 assert.equal(spanTraps, 8);
 console.log("parse_ns_error traps on malformed name spans", spanTraps);
 assert.equal(traps, 8);
