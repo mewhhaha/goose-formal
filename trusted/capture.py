@@ -3083,6 +3083,58 @@ class Projection(KnownCalls, GeneralLoops):
                                     "node": n["id"]}
         return slot
 
+    def frozen_receiver(self, fn, params, entry):
+        """A read-only instance can retain the declaration's exclusive reference annotation."""
+        annotation = row(self.nodes, params[0]["left"])
+        if annotation["type_id"] == params[0]["type_id"]:
+            return
+
+        def bound(node, owner, flags):
+            symbol = row(self.symbols, node["symbol"])
+            return (symbol["node"] == node["id"] and symbol["owner"] == owner and symbol["flags"] == flags
+                    and symbol["name_token"] == node["token"] and symbol["type_id"] == node["type_id"])
+
+        origin = row(self.nodes, fn["origin"])
+        signature = row(self.types, fn["type_id"])
+        require(origin["kind"] == 3 and origin["origin"] == origin["third"] == origin["captures"] == -1
+                and origin["token"] == fn["token"] and origin["flags"] == fn["flags"]
+                and bound(origin, -1, 1) and bound(fn, -1, 1)
+                and row(self.nodes, origin["right"])["token"] == row(self.nodes, fn["right"])["token"]
+                and row(self.types, origin["type_id"]) == dict(signature, id=origin["type_id"],
+                                                              declaration=origin["id"], first=origin["first"]),
+                "wrong read-only specialization origin")
+        form = list(chain(self.nodes, origin["first"]))
+        require(len(form) == len(params)
+                and all(a["kind"] == 4 and a["token"] == b["token"] and a["right"] == b["right"] == -1
+                        and bound(a, origin["id"], 4) and bound(b, fn["id"], 4)
+                        for a, b in zip(form, params))
+                and [p["type_id"] for p in form[1:]] == entry["params"][1:],
+                "wrong read-only specialization parameters")
+        declared = row(self.types, form[0]["type_id"])
+        receiver = row(self.types, params[0]["type_id"])
+        require(declared["kind"] == 7 and declared["flags"] == declared["storage"] == 0
+                and declared["size"] == self.pointer_bytes and receiver["flags"] == 4
+                and receiver == dict(declared, id=receiver["id"], flags=4),
+                "wrong read-only specialization receiver")
+        old = row(self.nodes, form[0]["left"])
+        name = row(self.nodes, annotation["left"])
+        base = row(self.nodes, old["left"])
+        record = row(self.nodes, entry["projected"]["declaration"])
+        spelling = self.record(name)["text"] + "&"
+        # The cloned annotation can omit its symbol. Its checked type must
+        # still name exactly the record bound by the original annotation.
+        require(old["kind"] == annotation["kind"] == 40 and old["flags"] == annotation["flags"] == 0
+                and old["symbol"] == annotation["symbol"] == -1
+                and old["type_id"] == annotation["type_id"] == declared["id"]
+                and old["token"] == annotation["token"] and self.record(annotation)["text"] == "&"
+                and base["kind"] == name["kind"] == 38 and base["flags"] == name["flags"] == 0
+                and base["token"] == name["token"] and bound(record, -1, 16)
+                and base["symbol"] == record["symbol"] and name["symbol"] in (-1, base["symbol"])
+                and base["type_id"] == name["type_id"] == receiver["element"]
+                and entry["projected"]["name"] == "const " + spelling,
+                "wrong read-only specialization annotation")
+        entry["frozen_receiver"] = spelling
+
     def scalar_template(self, fn, params, entry):
         """Recover an inferred scalar instantiation from its checked template."""
         origin = row(self.nodes, fn["origin"])
@@ -3818,6 +3870,11 @@ class Projection(KnownCalls, GeneralLoops):
             entry["projected"] = projected
             if same:
                 entry["same"] = [same[0], projected["fields"].index(same[2]), self.array_label(params[same[0]]["type_id"])]
+            # Only a non-exported inline scalar query can use this spelling.
+            if (entry["index"] and not self.steps and fn["origin"] >= 0 and fn["flags"] & (4 | 1 << 21) == 1 << 21
+                    and positions == [0] and projected["name"].startswith("const ") and not projected.get("variables")
+                    and len(results) == 1 and all(t in TYPES and t != 12 for t in entry["params"][1:] + results)):
+                self.frozen_receiver(fn, params, entry)
         if argument:
             entry["row_argument"] = argument
         self.functions[key] = entry

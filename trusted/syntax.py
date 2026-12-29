@@ -630,6 +630,13 @@ class Checked:
         params = tuple((self.at(p), parameter_name(f, p["type_id"])) +
                        ((self.shape(p["right"]),) if p["right"] >= 0 else ())
                        for p in self.children(decl["first"]))
+        if "frozen_receiver" in f:
+            # Only the declaration uses the original spelling. The body and
+            # Wasm linkage keep the checked instance's read-only parameter.
+            spelling = f["frozen_receiver"]
+            require(f["index"] and decl["origin"] >= 0 and params and params[0][1:] == ("const " + spelling,),
+                    "wrong read-only receiver")
+            params = ((params[0][0], spelling), *params[1:])
         rows = dict([f["row_result"]]) if "row_result" in f else {}
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES else rows[k] if k in rows
                         else (f.get("product") or f["built"])["name"] for k in f["results"])
