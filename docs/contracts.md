@@ -1494,6 +1494,16 @@ the caller compares the signed answer with 4096 and keeps the returned
 type table on both sides of that threshold. The proof covers arbitrary
 answers for the requested program and type, including stale cache values.
 
+The [helper convention](../examples/known/cc_helper_indirect.json) first
+asks about image types, self runs and relative tails. A positive answer
+at any step returns false. Each later check uses the type table returned
+by the previous call. In particular a nonnegative ID must still be in
+range for the self-run query. The kind just before the frame query
+determines whether a further query about relative fields can run. When
+that frame is at most 4096 bytes, the storage rank is checked on the
+table returned with the frame size. The call proof checks the condition
+of the inlined `cc_indirect` as well as those of the five known queries.
+
 | Step | Proof |
 | --- | --- |
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
@@ -2931,6 +2941,80 @@ It fills gaps with `-1` for bases and zero for counts before writing
 both fields at the selected index. The
 [tests](../tests/record_entries.py) check every row of the resulting tables.
 
+### Reading a type after a memo update
+
+[`cg_image_owner`](../examples/known/cg_image_owner.json) first asks
+[`cg_byte_record`](../examples/memo/byte_record/conditions.json) about a type.
+A true answer returns immediately. On a miss, the caller keeps the node
+table and uses the type table from that answer to check
+[`cg_record_image`](../examples/memo/record_image/conditions.json). The latter
+walks the tails of records, checking the field lists and declarations it
+needs. A cycle that prevents the walk from terminating fails this check.
+
+The entry and callee use different local slots for the same record and
+cursor. Induction on the remaining visits preserves agreement at those
+slots. The [examples](../tests/image_owner.py) also change just the table
+between the calls. A bad tail in the returned table is irrelevant when the
+first answer is true.
+
+### Determining whether a value uses a region
+
+[`cg_region_value`](../examples/known/cg_region_value.json) can return
+immediately for an owning array. The condition also covers the longer
+path. It checks [the frame walk](../examples/memo/frame_owner/conditions.json)
+on the original type table, then checks the image query on the table
+returned by a negative frame answer. A positive byte record answer
+skips the record walk. If the record test also fails, the enum query
+reads the most recent table.
+
+The first walk is used twice. Preparing the next loop bound evaluates
+it under wrapping arithmetic, while checking the actual call evaluates
+it with exact arithmetic. The checked increment in this walk asks
+whether adding one is safe. The same Boolean is returned under both
+policies. Induction on the remaining visits gives the same answer for
+the two walks despite their different local slots. The
+[tests](../tests/image_owner.py) check all four answers and every
+resulting table, including cases with a bad link behind a successful
+test.
+
+### Attaching a return statement
+
+[`operation_return`](../examples/known/operation_return.json) first checks
+that the token fits a signed 32-bit field. It calls
+[`new_node`](../examples/row_push/node/new_node.json) with kind 33, then
+checks [`append_child`](../examples/links/child/conditions.json) on the
+returned node table. A negative value adds no child. Otherwise the child
+chain must terminate after updating the first child or the previous tail.
+
+The second attachment uses the table returned by the first one. It
+attaches the return node to the block and checks that chain on the
+updated links. The proof covers arbitrary answers of the callees'
+declared shapes whenever these checks succeed. A separate witness builds
+a block, a Boolean value and a return node. The
+[tests](../tests/operation_entries.py) also change just the intermediate
+links to distinguish the two versions of the table.
+
+### Building a conditional rejection and a variant arm
+
+[`operation_reject_if`](../examples/known/operation_reject_if.json)
+builds an if node, a rejection block and the return of a Boolean literal.
+The two child stores on the if node and the two links inside its block
+all precede the final check on the supplied body. Each check uses the
+node table returned by the preceding call, with the intervening field
+writes applied. A bad link first introduced in that table still matters.
+
+[`operation_variant_arm`](../examples/known/operation_variant_arm.json)
+constructs the arm and its pattern, then attaches the identifier. A
+nonnegative binding name adds a binding and checks that its index fits
+the left field. Only a reference binding reads and updates its flags.
+Both branches check the final write to the arm's right field.
+
+To witness these conditions, the generator supplies explicit answer
+maps for the helpers. The kernel checks each local binding and then
+their composition against the original entry. This avoids evaluating
+all the earlier table updates anew at every step. The general proofs
+still take arbitrary answer maps.
+
 ### Advancing a token cursor
 
 [`parse_refresh`](../examples/loops/parse_refresh.json) reads the current
@@ -2955,6 +3039,43 @@ on the cursor it actually passes. `parse_accept` checks both that nested
 call and the call to `parse_next` on a match. The
 [cursor tests](../tests/parse_entries.py) check the guard, the result
 and the entire projected cursor.
+
+### Locating a library token
+
+[`location_token`](../examples/loops/location_token.json) returns the literal
+`-1` for a missing node. An empty inline table or a node before its first
+row uses the node's signed token directly. The proof enforces the
+[`library_token` condition](../examples/loops/library_token.json) at the
+inlined call. Only an in-range token that reaches the library check
+needs a valid source index.
+
+For a library node the condition follows the binary search, bounded by
+the number of inline rows plus a final test. It checks the signed sum,
+division, midpoint index and increment. It saves the midpoint before
+updating either endpoint so both decisions use the old interval. On
+exit, a positive lower bound requires a valid row at `low - 1`. Its
+exclusive end decides whether the result is that row's call site or
+the original token. The [lookup tests](../tests/location_lookup.py)
+cover duplicate starts, gaps, unsorted rows and changes to both
+branches of the optimized search.
+
+### Finding the nearest recursive frame
+
+[`life_nearest_recursive_slow`](../examples/loops/life_nearest_recursive_slow.json)
+starts at the supplied frame. Each positive index it reaches must name a
+row. The walk stops at a recursive call, at a cached answer for the current
+epoch, or at a nonpositive parent. The recursive flag takes priority over
+the cache. A stop needs no valid parent link. A cycle without a stop runs
+out of rounds and fails the guard.
+
+The [proof](../examples/lifetimes/nearest-recursive/PROOF.bend) carries
+the path found by the search into the second walk. Both cache writes
+preserve every remaining parent link, so the fill reaches the same
+stopping frame and leaves that frame untouched. The
+[preservation theorem](../examples/lifetimes/nearest-recursive/LAWS.bend)
+keeps the epoch, row count and every column except `chain_epoch` and
+`chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
+answer and all returned rows.
 
 ### Recording a summary and a depth
 

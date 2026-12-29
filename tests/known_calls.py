@@ -26,9 +26,11 @@ ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_
 # or loop_functions, including lookups with missing and direct entries.
 COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name",
                      "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
-                     "cc_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays",
+                     "cc_indirect", "cc_helper_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays",
                      "cg_inline_argument", "cg_callback_expression", "cg_named_result", "cc_has_capture",
-                     "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration"}
+                     "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration",
+                     "operation_return", "operation_reject_if", "operation_variant_arm",
+                     "cg_image_owner", "cg_region_value"}
 
 
 def command(*args):

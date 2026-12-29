@@ -873,7 +873,8 @@ class Loop(Search):
         return term
 
     def is_test(self, term):
-        return super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
+        return (super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
+                or self.plan.shared_entry and term.name == "Semantics_3a_acyclic")
 
     def prove(self, left, right):
         """Go on after a goal without a proof, because another one can show that the statement is too narrow."""
@@ -934,6 +935,12 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, high, call("Unfold.negative", show(x)))
 
     def step(self, left, right):
+        # A previous call's chain check decides whether the next walk is needed.
+        if self.plan.shared_entry:
+            for side in (left, right):
+                top = self.last(side)
+                if top.name == "Semantics_3a_acyclic":
+                    return self.split(left, right, top, "Bool", (".True", ".False"))
         # The caller can return before the entry walk has ended. When
         # both continuations agree, either decision gives that result.
         if right.name == proof_guards.DECIDE and right.args[1:] == (left, left):
@@ -950,7 +957,7 @@ class Loop(Search):
                 and right == Term(".True")):
             guarded = left.args[0].args[0]
             if (proof_guards.is_guard(guarded) and guarded.args[1] != proof_guards.TRUE
-                    and self.last(guarded.args[0]).name == "Goose_3a_descend"):
+                    and self.last(guarded.args[0]).name in ("Goose_3a_descend", "Goose_3a_walk")):
                 # The nested call still needs the same entry walk. Splitting
                 # after consuming it would lose the condition for that call.
                 return proof_guards.nested(self, guarded, left.args[1])
@@ -2199,6 +2206,12 @@ class Loop(Search):
                 if x not in lemma.rooms:
                     if lemma.way == "guarded":
                         return None
+                    # A final lookup at i - 1 need not count down i.
+                    # If the condition asks this very sub-safe question,
+                    # split on it before trying a decreasing invariant.
+                    if side.name == "Bool.not" and side.args[0].name == "flag" and any(
+                            t.name == ".Semantics_3a_Bit" and t.args == (test,) for t in terms(side)):
+                        return None
                     raise Roomy(lemma, x)
                 return test, f"Falling.safe(r{i},{x},d{i}{x})"
             if (test.name == "Cmp.is__lt" and test.args[0].name == "Nat.cmp" and self.passed
@@ -2879,6 +2892,7 @@ class Plan:
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
         self.linked_calls = False
+        self.shared_entry = False
         # Whether the loops of a writer have values of their own.
         self.several = False
         self.filling = self.nested_fill = False
@@ -3943,6 +3957,9 @@ def one_round(plan, lemma, rest, kind, proof):
 def turn(plan, lemmas, key, kind):
     """One round, given the same statement about the rounds that are left."""
     lemma = lemmas[key]
+    if plan.shared_entry and kind == "Bool" and lemma.name.startswith("asks_"):
+        if aligned := proof_guards.shared_walk(lemma, Rounds({}, "", "").show):
+            return aligned, {}, None
     name, rest = lemma.name, f"r{lemma.index}"
     by_index = {x.index: x for x in lemmas.values()}
     facts = outer_facts(by_index, lemma)
@@ -4092,12 +4109,24 @@ def eligible(capture):
 
 
 def entry_walk(capture, contracts):
-    """A forwarding call can repeat the same bounded walk in its entry and the callee's."""
-    if not (capture.known and contracts and contracts.entry and len(contracts.scope["calls"]) == 1):
+    """A straight-line caller can repeat a bounded walk required by a known call."""
+    if not (capture.known and contracts and contracts.entry):
         return False
     condition = contracts.scope["entry"]["requires"]
-    return (isinstance(condition, list) and condition[:1] == ["while"]
-            and condition == contracts.scope["calls"][0]["requires"])
+    calls = contracts.scope["calls"]
+
+    def contains(expr, walk):
+        return expr == walk or isinstance(expr, list) and any(contains(part, walk) for part in expr[1:])
+
+    for call in calls:
+        rule = call["requires"]
+        if not isinstance(rule, list):
+            continue
+        if rule[:1] == ["while"] and len(calls) == 1 and condition == rule:
+            return True
+        if rule[:1] == ["along"] and contains(condition, rule):
+            return True
+    return False
 
 
 def requests_agreement(capture, source):
@@ -4107,7 +4136,11 @@ def requests_agreement(capture, source):
     table = (writer.get("procedure") and writer.get("steps") and writer.get("revises")
              and not writer.get("calls") and not capture.evidence.get("known"))
     local = "work_list" in entry and not writer
-    return (eligible(capture) and (local or table) and not proof_calls.eligible(capture)
+    # A keyed loop returns a value alongside the updated receiver.
+    # The manual proof can relate the search and write-back paths.
+    keyed = (entry.get("keyed") and entry.get("results") and entry.get("receiver") is not None
+             and not writer and not capture.evidence.get("known"))
+    return (eligible(capture) and (local or table or keyed) and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
 
 
@@ -4182,7 +4215,7 @@ def literal_product(term):
 
 
 def calls_in_walk(plan, params, allowed, checked, plain):
-    """Prove agreement by induction when the checked call occurs inside a loop."""
+    """Prove agreement by induction on the original and checked programs."""
     # Keep the program first so that a link in its original width and
     # the widened link in the entry walk share an induction variable.
     decision = Term(proof_guards.DECIDE, (allowed, checked, plain))
@@ -4220,8 +4253,16 @@ def guards(plan, params, source, present, allowed):
     names = ", ".join(params)
     show = Rounds({}, "", "").show
     held = []
+
+    def questions():
+        if plan.shared_entry:
+            first = proof_guards.initial_walk(plan, params, total, show, induct)
+            if first:
+                return first
+        return induct(plan, "asks", params, total, Term(".True"), "Bool")
+
     try:
-        asks = induct(plan, "asks", params, total, Term(".True"), "Bool")
+        asks = questions()
     except Unsupported:
         if not allowed:
             raise
@@ -4229,15 +4270,25 @@ def guards(plan, params, source, present, allowed):
         plan.given, held = proof_calls.granted(plan.normal(allowed.args[0]), plan.book.types)
         plan.asking = True
         try:
-            asks = induct(plan, "asks", params, total, Term(".True"), "Bool")
+            asks = questions()
+        except Unsupported:
+            if opened:
+                raise
+            # Collecting questions ahead of a loop can ask for a helper
+            # precondition even on the short-circuit path. Compare the
+            # programs directly so both take the same branch first.
+            asks = None
         finally:
             plan.asking, plan.given = False, {}
+        if asks is None:
+            return calls_in_walk(plan, params, allowed, checked, plain)
     given = ", ".join([names, *held])
     on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({given}))" if allowed else f"asks({names})"
     nested = "asks_both(" in asks
     lemmas = proof_guards.LEMMAS + (proof_guards.NESTED if nested else "")
     return [lemmas, asks,
-            *(opened.compare(wanted, nested=nested) if opened else [proof_guards.compare(plan, params, wanted, checked, plain)]),
+            *(opened.compare(wanted, nested=nested) if opened else
+              [proof_guards.compare(plan, params, wanted, checked, plain, nested=nested)]),
             f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
             + ("  +ok = ok\n" if held else "") + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
 
@@ -4526,6 +4577,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
                          and any(loop.name == ".Goose_3a_LimitedRows" and
                                  any(t.name == ".Goose_3a_Call" for t in terms(loop))
                                  for loop in terms(plan.normal(Term("Capture_3a_tree")))))
+    plan.shared_entry = not plan.narrow and entry_walk(capture, contracts)
     if plan.filling:
         # Keep the whole scan out of each statement about a value
         # on the way from the sizing loop to that scan.

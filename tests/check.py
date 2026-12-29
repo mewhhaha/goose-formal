@@ -1805,6 +1805,12 @@ def compiler_runtime(name, folder):
         elif name in ("parse_refresh", "parse_next", "parse_accept"):
             import parse_entries
             parse_entries.check(folder)
+        elif name == "life_nearest_recursive_slow":
+            import nearest_frames
+            nearest_frames.check(folder)
+        elif name == "location_token":
+            import location_lookup
+            location_lookup.check(folder)
         elif name in ("life_summary_insert", "life_depth_note"):
             import lifetime_entries
             lifetime_entries.check(folder)
@@ -1812,6 +1818,12 @@ def compiler_runtime(name, folder):
                       "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration"):
             import node_origins
             node_origins.check(folder)
+        elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):
+            import operation_entries
+            operation_entries.check(folder)
+        elif name in ("cg_image_owner", "cg_region_value"):
+            import image_owner
+            image_owner.check(folder)
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
@@ -1824,7 +1836,7 @@ def compiler_runtime(name, folder):
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer", "cg_vector_memory",
                     "ws_pack", "cg_mark_regions",
                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
-                    "cc_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
+                    "cc_indirect", "cc_helper_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
                     "opt_kill_mutable_arrays"):
             import step_entries
             step_entries.check(name, folder)

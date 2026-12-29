@@ -1,0 +1,15 @@
+[
+  {"function": "life_nearest_recursive_slow", "requires":
+    ["while", "at", ["field", "l", "frames"], "frame",
+      ["&&",
+        ["signed>", "at", 0],
+        ["&&",
+          ["<", "at", ["len", ["field", "l", "frames"]]],
+          ["&&",
+            ["!", ["cell", ["field", "l", "frames"], "at", "recursive_call"]],
+            ["!=", ["cell", ["field", "l", "frames"], "at", "chain_epoch"],
+              ["field", "l", "recursion_epoch"]]]]],
+      ["cell", ["field", "l", "frames"], "at", "parent"],
+      true,
+      ["||", ["!", ["signed>", "at", 0]], ["<", "at", ["len", ["field", "l", "frames"]]]]]}
+]

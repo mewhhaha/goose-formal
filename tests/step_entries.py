@@ -296,9 +296,104 @@ def frame_cases(book, folder):
     ], goal="BACKEND.compiled")
 
 
-def outcome(book, args, function):
+def helper_trials(book, order):
+    calls = ("cc_image_type", "cc_self_run", "cc_relative_tail_struct", "cc_frame_size", "cc_relative_fields")
+    assert sorted(order) == sorted(calls)
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    blank, nodes = atom("EmptyRecord"), rows()
+    fuel, limit = book.fuel, book.nodes
+
+    def program(types):
+        return atom("Field", 4, atom("Table", nodes), atom("Field", 5, atom("Table", types), blank))
+
+    def trial(types, replies, allowed, answer, index=0):
+        book.fuel, book.nodes = fuel, limit
+        given, state = {}, program(types)
+        for call, (value, changed) in zip(calls, replies):
+            extra = atom("Pair", atom("Bit", wrap("True")), blank) if call == "cc_relative_fields" else blank
+            query = atom("Pair", state, atom("Pair", atom("Word", index), extra))
+            result = atom("Word", value) if call == "cc_frame_size" else atom("Bit", wrap(str(value)))
+            state = program(changed)
+            given[call] = atom("Pair", atom("Pair", query, atom("Pair", result, state)), blank)
+        args = nodes, types, index, *(given.get(name, blank) for name in order)
+        gate = outcome(book, args, "Requires_3a_entry")
+        assert gate.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (replies, gate.pretty())
+        got = outcome(book, args, "Capture_3a_tree")
+        want = atom("Good", atom("Pair", atom("Bit", wrap(str(answer))), state))
+        assert got == book.quote(want), (replies, got.pretty())
+        # Replay the guarded tree independently. A later rank may fail
+        # after an earlier answer replaces a well-formed table.
+        book.fuel, book.nodes = fuel, limit
+        checked = outcome(book, args, "Capture_3a_tree", guard=True)
+        assert checked == book.quote(want if allowed else atom("Fault")), (replies, checked.pretty())
+
+    scalar, ref = rows(rows(3)), rows(rows(7))
+    array = rows(rows(5, 0, 0, 0, 0, 0, 0, 8, 0, 1))
+    bad = rows(rows(8, 0, 0, 0))  # There is no node for declaration zero.
+    grow = rows(rows(5, 1, 0, 0, 0, 0, 0, 8, 0, 3), rows(8, 0, 0, 0))
+    trial(bad, [(True, ref)], False, False)
+    # An empty returned table is fine for an image hit. On a miss
+    # the self-run query must be able to read a nonnegative key.
+    trial(scalar, [(True, rows())], True, False)
+    trial(rows(), [(False, rows()), (True, ref)], False, False)
+    trial(scalar, [(False, rows()), (True, ref)], False, False)
+    trial(scalar, [(False, rows()), (True, ref)], True, False, MINUS_ONE)
+    trial(scalar, [(False, grow), (True, ref)], False, False)
+    trial(scalar, [(False, array), (True, bad)], True, False)
+    trial(scalar, [(False, array), (False, bad), (True, ref)], False, False)
+    trial(scalar, [(False, array), (False, ref), (True, bad)], True, False)
+    prefix = [(False, array), (False, ref)]
+    trial(scalar, [*prefix, (False, scalar)], True, False)
+    trial(scalar, [*prefix, (False, bad), (4097, ref)], False, True)
+    # The frame sees an array. A small frame reaches the last call
+    # even if its answer replaced that array by a scalar.
+    prefix.append((False, array))
+    trial(scalar, [*prefix, (4097, bad)], True, True)
+    trial(scalar, [*prefix, (4096, bad), (True, ref)], False, True)
+    trial(scalar, [*prefix, (4096, scalar), (True, ref)], True, True)
+    trial(scalar, [*prefix, (MINUS_ONE, scalar), (False, ref)], True, False)
+
+
+def helper_cases(book, folder):
+    """Each known answer can change the input of the next reached call."""
+    from pathlib import Path
+    from changes import reject_wasm
+    from tools.check_calls import canonical
+
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert "partial" not in receipt and {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
+    capture = json.loads((folder / "capture.json").read_bytes())
+    roots = {f["root"]: f["function"] for f in capture["functions"] if "known" in f}
+    order = [roots[root] for root, _, _ in capture["known"]]
+    # The frame query is known, but cc_indirect itself is inlined.
+    # Its own entry still has to hold at the intermediate call site.
+    rules = {rule["function"]: rule["requires"] for rule in receipt["contracts"]["calls"]}
+    assert set(rules) == {*order, "cc_indirect"}
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for name, condition in rules.items():
+        path = "known/cc_indirect.json" if name == "cc_indirect" else f"memo/{name[3:]}/conditions.json"
+        entry = json.loads((examples / path).read_bytes())[0]
+        assert entry["function"] == name and canonical(entry["requires"]) == canonical(condition)
+    helper_trials(book, order)
+
+    reject_wasm(folder, receipt, [
+        ("ignore an image hit", "10ee150d00", "10ee150d01"),
+        ("ignore a self run", "10f1150d00", "10f1150d01"),
+        ("stop on a tail miss", "109716450d01", "109716450d00"),
+        ("include a frame of exactly 4096", "42802055", "42802059"),
+        ("skip the tuple on the last call", "2009420d51", "2009420c51"),
+        ("clear the self-only flag", "4101109116", "4100109116"),
+    ], goal="BACKEND.compiled")
+
+
+def outcome(book, args, function, *, guard=False):
     env = book.invoke("Capture_3a_inputs", args)
     expr = book.invoke(function, ())
+    if guard:
+        expr = book.invoke("Contracts_3a_enforce", (expr, book.invoke("Requires_3a_rules", ())))
     return book.quote(book.invoke("Goose_3a_eval", (expr, env, wrap("Semantics_3a_Exact"))))
 
 
@@ -528,11 +623,13 @@ def check(name, folder):
     fuel, nodes = book.fuel, book.nodes
     try:
         width = name in ("cc_transfer_width", "cc_map_value")
-        sys.setrecursionlimit(max(limit, 40_000 if width or name == "cc_indirect" else 20_000))
+        sys.setrecursionlimit(max(limit, 40_000 if width or name in ("cc_indirect", "cc_helper_indirect") else 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
         if name == "cc_indirect":
             return frame_cases(book, folder)
+        if name == "cc_helper_indirect":
+            return helper_cases(book, folder)
         if name == "opt_kill_mutable_arrays":
             return mutable_arrays(book, folder, fuel, nodes)
         if name == "cg_vector_memory":
