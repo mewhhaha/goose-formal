@@ -3286,7 +3286,13 @@ def procedure_call(slots, m, signature, wasm, limits=None):
     run = "run__procedure"
     if limits is not None:
         if records[written].get("variables"):
-            raise ValueError("loops beside module variables")
+            if len(records) != 1 or not signature["emission"].get("steps") or "joined" in signature["emission"]:
+                raise ValueError("expected one written module record beside a loop")
+            # Reconstruct the receiver and the copied code separately.
+            copies = f"(Wasm_3a_with__trips Target_3a_code{''.join(' +' + term for term in limits)})"
+            return (f"(Wasm_3a_procedure__looped +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} "
+                    f"(Wasm_3a_module__record {slots}) +x{m} +Target_3a_plan +{keys} {free_bytes(wasm)} "
+                    f"+{nat(wasm['procedure']['stack'], 8191)} {copies})")
         run = f"run__looped +{nat(signature.get('written', 0))}"
     elif records[written].get("variables"):
         run = "run__module"

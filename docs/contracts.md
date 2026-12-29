@@ -3419,6 +3419,16 @@ nonnegative as a signed i64. A match can stop the scan at any row.
 Only a miss needs space for one more row. No bound on either stored
 word is needed.
 
+[`cg_ws_push_ext_line`](../examples/step_writers/cg_ws_push_ext_line.json)
+scans the module variable `cg_ws_ext_lines`. A matching token returns
+immediately, even if its line or source ID differs. A miss appends all
+three i32 fields in order. The only source precondition is that the
+length is nonnegative as a signed i64. Each checked increment starts
+strictly below that length, so even the last increment fits. The u32
+length of a valid Wasm table satisfies this condition. Tokens need not
+be unique. The Wasm call also needs
+[space for a row and scratch](trust.md#reading-and-writing-module-variables).
+
 [`life_fp_map_clear`](../examples/step_writers/life_fp_map_clear.json)
 uses only the first `touched_len` entries of `touched`. Each must exist
 and name a slot in `keys`. The comparison widens the signed i32 index

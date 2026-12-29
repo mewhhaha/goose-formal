@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from branch_walks import check_examples
-from changes import changed_steps, checked_rows, reject_ir, reject_wasm
+from changes import changed_steps, checked_rows, reject_ir, reject_stale_source, reject_wasm
 from row_slices import refuse
-from trusted import capture
+from trusted import capture, contracts, kernel
 
 
 SOURCE = Path(__file__).with_suffix(".goose")
@@ -41,6 +41,11 @@ CHANGES = {"cg_close_constructor": [
     # Replace the zero-argument call by i32.const 0 followed by drop.
     ("skip the decision table clears", "109f0c", "41001a"),
     ("reset only one generation in the inlined helper", "41e88c01", "41888c01"),
+], "cg_ws_push_ext_line": [
+    ("compare the original line", "2802002000470d00", "2802002001470d00"),
+    ("skip alternate rows", "42017c210b0c00", "42027c210b0c00"),
+    ("store sid as the original line", "2001210720064104", "2002210720064104"),
+    ("leave the cursor", "2007200936020020042006360204", "2007200836020020042006360204"),
 ], "watch_chk_note_call": [
     ("another table", "4194a301", "41fca201"), ("another value", "2001a72106", "2000a72106"),
     ("the free row to itself", "2004410810fd17290000", "2007410810fd17290000"),
@@ -165,6 +170,50 @@ def module_fields(folder):
     reject_ir(ir, root, edits)
 
 
+def line_fields(folder):
+    """Use a different i32 argument both in the search and in the appended row."""
+    ir, root, original = checked_rows(folder)
+    assert original.reading == "$="
+    symbols = {info["name"]: key for key, info in original.evidence["symbols"].items()}
+    nodes = original.evidence["nodes"]
+    comparison, = (n for n in nodes if n["kind"] == 19)
+    line, = (n for n in nodes if n["kind"] == 17 and n["symbol"] == symbols["orig_line"])
+    sid, = (n for n in nodes if n["kind"] == 17 and n["symbol"] == symbols["sid"])
+    field, = (n for n in nodes if n["kind"] == 48 and n["right"] == sid["id"])
+    # Give the replacement its own node so each changed program is still a tree.
+    fresh = max(ir["nodes"]) + 1
+    ir["nodes"][fresh] = dict(ir["nodes"][line["id"]], id=fresh)
+    edits = [(ir["nodes"][n["id"]], "right", fresh) for n in (comparison, field)]
+    reject_stale_source(folder, ir, root, original, edits)
+
+
+def line_execution(folder, record):
+    """The local holding the token cannot stand for the module, and a miss needs the exit test."""
+    data = json.loads((folder / "capture.json").read_bytes())
+    rules = contracts.read_contracts(folder / "contracts.json", data)
+    assert rules.scope["entry"]["requires"] == ["signed>=", ["len", ["field", "module", "cg_ws_ext_lines"]], 0]
+    limits = capture.query_loops(data["functions"])
+
+    def audit(text):
+        return kernel.exact_checks(text, record["signature"], record["wasm"], rules, None, limits=limits)
+
+    book = (folder / "Proof.bendtt").read_text()
+    goal = "Target_3a_execution : " + audit(book)["execution"]
+    slots = "(Target_3a_inputs x0 x1 x2 x3 x4 x5)"
+    rows = "(Semantics_3a_rows x0)"
+    for correct, wrong in (
+        (f"(Wasm_3a_module__record {slots})", f"(Wasm_3a_get {slots} +{kernel.nat(0)})"),
+        (kernel.constructor("Succ", rows), rows),
+    ):
+        assert goal.count(correct) == 1
+        try:
+            audit(book.replace(goal, goal.replace(correct, wrong)))
+        except ValueError as exc:
+            assert "unexpected Target_3a_execution statement" in str(exc), exc
+        else:
+            raise AssertionError("accepted a different module scan")
+
+
 def compiled(folder, name):
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     record = json.loads((folder / "receipt.json").read_bytes())
@@ -181,6 +230,19 @@ def compiled(folder, name):
         changed_steps(folder, record, CHANGES[name])
         # A staged run first relates the code used by the turns to the root quotation.
         goal = "BACKEND.same"
+    elif name == "cg_ws_push_ext_line":
+        import step_entries
+        assert record["proofs"] is None and set(record["claims"]) == {"defined"}
+        checks = {"translation", "preservation", "total", "satisfiable", "execution", "compiled", "certified"}
+        assert checks <= set(record["checks"])
+        assert not {"partial", "assumes"}.intersection(record)
+        assert record["wasm"]["procedure"]["rows"] == [[23420, 1]]
+        assert record["wasm"]["scratch_bytes"] == 48
+        step_entries.check(name, folder)
+        line_fields(folder)
+        line_execution(folder, record)
+        changed_steps(folder, record, CHANGES[name])
+        goal = "runs*"
     reject_wasm(folder, record, CHANGES[name], goal)
 
 

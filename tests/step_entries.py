@@ -565,6 +565,29 @@ def vector_memory(book, folder, fuel, nodes):
     ], goal="BACKEND.ran")
 
 
+def extension_lines(book, fuel, nodes):
+    """Only the low word of the token decides whether to append."""
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    top = 1 << 32
+    table = [rows(4, 2, 1), rows(top - 1, 0, 0), rows(4, 5, 6)]
+    for data, tok, final in (
+        ([], top + 4, [rows(4, 7, top - 1)]),
+        (table, top + 4, table),
+        (table, MINUS_ONE, table),
+        (table, 2, [*table, rows(2, 7, top - 1)]),
+    ):
+        args = rows(*data), tok, top + 7, MINUS_ONE
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        assert entry == book.quote(atom("Good", atom("Bit", wrap("True")))), args
+        book.fuel, book.nodes = fuel, nodes
+        got = outcome(book, args, "Capture_3a_tree")
+        want = atom("Field", 280, atom("Table", rows(*final)), atom("EmptyRecord"))
+        assert got == book.quote(atom("Good", want)), args
+
+
 def bump_cells(book, fuel, nodes):
     """Check both fields of the update and the unsigned resize boundary."""
     def atom(key, *args):
@@ -659,6 +682,8 @@ def check(name, folder):
             return vector_memory(book, folder, fuel, nodes)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
+        if name == "cg_ws_push_ext_line":
+            return extension_lines(book, fuel, nodes)
         trials = width_cases(name, folder) if width else cases(name)
         for args, allowed, answers in trials:
             book.fuel, book.nodes = fuel, nodes

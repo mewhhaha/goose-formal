@@ -2468,6 +2468,7 @@
   {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},
   {"function": "check_note_literal_use", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_note_literal_use.json"},
+  {"function": "cg_ws_push_ext_line", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_ws_push_ext_line.json"},
   {"function": "cg_abort_helper", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_abort_helper.json"},
   {"function": "cg_value_array_adaptation", "module": "codegen.goose", "auto": true},
   {"function": "cg_forward_span", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_forward_span.json"},

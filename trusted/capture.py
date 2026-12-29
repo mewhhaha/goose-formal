@@ -1135,12 +1135,20 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
-    def procedure_run(self, target, prefix, args, limits=()):
+    def procedure_run(self, target, prefix, vals, limits=()):
         """The run of a procedure along its plan, with the limits of its loops if it has any."""
         how = target["procedure"]
         keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
         variables = self.records[self.written].get("variables")
-        require(not variables or not limits, "loops beside module variables")
+        code, slots = f"{prefix}code()", f"{prefix}inputs({vals})"
+        if variables and limits:
+            require(len(self.records) == 1 and self.emission.get("steps") and "joined" not in self.emission,
+                    "expected one written module record beside a loop")
+            # Use the same copies as run_looped, but the record comes from
+            # the module environment and not from any numbered local.
+            return (f"W.procedure_looped({how['depth']}n, {code}, {slots}, W.module_record({slots}), m, "
+                    f"{prefix}plan(), {keys}, {spare_room(target)}, {how['stack']}n, "
+                    f"W.with_trips({code}, {', '.join(limits)}))")
         # The record of module variables is no parameter of the code.
         place = f"{self.record_positions[self.written] - holds_variables(self.evidence['functions'][0])}n, "
         run = ("run_module(" if variables else f"run_looped({place}" if limits else
@@ -1148,7 +1156,7 @@ class Capture:
         if joined := joined_records(self.evidence["functions"][0]):
             sizes = ", ".join(f"{n}n" for n in joined_sizes(self.evidence["functions"][0]))
             run = f"run_joined{'_looped' if limits else ''}([{sizes}], {place}"
-        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+        return (f"W.{run}{how['depth']}n, {code}, {slots}, m, {prefix}plan(), {keys}, "
                 f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
 
     def loop_arguments(self, target):
@@ -1204,7 +1212,7 @@ class Capture:
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if (limits := self.loop_arguments(target)) is not None:
             if self.emission:
-                return self.procedure_run(target, prefix, args, limits)
+                return self.procedure_run(target, prefix, vals, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             if self.results and self.receiver is not None:
                 require(runner == "looped", "a local array beside a written record and a result")
@@ -1318,7 +1326,7 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            return self.procedure_run(target, prefix, args)
+            return self.procedure_run(target, prefix, vals)
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:

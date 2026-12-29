@@ -1868,6 +1868,24 @@ variable by reference beside the record. A caller from outside has to keep its r
 memory, as for several records. The receipt names each variable with its address and lists this assumption when
 the function writes anything and also takes a record.
 
+A loop can scan a module table before appending to it. For a procedure
+with just the written module record, the run starts `W.procedure_looped`
+with `W.module_record` of the input locals and the same `W.with_trips`
+copies as for an explicit receiver. The kernel reconstructs both terms.
+In `cg_ws_push_ext_line`, local zero holds the token. All three arguments
+enter the source model as 32-bit words. Both runs allow one visit per
+input row plus the final test. Only a miss reaches the append.
+
+The optimized call requires the exclusive 24-byte header at address
+24444, the 12-byte rows, arena metadata and 48 bytes of writable scratch
+to be pairwise disjoint. The cursor starts at the end of the rows, with
+12 writable bytes before the control block, separate from all live data
+and scratch. The rows and the reservation must fit in current memory,
+so even the largest byte offset fits in u32. The length must have room
+to increase by one without u32 overflow, and global 11 must be zero.
+The receipt reserves the row even on a hit. It covers neither
+relocation nor failure to allocate space.
+
 `clear()` empties a growing array of the written record, also one whose header lies inside the record. The code
 stores the length zero and then moves the cursor of the arena back to the start of the array. The plan part
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
