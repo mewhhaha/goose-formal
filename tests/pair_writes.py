@@ -491,8 +491,10 @@ def check_live(folder):
                                      capture_output=True, text=True, timeout=90)
             except subprocess.TimeoutExpired as exc:
                 raise AssertionError(f"life_set_live store omission at byte {at} timed out after {exc.timeout}s") from exc
-            mismatch = re.search(r"cell \d+ set to ([01])(?:, stale (\w+))?", run.stderr)
-            assert run.returncode and mismatch, f"undetected or invalid store omission at {at}: {run.stderr}"
+            mismatch = re.search(r"^AssertionError \[ERR_ASSERTION\]: cell \d+ set to ([01])(?:, stale (\w+))?$",
+                                 run.stderr, re.MULTILINE)
+            assert run.returncode == 1 and mismatch, (
+                f"undetected or invalid store omission at {at} (exit {run.returncode}): {run.stderr}")
             return mismatch.groups() if mismatch[2] else None
 
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
