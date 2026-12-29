@@ -683,6 +683,9 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
                  ROOT / "tests/DiagnosticExpect.bend", ROOT / "tests/DiagnosticExpectLink.bend",
                  ROOT / "tests/DiagnosticMatch.bend",
+                 ROOT / "tests/DiagnosticExpectEdges.bend", ROOT / "tests/DiagnosticExpectRefresh.bend",
+                 ROOT / "tests/DiagnosticExpectStop.bend",
+                 ROOT / "tests/DiagnosticExpectRetry.bend", ROOT / "tests/DiagnosticExpectShort.bend",
                  ROOT / "tests/DiagnosticAccept.bend", ROOT / "tests/DiagnosticRefresh.bend",
                  ROOT / "tests/DiagnosticAdvanceTrap.bend", ROOT / "tests/DiagnosticLast.bend",
                  ROOT / "tests/DiagnosticLastTrap.bend",
@@ -706,6 +709,10 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
     (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n"
                                      "import ./DiagnosticExpectLink.bend as D\n"
                                      "import ./DiagnosticMatch.bend as M\n"
+                                     "import ./DiagnosticExpectRefresh.bend as G\n"
+                                     "import ./DiagnosticExpectStop.bend as O\n"
+                                     "import ./DiagnosticExpectRetry.bend as I\n"
+                                     "import ./DiagnosticExpectShort.bend as Z\n"
                                      "import ./DiagnosticAccept.bend as A\n"
                                      "import ./DiagnosticRefresh.bend as E\n"
                                      "import ./DiagnosticAdvanceTrap.bend as R\n"
@@ -1211,8 +1218,10 @@ def check(folder):
     print("parse_angle_end checked on split, fast acceptance, EOF, last-token and invalid-run refresh,",
           "bad current row, bad successor, short reload and reporting paths")
     print("parse_expect checked on a match with a valid in-bounds successor")
+    print("parse_expect checked on successor and current-row traps, EOF and last-token refresh")
+    print("parse_expect checked on scans of invalid tokens and short refresh slices")
     print("parse_expect checked on mismatch through suppression, bad read and diagnostic handoff")
-    print("parse_expect tentative mismatch checked on the complete caller and parse_error")
+    print("parse_expect tentative, fatal EOF and missing-row mismatches checked on the complete caller and parse_error")
     print("parse_expect and parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
     print("checked through recording at nonpositive depth,")

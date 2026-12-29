@@ -104,11 +104,27 @@ def quoted(module, i, parse, bodies, linked):
     cases = block(consume[30], 2)
     update = block(cases[0], 77)
     recheck = block(update[75], 17)
+    again = block(recheck[16], 66)
+    reload = block(again[37], 37)
+    (label, (body_steps,)), = block(reload[36], 1)
+    retry = pm.sequence(body_steps)
+    assert label == "W.Loop" and len(retry) == 37
+    fallback = block(cases[1], 66)
+    gate = block(fallback[37], 37)
+    (loop, (head,)), = block(gate[36], 1)
+    turn = pm.sequence(head)
+    assert loop == "W.Loop" and len(turn) == 37
+    assert reload[:4] == gate[:4]
     pieces = {"save": top[:11], "bind": guard[:4], "compare": block(accept[0], 10),
               "accept": accept[1:], "arguments": guard[5:-1], "return": top[12:], "result": outer[1:],
               "next": consume[:30], "limit": update[:13], "move": update[13:28], "load": update[28:75],
               "invalid": recheck[:14], "retry": recheck[14:], "hit": update[76:], "refresh": cases[1:],
-              "old": consume[31:], "yes": accept[2:]}
+              "old": consume[31:], "yes": accept[2:],
+              "alias": recheck[14:16], "resnap": again[:37], "reload": reload[4:36], "turn": retry,
+              "valid": retry[:5], "bound": retry[5:11], "step": retry[11:18], "read": retry[18:36],
+              "store": again[38:],
+              "snap": fallback[:37], "eof": gate[:4], "current": gate[4:36], "loop": gate[36:],
+              "exit": turn[:11], "tail": turn[11:], "publish": fallback[38:]}
     extra = f"""
 {body.declaration(i)}
 
@@ -170,12 +186,92 @@ def audit(proof, book, raw, entry):
     assert {"DiagnosticExpect_3a_missed", "DiagnosticExpect_3a_forwarded",
             "DiagnosticParser_3a_parse"}.isdisjoint(accepted)
 
+    edge = "DiagnosticExpectEdges_3a_"
+    refresh = "DiagnosticExpectRefresh_3a_"
+    consume = {"DiagnosticExpect_3a_saved", "DiagnosticMatch_3a_compared", "DiagnosticMatch_3a_advanced",
+               "Target_3a_expect__code", f"Target_3a_callee{index}", "Wasm_3a_exec", "KindSource_3a_tree"}
+    for goal in (edge + "denied", refresh + "eof", refresh + "missing", refresh + "last"):
+        used = reached(proof, [goal])
+        assert consume <= used
+        assert {"DiagnosticExpect_3a_missed", "DiagnosticExpect_3a_forwarded",
+                "DiagnosticParser_3a_parse"}.isdisjoint(used)
+        if goal in (edge + "denied", refresh + "missing"):
+            assert {edge + "stopped", edge + "trapped"} <= used
+            assert {edge + "first", edge + "second", refresh + "zero", refresh + "stored"}.isdisjoint(used)
+        else:
+            assert {edge + name for name in ("completed", "returned", "first", "second", "skipped")} <= used
+        if goal == edge + "denied":
+            assert {edge + name for name in ("split", "failed__update", "written", "tested", "failed")} <= used
+            continue
+        assert {refresh + name for name in ("refreshed", "limit", "saved", "tested")} <= used
+        if goal == refresh + "last":
+            assert {refresh + name for name in ("quoted", "current", "exits", "visited", "stored")} <= used
+            assert {"Wasm_3a_budgeted", "Wasm_3a_rewind", "Target_3a_expect__exit", "Target_3a_expect__tail"} <= used
+        else:
+            assert {refresh + "split", "Target_3a_expect__loop"} <= used
+            if goal == refresh + "eof":
+                assert {refresh + "skipped", refresh + "zero"} <= used
+                assert refresh + "current" not in used
+            else:
+                assert {refresh + "absent", refresh + "current"} <= used
+
+    retry = "DiagnosticExpectRetry_3a_"
+    short = "DiagnosticExpectShort_3a_"
+    normal = reached(proof, [retry + "accepted"])
+    failed = reached(proof, [short + "trapped"])
+    for used in (normal, failed):
+        assert consume | {f"Target_3a_callee{parse}", "KindSource_3a_inputs"} <= used
+        assert {"Wasm_3a_" + name for name in ("budgeted", "loop__copies", "single__edge", "rewind", "unroll")} <= used
+        assert {"Target_3a_expect__" + name for name in ("alias", "resnap", "eof", "reload", "turn", "valid",
+                                                         "bound", "step", "read", "store")} <= used
+        assert {retry + name for name in ("split", "edge", "advanced", "refreshed", "visited", "started",
+                                          "reloaded", "ready", "continued", "tested", "compared", "checked",
+                                          "read", "moved")} <= used
+        assert {"DiagnosticMatch_3a_" + name for name in ("within", "stored", "tested")} <= used
+        assert {"DiagnosticExpect_3a_missed", "DiagnosticExpect_3a_forwarded",
+                "DiagnosticParser_3a_parse"}.isdisjoint(used)
+    assert {retry + name for name in ("walk", "normal", "stop", "saved", "kept", "retained")} <= normal
+    assert {edge + name for name in ("completed", "first", "second")} <= normal
+    assert {"DiagnosticRetry_3a_scan", "DiagnosticRetry_3a_retry"} <= normal
+    assert {short + "walk", short + "failed", "DiagnosticReloadTrap_3a_short",
+            "DiagnosticReloadTrap_3a_bad", edge + "trapped", edge + "stopped"} <= failed
+    assert {retry + "saved", retry + "stop", retry + "retained", edge + "first", edge + "second"}.isdisjoint(failed)
+
+    stop = "DiagnosticExpectStop_3a_"
+    quiet = reached(proof, [stop + "linked"])
+    invalid = reached(proof, [stop + "denied"])
+    for used in (quiet, invalid):
+        assert split <= used
+        assert {stop + name for name in ("split", "marked", "tested", "checked", "entered", "done",
+                                         "resumed", "called", "finished")} <= used
+        assert {"Target_3a_parser__" + piece for piece in ("mark", "tentative", "fatal", "stop",
+                                                          "forward", "return")} <= used
+        assert {"Wasm_3a_invoke", "Wasm_3a_enter", "Wasm_3a_resume", "Wasm_3a_exec",
+                "DiagnosticExpect_3a_missed", "DiagnosticExpect_3a_forwarded"} <= used
+        assert {"DiagnosticMatch_3a_advanced", "DiagnosticExpect_3a_early"}.isdisjoint(used)
+    assert {stop + name for name in ("valid", "skipped", "exit", "suppressed", "returned", "permitted", "silent")} <= quiet
+    assert {"DiagnosticExpect_3a_suppressed", "DiagnosticParser_3a_agreed",
+            "DiagnosticParser_3a_source__decision"} <= quiet
+    assert {stop + "missing", stop + "failed", stop + "trapped", "DiagnosticExpect_3a_trapped",
+            "DiagnosticParser_3a_denied"} <= invalid
+    assert {stop + "returned", stop + "valid", stop + "silent"}.isdisjoint(invalid)
+
     start = caller["instruction_offset"]
     for at, old, new in ((3, 1, 0), (11, 8, 16), (27, 7, 8), (31, 1, 0), (35, 2, 3),
                          (59, 37, 32), (78, 40, 44), (93, 32, 37), (117, 8, 7),
                          (118, 0x51, 0x52), (120, 0, 1), (126, 1, 0), (131, 12, 13),
                          (165, 37, 32), (175, 0, 1), (193, 1, 2), (227, 0x59, 0x5a), (249, 8, 5),
-                         (315, 0x5a, 0x56), (341, 30, 31), (400, 0x52, 0x51), (720, 1, 0),
+                         (315, 0x5a, 0x56), (341, 30, 31), (400, 0x52, 0x51),
+                         (404, 12, 13), (418, 16, 8), (444, 24, 16), (470, 8, 16), (488, 0, 1),
+                         (501, 0x59, 0x55), (503, 0, 1), (511, 0x5a, 0x56), (537, 30, 31),
+                         (562, 15, 13), (580, 0x52, 0x51), (582, 1, 0), (586, 1, 2), (590, 0x59, 0x55),
+                         (592, 1, 0), (596, 1, 2), (599, 10, 7), (602, 0x5a, 0x56), (627, 30, 31),
+                         (649, 0, 1), (672, 10, 8), (696, 32, 37), (713, 14, 13), (720, 1, 0),
+                         (733, 16, 8), (759, 24, 16), (785, 8, 16), (803, 0, 1),
+                         (816, 0x59, 0x55), (818, 0, 1), (820, 10, 8), (826, 0x5a, 0x56),
+                         (852, 30, 31), (895, 0x52, 0x51), (897, 1, 0), (901, 1, 2),
+                         (905, 0x59, 0x55), (907, 1, 0), (911, 1, 2), (942, 30, 31), (964, 0, 1),
+                         (987, 10, 8), (1011, 32, 37), (1028, 13, 14),
                          (1035, 5, 8), (1045, 1, 0), (1052, 11, 8),
                          (1054, 0, 1), (1056, 0, 1), (1058, 1, 0), (1060, 3, 2),
                          (1062, 0xce, 0xcf), (1066, 7, 8), (1068, 4, 8), (1073, 4, 8)):
@@ -249,3 +345,85 @@ def reject_steps(proof, baseline, reject, parse):
     piece = prefix + "success"
     assert proof[piece].count("(.True, ())") == 1
     reject(prefix + "taken", piece, proof[piece].replace("(.True, ())", "(.False, ())"), "false acceptance")
+
+    edge = "DiagnosticExpectEdges_3a_"
+    refresh = "DiagnosticExpectRefresh_3a_"
+    baseline(edge + "denied", refresh + "missing", refresh + "eof", refresh + "last")
+    for law, part, old, new in (
+            (edge + "written", "move", number("Get", 8), number("Get", 7)),
+            (edge + "tested", "load", ".Wasm_3a_Ge64", ".Wasm_3a_Gt64"),
+            (edge + "first", "old", number("Get", 5), number("Get", 8)),
+            (edge + "second", "return", number("Get", 7), number("Get", 8)),
+            (refresh + "saved", "snap", ".Wasm_3a_False32", ".Wasm_3a_True32"),
+            (refresh + "saved", "snap", number("Small32", 16), number("Small32", 8)),
+            (refresh + "tested", "eof", ".Wasm_3a_GeS64", ".Wasm_3a_GtS64"),
+            (refresh + "current", "current", ".Wasm_3a_Ge64", ".Wasm_3a_Gt64"),
+            (refresh + "current", "current", number("Small32", 30), number("Small32", 31)),
+            (refresh + "exits", "exit", ".Wasm_3a_Ne64", ".Wasm_3a_Eq64"),
+            (refresh + "exits", "exit", ".Wasm_3a_GeS64", ".Wasm_3a_GtS64"),
+            (refresh + "quoted", "tail", number("Const64", 1), number("Const64", 2)),
+            (refresh + "zero", "publish", number("Small32", 32), number("Small32", 37)),
+            (refresh + "stored", "publish", number("Get", 10), number("Get", 8))):
+        piece = "Target_3a_expect__" + part
+        assert proof[piece].count(old) == 1, (law, piece)
+        reject(law, piece, proof[piece].replace(old, new), law)
+    # Keep the actual code. The second signed comparison reads the
+    # original index even though the first tested its successor.
+    piece = "DiagnosticRefresh_3a_expired"
+    assert proof[piece].count("DiagnosticParser_3a_position") == 1
+    wrong = proof[piece].replace("DiagnosticParser_3a_position", "DiagnosticAccept_3a_index")
+    reject(refresh + "tested", piece, wrong, "successor used as the current token")
+
+    retry = "DiagnosticExpectRetry_3a_"
+    short = "DiagnosticExpectShort_3a_"
+    baseline(retry + "accepted", short + "trapped")
+    for law, part, old, new in (("split", "alias", number("Get", 12), number("Get", 13)),
+                                ("started", "resnap", number("Small32", 16), number("Small32", 8)),
+                                ("reloaded", "reload", number("Small32", 30), number("Small32", 31)),
+                                ("tested", "valid", ".Wasm_3a_Ne64", ".Wasm_3a_Eq64"),
+                                ("tested", "valid", number("BrIf", 1), number("BrIf", 0)),
+                                ("compared", "bound", number("Const64", 1), number("Const64", 2)),
+                                ("compared", "bound", ".Wasm_3a_GeS64", ".Wasm_3a_Ge64"),
+                                ("checked", "step", number("Const64", 1), number("Const64", 2)),
+                                ("checked", "step", ".Wasm_3a_Ge64", ".Wasm_3a_Gt64"),
+                                ("read", "read", number("Small32", 30), number("Small32", 31)),
+                                ("edge", "turn", number("Br", 0), number("Br", 1)),
+                                ("saved", "store", number("Get", 10), number("Get", 8)),
+                                ("saved", "store", number("Get", 14), number("Get", 13))):
+        piece = "Target_3a_expect__" + part
+        assert proof[piece].count(old) == 1, (law, piece)
+        reject(retry + law, piece, proof[piece].replace(old, new), law)
+    # A walk needs both saved indices, even if a particular iteration
+    # will not inspect them. Move just one snapshot in the input frame.
+    for piece, slot in (("DiagnosticExpect_3a_snapshot", 7), ("DiagnosticMatch_3a_locals", 5)):
+        old = number("SetAt", slot)
+        assert proof[piece].count(old) == 1
+        reject(retry + "ready", piece, proof[piece].replace(old, number("SetAt", 6)), "missing snapshot")
+    # Leave the program intact and try to justify a trap on a readable row.
+    goal = short + "failed"
+    outside = "DiagnosticParser_3a_outside"
+    inside = "DiagnosticParser_3a_inside"
+    dependencies = reached(proof, [goal])
+    assert inside in dependencies
+    piece, = [k for k in dependencies if k.startswith("DiagnosticReloadTrap_3a_short") and outside in proof[k]]
+    reject(goal, piece, proof[piece].replace(outside, inside), "wrong reload bound")
+
+    # A quiet mismatch must execute the real signed guard and both
+    # loads in the callee. Check them in the frame that W.enter built.
+    stop = "DiagnosticExpectStop_3a_"
+    baseline(stop + "linked", stop + "denied")
+    for law, part, old, new in (("marked", "mark", number("Small32", 73), number("Small32", 72)),
+                                ("tested", "tentative", number("Small32", 72), number("Small32", 73)),
+                                ("checked", "fatal", ".Wasm_3a_LtS64", ".Wasm_3a_Lt64"),
+                                ("checked", "fatal", number("Small32", 30), number("Small32", 31)),
+                                ("checked", "fatal", number("Small32", 31), number("Small32", 30)),
+                                ("skipped", "stop", number("Get", 3), number("Get", 6)),
+                                ("exit", "return", number("Br", 0), number("Br", 1))):
+        piece = "Target_3a_parser__" + part
+        assert proof[piece].count(old) == 1, (law, piece)
+        reject(stop + law, piece, proof[piece].replace(old, new), law)
+    # The invocation must construct the exact three-argument frame.
+    piece = stop + "frame"
+    old = number("SetAt", 1)
+    assert proof[piece].count(old) == 1
+    reject(stop + "called", piece, proof[piece].replace(old, number("SetAt", 2)), "misbound cursor")
