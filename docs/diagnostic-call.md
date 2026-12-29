@@ -207,14 +207,26 @@ destinations from the pinned checked IR. The general reader does
 not capture this entire function. Its separate capture of
 `token_text` supplies the source meaning of the inlined lookup.
 
-[The proof](../tests/DiagnosticNamespace.bend) requires a nonnegative
-name token below the signed table length and within the unsigned row
-bound. Its signed 32-bit start and end, widened to words, must satisfy
-`start <= end <= text length` as unsigned values. The name can be
-empty. The proof follows the inline comparisons and the two field
-loads. It checks the returned view against the captured spelling and
-appends its bytes between the original prefix and suffix. It does not
-cover the empty fallback for a missing token.
+The entry condition is [`Token.valid`](../src/Token.bend) on the name
+token, program text and token table. It covers both signed misses and
+valid in-range names.
+
+- A negative index skips the table length read. An index at or above
+  the signed length skips the row load after checking the length.
+  [The missing-name proof](../tests/DiagnosticMissing.bend) follows
+  both paths to the empty view at address 28160. The zero-length
+  copy must start within or at the end of initial memory. That append
+  preserves the first slice's bytes and advances the text revision.
+  The final message is the prefix followed immediately by the suffix.
+- [An in-range name](../tests/DiagnosticNamespace.bend) needs an
+  unsigned row bound. Its signed 32-bit start and end, widened to
+  words, must satisfy `start <= end <= text length` as unsigned values.
+  The name can be empty. The proof follows the inline comparisons and
+  the two field loads, checks the view against the captured spelling
+  and appends its bytes between the original prefix and suffix.
+  For a present row with invalid bounds, the same span hypothesis
+  proves a fault in the captured `token_text` and an optimized trap
+  before the second append.
 
 [The handoff](../tests/DiagnosticNamespaceLink.bend) reads the third
 revision of the local text and passes that slice to the same checked
@@ -228,9 +240,12 @@ are allocation assumptions.
 
 Runtime controls compare both live channels with the expected bytes.
 They include empty and binary arguments, empty and whole-file name
-spans, skipped reports, duplicate notes and cursor positions beyond
-the token table. The negative controls change a source argument, a
-name bound, an append, the cursor argument and the text revision.
+spans, signed index extremes, skipped reports, duplicate notes and
+cursor positions beyond the token table. Separate instances exercise
+the real abort on reversed, out-of-range and negative byte offsets.
+The negative controls change a source argument, a name bound, the
+empty view, its exit depth, an append, the cursor argument and the
+text revision.
 
 ## Closing a type argument list
 

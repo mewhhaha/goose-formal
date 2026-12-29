@@ -41,7 +41,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let runs = 0, traps = 0;
+let runs = 0, traps = 0, spanTraps = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null) {
   bytes.fill(0x56, base);
   setup(0, 0, text, text.length);
@@ -64,6 +64,11 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     tokens.writeUInt16LE(1, 32 + 28);
     tokens.writeInt32LE(located.start ?? 7, 32 + 8);
     tokens.writeInt32LE(8, 32 + 12);
+  }
+  if (failure?.ns?.invalid) {
+    const [start, end] = failure.ns.invalid;
+    tokens.writeInt32LE(start, 32 + 8);
+    tokens.writeInt32LE(end, 32 + 12);
   }
   if (failure?.ident) {
     tokens[30] = failure.kind ?? 1;
@@ -133,6 +138,21 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   }
   const expected = Buffer.from(bytes);
   const local = failure?.ns;
+  if (local?.invalid) {
+    // A real abort can leave the scratch frame and channel open. Run
+    // this control in a fresh instance with the same initial bytes.
+    const fault = new WebAssembly.Instance(module, imports).exports;
+    fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+    const copy = Buffer.from(fault.memory.buffer);
+    copy.set(bytes);
+    copy.fill(0x55, low, low + local.prefix.length);
+    assert.throws(() => fault.v(p, receiver, slice(argument, local.prefix.length), local.index,
+                                slice(argument + 1024, local.suffix.length)), error => error === aborted);
+    assert(copy.subarray(base).equals(expected.subarray(base)), "bad span reached the cursor or the recorder");
+    assert(copy.subarray(low, low + local.prefix.length).equals(local.prefix));
+    spanTraps++;
+    return;
+  }
   function report() {
     if (local) {
       v(p, receiver, slice(argument, local.prefix.length), local.index, slice(argument + 1024, local.suffix.length));
@@ -365,6 +385,22 @@ for (const [prefix, suffix] of [[binary, Buffer.from([255, 0, 3])], [Buffer.allo
     run(0n, rendered, token, [], 0, false, -1n, { ...ordinary, tentative: true });
     run(0n, rendered, token, [], 0, false, -1n, { ...ordinary, kind: 0 });
   }
+  // Signed misses append an empty view, preserving both surrounding
+  // byte slices. The cursor is still allowed to name a valid token.
+  const fallback = Buffer.concat([prefix, suffix]);
+  for (const index of [-(1n << 63n), -1n, 3n, 4n, (1n << 63n) - 1n]) {
+    const missing = { ...ordinary, ns: { prefix, suffix, index } };
+    run(0n, fallback, 0n, [], 0, false, -1n, missing);
+    run(1n, fallback, 3n, [-1], 0, false, -1n, missing);
+    run(1n, fallback, 0n, [1], 1, true, -1n, missing);
+    run(2n, fallback, 0n, [1, 1], 1, true, -1n, missing);
+    run(0n, fallback, 0n, [], 0, false, -1n, { ...missing, tentative: true });
+    run(0n, fallback, 0n, [], 0, false, -1n, { ...missing, kind: 0 });
+  }
+  for (const invalid of [[7, 5], [0, 9], [-1, 6], [0, -1]]) {
+    run(0n, fallback, 0n, [], 0, false, -1n,
+        { ...ordinary, ns: { prefix, suffix, index: 1n, invalid } });
+  }
   // The token supplying the name need not be the cursor's current
   // token. Include empty, suffix-only and whole-text name spans.
   for (const start of [0, 4, 8]) {
@@ -391,6 +427,8 @@ for (const before of [false, true]) {
   run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 40 });
   run(0n, delimiter, 0n, [], 0, false, -1n, { ...ordinary, cached: 44, half: true });
 }
+assert.equal(spanTraps, 8);
+console.log("parse_ns_error traps on malformed name spans", spanTraps);
 assert.equal(traps, 8);
 console.log("parse_error traps outside its cursor condition", traps);
 console.log("diagnose_at matched", runs, "calls, including positive-depth controls");

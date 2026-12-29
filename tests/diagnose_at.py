@@ -664,6 +664,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticValue.bend",
                  ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
                  ROOT / "tests/DiagnosticNamespace.bend", ROOT / "tests/DiagnosticNamespaceLink.bend",
+                 ROOT / "tests/DiagnosticMissing.bend",
                  ROOT / "tests/DiagnosticParser.bend", ROOT / "tests/DiagnosticParserLink.bend",
                  ROOT / "tests/DiagnosticBridge.bend", ROOT / "tests/DiagnosticPositive.bend",
                  ROOT / "tests/DiagnosticSpelling.bend", ROOT / "tests/DiagnosticFailure.bend"):
