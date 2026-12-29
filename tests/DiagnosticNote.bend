@@ -1,4 +1,5 @@
 import Base
+import ./DiagnosticChoice.bend as C
 import ./Signed.bend as Z
 import ./Wasm.bend as W
 import ./Semantics.bend as S
@@ -39,9 +40,10 @@ def from_at(places: Images) -> Nat:
 # other local that can be read on this path after the three appends.
 def table(+places: Images,+ls: W.Locals) -> W.Locals:
   images = T.views(decl(places),note(places),function_at(places),ref_at(places),from_at(places),W.BaseLocals{})
-  W.SetAt{18n,W.get(ls,18n),W.SetAt{14n,W.get(ls,14n),W.SetAt{13n,W.get(ls,13n),
-  W.SetAt{8n,W.get(ls,8n),W.SetAt{6n,W.get(ls,6n),W.SetAt{3n,W.get(ls,3n),
-  W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,W.get(ls,0n),images}}}}}}}}}
+  W.SetAt{20n,W.get(ls,20n),W.SetAt{19n,W.get(ls,19n),W.SetAt{18n,W.get(ls,18n),W.SetAt{17n,W.get(ls,17n),
+  W.SetAt{16n,W.get(ls,16n),W.SetAt{14n,W.get(ls,14n),W.SetAt{13n,W.get(ls,13n),
+  W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),W.SetAt{3n,W.get(ls,3n),
+  W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,W.get(ls,0n),images}}}}}}}}}}}}}}
 
 def heading() -> List<&2,Nat>:
   [10n,32n,32n,110n,111n,116n,101n,58n,32n,119n,104n,105n,108n,101n,32n,105n,110n,115n,116n,97n,110n,116n,105n,97n,116n,105n,110n,103n,32n]
@@ -106,11 +108,14 @@ def appended(+places: Images,+t: Nat,+ls: W.Locals,+node: Nat,+row: W.Slot,+xs: 
   {D.ran(T.suffixes(),begun(places,t,ls,node,row,xs,W.EmptyStack{}),m) == completed(places,t,ls,node,row,xs) : W.Flow}:
   {==}
 
-# A missing declaration exits the naming block without using its body.
-# Only this path can enter the suffixes here.
-def suffix(f: W.Flow,m: Nat) -> W.Flow:
+# Either the bound check jumps past the reads or the in-range path
+# runs the two field reads and selects its label before the suffixes.
+def suffix(f: W.Flow,+m: Nat) -> W.Flow:
   match f:
     case W.Jump{0n,ls,st}: D.ran(T.suffixes(),W.Run{ls,W.EmptyStack{},st},m)
+    case W.Run{ls,W.EmptyStack{},st}:
+      read = D.ran(T.read_decl(),W.Run{ls,W.EmptyStack{},st},m)
+      D.ran(T.suffixes(),C.dispatch(read,m),m)
     case _: W.Trap{}
 
 def describe(f: W.Flow,+m: Nat) -> W.Flow:

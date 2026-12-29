@@ -12,14 +12,52 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import diagnostic_call as caller
+import diagnostic_failure as failure
+import diagnostic_body as body_caller
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
 from diagnostic_call import RESOLVER, altered
-from trusted import bend, kernel, reference, wasm
+from trusted import bend, capture, contracts, kernel, reference, syntax, wasm
 from trusted.layout import Reader, checked_indices, layout
 
 APPENDER = 3070
+
+
+def spelling_parts(code):
+    """The inline token_text body chooses an empty or a checked subview."""
+    block, _ = record.heads(code, "W.Block")
+    checked = pm.sequence(code[block][1][0])
+    assert checked[0][0] == "W.Block"
+    bounds = pm.sequence(checked[0][1][0])
+    low, = record.heads(bounds, "W.If32")
+    address, span = record.heads(checked, "W.IfVoid")
+    pointer = address + 9
+    assert checked[pointer - 1][0] == "W.Step" and pm.show(checked[pointer - 1][1][0]) == "W.Set{27n}"
+    start = span - 9
+    assert checked[start][0] == "W.Step" and pm.show(checked[start][1][0]) == "W.Get{11n}"
+    return dict(prepare_id=code[:block], neg_id=bounds[:low], past_id=bounds[low:low + 1],
+                empty_id=bounds[low + 1:], row_id=checked[1:pointer], text_id=checked[pointer:start],
+                span_id=checked[start:span + 1], pack_id=checked[span + 1:], add_id=code[block + 1:])
+
+
+def quotes(label):
+    """Cut the two single-byte pushes around a call to token_text."""
+    first, second = label
+    assert first[0] == second[0] == "W.Block"
+    value, name = pm.sequence(second[1][0])
+    assert value[0] == name[0] == "W.Block"
+    body = pm.sequence(name[1][0])
+    a, b = [i - 3 for i, (op, args) in enumerate(body)
+            if op == "W.Step" and pm.show(args[0]) == "W.Set{23n}"
+            and i + 1 < len(body) and body[i + 1][0] == "W.Step"
+            and pm.show(body[i + 1][1][0]).startswith("W.Small32{")]
+    x, y = [i + 1 for i, (op, args) in enumerate(body) if op == "W.Step" and pm.show(args[0]) == "W.Drop{}"]
+    assert 0 < a < x < b < y < len(body)
+    lower, upper = record.heads(body[:a], "W.If32")
+    return dict(**spelling_parts(body[x:b]), lower_token=body[:lower], upper_token=body[lower:upper], ident_token=body[upper:a],
+                type_test=[first], literal=pm.sequence(value[1][0]), identifier=body[:a], tick_left=body[a:x],
+                ident_text=body[x:b], tick_right=body[b:y], labelled=body[y:])
 
 
 def declaration_parts(items):
@@ -29,7 +67,9 @@ def declaration_parts(items):
     sign, *_ = record.heads(inner, "W.If32")
     skip = next(i + 1 for i, (head, args) in enumerate(inner)
                 if head == "W.Step" and pm.show(args[0]).startswith("W.BrIf{"))
-    return {"intro": items[:declaration], "sign": inner[:sign], "available": inner[sign:skip],
+    loads, _ = record.heads(inner[skip:], "W.Block")
+    return {**quotes(inner[skip + loads:]), "read_decl": inner[skip:skip + loads], "label": inner[skip + loads:],
+            "intro": items[:declaration], "sign": inner[:sign], "available": inner[sign:skip],
             "name": inner[skip:], "suffixes": items[declaration + 1:]}
 
 
@@ -119,7 +159,7 @@ def need(ok):
         raise ValueError("changed diagnose_at source")
 
 
-def note_source(printer, branch, params, local, formatter, same, call, cell, literal):
+def note_source(printer, branch, params, local, formatter, spelling_root, same, call, cell, literal):
     """Match initialization, both guards and the two copies leading to continues."""
     nodes, types, chain = printer.nodes, printer.types, printer.chain
 
@@ -212,8 +252,8 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
         numeric = types[i]
         need((numeric["kind"], numeric["size"], numeric["flags"]) == (3, size, unsigned))
 
-    # When decl_node is negative, neither the right operand of && nor
-    # the body that looks up a declaration can execute.
+    # Both failed bounds skip the naming block. Only the second
+    # comparison can read the length of the node table.
     need(update["kind"] == 36 and update["integer"] == 36)
     same(nodes[update["left"]], prev)
     same(nodes[update["right"]], tok)
@@ -235,10 +275,108 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
         value = binding(var)
         need(value["kind"] == 15 and value["type_id"] == 1 and printer.text(value) == "false")
     need(declaration["kind"] == 27 and declaration["third"] == -1)
-    sign, _ = binary(nodes[declaration["left"]], 52, -1)
+    sign, upper = binary(nodes[declaration["left"]], 52, -1)
     node, zero = binary(sign, 42)
     decl_node = field(node, frame, site, 0, "decl_node", 0, 5)
     literal(zero, 0)
+    repeated_node, count = binary(upper, 39)
+    field(repeated_node, frame, site, 0, "decl_node", 0, 5)
+    table, = call(count, "len", -1, 5)
+    array(table, "nodes", 16, "&[..]Node#64")
+    node_field = nodes[nodes[table["left"]]["symbol"]]
+    # Both reads use the declaration index of this very stack frame.
+    action = nodes[declaration["right"]]
+    need(action["kind"] == 11)
+    kind, ref, is_decl, value_case = chain(action["first"])
+
+    def node_column(var, ordinal, name, offset):
+        value = binding(var)
+        lookup = nodes[value["left"]]
+        need(lookup["kind"] == 22 and not lookup["flags"] & record.FROM_BACK)
+        field(nodes[lookup["right"]], frame, site, 0, "decl_node", 0, 5)
+        elem = array(nodes[lookup["left"]], "nodes", 16, "&[..]Node#64")
+        need(elem == lookup["type_id"] and types[elem]["size"] == 64)
+        slot = chain(types[elem]["first"])[ordinal]
+        need(value["kind"] == 21 and value["symbol"] == slot["id"] and printer.text(slot) == name
+             and slot["integer"] == offset and value["type_id"] == slot["type_id"] == 4)
+        return slot
+
+    kind_slot = node_column(kind, 2, "kind", 16)
+    ref_slot = node_column(ref, 3, "token", 20)
+
+    def category(test, name, number):
+        arg, const = binary(test, 37)
+        same(arg, kind)
+        decl = nodes[printer.symbols[const["symbol"]]["node"]]
+        need(const["kind"] == 17 and const["type_id"] == 5 and decl["symbol"] == const["symbol"]
+             and printer.text(decl) == printer.text(const) == name)
+        literal(binding(decl), number)
+        return binding(decl)
+
+    def enable(stmt, flag):
+        need(stmt["kind"] == 36 and stmt["integer"] == 36)
+        same(nodes[stmt["left"]], flag)
+        yes = nodes[stmt["right"]]
+        need(yes["kind"] == 15 and yes["type_id"] == 1 and yes["integer"] == 1 and printer.text(yes) == "true")
+
+    need(is_decl["kind"] == 27 and is_decl["third"] == -1)
+    struct, enum = binary(nodes[is_decl["left"]], 53, -1)
+    struct_id = category(struct, "N_STRUCT", 5)
+    enum_id = category(enum, "N_ENUM", 7)
+    enable(only(is_decl["right"]), is_type)
+    need(value_case["kind"] == 27 and nodes[value_case["right"]]["kind"] == 11)
+    function_id = category(nodes[value_case["left"]], "N_FUNCTION_VALUE", 43)
+    write_name, mark = chain(nodes[value_case["right"]]["first"])
+    value_name = appended(write_name, "function value")
+    enable(mark, named)
+
+    # The two byte writes around token_text are separate calls to push.
+    otherwise = nodes[value_case["third"]]
+    editor = nodes[otherwise["right"]]
+    need(otherwise["kind"] == 27 and otherwise["third"] == -1 and editor["kind"] == 11)
+    # The token-number lower test is i32, its upper test widens to i64.
+    in_table, is_ident = binary(nodes[otherwise["left"]], 52, -1)
+    lower, upper_id = binary(in_table, 52, -1)
+    signed, zero32 = binary(lower, 42, 4)
+    same(signed, ref)
+    need(zero32["kind"] == 12 and zero32["integer"] == 0 and zero32["type_id"] == 4)
+    widened, limit = binary(upper_id, 39)
+    same(widened, ref)
+    tokens, = call(limit, "len", -1, 5)
+    need(array(tokens, "tokens", 12, "&[..]Token#32") == element)
+    token_kind, ident = binary(is_ident, 37)
+    need(row(nodes[token_kind["left"]], ref, "tokens", 12, "&[..]Token#32") == ty)
+    kind_byte = chain(ty["first"])[7]
+    need(token_kind["kind"] == 21 and token_kind["symbol"] == kind_byte["id"] and printer.text(kind_byte) == "kind"
+         and kind_byte["integer"] == 30 and token_kind["type_id"] == kind_byte["type_id"] == 6)
+    byte_type = types[6]
+    need((byte_type["kind"], byte_type["size"], byte_type["flags"]) == (3, 1, 1))
+    const = nodes[printer.symbols[ident["symbol"]]["node"]]
+    need(ident["kind"] == 17 and ident["type_id"] == 5 and const["symbol"] == ident["symbol"]
+         and printer.text(const) == printer.text(ident) == "T_IDENT")
+    literal(binding(const), 1)
+    opening, spelling, last, name_done = chain(editor["first"])
+
+    def quote(node):
+        result = types[node["type_id"]]
+        need(result["kind"] == 7 and result["element"] == 6 and result["size"] == 4)
+        buf, byte = call(node, "push", -1, result["id"])
+        same(buf, local)
+        need(byte["kind"] == 12 and byte["type_id"] == 6 and byte["integer"] == 96
+             and printer.text(byte) == "'`'")
+        return buf, byte
+
+    left, before = quote(opening)
+    right, after = quote(last)
+    dst, view = call(spelling, "append", -1)
+    same(dst, local)
+    fn = nodes[spelling_root]
+    need(fn["kind"] == 3 and printer.text(fn) == "token_text")
+    token_owner, index_arg = call(view, "token_text", fn["id"], view["type_id"])
+    need(printer.type(view["type_id"]) == "[]u8#1")
+    same(token_owner, params[0])
+    same(index_arg, ref)
+    enable(name_done, named)
     need(unnamed["kind"] == 27 and unnamed["third"] == -1)
     negated = nodes[unnamed["left"]]
     need(negated["kind"] == 18 and negated["integer"] == 47 and negated["type_id"] == 1)
@@ -274,6 +412,22 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
             (nodes[update["left"]], "symbol", tok["symbol"]), (heading, "token", fallback["token"]),
             (binding(named), "token", heading["token"]), (decl_node, "integer", 8),
             (sign, "integer", 40), (nodes[declaration["left"]], "integer", 53),
+            (upper, "integer", 41), (repeated_node, "symbol", call_token["id"]),
+            (kind_slot, "integer", 20), (ref_slot, "integer", 16),
+            (binding(kind), "symbol", ref_slot["id"]), (nodes[binding(ref)["left"]], "flags", record.FROM_BACK),
+            (struct_id, "integer", 43), (enum_id, "integer", 43), (function_id, "integer", 44),
+            (nodes[value_case["left"]], "integer", 38), (value_name, "token", heading["token"]),
+            (nodes[mark["left"]], "symbol", is_type["symbol"]), (nodes[mark["right"]], "integer", 0),
+            (in_table, "integer", 53), (lower, "integer", 40), (lower, "aux", 5), (signed, "symbol", kind["symbol"]),
+            (zero32, "integer", 1), (upper_id, "integer", 41), (widened, "symbol", kind["symbol"]),
+            (is_ident, "integer", 38), (token_kind, "symbol", source_slot["id"]), (kind_byte, "integer", 31),
+            (binding(const), "integer", 2), (nodes[nodes[token_kind["left"]]["right"]], "symbol", kind["symbol"]),
+            (left, "symbol", named["symbol"]), (right, "symbol", ref["symbol"]),
+            (before, "integer", 39), (after, "integer", 39), (after, "token", heading["token"]),
+            (opening, "symbol", branch["id"]), (printer.symbols[view["symbol"]], "node", formatter),
+            (token_owner, "symbol", ref["symbol"]), (index_arg, "symbol", kind["symbol"]),
+            (nodes[name_done["left"]], "symbol", is_type["symbol"]),
+            (node_field, "integer", 12), (count, "type_id", 4),
             (declaration, "third", declaration["right"]), (negated, "integer", 22),
             (fallback, "token", suffix["token"]), (nodes[connector["left"]], "symbol", named["symbol"]),
             (connector, "third", connector["right"]),
@@ -283,7 +437,7 @@ def note_source(printer, branch, params, local, formatter, same, call, cell, lit
             (nodes[advance["left"]], "symbol", tok["symbol"]), (nodes[advance["right"]], "integer", 0)]
 
 
-def source(printer, root, callee, formatter):
+def source(printer, root, callee, formatter, spelling_root):
     """Match the checked statements on these paths and return mutations to reject."""
     nodes, types = printer.nodes, printer.types
     chain = printer.chain
@@ -339,7 +493,7 @@ def source(printer, root, callee, formatter):
     for arg, param in zip([owner, a, b, c, msg], [*params[:4], local]):
         same(arg, param)
     literal(level, 1)
-    changes = note_source(printer, branch, params, local, formatter, same, call, cell, literal)
+    changes = note_source(printer, branch, params, local, formatter, spelling_root, same, call, cell, literal)
     return changes + [(local, "next", branch["id"]), (array, "element", 5), (empty, "first", view["id"]),
             (dest, "symbol", params[0]["symbol"]), (view, "symbol", params[1]["symbol"]),
             (append, "symbol", send["symbol"]), (branch, "third", branch["right"]),
@@ -362,11 +516,12 @@ def roots(folder, module):
     main, callee, formatter = root("diagnose_at"), root(record.NAME), root("format_token_location")
     assert record.printed(ir, callee) == record.SOURCE
     printer = record.Printer(ir)
-    changes = source(printer, main, callee, formatter)
+    spelling = root("token_text")
+    changes = source(printer, main, callee, formatter, spelling)
     for node, key, value in changes:
         with altered(node, key, value):
             try:
-                source(printer, main, callee, formatter)
+                source(printer, main, callee, formatter, spelling)
             except ValueError:
                 continue
             raise AssertionError(f"accepted source mutation at {node['id']}.{key}")
@@ -375,10 +530,20 @@ def roots(folder, module):
     parent = caller.Source(ir, outer)
     assert ir["symbols"][parent.callee]["node"] == main
     offset = ir["nodes"][parent.table]["integer"]
-    return indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset)
+    # Quote the source of the very same call checked by note_source.
+    location = capture.capture_root(ir, formatter)
+    syntax.check_syntax(location.evidence, location.checked_rows, syntax.collect(location.checked_rows, ir["sources"]))
+    assert location.evidence["function"] == "format_token_location"
+    failures = failure.origins(ir, root, indices, outer)
+    body = root("cg_body_fail")
+    text = capture.capture_root(ir, spelling)
+    syntax.check_syntax(text.evidence, text.checked_rows, syntax.collect(text.checked_rows, ir["sources"]))
+    assert text.evidence["function"] == "token_text" and text.evidence["functions"][0]["slice_result"] == 420
+    caller_data = (indices[body], body_caller.origin(ir, printer, body, root("cg_fail")), text)
+    return indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True), location, failures, caller_data
 
 
-def target(raw, module, index, callee, formatter, outer):
+def target(raw, module, index, callee, formatter, outer, callers, caller_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -410,8 +575,11 @@ def target(raw, module, index, callee, formatter, outer):
 def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
   {image_slots(notes, "ls")}
 """
-    return code, dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
-                      note_views=notes)
+    bodies[outer] = 3, body
+    extra, parents = failure.quotes(module, callers, outer, bodies, linked)
+    extra_body, info = body_caller.quoted(module, caller_index, callers[0], bodies, linked)
+    return code + extra + extra_body, dict(entry, calls=body.calls, index_encoding="uleb2", callees=children,
+                                           static_views=images, note_views=notes, callers=parents, body_caller=info)
 
 
 def image_slots(images, ls):
@@ -456,12 +624,28 @@ def invoke(tail: W.Code) -> W.Code:
 {caller.sections(code, linked=True)}{source}"""
 
 
-def prepare(work, code, formatter, images, outer):
+def prepare(work, code, formatter, images, outer, location, rules, failure_source, cap, text):
+    (work / "TokenSource.bend").write_text(text.modules()["Capture.bend"])
+    (work / "BodySource.bend").write_text(cap.modules()["Capture.bend"])
+    (work / "FailureSource.bend").write_text(failure_source)
+    modules = location.modules()
+    for name in ("Capture.bend", "capture.json"):
+        (work / name).write_text(modules[name])
+    (work / "CheckedRows.json").write_text(location.rows_json())
+    capture.replay_rows(work)
+    (work / "Requires.bend").write_text(rules.program())
     for path in (*(ROOT / "src").glob("*.bend"), *(ROOT / "tests/record").glob("*.bend"),
                  ROOT / "tests/LineCount.bend", ROOT / "tests/DiagnosticMessage.bend",
                  ROOT / "tests/DiagnosticSites.bend", ROOT / "tests/DiagnosticLocation.bend",
+                 ROOT / "tests/DiagnosticRepeat.bend", ROOT / "tests/DiagnosticRevisit.bend",
                  ROOT / "tests/DiagnosticNote.bend", ROOT / "tests/DiagnosticFirstNote.bend",
-                 ROOT / "tests/DiagnosticBridge.bend"):
+                 ROOT / "tests/DiagnosticAvailable.bend", ROOT / "tests/DiagnosticBody.bend",
+                 ROOT / "tests/DiagnosticChoice.bend", ROOT / "tests/DiagnosticIdentifier.bend",
+                 ROOT / "tests/DiagnosticToken.bend", ROOT / "tests/DiagnosticSplice.bend",
+                 ROOT / "tests/DiagnosticNames.bend", ROOT / "tests/DiagnosticQuote.bend",
+                 ROOT / "tests/DiagnosticValue.bend",
+                 ROOT / "tests/DiagnosticBridge.bend", ROOT / "tests/DiagnosticPositive.bend",
+                 ROOT / "tests/DiagnosticSpelling.bend", ROOT / "tests/DiagnosticFailure.bend"):
         if path.name.startswith("Location"):
             # Scope the location proof's target to the actual linked child.
             (work / path.name).write_text(path.read_text().replace(
@@ -473,8 +657,7 @@ def prepare(work, code, formatter, images, outer):
     (work / "DiagnosticCall.bend").write_text((ROOT / "tests/DiagnosticCall.bend").read_text().replace(
         "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
-    (work / "Verify.bend").write_text(
-        "import Base\nimport ./DiagnosticFirstNote.bend as D\nimport ./DiagnosticBridge.bend as B\n")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticBody.bend as F\n")
 
 
 def prove(work):
@@ -492,28 +675,72 @@ def check_images(module, images):
             raise ValueError("changed diagnostic text in active data")
 
 
-def audit(work, raw, entry):
+def audit(work, raw, entry, location, rules, captures, cap, text):
     check_images(layout(raw), entry["static_views"] + entry["note_views"])
     book = (work / "Proof.bendtt").read_text()
-    reference.audit(work, book, target=True, contracts=False)
+    reference.audit(work, book, target=True, contracts=True)
+    modules = location.modules()
+    captured = json.loads(modules["capture.json"])
+    signature = {name: getattr(location, name)
+                 for name in ("parameters", "results", "memory", "reference", "globals", "writer", "projected")}
+    kernel.audit_tree(book, modules["Capture.bend"], captured["functions"])
+    kernel.audit_inputs(book, signature, captured, "format_token_location", None)
+    rules.audit(book, kernel.contract_nat, kernel.constructor)
     kernel.audit_encoding(book, raw, entry)
     kernel.audit_links(book, raw, entry)
     terms = reference.declarations(book)
+    failure.audit(terms, book, raw, captures, entry)
+    body_caller.audit(terms, book, raw, cap, entry)
+    failure.check_captures(terms, [text], "TokenSource_3a_")
+    assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
+            "DiagnosticSplice_3a_recorded"} <= reached(terms, ["DiagnosticIdentifier_3a_said"])
+    assert "DiagnosticToken_3a_split" in terms
+    assert {"TokenSource_3a_tree", "TokenSource_3a_inputs", "DiagnosticSplice_3a_origin",
+            "DiagnosticToken_3a_formed", "DiagnosticToken_3a_appended"} <= reached(terms, ["DiagnosticSplice_3a_recorded"])
     assert {"Record_3a_" + name for name in record.THEOREMS} <= terms.keys()
     laws = ("split", "frames", "copied", "tested", "entered", "recorded", "exits", "saved")
     assert {"DiagnosticMessage_3a_" + name for name in laws} <= terms.keys()
     stack = ("split", "begins", "limit", "counted", "read", "unused", "read_token", "same_place",
              "counted_down", "finished", "looped", "entered", "recorded")
     assert {"DiagnosticSites_3a_" + name.replace("_", "__") for name in stack} <= terms.keys()
-    location = ("split", "images", "projected", "handed", "called", "displayed", "continued")
-    assert {"DiagnosticLocation_3a_" + name for name in location} <= terms.keys()
+    rendering = ("split", "images", "projected", "handed", "called", "displayed", "continued")
+    assert {"DiagnosticLocation_3a_" + name for name in rendering} <= terms.keys()
     note = ("split", "opened", "tested", "missing", "appended", "described")
     assert {"DiagnosticNote_3a_" + name for name in note} <= terms.keys()
-    emitted = ("selected", "described", "finished", "entered", "recorded")
+    assert {"DiagnosticAvailable_3a_upper", "DiagnosticAvailable_3a_available",
+            "DiagnosticNote_3a_described"} <= reached(terms, ["DiagnosticFirstNote_3a_described"])
+    assert {"DiagnosticQuote_3a_" + name for name in ("split", "left", "right")} <= terms.keys()
+    assert "DiagnosticQuote_3a_left" in reached(terms, ["DiagnosticQuote_3a_opening"])
+    assert "DiagnosticQuote_3a_right" in reached(terms, ["DiagnosticQuote_3a_closing"])
+    assert {"DiagnosticNames_3a_" + name for name in ("split", "kept", "begins", "absent", "beyond", "choose")} <= terms.keys()
+    assert {"DiagnosticNames_3a_" + name for name in ("started", "bound", "read")} <= reached(terms, ["DiagnosticNames_3a_choose"])
+    assert "DiagnosticValue_3a_split" in terms
+    assert {"DiagnosticValue_3a_fields", "DiagnosticValue_3a_said",
+            "DiagnosticValue_3a_function", "DiagnosticValue_3a_identified",
+            "DiagnosticValue_3a_connected", "DiagnosticChoice_3a_named", "DiagnosticChoice_3a_complete",
+            "DiagnosticNames_3a_absent", "DiagnosticNames_3a_beyond",
+            "DiagnosticIdentifier_3a_said", "DiagnosticNames_3a_choose",
+            "DiagnosticSplice_3a_origin"} <= reached(terms, ["DiagnosticFirstNote_3a_described"])
+    emitted = ("single", "skipped", "arrived", "selected", "described", "finished", "entered", "recorded")
     assert {"DiagnosticFirstNote_3a_" + name for name in emitted} <= terms.keys()
+    for caller_name in ("DiagnosticPositive", "DiagnosticFailure", "DiagnosticBody"):
+        assert {caller_name + "_3a_entered", "DiagnosticRevisit_3a_recorded", "DiagnosticRepeat_3a_walked",
+                "DiagnosticRepeat_3a_previous", "DiagnosticRevisit_3a_resumed", "DiagnosticFirstNote_3a_selected",
+                "DiagnosticValue_3a_identified", "DiagnosticSpelling_3a_rendered", "Record_3a_recorded"
+                } <= reached(terms, [caller_name + "_3a_repeated"])
     assert "LocationCases_3a_compiled" in terms
     assert {"DiagnosticCall_3a_" + name for name in ("split", "passed", "after")} <= terms.keys()
     assert {"DiagnosticBridge_3a_" + name for name in ("frames", "both", "entered", "recorded")} <= terms.keys()
+    common = {"DiagnosticPositive_3a_aligned", "DiagnosticPositive_3a_entered",
+              "DiagnosticBridge_3a_entered", "DiagnosticCall_3a_passed", "Record_3a_recorded"}
+    assert common | {"DiagnosticSites_3a_recorded"} <= reached(terms, ["DiagnosticPositive_3a_quiet"])
+    assert common | {"DiagnosticFirstNote_3a_skipped", "DiagnosticSites_3a_counted__down",
+                     "DiagnosticFirstNote_3a_recorded", "DiagnosticLocation_3a_continued",
+                     "DiagnosticNote_3a_described"} <= reached(terms, ["DiagnosticPositive_3a_recorded"])
+    assert common | {"DiagnosticPositive_3a_recorded", "DiagnosticLocation_3a_continued", "LocationCases_3a_compiled",
+                     "LocationTree_3a_source", "LocationEntry_3a_exact", "LocationText_3a_described",
+                     "Capture_3a_tree", "Requires_3a_entry", "Refine_3a_returned"} <= reached(
+                         terms, ["DiagnosticPositive_3a_formatted"])
     return book
 
 
@@ -543,6 +770,7 @@ def edits(data, callee):
     yield edit("4110fc0a000020104110", 1, 8, "read")   # site copy
     yield edit("2009420053047f", 4, 0x54, "unused")    # unsigned negative test
     yield edit("422088590b047f", 3, 0x55, "unused")    # strict upper test
+    yield edit("20092007510b450d00", 4, 0x52, "previous")    # invert prev_tok comparison
     yield edit("240b0c010b20112115", 3, 0, "unused")   # wrong continue
     yield edit("2009210b200aa7200ba74105746a4120", 11, 4, "read_token")
     yield edit("4120fc0a000002402011", 1, 16, "read_token")
@@ -555,6 +783,33 @@ def edits(data, callee):
     yield edit("2010411010fd17410810fd17410810fd17290300420059", 1, 17, "tested")
     yield edit("290300420059047f2010", 5, 0x55, "tested")
     yield edit("530541000b450d00200041f602", 7, 1, "missing")
+    yield edit("290300200041f60210fd1741106a410410fd17410410fd17280200411810fd172217", 12, 12, "available")
+    yield edit("41910610ff170b422088530541000b450d00", 10, 0x55, "available")
+    yield edit("41c00010fd1741106a410410fd17410410fd172802002117", 7, 20, "fields")  # node kind
+    yield edit("41c00010fd1741146a410410fd17410410fd172802002118", 7, 16, "fields")  # node token
+    yield edit("2017ac422b520d00200f", 4, 44, "said")  # not N_FUNCTION_VALUE
+    yield edit("410141ff017121150c01", 1, 0, "said")  # leave named false
+    yield edit("2017ac4205510d00", 4, 6, "begins")  # struct tag
+    yield edit("2017ac4207520d01", 4, 8, "begins")  # enum tag
+    yield edit("201841004e047f", 4, 0x4a, "started")  # reject token zero
+    yield edit("41970610ff170b42208853054100", 10, 0x55, "bound")  # upper bound
+    yield edit("412010fd17411e6a4101", 6, 31, "read")  # token flags
+    yield edit("2d0000ad4201510541000b450d00", 5, 2, "read")  # another kind
+    yield edit("200021192018ac210a2303", 5, 23, "prepared")  # another index
+    yield edit("23032118230b211a", 7, 27, "prepared")  # alias scratch
+    yield edit("200a420053047f4101", 4, 0x57, "signed")
+    yield edit("41ce0510ff170b422088590b", 10, 0x55, "tested")
+    yield edit("4220885a044041cf05", 3, 0x56, "inside")
+    yield edit("201b412010fd1741086a4104", 8, 12, "loaded")  # start -> end
+    yield edit("201b412010fd17410c6a4104", 8, 8, "loaded")
+    yield edit("200b200c56200c200a4220885672", 4, 0x54, "checked")  # reverse range
+    yield edit("200c200b7d422086842105", 3, 12, "formed")  # empty span
+    yield edit("201a240b0c000b2005220a", 8, 4, "appended")  # message, not slice
+    yield edit("201b1a410141ff017121150b", 4, 0, "said")  # omit final mark
+    yield edit("41e00021192017", 1, 0xe1, "left")  # opening quote
+    yield edit("41e00021182017", 1, 0xe1, "right")  # closing quote
+    yield edit("20193a0000201b201d3602002017201a360204", 8, 28, "left")  # publish stale cursor
+    yield edit("20183a0000201a201c36020020172019360204", 18, 0, "right")  # overwrite pointer
     yield edit("42cbdc8180b001", 1, 0xcc, "appended")  # unnamed declaration
     yield edit("2016450d00200f4118", 4, 1, "appended")
     yield edit("42848d8280d001", 1, 0x85, "appended")  # connector address
@@ -582,7 +837,8 @@ def variants(data, calls, callee):
         if lemma is None:
             continue
         pieces = cut(bytes(changed))
-        key, = [k for k in original if k not in {"notes", "emit_note", "describe"} and pieces[k] != original[k]]
+        omitted = {"notes", "emit_note", "describe", "name", "label", "identifier", "ident_text"}
+        key, = [k for k in original if k not in omitted and pieces[k] != original[k]]
         yield position, key, pieces[key], lemma
 
 
@@ -643,13 +899,21 @@ def reject_changes(work, book, raw, root, index, callee):
     proof = reference.declarations(book)
     probe = work / "Probe.bendtt"
 
+    def run(terms):
+        probe.write_text("\n\n".join(terms.values()) + "\n")
+        return subprocess.run([kernel.kernel_path(), probe], capture_output=True, text=True)
+
+    def baseline(goal):
+        original = reached(proof, [goal])
+        result = run({k: v for k, v in proof.items() if k in original})
+        assert result.returncode == 0 and result.stdout.strip() == kernel.VERDICT, result
+
     def reject(goal, piece, replacement, label, alt=None):
         seen = reached(proof, [goal])
         assert piece in seen and alt not in seen and proof[piece] != replacement
         terms = {k: v for k, v in proof.items() if k in seen}
         terms[piece] = replacement
-        probe.write_text("\n\n".join(terms.values()) + "\n")
-        result = subprocess.run([kernel.kernel_path(), probe], capture_output=True, text=True)
+        result = run(terms)
         assert result.returncode == 1 and result.stdout.startswith(
             f"SOME PROOFS FAIL\nIn {goal}:\nexpected: "), (label, result.stdout[:200], result.stderr[:200])
 
@@ -661,9 +925,98 @@ def reject_changes(work, book, raw, root, index, callee):
     wrong = proof[receiver].replace(slot, f"(.Wasm_3a_SetAt, ({kernel.nat(2)},")
     reject("DiagnosticBridge_3a_both", receiver, wrong, "wrong argument slot")
 
+    # Keep both the caller code and callee entry fixed. Shifting the
+    # active stack or the end column breaks the shared program.
+    goal = "DiagnosticPositive_3a_aligned"
+    baseline(goal)
+    for piece, constructor, offset, shifted in (
+        ("DiagnosticPositive_3a_caller", "Cell", 217, 216),
+        ("CallerTarget_3a_columns", "Column", 12, 16),
+        ("CallerTarget_3a_columns", "Column", 30, 31),
+    ):
+        prefix = f"(.Wasm_3a_{constructor}, ("
+        field = prefix + kernel.nat(offset) + ","
+        assert proof[piece].count(field) == 1
+        wrong = proof[piece].replace(field, prefix + kernel.nat(shifted) + ",")
+        reject(goal, piece, wrong, f"shifted {constructor} at {offset}")
+
+    # A slipped loop boundary processes the emitting site as a skip.
+    count = "DiagnosticFirstNote_3a_count"
+    wrong = proof[count].partition("\n")[0] + "\n  λx0 => x0"
+    goal = "DiagnosticFirstNote_3a_arrived"
+    baseline(goal)
+    reject(goal, count, wrong, "one skip too many")
+
+    # The same token and file tables are required by the captured input
+    # and by the proof. A strict token bound changes the entry condition.
+    goal, piece = "DiagnosticSpelling_3a_inputs", "Capture_3a_inputs"
+    baseline(goal)
+    sources, tokens = "(Semantics_3a_table x1)", "(Semantics_3a_table x2)"
+    assert proof[piece].count(sources) == proof[piece].count(tokens) == 1
+    # Swap the uses, preserving affinity and the type of both tables.
+    swapped = proof[piece].replace(tokens, sources).replace(sources, tokens, 1)
+    reject(goal, piece, swapped, "exchanged sources and tokens")
+
+    goal, piece = "DiagnosticSpelling_3a_admitted", "Requires_3a_entry"
+    baseline(goal)
+    wrong = proof[piece].replace(".Semantics_3a_SignedGe", ".Semantics_3a_SignedGt", 1)
+    reject(goal, piece, wrong, "strict upper test")
+
+    baseline("DiagnosticAvailable_3a_available")
+    baseline("DiagnosticValue_3a_fields")
+    # The next iteration needs the token remembered by the note.
+    # Reload idx instead of prev_tok when installing the static views.
+    goal, piece = "DiagnosticRevisit_3a_resumed", "DiagnosticNote_3a_table"
+    baseline(goal)
+    saved = f"(Wasm_3a_get x1 +{kernel.nat(7)})"
+    assert proof[piece].count(saved) == 1
+    wrong = proof[piece].replace(saved, f"(Wasm_3a_get x1 +{kernel.nat(8)})")
+    reject(goal, piece, wrong, "lost previous token")
+    baseline("DiagnosticRepeat_3a_previous")
+    baseline("DiagnosticValue_3a_said")
+    goal, piece = "DiagnosticValue_3a_connected", "Target_3a_suffixes"
+    baseline(goal)
+    # Shift the static views of "declaration" and " referenced at ".
+    prefix = "(.Wasm_3a_StaticView, ("
+    for old, label in ((75, "fallback"), (117, "type connector")):
+        address = prefix + kernel.nat(old) + ","
+        assert proof[piece].count(address) == 1
+        wrong = proof[piece].replace(address, prefix + kernel.nat(old - 1) + ",")
+        reject(goal, piece, wrong, label)
+
+    for law in ("prepared", "signed", "tested", "inside", "loaded", "checked", "formed", "appended"):
+        baseline("DiagnosticToken_3a_" + law)
+    goal, piece = "DiagnosticSplice_3a_origin", "TokenSource_3a_tree"
+    baseline(goal)
+    row = f"(.Goose_3a_Member, ({kernel.nat(2)}, ("
+    end = row + kernel.nat(2) + ","
+    assert proof[piece].count(end) == 1
+    reject(goal, piece, proof[piece].replace(end, row + kernel.nat(1) + ","), "wrong token end in capture")
+    for law in ("begins", "started", "bound", "read"):
+        baseline("DiagnosticNames_3a_" + law)
+    baseline("DiagnosticIdentifier_3a_said")
+    baseline("DiagnosticQuote_3a_left")
+    baseline("DiagnosticQuote_3a_right")
+    failure.reject_steps(proof, baseline, reject)
+    body_caller.reject_steps(proof, baseline, reject)
+
     for at, name, _, lemma in variants(data, root["calls"], callee):
         piece = "Target_3a_" + name.replace("_", "__")
-        if name in {"intro", "sign", "available", "suffixes"}:
+        if lemma == "previous":
+            law = "DiagnosticRepeat"
+        elif name == "labelled":
+            law = "DiagnosticIdentifier"
+        elif name.endswith("_id"):
+            law = "DiagnosticToken"
+        elif name in {"type_test", "lower_token", "upper_token", "ident_token"}:
+            law = "DiagnosticNames"
+        elif name in {"tick_left", "tick_right"}:
+            law = "DiagnosticQuote"
+        elif name in {"literal", "read_decl"}:
+            law = "DiagnosticValue"
+        elif lemma == "available":
+            law = "DiagnosticAvailable"
+        elif name in {"intro", "sign", "available", "suffixes"}:
             law = "DiagnosticNote"
         elif name in {"location_args", "displayed"}:
             law = "DiagnosticLocation"
@@ -679,19 +1032,23 @@ def reject_changes(work, book, raw, root, index, callee):
 def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     module = layout(raw)
-    index, callee, outer, formatter, origin = roots(folder, module)
-    code, entry = target(raw, module, index, callee, formatter, outer)
-    subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer)],
+    index, callee, outer, formatter, origin, location, failures, (caller_index, cap, text) = roots(folder, module)
+    common, callers, captures = failures
+    rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
+    code, entry = target(raw, module, index, callee, formatter, outer, callers, caller_index)
+    subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
+                    *map(str, callers), str(caller_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
-        prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index))
+        prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index), location, rules, common, cap, text)
         prove(work)
-        book = audit(work, raw, entry)
+        book = audit(work, raw, entry, location, rules, captures, cap, text)
+        failure.reject_bytes(book, raw, entry)
         reject_location(book, raw, entry, formatter)
         reject_changes(work, book, raw, entry, index, callee)
-    print("diagnose checked through recording at nonpositive depth")
-    print("diagnose_at checked through recording with skipped sites or one unnamed note")
+    print("cg_body_fail, cg_fail, cc_fail, diagnose and diagnose_at checked through recording at nonpositive depth,")
+    print("with skipped sites or one note, including repeated call tokens")
 
 
 if __name__ == "__main__":

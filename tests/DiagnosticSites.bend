@@ -60,7 +60,8 @@ def frame_fields() -> W.Slot:
   W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}}
 
 def token_fields() -> W.Slot:
-  W.Column{8n,1n,W.Dword{},W.Column{28n,6n,W.Unsigned16{},W.Unknown{}}}
+  # The caller needs end, and naming a declaration can inspect kind.
+  W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Dword{},W.Column{28n,6n,W.Unsigned16{},W.Column{30n,7n,W.Byte{},W.Unknown{}}}}}
 
 def sites(+c: Context) -> W.Slot:
   W.Rows{data(c),16n,frame_fields(),frames(c)}
@@ -74,11 +75,14 @@ def stack(+c: Context) -> W.Slot:
 def rows(+c: Context) -> W.Slot:
   W.Header{table(c),entries(c)}
 
-def given(+c: Context) -> V.Site:
+def with_fields(+c: Context,others: W.Slot) -> V.Site:
   +s = site(c)
-  fields : W.Slot = W.Cell{217n,stack(c),W.Cell{12n,rows(c),V.others(s)}}
+  fields : W.Slot = W.Cell{12n,rows(c),W.Cell{217n,stack(c),others}}
   V.Site{V.owner(s),V.text_at(s),V.text(s),V.bytes_at(s),V.messages(s),V.files_at(s),V.files_data(s),V.more(s),V.sources(s),
     fields,V.table_at(s),V.rows_at(s),V.rows(s),V.source(s),V.start(s),V.end(s),V.message_at(s),V.message(s),1n}
+
+def given(+c: Context) -> V.Site:
+  with_fields(c,V.others(site(c)))
 
 def program(+c: Context) -> W.Slot:
   V.program(D.site(given(c),depth(c)))
@@ -103,11 +107,14 @@ def refresh(+ls: W.Locals) -> W.Locals:
   W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),W.SetAt{3n,W.get(ls,3n),
   W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,W.get(ls,0n),ls}}}}}}}}}}}}}}}
 
-def live(+c: Context,+i: Nat,ls: W.Locals) -> W.Locals:
+def live_at(+c: Context,+i: Nat,prev: W.Slot,shown: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{20n,W.Flag{False{}},W.SetAt{19n,W.Listed{W.TextLive{}},W.SetAt{18n,W.Listed{W.ListChannels{}},W.SetAt{17n,W.Frame{40n},
   W.SetAt{16n,W.Frame{24n},W.SetAt{15n,W.Frame{0n},W.SetAt{14n,W.Listed{W.ListChannels{}},W.SetAt{13n,W.Frame{0n},
-  W.SetAt{8n,W.Long{i},W.SetAt{7n,W.Limit{True{},0n},W.SetAt{6n,W.Long{0n},W.SetAt{3n,W.Long{V.end(site(c))},
+  W.SetAt{8n,W.Long{i},W.SetAt{7n,prev,W.SetAt{6n,W.Long{shown},W.SetAt{3n,W.Long{V.end(site(c))},
   W.SetAt{2n,W.Long{V.start(site(c))},W.SetAt{1n,W.Long{V.source(site(c))},W.SetAt{0n,program(c),ls}}}}}}}}}}}}}}}
+
+def live(c: Context,i: Nat,ls: W.Locals) -> W.Locals:
+  live_at(c,i,W.Limit{True{},0n},0n,ls)
 
 def first(+c: Context,+q: Nat) ->
   {refresh(initial(c,q)) == live(c,depth(c),initial(c,q)) : W.Locals}:
@@ -178,10 +185,13 @@ def copied(+c: Context,+i: Nat) -> W.State:
 def id(+c: Context,+i: Nat) -> Nat:
   S.cell(S.row_at(frames(c),i),1n)
 
-def at_site(+c: Context,+i: Nat,+ls: W.Locals) -> W.Locals:
+def read_at(+c: Context,+i: Nat,ls: W.Locals) -> W.Locals:
   ptr = W.row_pointer(data(c),16n,frame_fields(),frames(c),i)
   W.SetAt{9n,W.Long{id(c,i)},W.SetAt{22n,ptr,W.SetAt{9n,sites(c),W.SetAt{22n,stack(c),
-    W.SetAt{21n,W.Frame{24n},W.SetAt{8n,W.Long{i},live(c,1n+i,ls)}}}}}}
+    W.SetAt{21n,W.Frame{24n},W.SetAt{8n,W.Long{i},ls}}}}}}
+
+def at_site(+c: Context,+i: Nat,ls: W.Locals) -> W.Locals:
+  read_at(c,i,live(c,1n+i,ls))
 
 def loaded(+c: Context,+i: Nat,+ls: W.Locals) -> W.Flow:
   W.Run{at_site(c,i,ls),W.EmptyStack{},copied(c,i)}
@@ -305,14 +315,18 @@ def Same(+c: Context,+i: Nat) -> Type:
 def Skip(lo: Bool,hi: Bool,prev: Bool,c: Context,i: Nat) -> Type:
   Bool.pick(Type,lo,Unit,Bool.pick(Type,hi,Unit,Bool.pick(Type,prev,Unit,Same(c,i))))
 
-def Quiet(+c: Context,n: Nat) -> Type:
+def Skips(+c: Context,+base: Nat,n: Nat) -> Type:
   match n:
     case 0n: Unit
-    case 1n+ +i:
+    case 1n+ +j:
+      +i = Nat.add(base,j)
       {Cmp.is_le(Z.compare(1n+i,0n)) == False{} : Bool} &
       {Nat.is_ge(i,S.rows(frames(c))) == False{} : Bool} &
       {Nat.is_lt(i,S.rows(frames(c))) == True{} : Bool} &
-      Skip(low(c,i),high(c,i),previous(c,i),c,i) & Quiet(c,i)
+      Skip(low(c,i),high(c,i),previous(c,i),c,i) & Skips(c,base,j)
+
+def Quiet(c: Context,n: Nat) -> Type:
+  Skips(c,0n,n)
 
 def Next(+c: Context,+i: Nat,+f: W.Flow) -> Type:
   &ls: W.Locals -> {f == active(c,i,ls) : W.Flow}
