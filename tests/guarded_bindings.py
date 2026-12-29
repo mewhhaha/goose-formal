@@ -2,11 +2,14 @@
 
 Run python3 tests/guarded_bindings.py path/to/module.json. Verify the
 quoted bytes, traversal bounds and links, then check entry for arbitrary
-inputs, every cache hit and one miss through the complete caller.
+inputs, every cache hit and a concrete miss through the full caller.
 Check the exact source translation and wrapping evaluation for every
 input, plus agreement with every successful checked reply. Check signed
-loop exits and restarts, including the four linked query proofs on
-reference fields. General Wasm execution on misses remains open.
+loop exits and restarts, including all four linked reference queries.
+Check the complete linked caller against wrapping source evaluation
+and the compiled law for every successful exact model result.
+On inputs admitted by the independent guard, derive success of the
+model, the exact source and the linked Wasm with the same flag and rows.
 """
 from copy import deepcopy
 import gc
@@ -205,6 +208,177 @@ def source_controls(work, defs, cold, fields):
     check("stale ok flag", edited, "FlatScanColdSource_3a_scalar", cold)
 
 
+def joined(*books):
+    # Keep declaration names, specializations, types and proof terms verbatim.
+    result = {}
+    for terms in books:
+        for name, value in terms.items():
+            if name in result and result[name] != value:
+                raise ValueError(f"recompiled declaration differs at {name}")
+            result[name] = value
+    return result
+
+
+# The root of FlatScanSource is already named translation. Use distinct
+# public names for all four target laws in the final, self-contained book.
+APPLICATIONS = (
+    ("translation", "caller__translation", 3, ("translation",)),
+    ("preservation", "caller__preservation", 6, ("caller__translation",)),
+    ("execution", "caller__execution", 9, ("caller__linked", "wrapped")),
+    ("compiled", "caller__compiled", 11, ("caller__execution", "caller__preservation")),
+    ("succeeds", "succeeds", 10, ("checked", "caller__compiled")),
+)
+
+
+def apply_proof(proof, name, statement, origin, arguments, bind=None):
+    same((name in proof, origin in proof, all(a.removeprefix("+").removeprefix("-") in proof for a in arguments)),
+         (False, True, True), "proof inputs of " + name)
+    local = ""
+    if bind is not None:
+        same(("x0" in proof, arguments.count(bind)), (False, 1), "local proof of " + name)
+        local = f"!x0 = {bind}; "
+        arguments = tuple("x0" if value == bind else value for value in arguments)
+    proof[name] = f"{name} : {statement} =\n  {local}({origin} {' '.join(arguments)})"
+
+
+def apply_law(proof, law, name, arity, arguments):
+    # Use the actual type emitted for the corresponding statement. Only
+    # the application is new. BendTT checks it against that closed type.
+    origin = "FlatScanCorrespondence_3a_" + law
+    goal = "FlatScanCorrespondence_3a_" + law.title()
+    header, statement = proof[goal].split(" =\n  ")
+    same(header, goal + " : *(.Q1)", "type of " + law)
+    same((statement.startswith("∀"), statement.count("∀")), (True, arity), "arguments of " + law)
+    apply_proof(proof, name, statement, origin, arguments)
+
+
+def assembled(fields, machine, bridge):
+    proof = joined(fields, machine, bridge)
+    # Instantiate the two proofs at the same captured frame pair.
+    # The first supplies the field requirement and the miss handler.
+    # The second supplies all reached queries at that site.
+    site = "+FlatScanMissEnd_3a_quoted"
+    # Bind the actual miss and installation proofs. The kernel can then
+    # compare the two uses of the same captured frame pair under a
+    # binder, without first normalizing every instruction in that pair.
+    receiver = "FlatScanClosed_3a_missed"
+    apply_proof(proof, "caller__closure", f"(FlatScanTotal_3a_Closure {site})",
+                "FlatScanClosure_3a_execute",
+                ("-FlatScanClosure_3a_Receiver", "-FlatScanClosure_3a_Request", "-FlatScanClosure_3a_Pending",
+                 "FlatScanClosure_3a_serve", receiver, "FlatScanClosure_3a_dispatch"),
+                bind=receiver)
+    installation = "FlatScanRawKit_3a_actual"
+    apply_proof(proof, "caller__linked", "FlatScanCorrespondence_3a_Linked",
+                "FlatScanTotal_3a_executed", (site, "caller__closure", installation, "pending"),
+                bind=installation)
+    for application in APPLICATIONS:
+        apply_law(proof, *application)
+    return proof
+
+
+def closed(work, fields, machine, bridge, guards, complete):
+    proof = assembled(fields, machine, bridge)
+    book = "\n\n".join(proof.values()) + "\n"
+    same(reference.declarations(book), proof, "closed flat caller book")
+    (work / "Proof.bendtt").write_text(book)
+    kernel.kernel_check(work)
+    same((work / "Proof.bendtt").read_text(), book, "kernel input for flat caller")
+    reference.audit(work, book, target=True, contracts=True)
+    guards.audit(book, kernel.contract_nat, kernel.constructor)
+    reject("unexpected rules definition", complete.audit, book, kernel.contract_nat, kernel.constructor)
+    return proof
+
+
+def caller_reach(proof):
+    # Check that the input guard alone leads to the result theorem,
+    # through the captured source and all the linked query proofs.
+    def dependencies(root):
+        pending = [root]
+        seen = set(pending)
+        for name in pending:
+            for word in reference.TOKEN.findall(proof[name]):
+                if word in proof and word not in seen:
+                    pending.append(word)
+                    seen.add(word)
+        return seen
+
+    seen = dependencies("succeeds")
+    required = {"translation", "checked", "wrapped", "pending",
+                "caller__closure", "caller__linked", "FlatScanMissEnd_3a_quoted",
+                "FlatScanClosure_3a_Request", "FlatScanClosure_3a_serve", "FlatScanClosure_3a_execute",
+                "FlatScanClosure_3a_dispatch", "FlatScanClosed_3a_missed",
+                "FlatScanEntry_3a_linked", "FlatScanMemo_3a_linked", "FlatScanMiss_3a_other",
+                "FlatScanTraps_3a_size", "FlatScanMissSize_3a_negative", "FlatScanTraps_3a_declaration",
+                "FlatScanTraverse_3a_execute", "FlatScanStop_3a_shape", "FlatScanReach_3a_execute",
+                "Goose_3a_eval", "Wasm_3a_enter__scan",
+                "caller__translation", "caller__preservation", "caller__execution", "caller__compiled",
+                "FlatScanCorrespondence_3a_succeeds", "FlatScanCorrespondence_3a_execution",
+                "FlatScanDomain_3a_exact", "FlatScanTotal_3a_executed", "FlatScanTotal_3a_Supplied",
+                "FlatScanRawKit_3a_actual", "FlatScanRawMachine_3a_queries", "FrameInduction_3a_induction",
+                "FlatScanStore_3a_execute", "Target_3a_code", "Capture_3a_tree", "Model_3a_run"}
+    same(sorted(required - seen), [], "flat caller dependencies")
+    header = proof["succeeds"].split(" =\n", 1)[0]
+    same((header.count("∀"), header.count("FlatScanDomain_3a_entry")), (10, 1), "flat caller premises")
+    # The guard may run the selected child queries to follow their
+    # returned rows. It must not test the result of the caller itself.
+    results = {"FlatScanRule_3a_run", "FlatScanAccepted_3a_accepted", "Model_3a_run", "Goose_3a_eval",
+               "Capture_3a_tree", "Wasm_3a_enter__scan", "Target_3a_code", "succeeds"}
+    same(sorted(results & dependencies("FlatScanDomain_3a_entry")), [], "flat guard dependencies")
+
+
+def caller_controls(work, proof):
+    caller_reach(proof)
+    # A cached false result is still an answer. Neither a rejected
+    # size graph, a failed visit nor an exhausted walk may admit a miss.
+    for term, law, old, new in (
+        ("memo", "selected", ".True", ".False"),
+        ("miss", "missed", ".False", ".True"),
+        ("visit", "forward", ".False", ".True"),
+        ("room", "trace", ".False", ".True"),
+    ):
+        name, edit = "FlatScanDomain_3a_" + term, "FlatScanDomain_3a_changed"
+        theorem = "FlatScanDomain_3a_" + law
+        same(proof[name].count(old), 1, "flat entry " + term)
+        changed = proof[name].replace(name, edit).replace(old, new)
+        probe(work, proof, "original", {}, theorem, check_encoding=False)
+        probe(work, {**proof, edit: changed}, "wrong " + term, {name: edit}, theorem, check_encoding=False)
+
+    # Reuse the independently encoded lost-write edit against the
+    # setter operating on arbitrary post-scan rows and flags.
+    first, lost = "Target_3a_code__first", "Target_3a_calleelost__first"
+    theorem = "FlatScanStore_3a_execute"
+    probe(work, proof, "original", {}, theorem, check_encoding=False)
+    probe(work, proof, "lost setter", {first: lost}, theorem, check_encoding=False)
+
+    # In the kernel input, reverse the kind or size test or set the
+    # post-loop failure branch to true. Each changes one instruction.
+    name, edit = "Target_3a_code__second", "Target_3a_changed__second"
+    before, query, after = proof[name].partition("Target_3a_callee2797")
+    same(bool(query) and query not in after, True, "flat size call")
+    eq, ne = "Wasm_3a_Eq64", "Wasm_3a_Ne64"
+    same(before.count(eq), 1, "flat kind test")
+    same(after.partition("Wasm_3a_End")[0].count(eq), 1, "flat size test")
+    front, low, tail = after.rpartition("Wasm_3a_False32")
+    same((bool(low), tail.count("Wasm_3a_And32"), tail.count("Wasm_3a_Set")), (True, 1, 1),
+         "flat final flag")
+    for label, theorem, changed in (
+        ("wrong kind", "FlatScanKind_3a_post", before.replace(eq, ne) + query + after),
+        ("wrong size", "FlatScanQuery_3a_shape", before + query + after.replace(eq, ne, 1)),
+        ("wrong final flag", "FlatScanStop_3a_shape", before + query + front + "Wasm_3a_True32" + tail),
+    ):
+        probe(work, proof, "original", {}, theorem, check_encoding=False)
+        probe(work, {**proof, edit: changed.replace(name, edit)}, label, {name: edit}, theorem, check_encoding=False)
+
+    # Both reads return a word. Substituting either column for the
+    # other must break the proof at the entry to the field loop.
+    theorem = "FlatScanClosed_3a_scan"
+    declaration = "GuardDeclare_3a_declaration"
+    first_field = "GuardDeclare_3a_first"
+    probe(work, proof, "original", {}, theorem, check_encoding=False)
+    probe(work, proof, "wrong declaration column", {declaration: first_field}, theorem, check_encoding=False)
+    probe(work, proof, "wrong cursor column", {first_field: declaration}, theorem, check_encoding=False)
+
+
 def controls(work, defs, cold, fields):
     # Change just the prefix of the complete body. Each changed body
     # has a separate byte proof in the second kernel run.
@@ -331,6 +505,9 @@ def execute(work, code, source):
                  "RawQuery", "RawRegion", "RawReport", "RawRoute", "RawSimple", "RawSplit",
                  "RawSupply", "RawSwitch", "RawTable", "RawTurn", "RawVisit",
                  "RawKit", "RawMachine",
+                 "Bare", "Store", "Kind", "Query", "Miss", "MissSize", "MissEnd",
+                 "Declare", "Begin", "Stop", "Fields", "Traps", "Traverse", "Closed",
+                 "RawServed", "Closure", "Source", "Total", "Domain",
                  "Accepted", "Hits", "SourceCases", "Arguments", "Image", "Fixed", "Width", "Frame",
                  "Arm", "ArmAdmission", "ArmBridge", "ArmChecked", "ArmChildren", "ArmComplete",
                  "ArmContract", "ArmCount", "ArmMode", "ArmPlain", "ArmRegion", "ArmSelected",
@@ -341,8 +518,16 @@ def execute(work, code, source):
     shutil.copy(steps / "FlatScanLoopTarget.bend", work / "FlatScanTarget.bend")
     shutil.copy(steps / "FlatScanBindings.bend", work / "BINDINGS.bend")
 
-    def run(file, guards=None):
-        shutil.copy(steps / file, work / "Verify.bend")
+    def run(file, guards=None, qualified=False):
+        if qualified:
+            # Give the bridge its own namespace. As in every earlier
+            # book, importing Target first fixes specialization order.
+            shutil.copy(steps / file, work)
+            (work / "Verify.bend").write_text(
+                f"import Base\nimport ./Target.bend as T\nimport ./{file} as C\n"
+                "import ./FlatScanTotal.bend as S\nimport ./FlatScanClosure.bend as J\n")
+        else:
+            shutil.copy(steps / file, work / "Verify.bend")
         book = verify(work, code, guards)
         if guards is not None:
             reject("unexpected rules definition", complete.audit, book, kernel.contract_nat, kernel.constructor)
@@ -387,7 +572,17 @@ def execute(work, code, source):
     theorem = "FrameLinked_3a_helped"
     probe(work, machine, "original", {}, theorem, check_encoding=False)
     probe(work, {**machine, edit: changed}, "wrong helper mode", {name: edit}, theorem, check_encoding=False)
-    controls(work, execution, cold, fields)
+    # The source controls insert a changed tree. Preserve the original
+    # export for the final kernel check of all three proofs together.
+    controls(work, execution, cold, fields.copy())
+    del encoded, wrong, cold, execution
+    name = "Wasm_3a_Code"
+    reject("recompiled declaration differs at " + name, joined, fields, {name: "opaque " + machine[name]})
+    bridge = run("FlatScanCorrespondence.bend", nested, qualified=True)
+    caller = closed(work, fields, machine, bridge, nested, complete)
+    for name in ("Bindings.bendtt", "Edits.bendtt"):
+        shared(reference.declarations((work / name).read_text()), caller)
+    caller_controls(work, caller)
 
 
 def check(path):
@@ -404,6 +599,25 @@ def check(path):
         execution, compiled = goals.split("law compiled:", 1)
         for goal in (execution, compiled, finish):
             same(goal.count("W.enter_scan("), 1, "updating scan runner")
+        # Compare all four law statements. Render the generated "for"
+        # binders as function types and qualify the imported target.
+        proof = (ROOT / "tests/guarded_steps/FlatScanCorrespondence.bend").read_text()
+
+        def statement(law, expected):
+            actual = proof.split(f"def {law.title()}() -> Type:\n", 1)[1].split("\n\n", 1)[0]
+            lines = (line.strip() for line in expected.splitlines())
+            text = " ".join("@" + line[4:] + " ->" if line.startswith("for ") else line for line in lines)
+            same(actual.split(), text.split(), f"flat {law} law")
+
+        source = projected.modules(manual_translation=True)["Verify.bend"]
+        for law in ("translation", "preservation"):
+            statement(law, source.split(f"law {law}:", 1)[1].split(f"def {law}(", 1)[0])
+        args = "p0, p1, p2, record, data0, header0, data1, header1"
+        call = projected.machine("", args, target.metadata)
+        linked = projected.machine("T.", args, target.metadata)
+        for law, text in (("execution", execution), ("compiled", compiled)):
+            same(text.count(call), 1, f"flat {law} call")
+            statement(law, text.replace(call, linked))
         edits = "\n\n".join((limit, bad, lost)) + "\n"
         original, mutations, code = quotes(laws, edits)
         (work / "Verify.bend").write_text("import Base\nimport ./Target.bend as T\n")
