@@ -3349,6 +3349,39 @@ keeps the epoch, row count and every column except `chain_epoch` and
 `chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
 answer and all returned rows.
 
+### Following an assignment to its destination
+
+[`life_cycle_destination`](../examples/loops/life_cycle_destination.json)
+can return before reading any root. A negative node, a statement other
+than an assignment, a negative path or an array type ends the search.
+On the remaining paths it needs a root. Only an exact root with a
+negative source needs a class row. The frame read also depends on the
+parent and on the sign of the frame index.
+
+When the destination reads a slot, the guard follows member, index,
+slice and unary expressions from the assignment's left operand.
+It checks the symbol and type rows only when a name resolves to a
+nonnegative symbol. Only a reference reads the element type. A second
+test at that same call site supplies the exact acyclicity condition
+of [`check_place_root`](../examples/tables/place/conditions.json).
+The [tests](../tests/cycle_destination.py) include cycles, missing rows
+and a name whose outgoing link would loop if followed.
+
+### Finding the first equal class key
+
+[`life_class_frame`](../examples/loops/life_class_frame.json) returns
+−1 for an empty bucket table. Otherwise it selects a bucket with
+`hash & (class_heads.len - 1)` and follows its frame links. Each
+nonnegative index reached must name a frame. A different hash or key
+length skips the key comparison.
+
+When both match, the guard compares the stored key with the scratch
+key one cell at a time. Only an equal prefix requires another cell.
+For a nonpositive length the comparison reads no cells. A match ends
+the walk immediately, even when its successor is invalid or cyclic.
+A chain that cycles without matching exhausts the frame bound and fails
+the guard. The [tests](../tests/class_frames.py) cover both cases.
+
 ### Rebuilding lifetime read buckets
 
 [`life_reads_rehash`](../examples/lifetimes/reads-rehash/conditions.json)

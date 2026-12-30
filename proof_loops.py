@@ -5235,7 +5235,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # With many locals before and between the loops, what follows a loop is too large to repeat.
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
-    plan.narrow = bool(capture.known and eligible(capture))
+    # A nested scan can stop early on a key mismatch. Run each side
+    # of a round separately so that the kernel sees the inner scan
+    # once, even when the outer scan borrows two records.
+    nested_read = (not capture.emission and len(capture.records) > 1 and capture.results == [5]
+                   and any(item.get("loops") for item in loops))
+    plan.narrow = bool(capture.known and eligible(capture)) or nested_read
     # A predicate or repeated lookup borrowing several records can repeat
     # all their tables at each guard. Compare with the loops abstract.
     plan.several_records = (plan.narrow and len(capture.records) > 1

@@ -1781,6 +1781,14 @@ def compiler_runtime(name, folder):
         import encoded_roots
         encoded_roots.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_cycle_destination":
+        import cycle_destination
+        cycle_destination.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_class_frame":
+        import class_frames
+        class_frames.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
         lifetime_scan.check(folder)

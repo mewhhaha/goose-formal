@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from . import modulecheck, syntax, wasm
-from .capture import capture_root, row
+from .capture import capture_root, receiver_walk, row
 from .contracts import parse_contracts
 from .kernel import digest
 
@@ -45,10 +45,10 @@ def byte_writer(variant):
             and entry["params"][:1] == [writer["id"]] and variant.parameters[1:] == [12])
 
 
-def receiver_predicate(variant):
+def receiver_query(variant):
     """The checked declaration supplies the spelling for one read-only receiver."""
     entry = variant.evidence["functions"][0]
-    return (variant.results == [1] and "frozen_receiver" in entry and "same" not in entry
+    return ((variant.results == [1] or receiver_walk(entry)) and "frozen_receiver" in entry and "same" not in entry
             and "writer" not in entry and len(variant.evidence["functions"]) == 1)
 
 
@@ -86,14 +86,14 @@ def compare_variant(ir, binary, indices, archive, members, folder, root):
 
     variant = capture_root(ir, root, specialization=True)
     functions = variant.evidence["functions"]
-    receiver = receiver_predicate(variant)
+    receiver = receiver_query(variant)
     if receiver:
         compare_entry(variant, members[origin], receipt, path.parent)
     elif members[origin]["requires"] is not None or receipt.get("contracts"):
         raise ValueError(f"{root} needs a replayed, unconditional origin")
     elif (len(functions) != 1 or "frozen_slice_id" not in functions[0]
           or not (byte_predicate(variant) or byte_writer(variant))):
-        raise ValueError("expected a leaf over byte views or a read-only record predicate")
+        raise ValueError("expected a leaf over byte views or a read-only record query")
     # The frozen predicate must use sources already present in the
     # origin proof. In particular, offline replay never opens an IR path.
     saved = checked_json(path.parent / "Sources.json", receipt["artifacts_sha256"]["Sources.json"])

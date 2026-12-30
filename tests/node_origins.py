@@ -374,8 +374,21 @@ def receiver_edits(folder, ir, original):
     """Keep the original annotation and the instance's read-only ABI distinct."""
     evidence = original.evidence
     helper, = (f for f in evidence["functions"] if "frozen_receiver" in f)
-    assert helper["function"] == "library_node" and helper["frozen_receiver"] == "Program&"
+    callee = {"ws_fn_is_eligible": "library_node", "life_cycle_destination": "check_place_root"}[evidence["function"]]
+    assert helper["function"] == callee and helper["frozen_receiver"] == "Program&"
     assert helper["projected"]["name"] == "const Program&"
+    if callee == "check_place_root":
+        loop, = helper["loops"]
+        slot, field = loop["limit"][1:]
+        assert capture.receiver_walk(helper)
+        for invalid in ([], [loop, loop], [{**loop, "loops": [loop]}],
+                        [{**loop, "limit": ["rows", slot + 1, field]}],
+                        [{**loop, "limit": ["rows", slot, -1]}],
+                        [{**loop, "limit": ["slice", slot, field]}]):
+            assert not capture.receiver_walk({**helper, "loops": invalid})
+        for change in ({"traversal": False}, {"writer": {}}, {"same": []}, {"span": slot},
+                       {"walk": [slot, field]}, {"params": [*helper["params"], 5]}, {"results": [1]}):
+            assert not capture.receiver_walk({**helper, **change})
     nodes = ir["nodes"]
     instance = nodes[helper["root"]]
     origin = nodes[instance["origin"]]
@@ -391,7 +404,7 @@ def receiver_edits(folder, ir, original):
     rows = original.checked_rows
     syntax.check_syntax(evidence, rows, data)
 
-    def reject(program, checked, files, function="library_node"):
+    def reject(program, checked, files, function=callee):
         try:
             syntax.check_syntax(program, checked, files)
         except ValueError as exc:
@@ -411,7 +424,7 @@ def receiver_edits(folder, ir, original):
     # Keep the token positions accurate so that the declaration comparison
     # itself must catch an added qualifier or a different record name.
     source = helper["source"]
-    before = b"library_node(p: Program&,"
+    before = callee.encode() + b"(p: Program&,"
     assert data[source].count(before) == 1
     for wrong, word in ((b"const Program&", "Program"), (b"Checker&", "Checker")):
         changed = data[source].replace(before, before.replace(b"Program&", wrong))
@@ -431,7 +444,7 @@ def receiver_edits(folder, ir, original):
         (symbols[record["symbol"]], "node", instance["id"]),
         (symbols[record["symbol"]], "flags", 4),
         (symbols[record["symbol"]], "type_id", 5),
-        (ir["types"][origin["type_id"]], "element", 5),
+        (ir["types"][origin["type_id"]], "element", 1 if helper["results"] == [5] else 5),
         (nodes[origin["right"]], "token", old["token"]),
         (old, "token", origin["token"]), (nodes[old["next"]], "type_id", 4),
         (declared, "flags", 4), (declared, "element", 5), (declared, "size", 8),
@@ -477,9 +490,9 @@ def check_source(folder):
     counts = {"node_layout_aux": 24, "cg_inline_argument": 34, "cg_callback_expression": 45,
               "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
               "thread_queue_declaration": 32, "cc_queue_declaration": 32, "ws_fn_is_eligible": 56,
-              "cg_index_simple_local": 58}
+              "cg_index_simple_local": 58, "life_cycle_destination": 48}
     assert len(edits) == counts[name]
-    if name == "ws_fn_is_eligible":
+    if name in ("ws_fn_is_eligible", "life_cycle_destination"):
         edits.extend(receiver_edits(folder, ir, original))
     if name == "cg_index_simple_local":
         local_literals(folder, original)

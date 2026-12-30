@@ -1,0 +1,27 @@
+[
+  {"function": "life_class_frame", "requires":
+    ["if", ["==", ["len", ["field", "l", "class_heads"]], 0], true,
+      ["&&", ["sub-safe", ["len", ["field", "l", "class_heads"]], 1],
+        ["&&",
+          ["<", ["i64.and", ["field", "c", "hash"],
+                  ["i64.sub", ["len", ["field", "l", "class_heads"]], 1]],
+            ["len", ["field", "l", "class_heads"]]],
+          ["while", "index", ["field", "l", "frames"],
+            ["cell", ["field", "l", "class_heads"],
+              ["i64.and", ["field", "c", "hash"],
+                ["i64.sub", ["len", ["field", "l", "class_heads"]], 1]], "value"],
+            ["signed>=", "index", 0],
+            ["if",
+              ["&&",
+                ["==", ["cell", ["field", "l", "frames"], "index", "key_hash"], ["field", "c", "hash"]],
+                ["==", ["cell", ["field", "l", "frames"], "index", "key_len"], ["field", "c", "key_len"]]],
+              ["if",
+                ["each", "item", ["field", "l", "class_keys"], 0, ["field", "c", "key_len"],
+                  ["==",
+                    ["cell", ["field", "l", "class_keys"],
+                      ["i64.add", ["cell", ["field", "l", "frames"], "index", "key"], "item"], "value"],
+                    ["cell", ["field", "l", "key_scratch"], "item", "value"]]],
+                -1, ["cell", ["field", "l", "frames"], "index", "next_class"]],
+              ["cell", ["field", "l", "frames"], "index", "next_class"]],
+            ["<", "index", ["len", ["field", "l", "frames"]]]]]]]}
+]

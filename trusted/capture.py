@@ -621,6 +621,30 @@ def offset_base(function, index):
     return sum(records[i]["bytes"] for i in joined_records(function) if i < index)
 
 
+def receiver_walk(entry):
+    """One signed cursor and one non-nested walk over a table of the receiver."""
+    record = entry.get("projected")
+    if (not record or record.get("others") or record.get("variables") or not record["name"].startswith("const ")
+            or entry["params"] != [record["id"], 5] or entry["results"] != [5]
+            or entry.get("traversal") is not True or "writer" in entry or "same" in entry or "span" in entry):
+        return False
+    # The ordinary reader records the table directly. The general
+    # loop reader records its row budget on the one loop.
+    if "walk" in entry:
+        if "loops" in entry:
+            return False
+        bound = entry["walk"]
+    else:
+        loops = entry.get("loops", ())
+        if len(loops) != 1 or loops[0].get("loops") != []:
+            return False
+        limit = loops[0].get("limit")
+        if not isinstance(limit, list) or limit[:1] != ["rows"]:
+            return False
+        bound = limit[1:]
+    return any(bound == [entry["slots"][0], f["ordinal"]] and "table" in f for f in record["observed"])
+
+
 def walk_parameter(function):
     """Find the projected table or direct slice supplying a terminal walk's budget."""
     if "span" in function:
@@ -3870,7 +3894,7 @@ class Projection(KnownCalls, GeneralLoops):
             entry["projected"] = projected
             if same:
                 entry["same"] = [same[0], projected["fields"].index(same[2]), self.array_label(params[same[0]]["type_id"])]
-            # Only a non-exported inline scalar query can use this spelling.
+            # For a non-inline cursor walk, check the loop shape after reading its body.
             if ((entry["index"] or self.specialization) and not self.steps and fn["origin"] >= 0
                     and fn["flags"] & (4 | 1 << 21) == 1 << 21
                     and positions == [0] and projected["name"].startswith("const ") and not projected.get("variables")
@@ -4379,6 +4403,9 @@ class Projection(KnownCalls, GeneralLoops):
         # writers whose frames are live together. Short ones fold away.
         if writer and len(params) == 1 and len(self.active) == 1 and len(statements) > 16:
             writer["fixed"] = True
+        if (projected and (entry["index"] or self.specialization) and not self.steps and fn["origin"] >= 0
+                and fn["flags"] & (4 | 1 << 21) == 0 and positions == [0] and receiver_walk(entry)):
+            self.frozen_receiver(fn, params, entry)
         self.active.pop()
         return entry
 

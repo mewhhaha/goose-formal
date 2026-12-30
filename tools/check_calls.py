@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from trusted import modulecheck
 from trusted.capture import Selector, behind_rows, called_functions, capture_root
 from trusted.contracts import parse_contracts, unique_keys
-from trusted.specializations import byte_predicate, byte_writer, receiver_predicate
+from trusted.specializations import byte_predicate, byte_writer, receiver_query
 
 
 def canonical(value):
@@ -111,10 +111,10 @@ def instances(ir, members, origins):
             source = members.get(origins[root])
             leaf = source is not None and (
                 (source["entry"] is None and (byte_predicate(variant) or byte_writer(variant)))
-                or (source["entry"] is not None and source["returns"] is None and receiver_predicate(variant)))
+                or (source["entry"] is not None and source["returns"] is None and receiver_query(variant)))
             if len(functions) == 1 and (name == "min" and template or leaf):
                 continue
-            why = "expected a byte leaf, a read-only record predicate or a signed minimum"
+            why = "expected a byte leaf, a read-only record query or a signed minimum"
         except ValueError as error:
             why = str(error)
         callers = [m["function"] for m in members.values() if any(call["root"] == root for call in m["calls"])]
