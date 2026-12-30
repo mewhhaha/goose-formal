@@ -46,6 +46,15 @@ CHANGES = {"cg_close_constructor": [
     ("skip alternate rows", "42017c210b0c00", "42027c210b0c00"),
     ("store sid as the original line", "2001210720064104", "2002210720064104"),
     ("leave the cursor", "2007200936020020042006360204", "2007200836020020042006360204"),
+], "life_set_refs": [
+    ("return on a changed count", "280200200346450d00", "280200200347450d00"),
+    ("dirty a different observer", "280200460541000b450d00", "280200470541000b450d00"),
+    ("advance the reference epoch twice", "42017c210a2004410810fd17200a3703000b0240",
+     "42027c210a2004410810fd17200a3703000b0240"),
+    ("advance the frame version twice", "42017c210a2004410810fd17200a3703000b2000",
+     "42027c210a2004410810fd17200a3703000b2000"),
+    ("mark equal live and new reference counts", "280200470541000b45", "280200460541000b45"),
+    ("leave the arena cursor", "2007200936020020032006360204", "2007200836020020032006360204"),
 ], "watch_chk_note_call": [
     ("another table", "4194a301", "41fca201"), ("another value", "2001a72106", "2000a72106"),
     ("the free row to itself", "2004410810fd17290000", "2007410810fd17290000"),
@@ -170,6 +179,22 @@ def module_fields(folder):
     reject_ir(ir, root, edits)
 
 
+def reference_fields(folder):
+    """Keep the epoch, clock and dirty-list helper tied to the checked statements."""
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+    call, = (n for n in nodes.values() if n["kind"] == 20
+             and ir["tokens"][n["token"]]["text"] == "life_mark_dirty_gcell")
+    store, = (n for n in nodes.values() if n["next"] == call["id"])
+    epoch, = (n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 21
+              and ir["tokens"][nodes[n["left"]]["token"]]["text"] == "global_epoch")
+    clock = nodes[call["next"]]
+    reject_ir(ir, root, [(nodes[clock["right"]], "integer", 2), (call, "symbol", -1)])
+    reject_stale_source(folder, ir, root, original, [
+        (epoch, "next", -1), (store, "next", clock["id"]), (call, "next", -1),
+    ], reading="")
+
+
 def line_fields(folder):
     """Use a different i32 argument both in the search and in the appended row."""
     ir, root, original = checked_rows(folder)
@@ -242,6 +267,20 @@ def compiled(folder, name):
         line_fields(folder)
         line_execution(folder, record)
         changed_steps(folder, record, CHANGES[name])
+        goal = "runs*"
+    elif name == "life_set_refs":
+        import step_entries
+        assert record["proofs"] is None and set(record["claims"]) == {"defined"}
+        checks = {"translation", "preservation", "total", "satisfiable", "calls", "execution", "compiled", "certified"}
+        assert checks <= set(record["checks"])
+        assert not {"partial", "assumes"}.intersection(record)
+        entry, _ = json.loads((ROOT / "examples/lifetimes/set-refs.json").read_bytes())
+        helper, = json.loads((ROOT / "examples/lifetimes/dirty-cell/conditions.json").read_bytes())
+        assert record["contracts"]["entry"] == entry
+        assert record["contracts"]["calls"] == [{"index": 1, **helper}]
+        reference_fields(folder)
+        step_entries.check(name, folder)
+        changed_steps(folder, record, CHANGES[name], oracle="pair_writes.mjs")
         goal = "runs*"
     reject_wasm(folder, record, CHANGES[name], goal)
 

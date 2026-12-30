@@ -588,6 +588,60 @@ def extension_lines(book, fuel, nodes):
         assert got == book.quote(atom("Good", want)), args
 
 
+def set_refs(book, fuel, nodes):
+    """Compare every field before and after the dirty-list call, including at the signed limits."""
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    def trial(*, changed=True, discovery=False, global_key=True, parameter=True, invalid=None):
+        top = MAX_COUNT - 1
+        negative = (1 << 32) - 1
+        old = 4 if changed else negative
+        frame = negative if invalid == "frame" else 0
+        refs = 1 << 31 if invalid == "cast" else MINUS_ONE
+        index = 1 if invalid == "cell" else 0
+        keys = rows(rows(0, 0, 0, 0, 0, int(global_key))) if changed and invalid != "key" else rows()
+        flag = wrap(str(discovery))
+        epochs = [top if changed and global_key and invalid != key else MAX_COUNT for key in ("global", "refs")]
+        version = top if changed and parameter and invalid != "version" else MAX_COUNT
+        clock = top if changed and invalid != "clock" else MAX_COUNT
+
+        def fields(after):
+            wrote = changed and after
+            mark = wrote and not discovery
+            cell = rows(0, frame, 0, int(parameter), negative if wrote else old, 4, *([0] * 8), int(mark))
+            frames = rows(rows(*([0] * 37), version + int(wrote and parameter))) if changed else rows()
+            counts = [n + int(wrote and global_key) for n in epochs]
+            dirty = rows(rows(3), rows(0)) if mark else rows(rows(3))
+            return (rows(cell), frames, keys, clock + int(wrote), *counts, flag, dirty, rows(rows(9)), 9,
+                    wrap(str(wrote and discovery)))
+
+        args = *fields(False), index, refs
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        allowed = invalid is None
+        assert entry == book.quote(atom("Good", atom("Bit", wrap(str(allowed))))), invalid
+        expected = atom("Fault")
+        if allowed:
+            data = atom("EmptyRecord")
+            ordinals = (7, 9, 60, 72, 81, 120, 143, 248, 256, 257, 258)
+            for key, value in reversed(list(zip(ordinals, fields(True), strict=True))):
+                kind = "Bit" if key in (143, 258) else "Table" if key in (7, 9, 60, 248, 256) else "Word"
+                data = atom("Field", key, atom(kind, value), data)
+            expected = atom("Good", data)
+        for guard in (False, True):
+            book.fuel, book.nodes = fuel, nodes
+            got = outcome(book, args, "Capture_3a_tree", guard=guard)
+            assert got == book.quote(expected), (guard, invalid, got.pretty())
+
+    trial()
+    trial(discovery=True)
+    trial(changed=False)
+    trial(parameter=False, global_key=False)
+    for invalid in ("cast", "cell", "key", "frame", "global", "refs", "version", "clock"):
+        trial(invalid=invalid)
+
+
 def bump_cells(book, fuel, nodes):
     """Check both fields of the update and the unsigned resize boundary."""
     def atom(key, *args):
@@ -682,6 +736,8 @@ def check(name, folder):
             return vector_memory(book, folder, fuel, nodes)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
+        if name == "life_set_refs":
+            return set_refs(book, fuel, nodes)
         if name == "cg_ws_push_ext_line":
             return extension_lines(book, fuel, nodes)
         trials = width_cases(name, folder) if width else cases(name)

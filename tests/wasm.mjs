@@ -57,7 +57,7 @@ import { buildsRecord, builtRecords } from "./built_records.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, fieldOrd, typeHash } from "./cache_round.mjs";
-import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive } from "./pair_writes.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive, setRefs } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -4260,6 +4260,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
 } else if (signature.keyed) {
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
     mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList, life_set_live: setLive,
+    life_set_refs: setRefs,
   }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_field_ord") {
   fieldOrd(name, call, instance.exports.memory, signature);

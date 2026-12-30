@@ -22,7 +22,7 @@ import proof_callees
 import proof_digits
 import proof_search
 from proof_export import exported
-from proof_stages import Named, Sections, Stages
+from proof_stages import BlockRuns, Named, Sections, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, rebuilt, variables, wrap
 from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, vector_probe, walk_parameter
 from trusted.contracts import shape_term
@@ -363,15 +363,16 @@ class Facts(dict):
 
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False,
-                 probe=False, flag_stores=False, share_updates=False):
+                 probe=False, flag_stores=False, share_updates=False, share_stages=False):
         self.probe = probe
         self.flag_stores = flag_stores
         # A chain of ranked calls repeats the previous answers inside
         # the tests and both continuations of every later call.
-        self.compact = probe or flag_stores or share_updates or (
+        self.compact = probe or flag_stores or share_updates or share_stages or (
             prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
         self.path = []
-        self.share_records = share_records
+        self.share_records = share_records or share_stages
+        self.continuations = set() if share_stages else None
         # A store can bring back a test that the path has already
         # decided. Such a test keeps the evidence of its outcome.
         self.remember = remember
@@ -421,6 +422,10 @@ class Search:
         # variables. The kernel unfolds each definition at its use sites.
         if not term.args or term.name == "#":
             return term
+        # Both forms of strict binding pass the result to a continuation
+        # of this type. A later conditional store repeats its entire body.
+        if self.continuations is not None and term.name in ("Semantics_3a_stage", "Semantics_3a_bind"):
+            self.continuations.add(term.args[-1])
         compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
         # The question of each later call repeats the bytes of all calls before it.
         answer = term.name in ("Semantics_3a_answer__bytes", "Semantics_3a_answer__rows")
@@ -489,6 +494,11 @@ class Search:
                 "Semantics_3a_member": "S.Value",
                 "Semantics_3a_acyclic": "Bool",
             }.get(term.name)
+        if result is None and self.continuations is not None:
+            if term.name == FUNCTION and term in self.continuations:
+                result = "@+v: S.Value -> S.Value"
+            elif term.name in ("Semantics_3a_apply:index", "Semantics_3a_bind", "Semantics_3a_invert"):
+                result = "S.Value"
         if result is None:
             return compact
         text = compact.pretty()
@@ -502,6 +512,11 @@ class Search:
         if "_" in names:
             text = replace(compact, abstract("_"), abstract("hole")).pretty()
         params = ", ".join(f"+{'hole' if p == '_' else p}: {types[p]}" for p in args)
+        # A stage may mention every table in the record. Avoid a new
+        # definition when its binders and one use already cost more than
+        # repeating the body.
+        if self.continuations is not None and len(text) < len(params) + sum(len(k) + 2 for k in args):
+            return compact
         name = f"{self.prefix}Expr{len(self.definitions)}"
         definition = f"def {name}({params}) -> {result}:\n  {text}"
         self.definitions.append(definition)
@@ -1472,6 +1487,13 @@ class Search:
             while aligned:
                 before, after, lemma = aligned
                 hole = {"_": "List<&2,Nat>"} if before.name == "Semantics_3a_concat" else {}
+                if self.continuations is not None:
+                    # The motive may need to share the same continuation
+                    # with a comparison or safety test abstracted out.
+                    if before.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
+                        hole = {"_": "Cmp"}
+                    elif before.name in ("Semantics_3a_safe", "Signed_3a_high"):
+                        hole = {"_": "Bool"}
                 motive = self.statement([self.render(replace(x, before, abstract("_")), **hole) for x in rest])
                 steps.append(f"  %{lemma} : {motive}\n")
                 rest = tuple(self.simplify(replace(x, before, after)) for x in rest)
@@ -1556,6 +1578,17 @@ import ./Signed.bend as Z
 import ./Bits.bend as B
 import ./Capture.bend as C
 """
+
+
+def pushes_after_edits(capture):
+    """A straight-line run revising several tables beside a push."""
+    root = capture.evidence["functions"][0]
+    # Split W.run only. Larger layouts use W.run_steady, and reports
+    # and constructed results have their own observations.
+    return bool(capture.projected and not capture.results and not capture.emission and capture.report is None
+                and not capture.built and not root.get("idle_loops")
+                and capture.keyed and len(capture.keyed) <= 4 and root.get("pushes")
+                and len(set(capture.keyed).difference(root["pushes"])) > 1)
 
 
 def writes_record(capture):
@@ -1869,8 +1902,10 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
     if wide_clear(capture) and "W.Between{" not in target:
         return cleared(book, capture, wasm, params, vs)
     ps = [*vs, "m"]
+    pushing = pushes_after_edits(capture)
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture), share_records=compact and not share_updates,
+                     remember=writes_record(capture) or pushing, share_stages=pushing,
+                     share_records=compact and not share_updates,
                      probe=vector_probe(capture.evidence),
                      flag_stores=stepwise(capture) and copies_flags(capture), share_updates=share_updates)
     modulus = abstract("m")
@@ -1878,6 +1913,7 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
     code = book.invoke("Target_3a_code", ())
     if proof_callees.applies(capture, wasm):
         return called(book, capture, wasm, target, machine, names, vs)
+    blocks = BlockRuns.split(book, code, locals_, modulus) if pushing else None
     # The unjoined target's result is precisely the value at the end of
     # the staged walk. A joined procedure still needs split_records.
     reuse = (compact and capture.emission.get("pushes")
@@ -1891,6 +1927,8 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
     elif edits_table(capture):
         rows = book.invoke("Wasm_3a_run__edits", (code, locals_, modulus, abstract("p0")))
         compiled = book.invoke("Semantics_3a_put", (natural(capture.revision), rows, book.invoke("Semantics_3a_blank", ())))
+    elif blocks is not None:
+        compiled = blocks.value
     elif reporter is None:
         # A function with a result can also return its updated record.
         runner = ("Wasm_3a_run__built" if capture.built else
@@ -1931,6 +1969,9 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
         machine.helpers.extend(helpers)
     duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+    if blocks is not None:
+        term = blocks.join(machine, vs, names, full_width, term)
+        start += "import ./CodeSplit.bend as A\nimport ./SelectedFlow.bend as F\n"
     if stepwise(capture):
         start += "import ./ProcedureRun.bend as P\n"
     start += lemmas_of(machine.used_guards)
@@ -1940,6 +1981,8 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
                           f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
     if compact:
         return named_numbers(script, "def begins(")
+    if pushing:
+        return named_numbers(script, "def Target.execution(")
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
 
 
@@ -2025,7 +2068,8 @@ import ./Assume.bend as U
         imports += "import ./Model.bend as M\n"
     binders = ", ".join(names + (["allowed"] if entry else []))
     repeat = "".join(f"  +{n} = {n}\n" for n in names)
-    remember = writes_record(capture)
+    pushing = pushes_after_edits(capture)
+    remember = writes_record(capture) or pushing
     if remember:
         # Every store is computed again on each path below it.
         book.sequential = True
@@ -2074,7 +2118,7 @@ import ./Assume.bend as U
     # per binding and check the compiled run one section at a time.
     staged_updates = repeated and requires.count('"after"') >= 4
     total = Search(book, params, "total", capture.predicate, remember, probe=probe,
-                   flag_stores=flag_stores, share_updates=share_updates)
+                   flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing)
     partial = stores or '"defined"' in requires
     direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
     if direct:
@@ -2127,7 +2171,7 @@ import ./Assume.bend as U
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
         check = Search(book, params, "calls", remember=remember, probe=probe,
-                       flag_stores=flag_stores, share_updates=share_updates)
+                       flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -2190,7 +2234,8 @@ import ./Assume.bend as U
         book.allow()
     backend = execution(book, capture, wasm, target, compact=staged_updates, share_updates=repeated) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
-    return "\n\n".join(dict.fromkeys(script)) + "\n", backend
+    source = "\n\n".join(dict.fromkeys(script)) + "\n"
+    return (named_numbers(source, None) if pushing else source), backend
 
 
 def naturals(numbers):

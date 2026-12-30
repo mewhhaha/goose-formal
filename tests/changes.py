@@ -409,7 +409,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     print(record["function"], "rejected", len(cases), "type-correct changes during Bend execution")
 
 
-def changed_steps(folder, receipt, edits, *, allow_abort=False):
+def changed_steps(folder, receipt, edits, *, allow_abort=False, oracle="step_writers.mjs"):
     """Run each changed body against the same table and return-value oracle."""
     name = receipt["function"]
     runner = Path(__file__).with_name("wasm.mjs")
@@ -438,5 +438,5 @@ def changed_steps(folder, receipt, edits, *, allow_abort=False):
                 data.write(before)
                 mismatch = (f"[ERR_ASSERTION]: {name}(" in run.stderr
                             or allow_abort and "Error: unexpected import call abort" in run.stderr)
-                assert run.returncode == 1 and "step_writers.mjs" in run.stderr and mismatch, (label, run.stderr[-500:])
+                assert run.returncode == 1 and oracle in run.stderr and mismatch, (label, run.stderr[-500:])
     print("Detected", len(edits), "changes to", name, "in Wasm")

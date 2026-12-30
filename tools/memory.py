@@ -65,6 +65,7 @@ LARGE = {
     "watch_chk_save_replay_marks": 4,
     "life_isl_watch_clear": 4,
     "cg_ws_push_ext_line": 4,
+    "life_set_refs": 5,
     "operation_variant_arm": 4,
     "cg_image_owner": 4,
     "check_names_storage": 4,
