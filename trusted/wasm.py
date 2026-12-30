@@ -757,6 +757,24 @@ class Body:
         if self.split is None:
             self.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", self.code)
 
+    def integer_exit(self):
+        """Keep zero and one as integers when the loop returns a signed i32."""
+        # The exit restores the stack pointer and reads the result local.
+        # Only rewrite an immediate stored to that local just before a
+        # branch. Comparisons in the same function still use False32.
+        # Both views must encode to exactly the original i32.const.
+        if self.split is not None:
+            return
+        exit_slot = re.search(r"W\.Step\{W\.WriteSP\{\},\s*W\.Step\{W\.Get\{(\d+n)\},\s*W\.End\{\}\}+$", self.code)
+        if not exit_slot:
+            return
+        slot = exit_slot[1]
+        if self.code.count(f"W.Get{{{slot}}}") != 1:
+            return
+        store = r"(?=,\s*W\.Step\{W\.Set\{" + slot + r"\},\s*W\.Step\{W\.Br\{)"
+        for flag, n in (("False", 0), ("True", 1)):
+            self.code = re.sub(flag + r"32\{\}" + store, f"Small32{{{n}n}}", self.code)
+
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
         label = "callee" + suffix if suffix else "code"
@@ -2256,6 +2274,8 @@ def decode(ir, captured, source, indices, module):
         # loop's limit or none can only lose an answer.
         for body in bodies.values():
             body.loop_products()
+        if captured.results == [4]:
+            bodies[main].integer_exit()
         copied = {}
         for f in reversed(functions[1:]):
             i = indices.get(f["root"])

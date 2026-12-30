@@ -4818,22 +4818,28 @@ def witness(plan, capture, condition):
 
 
 def loop_literal(plan, literal, root, name, machine=False):
-    """Keep the groups of a large loop initializer symbolic during conversion.
+    """Share the model's length-dependent identity for a loop constant.
 
-    The first round may return the initial u32 widened to a word. Comparing
-    runs then expands its unary value even when the input length is unknown.
-    Use the model's length-dependent identity on the same groups here. Prove
-    equality of the *trees* (or instruction lists) before evaluating them.
+    The first turn can widen an initial u32 or narrow a negative power
+    before the input length is known. Either can expand a large word in
+    unary. Prove equality of the trees or instruction lists before running
+    them, keeping the payload or exponent symbolic during conversion.
     """
     if not literal:
         return root, ""
-    size, groups = literal.args
+    size, payload = literal.args
     value = plan.normal(root)
-    constructor, kind = (".Wasm_3a_Literal32", "W.Code") if machine else (".Goose_3a_Literal32", "G.Expr")
-    old = Term(constructor, (groups,))
+    kind = "W.Code" if machine else "G.Expr"
+    if literal.name == "Model_3a_initial__power":
+        constructor = ".Wasm_3a_Boundary64" if machine else ".Goose_3a_Boundary"
+        prefix = (Term(".True"),)
+    else:
+        constructor = ".Wasm_3a_Literal32" if machine else ".Goose_3a_Literal32"
+        prefix = ()
+    old = Term(constructor, (*prefix, payload))
     if old not in terms(value):
         return root, ""
-    opened = replace(value, old, Term(constructor, (literal,)))
+    opened = replace(value, old, Term(constructor, (*prefix, literal)))
     shown = Rounds({}, "", "")
     if root.name == "Requires_3a_entry":
         shown.names[root] = "Requires.entry()"
@@ -4842,7 +4848,7 @@ def loop_literal(plan, literal, root, name, machine=False):
         for fn in plan.book.raw:
             if re.fullmatch(r"Target_3a_callee[0-9]+", fn):
                 shown.names[plan.normal(Term(fn))] = shown.show(Term(fn))
-    body = shown.show(replace(opened, literal, Term(literal.name, (var("n"), groups))))
+    body = shown.show(replace(opened, literal, Term(literal.name, (var("n"), payload))))
     # Give the search the same local abbreviation as the emitted proof.
     alias = Term(name, (size,))
     plan.book.specialized[alias] = plan.book.unquote(opened)
@@ -4886,6 +4892,17 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         if len(found) > 1:
             raise Unsupported("several initial literals in called loops")
         literal = next(iter(found), None)
+    if "Model_3a_initial__power" in book.raw:
+        tables = [var(f"p{i}") for i, t in enumerate(capture.parameters)
+                  if i >= len(capture.fields) and t in capture.integer_slices]
+        powers = {t.args[1] for t in terms(plan.normal(Term("Capture_3a_tree")))
+                  if t.name == ".Goose_3a_Boundary" and t.args[0] == Term(".True")}
+        if literal or len(tables) != 1 or len(powers) != 1:
+            raise Unsupported("expected one integer slice and one initial negative power")
+        # Match the reduction of Nat.sub(S.visits(table), 1n) on an open table.
+        rows = Term("Semantics_3a_rows", (tables[0],))
+        size = Term("Nat.sub", (rows, Term("#", (0,))))
+        literal = Term("Model_3a_initial__power", (size, powers.pop()))
     tree, opening = loop_literal(plan, literal, Term("Capture_3a_tree"), "initial_tree")
     source = lambda policy: Term("Goose_3a_eval", (tree, inputs, policy))
     present = Term("present", (model,))

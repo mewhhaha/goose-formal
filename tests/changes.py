@@ -350,6 +350,8 @@ def quoting(folder, record, target, callee=None):
                                  local_text=callee is None and "local_text" in evidence["functions"][0])
         if any("loops" in fn for fn in evidence["functions"]):
             changed.loop_products()
+            if callee is None and record["signature"]["results"] == [4]:
+                changed.integer_exit()
         code = changed.declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
