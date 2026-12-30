@@ -69,6 +69,7 @@ LARGE = {
     "ws_fn_is_eligible": 5,
     "cc_flat_relative_image": 8,
     "cc_bounded_relative_image": 8,
+    "cg_index_simple_local": 4,
     "operation_variant_arm": 4,
     "cg_image_owner": 4,
     "check_names_storage": 4,

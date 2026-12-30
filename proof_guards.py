@@ -11,7 +11,7 @@ if that value is there, then the conditions hold and the programs agree.
 import proof_unfolding
 from proof_paths import replace, terms
 from proof_recursion import Search, call, var
-from proof_terms import Term, Unsupported
+from proof_terms import Term, Unsupported, rebuilt
 
 FAULT, TRUE = Term(".Semantics_3a_Fault"), Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))
 DECIDE = "decide"
@@ -90,6 +90,7 @@ def questions(checked):
     if any(t.name == ".Goose_3a_Abort" for t in terms(checked)):
         raise Unsupported("a call with a condition inside a loop needs a manual proof")
     known = {}
+    repeated = set()
 
     def plain(term):
         """The term without the conditions that were asked before."""
@@ -106,9 +107,21 @@ def questions(checked):
         if is_guard(term):
             condition, value, _ = term.args
             after = ask(value) or TRUE
-            known[term] = plain(value)
+            # A second evaluation of this call takes the same branches,
+            # including any conditional calls inside its result.
+            known[term] = (rebuilt(value, lambda t: t.args[1] if is_guard(t) else t)
+                           if term in repeated else plain(value))
             return Term(term.name, (condition, after, FAULT))
         if term.name == "Semantics_3a_choose":
+            test, yes, no = term.args
+            if test.name == "Semantics_3a_binary__with" and test.args[0].name == ".Semantics_3a_And":
+                # If the positive arm repeats a call in the conjunction,
+                # ask about it once, after reaching its operand.
+                calls = {t for t in terms(test) if is_guard(t)}
+                if calls and (again := calls.intersection(terms(yes))):
+                    repeated.update(again)
+                    _, _, a, b = test.args
+                    return ask(Term(term.name, (a, Term(term.name, (b, yes, no)), no)))
             first = ask(term.args[0])
             before = dict(known)
             arms = []

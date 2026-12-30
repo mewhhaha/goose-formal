@@ -35,6 +35,22 @@ function slot(slots, symbol) {
   return i;
 }
 
+function slotAt({slot_base, slots}, symbol) {
+  if (slot_base < 0) return slot(slots, symbol);
+  const index = symbol - slot_base;
+  return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+}
+
+function localIndex(symbol, slot_base, slots, result, kind = INT, count = 64) {
+  return {
+    args: [null, 0], result,
+    tables: {
+      nodes: [{kind: NAME, type_id: 0, symbol}], types: [{kind, count}], slot_base,
+      slots: slots.map(([symbol, local, value]) => ({symbol, local, value})),
+    },
+  };
+}
+
 const SLOTS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
 const word = x => BigInt.asUintN(64, x), mixed = h => h ^ h >> 29n;
 const signed64 = x => Number(BigInt.asIntN(64, x));
@@ -862,12 +878,29 @@ export const loopFunctions = {
       return at(types, types[from].pool).declaration === types[target].declaration ? types[from].declaration : -1;
     },
   },
-  cg_slot_at: {
-    columns: {symbol: SYMBOLS},
-    answer({slot_base, slots}, symbol) {
-      if (slot_base < 0) return slot(slots, symbol);
-      const index = symbol - slot_base;
-      return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+  cg_slot_at: {columns: {symbol: SYMBOLS}, answer: slotAt},
+  cg_index_simple_local: {
+    examples: [
+      // The collision at the end of the sparse table wraps to slot zero.
+      localIndex(3, -1, [[3, 37, 1], [-1, 0, 0], [-1, 0, 0], [7, 71, 0]], 37),
+      localIndex(0, 0, [[0, 2 ** 40, 1], [-1, 0, 0]], 2 ** 40),
+      localIndex(3, 3, [[3, 19, 1], [-1, 0, 0]], 19),
+      localIndex(2, 3, [[3, 19, 1], [-1, 12, 1]], 12),
+      localIndex(1, 0, [[0, 1, 1], [1, 8, 0], [-1, 0, 0]], -1),
+      localIndex(0, 0, [[0, 5, 1]], -1, INT, 32),
+      localIndex(0, 0, [[0, 5, 1]], -1, FUNCTION),
+    ],
+    columns: {
+      "nodes.kind": [NAME, NAME, NAME, NAME, UNARY], symbol: SYMBOLS, type_id: [-1, 0, 1, 2, 3, 7],
+      "types.kind": [INT, INT, INT, FUNCTION, REF, TYPE_SLICE], count: [32, 64, 64],
+      local: [-1, 0, 1, 2, 3, 7, 2 ** 40], value: [0, 1, 1],
+    },
+    answer({nodes, types}, body, expr) {
+      const {kind, symbol, type_id} = at(nodes, expr);
+      if (kind !== NAME || symbol < 0) return -1;
+      const item = at(body.slots, slotAt(body, symbol));
+      const type = types[type_id];
+      return item.value && type?.kind === INT && type.count === 64 ? item.local : -1;
     },
   },
   cg_has_yield: {
@@ -910,8 +943,8 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
   const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed, narrow, rows: most = 6} = loopFunctions[name];
-  const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
-    JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
+  const capture = JSON.parse(readFileSync(join(folder, "capture.json"), "utf8"));
+  const {projected, params, integer_slices: slices = [], row_slices: rowed = []} = capture.functions[0];
   let seed = 11, faults = 0, cycles = 0;
   const seen = new Map();
   const alone = list && channelOnly(exports, scratch);
@@ -992,10 +1025,15 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const inner = 6001; // the record behind a stored reference
     let headers = 0;
     const example = examples[round];
+    if (name === "cg_index_simple_local") {
+      const [{name: flag, address}] = capture.globals;
+      assert.equal(flag, "cg_wide");
+      bytes[address] = round & 1;
+    }
     // Write a record and give its fields by name.
     const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
-        const value = type === 1 ? below(2) : below(9) - 1;
+        const value = example?.tables[field] ?? (type === 1 ? below(2) : below(9) - 1);
         type === 1 ? bytes.writeUInt8(value, at + offset) : bytes.writeBigInt64LE(BigInt(value), at + offset);
         return [field, value];
       }

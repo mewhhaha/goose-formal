@@ -1887,8 +1887,29 @@ class Loop(Search):
                         f"{self.same_length(before, wanted)},{fact})")
         raise Unsupported(f"a table with another number of rows: {table.brief()[:200]}")
 
+    def repeated_probe(self, term):
+        """A column index that runs the same scan as the test before it."""
+        if not (self.plan.narrow and "m" in self.params and term.name == "Semantics_3a_choose"):
+            return None
+        test, yes, _ = term.args
+        if yes.name != "Semantics_3a_apply:column" or yes.args[1].name != "Semantics_3a_apply:pair":
+            return None
+        index = yes.args[1].args[0]
+        # A first decision may have exposed the scan in the test while
+        # the second copy is still behind that decision in the index.
+        scans = {t for t in terms(index) if t.name == "Goose_3a_execute" and t.args[0].name == "Goose_3a_descend"}
+        return index if scans and any(t in scans for t in terms(test)) else None
+
     def split(self, left, right, test, kind, cases):
         """Once a value equals a constant, no other test of that value is open."""
+        if (not self.around and kind == "Bool"
+                and (index := self.repeated_probe(right)) and index.name == "Semantics_3a_choose"
+                and test in terms(index.args[0])):
+            # The emitted code selects the lookup method again after the
+            # loop. Leave that decision in the second source lookup too.
+            condition, yes, no = right.args
+            first = lambda value: Term(right.name, (replace(condition, test, value), yes, no))
+            return super().split(left, right, test, kind, cases, right_case=first)
         if kind == "Bool" and test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp":
             value, constant = test.args[0].args
             # The length of an input is the same in every round, that of a part of a text is not.
@@ -2625,7 +2646,14 @@ class Loop(Search):
         loops = [t for t in loops if t.args[0] == rounds]
         # A model loop and a path have arguments that change from round to round.
         key = tuple(t.name if t.name.startswith("Model") else Term(t.name, t.args[1:5]) for t in loops)
-        sides = tuple(numbered(start_loops(t, set(loops))) for t in (left, right))
+        if (index := self.repeated_probe(right)) and any(t in loops for t in terms(index)):
+            # The second execution starts from the original cursor with a
+            # full budget, even in a statement about one remaining round.
+            condition, yes, no = right.args
+            sides = (numbered(start_loops(left, set(loops))),
+                     numbered(Term(right.name, (start_loops(condition, set(loops)), yes, no))))
+        else:
+            sides = tuple(numbered(start_loops(t, set(loops))) for t in (left, right))
         if rounds.name == ".Succ" and any(t.name == ".Semantics_3a_Limit" for loop in loops for t in terms(loop)):
             # A search that starts from -1 ends in its first round.
             ended = [self.plan.normal(substitute(t, {FUEL.name[1:]: Term(".Succ", (FUEL,))})) for t in sides]
@@ -2704,6 +2732,9 @@ class Loop(Search):
         if self.text.closing is None or not re.match(r"\w+_loop\d+(?:_moved)?\(", proof):
             return proof
         first = self.text.show(self.arriving) if self.plan.narrow and self.arriving.name == ".Succ" else None
+        if first and self.repeated_probe(right):
+            # Only the first loop has a variable number of rounds.
+            first = None
         return self.put_in(left, right, proof, first)
 
     def put_in(self, left, right, proof, first=None):
@@ -4846,6 +4877,20 @@ def cache_hits(condition, capture, width):
         yield from cache_hits(part, capture, width)
 
 
+def repeated_index(tree):
+    """Two columns of the same table use one call as their row index."""
+    seen = set()
+    for t in terms(tree):
+        if t.name != ".Goose_3a_Column" or t.args[1].name != ".Goose_3a_Pair":
+            continue
+        table, (index, _) = t.args[0], t.args[1].args
+        if index.name == ".Goose_3a_Call":
+            if (table, index) in seen:
+                return True
+            seen.add((table, index))
+    return False
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -5161,9 +5206,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
     plan.narrow = bool(capture.known and eligible(capture))
-    # A predicate borrowing several records can repeat all their tables
-    # at each guard. Compare the prepared trees with their loops abstract.
-    plan.several_records = plan.narrow and capture.predicate and len(capture.records) > 1
+    # A predicate or repeated lookup borrowing several records can repeat
+    # all their tables at each guard. Compare with the loops abstract.
+    plan.several_records = (plan.narrow and len(capture.records) > 1
+                            and (capture.predicate or repeated_index(plan.normal(tree))))
     # A probe before a loop needs no sharing with the loop's call step.
     plan.linked_calls = (plan.narrow and "Semantics_3a_ready" in book.opaque
                          and any(loop.name == ".Goose_3a_LimitedRows" and

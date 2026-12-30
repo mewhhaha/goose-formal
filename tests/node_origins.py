@@ -1,4 +1,4 @@
-"""Test direct lookups, callbacks and walks over bindings, origins and specializations."""
+"""Test direct lookups, callbacks and walks over nodes, slots and specializations."""
 import json
 import sys
 from pathlib import Path
@@ -162,6 +162,58 @@ def thread_answer(tables, start, answer):
     return pair(pair(key, word(answer)), empty)
 
 
+def local_indices():
+    """Test both slot lookups, with a known answer for just this type and width flag."""
+    def pair(a, b):
+        return wrap("Semantics_3a_Pair", a, b)
+
+    def word(n):
+        return wrap("Semantics_3a_Word", n & MASK)
+
+    def entry(index=0, *, kind=17, symbol=0, base=0, slots=((0, 7, 1),),
+              ty=0, tag=3, width=64, wide=False, code=126):
+        nodes = table((0, 0, kind, 0, 0, 0, 0, 0, 0, 0, ty & I32, symbol & I32))
+        types = table((tag, 0, width))
+        body = table(*[(local, 0, key, 0, value) for key, local, value in slots])
+        flag = wrap(str(wide))
+        empty = wrap("Semantics_3a_EmptyRecord")
+        record = wrap("Semantics_3a_Field", 5, wrap("Semantics_3a_Table", types), empty)
+        key = pair(record, pair(word(ty), pair(wrap("Semantics_3a_Bit", flag), empty)))
+        answers = pair(pair(key, word(code)), empty)
+        return nodes, types, body, base & MASK, index & MASK, answers, flag
+
+    for i in (-1, 1, -(1 << 63), (1 << 63) - 1):
+        yield entry(i), None
+    for options in ({"kind": 18}, {"symbol": -1}, {"symbol": -(1 << 31)}):
+        yield entry(slots=(), **options), -1
+    for base in (0, -1):
+        yield entry(base=base, slots=()), None
+    hit = entry()
+    yield hit, 7
+    # Keep the caller fixed and supply the same reply under a different
+    # type table, type ID or width flag. None of those keys should hit.
+    for other in (entry(tag=10), entry(ty=1), entry(wide=True)):
+        yield (*hit[:-2], other[-2], hit[-1]), -1
+    yield entry(slots=((0, 7, 0),)), -1
+    yield entry(width=32, code=127), -1
+    yield entry(tag=10), -1  # A function has the right Wasm code but is not an integer.
+    for ty in (-1, 1):
+        yield entry(ty=ty, code=0), -1
+    # The last dense slot covers both sides of the interval.
+    for symbol, answer in ((2, 91), (3, 73), (4, 1 << 40), (5, 91), ((1 << 31) - 1, 91)):
+        yield entry(base=3, symbol=symbol, slots=((3, 73, 1), (4, 1 << 40, 1), (-1, 91, 1))), answer
+    yield entry(base=(1 << 63) - 1, slots=((-1, 5, 1),)), 5
+    # A collision in the last slot wraps to zero. Hit a key, find a
+    # free slot, or exhaust the bound on a table with neither.
+    for wide in (False, True):
+        for key, value, answer in ((3, 1, 37), (-1, 0, -1), (7, 1, OUT_OF_FUEL)):
+            slots = ((key, 37, value), (4, 11, 0), (5, 12, 0), (7, 71, 0))
+            yield entry(base=-1, symbol=3, slots=slots, wide=wide), answer
+    # With mask 2, the next position after 2 is 2. A free slot elsewhere
+    # does not make the search finish.
+    yield entry(base=-1, symbol=3, slots=((-1, 0, 0), (-1, 0, 0), (7, 71, 0))), OUT_OF_FUEL
+
+
 def eligibility():
     """Exercise early exits, direct origins and matches throughout the scan."""
     def entry(index=1, *, flags=0, kind=3, right=0, symbol=0, owner=-1, token=0,
@@ -195,6 +247,9 @@ def eligibility():
 
 def inputs(name):
     empty = wrap("Semantics_3a_EmptyRecord")
+    if name == "cg_index_simple_local":
+        yield from local_indices()
+        return
     if name == "ws_fn_is_eligible":
         yield from eligibility()
         return
@@ -271,7 +326,6 @@ def signed_links(book):
 def examples(book, name):
     if name == "cg_inline_argument":
         signed_links(book)
-    # No slot table or answer for node_extra_slot is available.
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
         sys.setrecursionlimit(max(limit, 20000))
@@ -279,6 +333,11 @@ def examples(book, name):
             if answer is OUT_OF_FUEL:
                 book.fuel, book.nodes = fuel, size
                 assert outcome(book, args, "Requires_3a_entry") == book.quote(wrap("Semantics_3a_Fault"))
+                if name == "cg_index_simple_local":
+                    for guard in (False, True):
+                        book.fuel, book.nodes = fuel, size
+                        actual = outcome(book, args, "Capture_3a_tree", guard=guard)
+                        assert actual == book.quote(wrap("Semantics_3a_Fault"))
                 continue
             for fn, want in (("Requires_3a_entry", answer is not None), ("Capture_3a_tree", answer)):
                 if want is None:
@@ -292,7 +351,7 @@ def examples(book, name):
                 else:
                     atom = wrap("Semantics_3a_Word", want)
                 assert got == book.quote(wrap("Semantics_3a_Good", atom)), (name, count, fn, got.pretty(), want)
-                if name == "ws_fn_is_eligible" and fn == "Capture_3a_tree":
+                if name in ("ws_fn_is_eligible", "cg_index_simple_local") and fn == "Capture_3a_tree":
                     book.fuel, book.nodes = fuel, size
                     assert outcome(book, args, fn, guard=True) == got
     finally:
@@ -381,6 +440,34 @@ def receiver_edits(folder, ir, original):
     ]
 
 
+def local_literals(folder, original):
+    """Keep token locations current while changing the source behind each checked literal."""
+    data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+    evidence, rows = original.evidence, original.checked_rows
+    syntax.check_syntax(evidence, rows, data)
+    source = evidence["functions"][0]["source"]
+    text = data[source]
+    for function, prefix, old, new in (
+        ("cg_index_simple_local", b"cg_wasm_type(p, r.type_id) == ", b"0x7e", b"0x7f"),
+        ("cg_slot_at", b"return f.slots.len - ", b"1", b"2"),
+        ("cg_slot_probe", b"f.slots[at].symbol != symbol { at = (at + ", b"1", b"2"),
+    ):
+        assert text.count(prefix + old) == 1
+        at = text.index(prefix + old) + len(prefix)
+        line, column = 1 + text.count(b"\n", 0, at), at - text.rfind(b"\n", 0, at)
+        tokens = [dict(t) for t in rows["tokens"]]
+        token, = (t for t in tokens if (t["source"], t["line"], t["column"]) == (source, line, column))
+        assert token["text"] == old.decode()
+        token["text"] = new.decode()
+        changed = text.replace(prefix + old, prefix + new)
+        try:
+            syntax.check_syntax(evidence, {**rows, "tokens": tokens}, {**data, source: changed})
+        except ValueError as exc:
+            assert f"{function} differs from checked syntax" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted a changed literal in {function}")
+
+
 def check_source(folder):
     ir, root, original = checked_rows(folder)
     name = original.evidence["function"]
@@ -389,10 +476,13 @@ def check_source(folder):
     edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (19, 22)]
     counts = {"node_layout_aux": 24, "cg_inline_argument": 34, "cg_callback_expression": 45,
               "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
-              "thread_queue_declaration": 32, "cc_queue_declaration": 32, "ws_fn_is_eligible": 56}
+              "thread_queue_declaration": 32, "cc_queue_declaration": 32, "ws_fn_is_eligible": 56,
+              "cg_index_simple_local": 58}
     assert len(edits) == counts[name]
     if name == "ws_fn_is_eligible":
         edits.extend(receiver_edits(folder, ir, original))
+    if name == "cg_index_simple_local":
+        local_literals(folder, original)
     if name == "cc_queue_declaration":
         # The wrapper has no indexing of its own. Also unlink its call,
         # its parameter declarations and each of the forwarded values.
@@ -411,10 +501,16 @@ def check(folder):
     name = receipt["function"]
     wrapper = name == "cc_queue_declaration"
     known = ["node_extra_slot", "+thread_queue_declaration"] if wrapper else ["node_extra_slot"]
+    if name == "cg_index_simple_local":
+        known = ["cg_wasm_type"]
     assert receipt["known"] == known and "partial" not in receipt
     assert {"calls", "execution", "total", "satisfiable"} <= receipt["checks"].keys()
     rules = receipt["contracts"]["calls"]
-    if wrapper:
+    if name == "cg_index_simple_local":
+        path = Path(__file__).resolve().parents[1] / "examples/loops/cg_slot_at.json"
+        assert {r["function"]: r["requires"] for r in rules} == {
+            r["function"]: r["requires"] for r in json.loads(path.read_bytes())}
+    elif wrapper:
         rule, = rules
         assert rule["function"] == "thread_queue_declaration"
         assert rule["requires"] == receipt["contracts"]["entry"]["requires"]
@@ -476,6 +572,16 @@ def check(folder):
             ("stop before binding zero", "480d0120", "4c0d0120"),
             ("invert the parameter test", "520b450d", "510b450d"),
         ],
+        "cg_index_simple_local": [
+            ("accept a different node kind", "421151047f", "421051047f"),
+            ("skip symbol zero", "41004e0541", "41004a0541"),
+            ("add the slot base", "2903007d210b", "2903007c210b"),
+            ("stop at a collision for the value flag", "200a520541", "200a510541"),
+            ("require a different Wasm type", "42fe005105", "42ff005105"),
+            ("require a different type kind", "4203510541", "4204510541"),
+            ("stop at a collision for the local", "2005520541", "2005510541"),
+            ("read the slot symbol as its local", "29030021030c01", "29031021030c01"),
+        ],
         "ws_fn_is_eligible": [
             ("skip node zero", "2002420053047f", "2002420057047f"),
             ("test a different kind", "4203520d00", "4204520d00"),
@@ -499,5 +605,5 @@ def check(folder):
     direct = ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
     goal = "Target.execution" if name in direct else "runs*"
     reject_wasm(folder, receipt, changes[name], goal=goal)
-    if name == "ws_fn_is_eligible":
+    if name in ("ws_fn_is_eligible", "cg_index_simple_local"):
         changed_steps(folder, receipt, changes[name], oracle="loop_functions.mjs")

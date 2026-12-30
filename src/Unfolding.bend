@@ -158,6 +158,17 @@ def paired(+x: G.Expr, +y: G.Expr, +env: G.Env, +a: G.Expr, +b: G.Expr,
     {G.Pair{a,_} == G.Pair{a,b} : G.Expr}
   {==}
 
+# Computing the address can call a function that probes another table.
+def column(+x: G.Expr, +y: G.Expr, +env: G.Env, +a: G.Expr, +b: G.Expr,
+           table: {unfold(x,env) == a : G.Expr},
+           address: {unfold(y,env) == b : G.Expr}) ->
+  {unfold(G.Column{x,y},env) == G.Column{a,b} : G.Expr}:
+  %Equal.sym(G.Expr,unfold(x,env),a,table) :
+    {G.Column{_,unfold(y,env)} == G.Column{a,b} : G.Expr}
+  %Equal.sym(G.Expr,unfold(y,env),b,address) :
+    {G.Column{a,_} == G.Column{a,b} : G.Expr}
+  {==}
+
 def inverted(+body: G.Expr, +env: G.Env, +to: G.Expr, inside: {unfold(body,env) == to : G.Expr}) ->
   {unfold(G.Not{body},env) == G.Not{to} : G.Expr}:
   %Equal.sym(G.Expr,unfold(body,env),to,inside) :

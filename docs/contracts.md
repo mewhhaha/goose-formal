@@ -3151,6 +3151,34 @@ It fills gaps with `-1` for bases and zero for counts before writing
 both fields at the selected index. The
 [tests](../tests/record_entries.py) check every row of the resulting tables.
 
+### Looking up a local for an index expression
+
+[`cg_index_simple_local`](../examples/known/cg_index_simple_local.json)
+first reads the expression node. Its index must be in bounds. Only a
+name with a nonnegative symbol needs the [slot lookup
+condition](../examples/loops/cg_slot_at.json). The slot table must then
+have a positive signed length, with room to subtract one.
+
+For a nonnegative `slot_base`, subtracting the base from the symbol
+must also fit. The last slot is the default for symbols outside the
+dense interval. The entry condition checks the chosen index in either
+case.
+
+For a negative base, the search starts at the symbol masked by one less
+than the table length. Each step increments the position and reapplies
+the mask. The bounded search must reach a match or a negative key,
+with each read in bounds and each increment safe. An unused slot
+elsewhere in the table need not be reachable.
+
+The first lookup checks the slot's `value` flag. If it is set and the
+type is an integer with Wasm code `0x7e`, a second lookup reads the
+local. All other paths return `-1`. The two inlined probes each start
+with their own full visit bound. The proof uses
+[`cg_wasm_type`](../examples/codegen/type/LAWS.bend) with the type
+table, the node's type ID and the module's `cg_wide` flag. The
+[tests](../tests/node_origins.py) include a function type, which also
+uses the Wasm i64 code but fails the integer-kind test.
+
 ### Reading a type after a memo update
 
 [`cg_image_owner`](../examples/known/cg_image_owner.json) first asks
