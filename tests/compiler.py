@@ -36,7 +36,10 @@ def check_group(report, module, archive):
         # Two copies of same_bytes, and the copy of wb_raw for floating-point constants.
         named = {fn["root"]: fn["function"] for fn in archive["functions"]}
         copies = sorted(named[v["origin"]] for v in variants if "proof_sha256" not in v)
-        assert copies == ["same_bytes"] * 2 + ["wb_raw"] * ("wb_f64" in report["functions"]), copies
+        expected = ["same_bytes"] * 2 + ["wb_raw"] * ("wb_f64" in report["functions"])
+        if "ws_fn_is_eligible" in report["functions"]:
+            expected.insert(0, "library_node")
+        assert copies == expected, copies
         if "cg_ws_pack_hflags" in report["functions"]:
             minimum, = (v for v in variants if v.get("function") == "min")
             assert minimum["type_args"] == [["T", 5]] and minimum["proof_sha256"]

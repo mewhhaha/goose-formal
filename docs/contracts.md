@@ -546,6 +546,22 @@ bounded walk. The C wrapper
 [`cc_queue_declaration`](../examples/known/cc_queue_declaration.json)
 uses the same condition for its entry and the delegated call.
 
+[`ws_fn_is_eligible`](../examples/known/ws_fn_is_eligible.json) checks
+one node before scanning the checker's specializations. An out-of-range
+node number returns false. A node of another kind, a missing body or a
+negative symbol also needs no further checks. For a function with a body
+and a nonnegative symbol, the entry condition requires a valid symbol,
+the [library lookup condition](../examples/loops/library_node.json),
+the direct lookup below if the extra flag is set, and a specialization
+count that fits a nonnegative signed i64. This applies even when the
+flags, owner, library or origin would rule the function out before the
+scan. The scan rejects the function on the first specialization whose
+original node matches it.
+
+The [inlined instance](trust.md#checking-a-read-only-receiver) of
+`library_node` takes a read-only `const Program&` even though its
+declaration says `Program&`.
+
 When a lookup needs an extra row, these proofs require a positive
 one-based direct entry pointing inside `node_extras`. The compiler can
 also search `node_extra_slots` on a miss. The direct entry keeps that

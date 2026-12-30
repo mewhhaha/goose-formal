@@ -497,8 +497,8 @@ def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
     ranked = "Semantics_3a_frame__allowed" in plan.book.opaque
-    if nested or ranked:
-        # A check with several open loops repeats both the receiver and
+    if nested or ranked or plan.several_records:
+        # A check with several open loops or records repeats the receiver and
         # its environment at every branch. Name those terms before joining.
         search.text.lighten()
         search.text.LONG = 188

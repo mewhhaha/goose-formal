@@ -421,6 +421,8 @@ def changed_steps(folder, receipt, edits, *, allow_abort=False, oracle="step_wri
         # its hashes describe the original code only.
         metadata = {k: receipt[k] for k in ("function", "signature", "wasm")}
         (scratch / "receipt.json").write_text(json.dumps({"scratch": True, **metadata}))
+        if oracle == "loop_functions.mjs":
+            shutil.copyfile(folder / "capture.json", scratch / "capture.json")
         module = scratch / "Module.wasm"
         shutil.copyfile(folder / "Module.wasm", module)
         with module.open("r+b") as data:

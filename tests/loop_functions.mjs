@@ -85,6 +85,9 @@ const queueDeclaration = {
 const fromLibrary = (tokens, sources, token) =>
   token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
 
+// Generic, default, property, format-raw, thread, extern, checkfree, synthetic.
+const excludedWatchFlags = [128, 2 ** 24, 2 ** 39, 2 ** 38, 2 ** 16, 8, CHECKFREE, 2 ** 34];
+
 const kind = (types, i) => i < 0 || i >= types.length ? 0 : types[i].kind;
 function* parts(nodes, types, id) {
   const step = limited();
@@ -562,6 +565,33 @@ export const loopFunctions = {
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
   thread_queue_declaration: queueDeclaration,
+  ws_fn_is_eligible: {
+    // Two eligible functions, one with an origin and one with a specialization.
+    // The checker reference (the first argument after the program) owns the scan.
+    examples: [true, false, false, true].map((result, id) => ({
+      args: [null, id], result,
+      tables: {
+        sources: [], tokens: [], symbols: [{owner: -1}],
+        nodes: [0, EXTRA, 0, EXTRA].map(flags => ({kind: 3, right: 0, symbol: 0, token: -1, flags})),
+        node_extra_slots: [], node_extra_direct: [0, 1, 0, 2].map(value => ({value})),
+        node_extras: [{node: 1, origin: 0}, {node: 3, origin: -1}],
+        specializations: [{original: 2}],
+      },
+    })),
+    columns: {...extraColumns, flags: [0, 0, 0, 0, EXTRA, EXTRA, EXTRA + 1, ...excludedWatchFlags],
+      kind: [3, 3, 3, 3, 4], right: [-1, 0, 1, 2], symbol: [-1, 0, 1, 2, 4, 7],
+      owner: [-1, -1, -1, 0, 1], library: [0, 0, 1], source: [0, 1, 2, 7],
+      origin: [-1, -1, 0, 2], original: [0, 1, 2, 3, 6]},
+    answer(tables, checker, id) {
+      if (id < 0 || id >= tables.nodes.length) return false;
+      const {kind, right, symbol, flags, token} = at(tables.nodes, id);
+      if (kind !== 3 || right < 0 || symbol < 0) return false;
+      if (excludedWatchFlags.some(flag => (BigInt(flag) & BigInt(flags)) !== 0n)) return false;
+      if (at(tables.symbols, symbol).owner >= 0 || fromLibrary(tables.tokens, tables.sources, token)) return false;
+      if (extra(tables, id, "origin") >= 0) return false;
+      return !checker.specializations.some(row => row.original === id);
+    },
+  },
   node_layout_aux: {columns: {...extraColumns, wide_aux: [-1, 5, 2 ** 40]}, narrow: [WIDE_AUX, WIDE_AUX, WIDE_AUX, WIDE_AUX + 1, -1, 0, 12], answer: layoutAux},
   cg_record_prefix: {
     rows: 16, columns: layoutColumns,
@@ -961,7 +991,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
     let headers = 0;
-    const example = round < randomRounds ? null : examples[round - randomRounds];
+    const example = examples[round];
     // Write a record and give its fields by name.
     const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
@@ -1012,8 +1042,10 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     (alone || readOnly)(() => {
       if (example) {
         const {args, result} = example;
-        assert.equal(answer(tables, ...args), result);
-        assert.equal(text64(call(p, ...args.map(BigInt))), text64(result));
+        const values = args.map((x, k) => lent.get(params[k + 1])?.record ?? x);
+        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? BigInt(x));
+        assert.equal(answer(tables, ...values), result);
+        assert.equal(text64(call(p, ...words)), text64(result), `${name}(${args})`);
         return;
       }
       for (let i = 0; i < 6; i++) {

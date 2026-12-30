@@ -1,13 +1,14 @@
-"""Test direct lookups, both callback paths and walks over bindings and origins."""
+"""Test direct lookups, callbacks and walks over bindings, origins and specializations."""
 import json
 import sys
 from pathlib import Path
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import changed_steps, checked_rows, reject_ir, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
 from stack_scan import table
 from step_entries import outcome
+from trusted import capture, syntax
 
 
 MASK = (1 << 64) - 1
@@ -161,8 +162,42 @@ def thread_answer(tables, start, answer):
     return pair(pair(key, word(answer)), empty)
 
 
+def eligibility():
+    """Exercise early exits, direct origins and matches throughout the scan."""
+    def entry(index=1, *, flags=0, kind=3, right=0, symbol=0, owner=-1, token=0,
+              source=0, library=0, direct=(), extras=(), specializations=()):
+        row = (0, flags, kind, token & I32, 0, 0, 0, 0, right & I32, 0, 0, symbol & I32)
+        return (table((0,) * 8 + (library,)), table((0,) * 6 + (source,)), table(row, row),
+                table(), table(*[(j,) for j in direct]), table(*extras), table((0,) * 7 + (owner,)),
+                table(*[(j,) for j in specializations]), index & MASK, wrap("Semantics_3a_EmptyRecord"))
+
+    for i in (-1, 2, -(1 << 63), (1 << 63) - 1):
+        yield entry(i), False
+    # These first three exits need neither a valid symbol nor an extra row.
+    for options in ({"kind": 4, "symbol": 1}, {"right": -1, "symbol": 1}, {"symbol": -1}):
+        yield entry(flags=EXTRA, **options), False
+    for options in ({"owner": 0}, {"library": 1}):
+        yield entry(**options), False
+    for flag in (128, 1 << 24, 1 << 39, 1 << 38, 1 << 16, 8, 1 << 20, 1 << 34):
+        yield entry(flags=flag), False
+    for token in (-1, 1):
+        yield entry(token=token, source=1), True
+    yield entry(source=1), None
+    yield entry(symbol=1), None
+    yield entry(0), True
+    for direct in ((), (1,), (1, 0), (1, I32), (1, 2)):
+        yield entry(flags=EXTRA, direct=direct, extras=((1, 0),)), None
+    for origin in (0, 1, 1 << 31, I32):
+        yield entry(flags=EXTRA, direct=(0, 1), extras=((1, origin),)), origin >= 1 << 31
+    for ids in ((), (1,), (0, 2, 1), (0, 2, 3), (0, 1, 2)):
+        yield entry(specializations=ids), 1 not in ids
+
+
 def inputs(name):
     empty = wrap("Semantics_3a_EmptyRecord")
+    if name == "ws_fn_is_eligible":
+        yield from eligibility()
+        return
     if name == "node_layout_aux":
         wide = -(1 << 31)
         # Ordinary signed offsets need neither an ID nor an extra.
@@ -257,9 +292,93 @@ def examples(book, name):
                 else:
                     atom = wrap("Semantics_3a_Word", want)
                 assert got == book.quote(wrap("Semantics_3a_Good", atom)), (name, count, fn, got.pretty(), want)
+                if name == "ws_fn_is_eligible" and fn == "Capture_3a_tree":
+                    book.fuel, book.nodes = fuel, size
+                    assert outcome(book, args, fn, guard=True) == got
     finally:
         sys.setrecursionlimit(limit)
     print("Checked", count, "entries and complete lookups for", name)
+
+
+def declared_receiver(folder):
+    """The separately proved library query still takes the declared mutable receiver."""
+    ir, root, original = checked_rows(folder)
+    entry = original.evidence["functions"][0]
+    assert entry["function"] == "library_node" and ir["nodes"][root]["origin"] == -1
+    assert entry["projected"]["name"] == "Program&" and "frozen_receiver" not in entry
+    assert original.modules()["Capture.bend"] == (folder / "Capture.bend").read_text()
+    data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+    syntax.check_syntax(original.evidence, original.checked_rows, data)
+
+
+def receiver_edits(folder, ir, original):
+    """Keep the original annotation and the instance's read-only ABI distinct."""
+    evidence = original.evidence
+    helper, = (f for f in evidence["functions"] if "frozen_receiver" in f)
+    assert helper["function"] == "library_node" and helper["frozen_receiver"] == "Program&"
+    assert helper["projected"]["name"] == "const Program&"
+    nodes = ir["nodes"]
+    instance = nodes[helper["root"]]
+    origin = nodes[instance["origin"]]
+    old, new = (nodes[f["first"]] for f in (origin, instance))
+    declared, resolved = (ir["types"][p["type_id"]] for p in (old, new))
+    assert declared["flags"] == 0 and resolved["flags"] == 4
+    base = nodes[nodes[new["left"]]["left"]]
+    original_name = nodes[nodes[old["left"]]["left"]]
+    record = nodes[helper["projected"]["declaration"]]
+    symbols = ir["symbols"]
+    name = ir["tokens"][base["token"]]
+    data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+    rows = original.checked_rows
+    syntax.check_syntax(evidence, rows, data)
+
+    def reject(program, checked, files, function="library_node"):
+        try:
+            syntax.check_syntax(program, checked, files)
+        except ValueError as exc:
+            assert f"{function} differs from checked syntax" in str(exc), exc
+        else:
+            raise AssertionError("accepted an unaccounted change in reference type")
+
+    functions = [dict(f) for f in evidence["functions"]]
+    del functions[helper["index"]]["frozen_receiver"]
+    reject({**evidence, "functions": functions}, rows, data)
+    # Clearing the origin and the const bit together makes the callee
+    # look ordinary. The caller still declares a read-only Program.
+    mutable = {**ir, "nodes": {**nodes, instance["id"]: dict(instance, origin=-1)},
+               "types": {**ir["types"], resolved["id"]: dict(resolved, flags=0)}}
+    changed = capture.capture_root(mutable, evidence["root"], general=True, known=dict(original.order))
+    reject(changed.evidence, changed.checked_rows, data, evidence["function"])
+    # Keep the token positions accurate so that the declaration comparison
+    # itself must catch an added qualifier or a different record name.
+    source = helper["source"]
+    before = b"library_node(p: Program&,"
+    assert data[source].count(before) == 1
+    for wrong, word in ((b"const Program&", "Program"), (b"Checker&", "Checker")):
+        changed = data[source].replace(before, before.replace(b"Program&", wrong))
+        tokens = [dict(t) for t in rows["tokens"]]
+        for t in tokens:
+            if t["source"] == source and t["line"] == name["line"] and t["column"] >= name["column"]:
+                t["column"] += len(wrong) - len(b"Program&")
+                if t["id"] == name["id"]:
+                    t["text"] = word
+        reject(evidence, {**rows, "tokens": tokens}, {**data, source: changed})
+    return [
+        (origin, "origin", instance["id"]), (origin, "token", old["token"]),
+        (symbols[origin["symbol"]], "owner", instance["id"]),
+        (symbols[instance["symbol"]], "type_id", origin["type_id"]),
+        (symbols[old["symbol"]], "type_id", resolved["id"]),
+        (symbols[new["symbol"]], "name_token", origin["token"]),
+        (symbols[record["symbol"]], "node", instance["id"]),
+        (symbols[record["symbol"]], "flags", 4),
+        (symbols[record["symbol"]], "type_id", 5),
+        (ir["types"][origin["type_id"]], "element", 5),
+        (nodes[origin["right"]], "token", old["token"]),
+        (old, "token", origin["token"]), (nodes[old["next"]], "type_id", 4),
+        (declared, "flags", 4), (declared, "element", 5), (declared, "size", 8),
+        (nodes[old["left"]], "flags", 4), (nodes[new["left"]], "kind", 38),
+        (original_name, "symbol", -1), (base, "symbol", origin["symbol"]), (base, "type_id", 5),
+    ]
 
 
 def check_source(folder):
@@ -270,8 +389,10 @@ def check_source(folder):
     edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (19, 22)]
     counts = {"node_layout_aux": 24, "cg_inline_argument": 34, "cg_callback_expression": 45,
               "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
-              "thread_queue_declaration": 32, "cc_queue_declaration": 32}
+              "thread_queue_declaration": 32, "cc_queue_declaration": 32, "ws_fn_is_eligible": 56}
     assert len(edits) == counts[name]
+    if name == "ws_fn_is_eligible":
+        edits.extend(receiver_edits(folder, ir, original))
     if name == "cc_queue_declaration":
         # The wrapper has no indexing of its own. Also unlink its call,
         # its parameter declarations and each of the forwarded values.
@@ -306,6 +427,9 @@ def check(folder):
         calls = {rule["function"]: rule["requires"] for rule in rules}
         accessor = {"cc_has_capture": "node_captures", "cg_named_result": "node_named_results"}
         helper = accessor.get(name, "node_origin")
+        if name == "ws_fn_is_eligible":
+            library = Path(__file__).resolve().parents[1] / "examples/loops/library_node.json"
+            assert calls.pop("library_node") == json.loads(library.read_bytes())[0]["requires"]
         assert calls.keys() == {"node_extra_slot", helper}
         assert calls["node_extra_slot"][0] == "linear-table"
         path = Path(__file__).resolve().parents[1] / "examples" / "loops" / (helper + ".json")
@@ -352,6 +476,15 @@ def check(folder):
             ("stop before binding zero", "480d0120", "4c0d0120"),
             ("invert the parameter test", "520b450d", "510b450d"),
         ],
+        "ws_fn_is_eligible": [
+            ("skip node zero", "2002420053047f", "2002420057047f"),
+            ("test a different kind", "4203520d00", "4204520d00"),
+            ("invert the flags test", "834200510d00", "834200520d00"),
+            ("reject owner minus one", "290300420059047f", "290300427f59047f"),
+            ("treat a missing token as a library", "2d00000541000b2104", "2d00000541010b2104"),
+            ("allow origin zero", "41004e450d00", "41004a450d00"),
+            ("reject a different specialization", "2903002002520d00", "2903002002510d00"),
+        ],
         "thread_queue_declaration": [
             ("exclude declaration zero", "2003420059047f", "2003420055047f"),
             ("exclude an origin of zero", "41004e0541000b", "41004a0541000b"),
@@ -366,3 +499,5 @@ def check(folder):
     direct = ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
     goal = "Target.execution" if name in direct else "runs*"
     reject_wasm(folder, receipt, changes[name], goal=goal)
+    if name == "ws_fn_is_eligible":
+        changed_steps(folder, receipt, changes[name], oracle="loop_functions.mjs")

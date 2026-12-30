@@ -662,6 +662,33 @@ compares the proof to the archive.
 Neither route adds top-level body credit. Unchecked callers still need to establish each callee's
 preconditions and storage assumptions.
 
+### Checking a read-only receiver
+
+The proof of [`ws_fn_is_eligible`](../examples/known/ws_fn_is_eligible.json)
+includes the checked body of an inline `library_node` instance. Its first
+parameter has type `const Program&` and its source declaration says
+`Program&`. [Capture](../trusted/capture.py) accepts this change for a
+non-exported inline callee with one leading record reference and scalar
+arguments and result. It checks the origin's symbol and signature, the
+declaration and body tokens, the parameter list and both record
+annotations. The two reference types must agree except for their IDs
+and the read-only flag.
+
+The [source check](../trusted/syntax.py) uses the recorded spelling for
+that parameter in the declaration. It still compares the body with the
+checked instance. The input layout and Wasm call checks retain the
+read-only type. [Tests](../tests/node_origins.py) change the origin,
+receiver type, annotations and source declaration.
+
+At module replay, a generated predicate with this receiver can use
+the conditional proof of its origin if it is a leaf. The checker
+rebuilds the entry from the archived contract with the instance's
+field and slot bindings. It compares the entry in the member and
+receipt, the generated guard, both quoted trees, the Wasm signature
+and the entire function body. It checks the source from the archive.
+The caller still has to prove the same entry condition. The transfer
+does not cover a return summary or add a new top-level proof.
+
 ### Reusing a scalar return
 
 [`cg_hoist_array_types_disjoint`](../examples/codegen/array-disjoint)

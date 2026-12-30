@@ -3021,6 +3021,7 @@ class Plan:
         # The same for each step on its own, and names for the loops in the steps before them. The answers of
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
+        self.several_records = False
         self.linked_calls = False
         self.separate_walks = False
         self.answered_entry = None
@@ -4463,6 +4464,11 @@ class Opened:
         prior = plan.expansions.get((tuple(self.params.items()), self.trees[1], self.inputs, self.policy, self.expanded[1]))
         laws = []
         for i, (tree, expanded) in enumerate(zip(self.trees, self.expanded)):
+            if plan.several_records:
+                # Check G.prepare in one equality. Expanding one binding at
+                # a time would repeat every table in the guarded call.
+                laws.append(f"Unfold.evaluated({show(tree)},{show(self.inputs)},{show(self.policy)},{show(expanded)},{{==}})")
+                continue
             if prior and i == 1:
                 lemma = prior[0]
             else:
@@ -4517,7 +4523,7 @@ def guards(plan, params, source, present, allowed):
     # A single loop inside a callee can run in two environments with
     # the same inputs. Keep its body visible so that proving the call
     # condition cannot assign two independent answers to that scan.
-    abstract = ((plan.several and not plan.one_call_loop)
+    abstract = (plan.several_records or (plan.several and not plan.one_call_loop)
                 or any(map(literal_product, terms(plan.normal(plain_tree)))))
     opened = abstract and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
     program = plan.normal(opened.programs[0] if opened else checked)
@@ -4924,6 +4930,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
     plan.narrow = bool(capture.known and eligible(capture))
+    # A predicate borrowing several records can repeat all their tables
+    # at each guard. Compare the prepared trees with their loops abstract.
+    plan.several_records = plan.narrow and capture.predicate and len(capture.records) > 1
     # A probe before a loop needs no sharing with the loop's call step.
     plan.linked_calls = (plan.narrow and "Semantics_3a_ready" in book.opaque
                          and any(loop.name == ".Goose_3a_LimitedRows" and
