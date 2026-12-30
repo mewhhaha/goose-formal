@@ -19,6 +19,7 @@ import diagnostic_parser as parser
 import diagnostic_ns as namespace
 import diagnostic_angle as angle
 import diagnostic_expect as expectation
+import diagnostic_memory
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -682,6 +683,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticValue.bend",
                  ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
                  ROOT / "tests/DiagnosticExpect.bend", ROOT / "tests/DiagnosticExpectLink.bend",
+                 ROOT / "tests/DiagnosticReturn.bend",
                  ROOT / "tests/DiagnosticMatch.bend",
                  ROOT / "tests/DiagnosticExpectEdges.bend", ROOT / "tests/DiagnosticExpectRefresh.bend",
                  ROOT / "tests/DiagnosticExpectStop.bend",
@@ -708,6 +710,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
     (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n"
                                      "import ./DiagnosticExpectLink.bend as D\n"
+                                     "import ./DiagnosticReturn.bend as Return\n"
                                      "import ./DiagnosticMatch.bend as M\n"
                                      "import ./DiagnosticExpectRefresh.bend as G\n"
                                      "import ./DiagnosticExpectStop.bend as O\n"
@@ -1149,6 +1152,7 @@ def reject_changes(work, book, raw, root, index, callee):
     parser.reject_steps(proof, baseline, reject)
     namespace.reject_steps(proof, baseline, reject)
     angle.reject_steps(proof, baseline, reject)
+    expectation.reject_returns(proof, baseline, reject)
     expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
@@ -1202,6 +1206,7 @@ def check(folder):
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
                          caller_index, parse_index, ns_index, angle_index, expect_index)
+    diagnostic_memory.check(module.checked, [expect_index, parse_index, outer, index, callee])
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
                     *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
                     str(expect_index)],
@@ -1221,6 +1226,7 @@ def check(folder):
     print("parse_expect checked on successor and current-row traps, EOF and last-token refresh")
     print("parse_expect checked on scans of invalid tokens and short refresh slices")
     print("parse_expect checked on mismatch through suppression, bad read and diagnostic handoff")
+    print("parse_expect nonpositive reporting checked through the recorder and all caller epilogues")
     print("parse_expect tentative, fatal EOF and missing-row mismatches checked on the complete caller and parse_error")
     print("parse_expect and parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
