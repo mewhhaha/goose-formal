@@ -28,7 +28,8 @@ import proof_unfolding
 import proof_guards
 import proof_search
 from proof_export import exported
-from proof_paths import STORES, _reduction_lock, keep_entry_tests, named_numbers, rank_tests, replace, row_edit, terms
+from proof_paths import (STORES, _reduction_lock, closed_value, constant_bits, keep_entry_tests,
+                         named_numbers, rank_tests, replace, row_edit, terms)
 from proof_recursion import ALIASES, COMPARE, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
@@ -201,8 +202,11 @@ class Types:
             for body in re.findall(r"^type \w+[^\n]*:\n((?:(?:  [^\n]*)?\n)+)", text, re.M):
                 for name, args in re.findall(r"(\w+)\{([^{}]*)\}", body):
                     self.fields[f".{module}_3a_{name}".replace("_", "__").replace("__3a__", "_3a_")] = self.split(args, full)
+            # Inspect is the exported entry module. Its own helpers, such
+            # as reached over a sequence of checks, have unqualified names.
+            prefix = "" if module == "Inspect" else f"{module}_3a_"
             for name, args in re.findall(r"^def (\w+)\(((?:[^()]|\([^()]*\))*)\)", text, re.M):
-                self.params[f"{module}_3a_" + name.replace("_", "__")] = self.split(args, full)
+                self.params[prefix + name.replace("_", "__")] = self.split(args, full)
 
     @staticmethod
     def split(args, full):
@@ -792,6 +796,11 @@ def small(term):
     """The value of a calculation with numbers far below every limit, if it is one."""
     if term.name == "Bits_3a_truncate" and term.args[0] == Term("#", (width_of(term.args[1]),)):
         return term.args[1]
+    if (term.name == "Bits_3a_truncate" and term.args[0] == Term("#", (32,))
+            and term.args[1].name == "Bits_3a_endpoint" and (bits := closed_value(term))):
+        # A narrowed signed limit (e.g. -1) and the emitted i32 literal
+        # must compare against a cell with the same closed list of bits.
+        return constant_bits(*bits)
     if term.name in ("Bits_3a_xor", "Bits_3a_expand") and (word := fixed_word(term)) is not None:
         # Two programs can write a mask in different ways. Both sides are lists of this length by computation.
         mask = Term("Bits_3a_expand", (expanded_mask(word).args[0], Term("#", (width_of(term),))))
@@ -1037,6 +1046,12 @@ class Loop(Search):
                 top = self.last(side)
                 if top.name == "Semantics_3a_acyclic":
                     return self.split(left, right, top, "Bool", (".True", ".False"))
+        # A known call can require a chain check before the caller scans
+        # another table. Resolve it first so that the scan runs in step
+        # with its own entry walk, using the number of rows of that table.
+        if (self.plan.checked_lookup and left.name == UNLESS and self.last(left).name.startswith("Model_3a_loop")
+                and (walk := self.last(left.args[1])).name == "Semantics_3a_acyclic"):
+            return self.split(left, right, walk, "Bool", (".True", ".False"))
         # The caller can return before the entry walk has ended. When
         # both continuations agree, either decision gives that result.
         if right.name == proof_guards.DECIDE and right.args[1:] == (left, left):
@@ -3193,6 +3208,7 @@ class Plan:
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
         self.several_records = False
+        self.checked_lookup = False
         self.linked_calls = False
         self.separate_walks = False
         self.answered_entry = None
@@ -4681,7 +4697,9 @@ class Opened:
         closed = [self.run(self.close(tree)) for tree in self.expanded]
         asked = self.close(plan.normal(wanted)) if entry is None else None
         types = {**{v.name[1:]: "G.Expr" for v in self.loops.values()}, **self.params}
-        share = entry is None and Rounds.share_bound and not nested
+        # A checked answer can occur again at several uses of a record.
+        # Run the two trees once each before comparing the paths.
+        share = entry is None and not nested and (Rounds.share_bound or plan.checked_lookup)
         spelling = ()
         if entry is not None:
             out, bridge, decide, spelling = self.ranked(types, closed, entry, show)
@@ -4696,7 +4714,7 @@ class Opened:
         prior = plan.expansions.get((tuple(self.params.items()), self.trees[1], self.inputs, self.policy, self.expanded[1]))
         laws = []
         for i, (tree, expanded) in enumerate(zip(self.trees, self.expanded)):
-            if plan.several_records:
+            if plan.several_records and not share:
                 # Check G.prepare in one equality. Expanding one binding at
                 # a time would repeat every table in the guarded call.
                 laws.append(f"Unfold.evaluated({show(tree)},{show(self.inputs)},{show(self.policy)},{show(expanded)},{{==}})")
@@ -5235,11 +5253,18 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # With many locals before and between the loops, what follows a loop is too large to repeat.
     plan.long = bool(capture.emission or "LOC" in __import__("os").environ) and sum(t.name == ".Goose_3a_Let" for t in terms(plan.normal(Term("Capture_3a_tree")))) >= LOCALS
     plan.alone = plan.long
-    plan.narrow = bool(capture.known and eligible(capture))
-    # A predicate or repeated lookup borrowing several records can repeat
-    # all their tables at each guard. Compare with the loops abstract.
-    plan.several_records = (plan.narrow and len(capture.records) > 1
-                            and (capture.predicate or repeated_index(plan.normal(tree))))
+    # A nested scan can stop early on a key mismatch. Run each side
+    # of a round separately so that the kernel sees the inner scan
+    # once, even when the outer scan borrows two records.
+    nested_read = (not capture.emission and len(capture.records) > 1 and capture.results == [5]
+                   and any(item.get("loops") for item in loops))
+    plan.narrow = bool(capture.known and eligible(capture)) or nested_read
+    # A predicate, repeated lookup or check of a known answer can repeat
+    # every borrowed table at each guard. Compare with the loops abstract.
+    checks_answer = bool(plan.narrow and condition and contracts.calls and asks_answer(plan.normal(requirement)))
+    borrowed = plan.narrow and len(capture.records) > 1
+    plan.checked_lookup = borrowed and checks_answer and not capture.emission
+    plan.several_records = borrowed and (capture.predicate or plan.checked_lookup or repeated_index(plan.normal(tree)))
     # A probe before a loop needs no sharing with the loop's call step.
     plan.linked_calls = (plan.narrow and "Semantics_3a_ready" in book.opaque
                          and any(loop.name == ".Goose_3a_LimitedRows" and
@@ -5312,8 +5337,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # A linked walk repeats the checked table lookups. A guard that
     # asks for a known answer repeats the calls in the program. Keep
     # their names until both inductions have used them.
-    shared = plan.linked_calls or (plan.narrow and condition and contracts.calls
-                                   and asks_answer(plan.normal(requirement)))
+    shared = plan.linked_calls or checks_answer
     if plan.narrow and not shared:
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None

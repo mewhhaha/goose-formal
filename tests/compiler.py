@@ -39,6 +39,8 @@ def check_group(report, module, archive):
         expected = ["same_bytes"] * 2 + ["wb_raw"] * ("wb_f64" in report["functions"])
         if "ws_fn_is_eligible" in report["functions"]:
             expected.insert(0, "library_node")
+        if "life_cycle_destination" in report["functions"]:
+            expected.insert(0, "check_place_root")
         assert copies == expected, copies
         if "cg_ws_pack_hflags" in report["functions"]:
             minimum, = (v for v in variants if v.get("function") == "min")

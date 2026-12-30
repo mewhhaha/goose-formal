@@ -1781,6 +1781,14 @@ def compiler_runtime(name, folder):
         import encoded_roots
         encoded_roots.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_cycle_destination":
+        import cycle_destination
+        cycle_destination.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_class_frame":
+        import class_frames
+        class_frames.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
         lifetime_scan.check(folder)
@@ -1849,7 +1857,7 @@ def compiler_runtime(name, folder):
             node_origins.declared_receiver(folder)
         elif name in ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cg_named_result",
                       "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration",
-                      "ws_fn_is_eligible", "cg_index_simple_local"):
+                      "ws_fn_is_eligible", "cg_index_simple_local", "cg_hoist_find"):
             import node_origins
             node_origins.check(folder)
         elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):

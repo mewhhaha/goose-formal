@@ -669,7 +669,13 @@ includes the checked body of an inline `library_node` instance. Its first
 parameter has type `const Program&` and its source declaration says
 `Program&`. [Capture](../trusted/capture.py) accepts this change for a
 non-exported inline callee with one leading record reference and scalar
-arguments and result. It checks the origin's symbol and signature, the
+arguments and result. A non-inline query can use this spelling when it
+takes a signed 64-bit cursor in addition to the receiver, returns one
+signed 64-bit value and walks a single table of that receiver. The
+[`life_cycle_destination`](../examples/loops/life_cycle_destination.json)
+caller uses this rule for a specialization of `check_place_root`.
+
+In both cases the reader checks the origin's symbol and signature, the
 declaration and body tokens, the parameter list and both record
 annotations. The two reference types must agree except for their IDs
 and the read-only flag.
@@ -680,7 +686,7 @@ checked instance. The input layout and Wasm call checks retain the
 read-only type. [Tests](../tests/node_origins.py) change the origin,
 receiver type, annotations and source declaration.
 
-At module replay, a generated predicate with this receiver can use
+At module replay, a generated predicate or cursor walk can use
 the conditional proof of its origin if it is a leaf. The checker
 rebuilds the entry from the archived contract with the instance's
 field and slot bindings. It compares the entry in the member and

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, CALL = 20, FUNCTION_VALUE = 43;
+const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, ASSIGN = 36, CALL = 20, FUNCTION_VALUE = 43;
 const S_FUNCTION = 1, S_BUILTIN = 64;
 const VOID = 1, I32 = 4, I64 = 5, TIMES = 23, INT = 3, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
@@ -49,6 +49,20 @@ function localIndex(symbol, slot_base, slots, result, kind = INT, count = 64) {
       slots: slots.map(([symbol, local, value]) => ({symbol, local, value})),
     },
   };
+}
+
+function hoistCase(nodes, rows, result, expr = 0) {
+  return {args: [null, expr], result, tables: {nodes, hoists: rows.map(([sym, field]) => ({sym, field}))}};
+}
+
+function unwrap(nodes, expr) {
+  const step = limited();
+  while (expr >= 0) {
+    const node = at(nodes, expr);
+    if (node.kind !== UNARY || node.integer !== TIMES) return node;
+    step();
+    expr = node.left;
+  }
 }
 
 const SLOTS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
@@ -246,6 +260,69 @@ function findRoot(sets, alts, set, root) {
 export const loopFunctions = {
   life_holds_scan: {list: true, columns: heldKinds, answer: holdsScan},
   life_holds_walk: {list: true, columns: heldAnswers, answer: holdsWalk},
+  life_cycle_destination: {
+    columns: {
+      "nodes.kind": [ASSIGN, ASSIGN, ASSIGN, NAME, MEMBER, INDEX, SLICE, UNARY, BLOCK],
+      "types.kind": [TYPE_ARRAY, TYPE_SLICE, REF, REF, STRUCT],
+      class_parent: [-1, -1, -1, 1], class_base: [1, 2, 5, 6],
+    },
+    examples: [STRUCT, TYPE_ARRAY, TYPE_SLICE].flatMap(element => [[], [MEMBER, INDEX, SLICE, UNARY]].map(chain => ({
+      args: [null, 0, null, 0], result: element === STRUCT,
+      tables: {
+        root: 0, from: -1, exact: 1, slotread: 1,
+        roots: [{class_root: 0, class_frame: 0}], class_roots: [{class_index: 0, class_parent: -1}],
+        frames: [{class_base: 1}], symbols: [{type_id: 0}],
+        types: [{kind: REF, element: 1}, {kind: element, element: -1}],
+        nodes: [ASSIGN, ...chain, NAME].map((kind, i) => ({kind, left: i + 1, symbol: 0})),
+      },
+    }))),
+    answer({nodes, types, symbols}, {roots, class_roots, frames}, node, dest, path) {
+      if (node < 0 || at(nodes, node).kind !== ASSIGN || path < 0 || at(types, path).kind === TYPE_ARRAY) return false;
+      const root = at(roots, dest.root);
+      if (!dest.exact || dest.from >= 0) return true;
+      const owner = at(class_roots, root.class_root);
+      if (owner.class_parent >= 0) return true;
+      if (root.class_frame < 0) return false;
+      if (owner.class_index >= at(frames, root.class_frame).class_base) return true;
+      if (!dest.slotread) return false;
+      const seen = new Set();
+      for (let i = nodes[node].left; i >= 0; i = nodes[i].left) {
+        if (seen.has(i)) throw new Cycle();
+        seen.add(i);
+        const n = at(nodes, i);
+        if (n.kind === NAME) {
+          if (n.symbol < 0) return false;
+          const ty = at(symbols, n.symbol).type_id;
+          return ty >= 0 && at(types, ty).kind === REF &&
+            ![TYPE_ARRAY, TYPE_SLICE].includes(at(types, types[ty].element).kind);
+        }
+        if (![MEMBER, INDEX, SLICE, UNARY].includes(n.kind)) return false;
+      }
+      return false;
+    },
+  },
+  life_class_frame: {
+    columns: {key_hash: [-1, 0, 0, 1, 2, 3, 5], key_len: [0, 1, 2, 3, 4], value: [-1, 0, 0, 1, 2, 4]},
+    answer({frames, class_heads: heads, class_keys: keys, key_scratch: scratch}, {hash, key_len: length}) {
+      if (!heads.length) return -1;
+      const seen = new Set();
+      let index = heads[Number(BigInt(hash) & BigInt(heads.length - 1))].value;
+      while (index >= 0) {
+        if (seen.has(index)) throw new Cycle();
+        seen.add(index);
+        const frame = at(frames, index);
+        if (frame.key_hash === hash && frame.key_len === length) {
+          let same = true;
+          for (let item = 0; item < length; item++) {
+            if (at(keys, frame.key + item).value !== at(scratch, item).value) { same = false; break; }
+          }
+          if (same) return index;
+        }
+        index = frame.next_class;
+      }
+      return -1;
+    },
+  },
   life_holds: {
     list: true,
     columns: heldAnswers,
@@ -879,6 +956,34 @@ export const loopFunctions = {
     },
   },
   cg_slot_at: {columns: {symbol: SYMBOLS}, answer: slotAt},
+  cg_hoist_find: {
+    examples: [
+      hoistCase([], [], -1, 17), // The empty table bypasses the first unwrap.
+      hoistCase([{kind: NAME, symbol: 4}], [[4, -1], [4, 2], [4, -1], [2, -1]], 2),
+      hoistCase([{kind: NAME, symbol: -1}], [[-1, -1]], 0),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: NAME, symbol: 9}], [[9, 0], [9, -1]], 0),
+      hoistCase([{kind: UNARY, integer: TIMES, left: 1}, {kind: MEMBER, symbol: 2, left: 2},
+                 {kind: UNARY, integer: TIMES, left: 3}, {kind: NAME, symbol: -2}],
+                [[-2, -1], [-2, 2], [4, 2]], 1),
+      hoistCase([{kind: MEMBER, symbol: -1, left: 123}], [[9, -1]], -1),
+      hoistCase([{kind: UNARY, integer: TIMES, left: -(2 ** 31)}], [[9, -1]], -1),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: INDEX}], [[9, 0]], -1),
+    ],
+    columns: {
+      kind: [NAME, NAME, NAME, MEMBER, MEMBER, UNARY, UNARY, INDEX], integer: [TIMES, TIMES, 0],
+      symbol: SYMBOLS, sym: SYMBOLS, field: [-1, -1, -1, 0, 1, 2, 3],
+    },
+    answer({nodes}, {hoists}, expr) {
+      if (!hoists.length) return -1;
+      let n = unwrap(nodes, expr), field = -1;
+      if (n?.kind === MEMBER && n.symbol >= 0) {
+        field = n.symbol;
+        n = unwrap(nodes, n.left);
+      }
+      if (n?.kind !== NAME) return -1;
+      return hoists.findLastIndex(row => row.sym === n.symbol && row.field === field);
+    },
+  },
   cg_index_simple_local: {
     examples: [
       // The collision at the end of the sparse table wraps to slot zero.
@@ -1034,7 +1139,9 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
         const value = example?.tables[field] ?? (type === 1 ? below(2) : below(9) - 1);
-        type === 1 ? bytes.writeUInt8(value, at + offset) : bytes.writeBigInt64LE(BigInt(value), at + offset);
+        if (type === 1) bytes.writeUInt8(value, at + offset);
+        else if (type === I32) bytes.writeInt32LE(value, at + offset);
+        else bytes.writeBigInt64LE(BigInt(value), at + offset);
         return [field, value];
       }
       const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
@@ -1047,8 +1154,10 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
            shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8, 7: 32}[type]]), reference ? inner : at);
       return [field, values];
     }));
-    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
-      const at = 7001 + 1000 * k;
+    let nextRecord = 7001;
+    const lent = new Map((projected.others ?? []).map(({id, observed, bytes: size}) => {
+      const at = nextRecord;
+      nextRecord += Math.max(1000, size);
       return [id, {at, record: fill(at, observed)}];
     }));
     const tables = fill(p, projected.observed);

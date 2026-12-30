@@ -3195,6 +3195,33 @@ table, the node's type ID and the module's `cg_wide` flag. The
 [tests](../tests/node_origins.py) include a function type, which also
 uses the Wasm i64 code but fails the integer-kind test.
 
+### Finding the last matching hoist
+
+[`cg_hoist_find`](../examples/known/cg_hoist_find.json) returns `-1` for an
+empty hoist table without reading a node. Otherwise, the search starts
+at the table length and decrements the index before each read, including
+the read of row zero. The last matching row wins.
+
+The compiler calls
+[`cg_hoist_unwrap`](../examples/tables/unwrap/cg_hoist_unwrap.json)
+on the expression. A member with a nonnegative field number needs a
+second call on its left operand. Each call follows `left` only through
+unary dereferences. The visited nodes must exist and the walk must
+reach a negative sentinel or a terminal row without repeating a node.
+The terminal row's link can point back to itself.
+
+The entry condition checks that each nonnegative answer used as a
+node index is in bounds. A name selects its symbol and field `-1`.
+A member selects its base name's symbol and the member's field number.
+For each step of the reverse scan the condition checks that subtraction
+is exact, the resulting row exists and the widened keys fit signed i32
+when narrowed again. The last check matters because the model allows
+arbitrary naturals in a row.
+
+The [tests](../tests/node_origins.py) cover both calls, signed symbols,
+oversized cells, missing rows and cycles. The [Wasm checks](../tests/loop_functions.mjs)
+also compare duplicate matches with a search from the end of the table.
+
 ### Reading a type after a memo update
 
 [`cg_image_owner`](../examples/known/cg_image_owner.json) first asks
@@ -3348,6 +3375,39 @@ stopping frame and leaves that frame untouched. The
 keeps the epoch, row count and every column except `chain_epoch` and
 `chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
 answer and all returned rows.
+
+### Following an assignment to its destination
+
+[`life_cycle_destination`](../examples/loops/life_cycle_destination.json)
+can return before reading any root. A negative node, a statement other
+than an assignment, a negative path or an array type ends the search.
+On the remaining paths it needs a root. Only an exact root with a
+negative source needs a class row. The frame read also depends on the
+parent and on the sign of the frame index.
+
+When the destination reads a slot, the guard follows member, index,
+slice and unary expressions from the assignment's left operand.
+It checks the symbol and type rows only when a name resolves to a
+nonnegative symbol. Only a reference reads the element type. A second
+test at that same call site supplies the exact acyclicity condition
+of [`check_place_root`](../examples/tables/place/conditions.json).
+The [tests](../tests/cycle_destination.py) include cycles, missing rows
+and a name whose outgoing link would loop if followed.
+
+### Finding the first equal class key
+
+[`life_class_frame`](../examples/loops/life_class_frame.json) returns
+−1 for an empty bucket table. Otherwise it selects a bucket with
+`hash & (class_heads.len - 1)` and follows its frame links. Each
+nonnegative index reached must name a frame. A different hash or key
+length skips the key comparison.
+
+When both match, the guard compares the stored key with the scratch
+key one cell at a time. Only an equal prefix requires another cell.
+For a nonpositive length the comparison reads no cells. A match ends
+the walk immediately, even when its successor is invalid or cyclic.
+A chain that cycles without matching exhausts the frame bound and fails
+the guard. The [tests](../tests/class_frames.py) cover both cases.
 
 ### Rebuilding lifetime read buckets
 
