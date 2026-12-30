@@ -51,6 +51,20 @@ function localIndex(symbol, slot_base, slots, result, kind = INT, count = 64) {
   };
 }
 
+function hoistCase(nodes, rows, result, expr = 0) {
+  return {args: [null, expr], result, tables: {nodes, hoists: rows.map(([sym, field]) => ({sym, field}))}};
+}
+
+function unwrap(nodes, expr) {
+  const step = limited();
+  while (expr >= 0) {
+    const node = at(nodes, expr);
+    if (node.kind !== UNARY || node.integer !== TIMES) return node;
+    step();
+    expr = node.left;
+  }
+}
+
 const SLOTS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
 const word = x => BigInt.asUintN(64, x), mixed = h => h ^ h >> 29n;
 const signed64 = x => Number(BigInt.asIntN(64, x));
@@ -942,6 +956,34 @@ export const loopFunctions = {
     },
   },
   cg_slot_at: {columns: {symbol: SYMBOLS}, answer: slotAt},
+  cg_hoist_find: {
+    examples: [
+      hoistCase([], [], -1, 17), // The empty table bypasses the first unwrap.
+      hoistCase([{kind: NAME, symbol: 4}], [[4, -1], [4, 2], [4, -1], [2, -1]], 2),
+      hoistCase([{kind: NAME, symbol: -1}], [[-1, -1]], 0),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: NAME, symbol: 9}], [[9, 0], [9, -1]], 0),
+      hoistCase([{kind: UNARY, integer: TIMES, left: 1}, {kind: MEMBER, symbol: 2, left: 2},
+                 {kind: UNARY, integer: TIMES, left: 3}, {kind: NAME, symbol: -2}],
+                [[-2, -1], [-2, 2], [4, 2]], 1),
+      hoistCase([{kind: MEMBER, symbol: -1, left: 123}], [[9, -1]], -1),
+      hoistCase([{kind: UNARY, integer: TIMES, left: -(2 ** 31)}], [[9, -1]], -1),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: INDEX}], [[9, 0]], -1),
+    ],
+    columns: {
+      kind: [NAME, NAME, NAME, MEMBER, MEMBER, UNARY, UNARY, INDEX], integer: [TIMES, TIMES, 0],
+      symbol: SYMBOLS, sym: SYMBOLS, field: [-1, -1, -1, 0, 1, 2, 3],
+    },
+    answer({nodes}, {hoists}, expr) {
+      if (!hoists.length) return -1;
+      let n = unwrap(nodes, expr), field = -1;
+      if (n?.kind === MEMBER && n.symbol >= 0) {
+        field = n.symbol;
+        n = unwrap(nodes, n.left);
+      }
+      if (n?.kind !== NAME) return -1;
+      return hoists.findLastIndex(row => row.sym === n.symbol && row.field === field);
+    },
+  },
   cg_index_simple_local: {
     examples: [
       // The collision at the end of the sparse table wraps to slot zero.

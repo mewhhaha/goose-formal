@@ -3195,6 +3195,33 @@ table, the node's type ID and the module's `cg_wide` flag. The
 [tests](../tests/node_origins.py) include a function type, which also
 uses the Wasm i64 code but fails the integer-kind test.
 
+### Finding the last matching hoist
+
+[`cg_hoist_find`](../examples/known/cg_hoist_find.json) returns `-1` for an
+empty hoist table without reading a node. Otherwise, the search starts
+at the table length and decrements the index before each read, including
+the read of row zero. The last matching row wins.
+
+The compiler calls
+[`cg_hoist_unwrap`](../examples/tables/unwrap/cg_hoist_unwrap.json)
+on the expression. A member with a nonnegative field number needs a
+second call on its left operand. Each call follows `left` only through
+unary dereferences. The visited nodes must exist and the walk must
+reach a negative sentinel or a terminal row without repeating a node.
+The terminal row's link can point back to itself.
+
+The entry condition checks that each nonnegative answer used as a
+node index is in bounds. A name selects its symbol and field `-1`.
+A member selects its base name's symbol and the member's field number.
+For each step of the reverse scan the condition checks that subtraction
+is exact, the resulting row exists and the widened keys fit signed i32
+when narrowed again. The last check matters because the model allows
+arbitrary naturals in a row.
+
+The [tests](../tests/node_origins.py) cover both calls, signed symbols,
+oversized cells, missing rows and cycles. The [Wasm checks](../tests/loop_functions.mjs)
+also compare duplicate matches with a search from the end of the table.
+
 ### Reading a type after a memo update
 
 [`cg_image_owner`](../examples/known/cg_image_owner.json) first asks

@@ -2523,6 +2523,7 @@
   {"function": "cc_queue_declaration", "module": "codegen_c_threads.goose", "auto": true, "known": ["node_extra_slot", "+thread_queue_declaration"], "contracts": "known/cc_queue_declaration.json"},
   {"function": "ws_fn_is_eligible", "module": "watch_session.goose", "auto": true, "general": true, "known": ["node_extra_slot"], "contracts": "known/ws_fn_is_eligible.json"},
   {"function": "cg_index_simple_local", "module": "codegen.goose", "auto": true, "general": true, "known": ["cg_wasm_type"], "contracts": "known/cg_index_simple_local.json"},
+  {"function": "cg_hoist_find", "module": "codegen.goose", "auto": true, "general": true, "known": ["cg_hoist_unwrap"], "contracts": "known/cg_hoist_find.json"},
   {"function": "operation_return", "module": "checker_operations.goose", "auto": true, "known": ["append_child", "new_node"], "contracts": "known/operation_return.json"},
   {"function": "operation_reject_if", "module": "checker_operations.goose", "auto": true, "known": ["append_child", "new_node"], "contracts": "known/operation_reject_if.json"},
   {"function": "operation_variant_arm", "module": "checker_operations.goose", "auto": true, "known": ["append_child", "new_node"], "contracts": "known/operation_variant_arm.json"},

@@ -63,6 +63,7 @@ def binding(integer, symbol, following, flags=0):
 
 
 OUT_OF_FUEL = object()
+NARROWING_FAULT = object()
 
 
 def chains(capture):
@@ -162,6 +163,63 @@ def thread_answer(tables, start, answer):
     return pair(pair(key, word(answer)), empty)
 
 
+def hoist_indices():
+    """Supply separate unwrap answers for the expression and the base of a member."""
+    def row(kind, symbol=-1, left=-1, integer=0):
+        return (integer, 0, kind, 0, 0, 0, 0, left & I32, 0, 0, 0, symbol & I32)
+
+    def pair(a, b):
+        return wrap("Semantics_3a_Pair", a, b)
+
+    def entry(rows, hoists=((4, -1),), *, expr=0, replies=((0, 0),)):
+        nodes = table(*rows)
+        empty = answers = wrap("Semantics_3a_EmptyRecord")
+        record = wrap("Semantics_3a_Field", 4, wrap("Semantics_3a_Table", nodes), empty)
+        for arg, result in replies:
+            given = pair(record, pair(wrap("Semantics_3a_Word", arg & MASK), empty))
+            answers = pair(pair(given, wrap("Semantics_3a_Word", result & MASK)), answers)
+        return nodes, table(*[(sym & I32, field & I32) for sym, field in hoists]), expr & MASK, answers
+
+    name = row(17, 4)
+    member = row(21, 0, 1)
+    unary = row(18, left=1, integer=23)
+    cycle = row(18, left=0, integer=23)
+    # No call is made for an empty table, even on an invalid expression.
+    for nodes in ((), (cycle,)):
+        yield entry(nodes, (), replies=()), -1
+        yield entry(nodes), None
+    yield entry((), expr=-1, replies=((-1, -1),)), -1
+    yield entry((unary,)), None
+    yield entry((unary, cycle)), None
+    yield entry((row(18, left=0, integer=12),)), -1  # Not a dereference.
+    yield entry((name,), replies=((0, 1),)), None
+    yield entry((name,), replies=((0, -1),)), -1
+    yield entry((name,), ((4, -1), (4, 0), (4, -1), (9, -1))), 2
+    yield entry((name,), ((4, 0), (9, -1))), -1
+    for symbol in (-1, -(1 << 31), 0, 1, (1 << 31) - 1):
+        yield entry((row(17, symbol),), ((symbol, -1),)), 0
+    # Model cells range over naturals. This raw column cannot survive
+    # widening to a signed word followed by narrowing back to i32.
+    wide_name = (*name[:-1], 1 << 32)
+    yield entry((wide_name,), ()), -1
+    yield entry((wide_name,)), NARROWING_FAULT
+    yield entry((member, wide_name), replies=((0, 0), (1, 1))), NARROWING_FAULT
+    # Only a nonnegative field number needs the second call.
+    yield entry((row(21, -1, 100),)), -1
+    # An oversized field fails the signed test before the base is read.
+    wide_field = (*member[:-1], 1 << 32)
+    yield entry((wide_field,)), -1
+    yield entry((member,)), None
+    yield entry((member, row(18, left=1, integer=23))), None
+    for result, want in ((1, 1), (-1, -1), (2, None)):
+        yield entry((member, name), ((4, -1), (4, 0)), replies=((0, 0), (1, result))), want
+    yield entry((member, member), replies=((0, 0), (1, 1))), -1
+    # Dereference once on each side of the member node.
+    nodes = (unary, row(21, 2, 2), row(18, left=3, integer=23), row(17, -2))
+    for last, want in ((3, 1), (2, -1), (4, None)):
+        yield entry(nodes, ((-2, -1), (-2, 2), (4, 2)), replies=((0, 1), (2, last))), want
+
+
 def local_indices():
     """Test both slot lookups, with a known answer for just this type and width flag."""
     def pair(a, b):
@@ -247,6 +305,9 @@ def eligibility():
 
 def inputs(name):
     empty = wrap("Semantics_3a_EmptyRecord")
+    if name == "cg_hoist_find":
+        yield from hoist_indices()
+        return
     if name == "cg_index_simple_local":
         yield from local_indices()
         return
@@ -330,6 +391,13 @@ def examples(book, name):
     try:
         sys.setrecursionlimit(max(limit, 20000))
         for count, (args, answer) in enumerate(inputs(name), 1):
+            if answer is NARROWING_FAULT:
+                # The cast faults even without the checks at the calls.
+                for guard in (False, True):
+                    book.fuel, book.nodes = fuel, size
+                    actual = outcome(book, args, "Capture_3a_tree", guard=guard)
+                    assert actual == book.quote(wrap("Semantics_3a_Fault"))
+                answer = None  # The entry condition must reject it.
             if answer is OUT_OF_FUEL:
                 book.fuel, book.nodes = fuel, size
                 assert outcome(book, args, "Requires_3a_entry") == book.quote(wrap("Semantics_3a_Fault"))
@@ -351,7 +419,7 @@ def examples(book, name):
                 else:
                     atom = wrap("Semantics_3a_Word", want)
                 assert got == book.quote(wrap("Semantics_3a_Good", atom)), (name, count, fn, got.pretty(), want)
-                if name in ("ws_fn_is_eligible", "cg_index_simple_local") and fn == "Capture_3a_tree":
+                if name in ("ws_fn_is_eligible", "cg_index_simple_local", "cg_hoist_find") and fn == "Capture_3a_tree":
                     book.fuel, book.nodes = fuel, size
                     assert outcome(book, args, fn, guard=True) == got
     finally:
@@ -453,18 +521,14 @@ def receiver_edits(folder, ir, original):
     ]
 
 
-def local_literals(folder, original):
+def source_literals(folder, original, changes):
     """Keep token locations current while changing the source behind each checked literal."""
     data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
     evidence, rows = original.evidence, original.checked_rows
     syntax.check_syntax(evidence, rows, data)
     source = evidence["functions"][0]["source"]
     text = data[source]
-    for function, prefix, old, new in (
-        ("cg_index_simple_local", b"cg_wasm_type(p, r.type_id) == ", b"0x7e", b"0x7f"),
-        ("cg_slot_at", b"return f.slots.len - ", b"1", b"2"),
-        ("cg_slot_probe", b"f.slots[at].symbol != symbol { at = (at + ", b"1", b"2"),
-    ):
+    for function, prefix, old, new in changes:
         assert text.count(prefix + old) == 1
         at = text.index(prefix + old) + len(prefix)
         line, column = 1 + text.count(b"\n", 0, at), at - text.rfind(b"\n", 0, at)
@@ -490,12 +554,23 @@ def check_source(folder):
     counts = {"node_layout_aux": 24, "cg_inline_argument": 34, "cg_callback_expression": 45,
               "cc_has_capture": 30, "cg_named_result": 35, "cc_inline_argument": 39,
               "thread_queue_declaration": 32, "cc_queue_declaration": 32, "ws_fn_is_eligible": 56,
-              "cg_index_simple_local": 58, "life_cycle_destination": 48}
+              "cg_index_simple_local": 58, "life_cycle_destination": 48, "cg_hoist_find": 26}
     assert len(edits) == counts[name]
     if name in ("ws_fn_is_eligible", "life_cycle_destination"):
         edits.extend(receiver_edits(folder, ir, original))
     if name == "cg_index_simple_local":
-        local_literals(folder, original)
+        source_literals(folder, original, [
+            (name, b"cg_wasm_type(p, r.type_id) == ", b"0x7e", b"0x7f"),
+            ("cg_slot_at", b"return f.slots.len - ", b"1", b"2"),
+            ("cg_slot_probe", b"f.slots[at].symbol != symbol { at = (at + ", b"1", b"2"),
+        ])
+    if name == "cg_hoist_find":
+        source_literals(folder, original, [
+            (name, b"if f.hoists.len == ", b"0", b"1"),
+            (name, b"var field = -", b"1", b"2"),
+            (name, b"sym = n.symbol; }\n    else if n.kind == N_MEMBER && n.symbol >= ", b"0", b"1"),
+            (name, b"var i = f.hoists.len;\n    while i > ", b"0", b"1"),
+        ])
     if name == "cc_queue_declaration":
         # The wrapper has no indexing of its own. Also unlink its call,
         # its parameter declarations and each of the forwarded values.
@@ -516,11 +591,14 @@ def check(folder):
     known = ["node_extra_slot", "+thread_queue_declaration"] if wrapper else ["node_extra_slot"]
     if name == "cg_index_simple_local":
         known = ["cg_wasm_type"]
+    if name == "cg_hoist_find":
+        known = ["cg_hoist_unwrap"]
     assert receipt["known"] == known and "partial" not in receipt
     assert {"calls", "execution", "total", "satisfiable"} <= receipt["checks"].keys()
     rules = receipt["contracts"]["calls"]
-    if name == "cg_index_simple_local":
-        path = Path(__file__).resolve().parents[1] / "examples/loops/cg_slot_at.json"
+    if name in ("cg_index_simple_local", "cg_hoist_find"):
+        file = "tables/unwrap/cg_hoist_unwrap.json" if name == "cg_hoist_find" else "loops/cg_slot_at.json"
+        path = Path(__file__).resolve().parents[1] / "examples" / file
         assert {r["function"]: r["requires"] for r in rules} == {
             r["function"]: r["requires"] for r in json.loads(path.read_bytes())}
     elif wrapper:
@@ -585,6 +663,18 @@ def check(folder):
             ("stop before binding zero", "480d0120", "4c0d0120"),
             ("invert the parameter test", "520b450d", "510b450d"),
         ],
+        "cg_hoist_find": [
+            ("change the empty table result", "420051450d00427f", "420051450d00427e"),
+            ("skip node zero", "20044200590d00", "20044200550d00"),
+            ("change the field sentinel for a name", "427f2104427f2105", "427f2104427e2105"),
+            ("look for a different member kind", "4215520d00", "4216520d00"),
+            ("skip field zero", "4100480d00", "41004c0d00"),
+            ("unwrap the field instead of the left operand", "41246a410410fd", "41346a410410fd"),
+            ("stop before row zero", "20064200570d01", "20064201570d01"),
+            ("invert the symbol test", "2004a746047f", "2004a747047f"),
+            ("invert the field test", "2005a7460541", "2005a7470541"),
+            ("return the symbol instead of the row", "200621030c03", "200421030c03"),
+        ],
         "cg_index_simple_local": [
             ("accept a different node kind", "421151047f", "421051047f"),
             ("skip symbol zero", "41004e0541", "41004a0541"),
@@ -618,5 +708,5 @@ def check(folder):
     direct = ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cc_queue_declaration")
     goal = "Target.execution" if name in direct else "runs*"
     reject_wasm(folder, receipt, changes[name], goal=goal)
-    if name in ("ws_fn_is_eligible", "cg_index_simple_local"):
+    if name in ("ws_fn_is_eligible", "cg_index_simple_local", "cg_hoist_find"):
         changed_steps(folder, receipt, changes[name], oracle="loop_functions.mjs")
