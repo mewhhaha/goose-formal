@@ -59,6 +59,7 @@ root struct Work {
     copied: i64 = -1, copied_item: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
     root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false, initial_power: bool = false,
+    initial_magnitude: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -2191,13 +2192,13 @@ recursive fn format_parts(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     for i in closes { out.push(')'); }
 }
 
-// A negative power can be narrowed in the first turn before the proof
-// knows whether the turn is taken. Keep its exponent symbolic until the
-// length of the single read-only integer slice is known. Both cases of
-// initial_power return that exponent unchanged.
-fn power_table(c: Context, work: const Work&) -> i64 {
+// A negative literal can expand into a unary natural before the proof
+// knows whether the turn is taken. Keep the exponent or first payload
+// symbolic until the length of the single read-only integer slice is known.
+// Both cases of the emitted helper return their argument unchanged.
+fn literal_table(c: Context, work: const Work&, result_type: i64) -> i64 {
     let result = c.function.left;
-    if !work.general || work.root >= 0 || result < 0 || c.ir.nodes[result].ty != I32 ||
+    if !work.general || work.root >= 0 || result < 0 || c.ir.nodes[result].ty != result_type ||
        c.ir.nodes[result].next >= 0 || !general_loop(c.ir, c.function) { return -1; }
     var table: i64 = -1;
     var at = c.function.first;
@@ -2215,7 +2216,8 @@ fn power_table(c: Context, work: const Work&) -> i64 {
 }
 
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
-                  shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false) {
+                  shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false,
+                  negated: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -2452,7 +2454,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "expected built-in i64 negation");
         }
         if v.kind == N_INTEGER && v.integer > 0 && (v.integer & (v.integer - 1)) == 0 {
-            let table = power_table(c, work);
+            let table = literal_table(c, work, I32);
             if table >= 0 {
                 work.initial_power = true;
                 out.append(str("S.boundary(True{}, initial_power(Nat.sub(S.visits(v", table, "),1n),", exponent(v.integer), "n))"));
@@ -2462,7 +2464,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         } else {
             work.arithmetic = true;
             out.append("S.calculate(S.Minus{}, False{}, S.Exact{}, S.word(0n), ");
-            expr(c, n.left, work, out);
+            expr(c, n.left, work, out, false, false, -1, false, false, true);
             out.push(')');
         }
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
@@ -2520,7 +2522,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 out.append("S.magnitude(groups)");
             } else {
                 out.append("S.magnitude(");
-                magnitude_groups(n.integer, out);
+                let table = if negated { literal_table(c, work, BOOL) } else { -1 };
+                if table >= 0 {
+                    work.initial_magnitude = true;
+                    out.append(str("initial_magnitude(Nat.sub(S.visits(v", table, "),1n),", n.integer & 127, "n) <> "));
+                    magnitude_groups(n.integer >> 7, out);
+                } else {
+                    magnitude_groups(n.integer, out);
+                }
                 out.push(')');
             }
         }
@@ -15738,6 +15747,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     var imports_rows = false;
     var initial_groups = false;
     var initial_power = false;
+    var initial_magnitude = false;
     var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -15810,6 +15820,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         if work.row_push { imports_rows = true; }
         if work.initial_groups { initial_groups = true; }
         if work.initial_power { initial_power = true; }
+        if work.initial_magnitude { initial_magnitude = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
@@ -15839,6 +15850,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
     if initial_power {
         out.append("def initial_power(n: Nat, power: Nat) -> Nat:\n  match n:\n    case 0n: power\n    case 1n+k: power\n\n");
+    }
+    if initial_magnitude {
+        out.append("def initial_magnitude(n: Nat, group: Nat) -> Nat:\n  match n:\n    case 0n: group\n    case 1n+k: group\n\n");
     }
     if initial_groups {
         out.append("def initial_groups(n: Nat, groups: List<&2,Nat>) -> List<&2,Nat>:\n  match n:\n    case 0n: groups\n    case 1n+k: groups\n\n");

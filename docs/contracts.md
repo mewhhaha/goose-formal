@@ -164,6 +164,15 @@ local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
 and the model then carries on from the word that the callee left there.
 Both extractors accept this only in a `let` with two results.
 
+[`cc_compiler_parallel_used`](../examples/loops/cc_compiler_parallel_used.json)
+looks for a global symbol named `GP_COMPILER_PARALLEL_MARKER`.
+It skips nonglobal symbols and missing token indices. The entry
+condition checks every eligible token, including those after an
+earlier match. Only a token whose 32-bit width is 27 needs a readable
+span of text. The comparison may stop on the first different byte.
+Its loop has room for all 27 bytes and a final test, even when the
+first symbol has a shorter name.
+
 [`cc_parse_helper_id`](../examples/loops/helper-id/conditions.json)
 reads a decimal helper number from `buf[at..to]`. An empty or reversed
 range returns −1 before reading any byte. Otherwise the proof requires
@@ -769,6 +778,34 @@ of exactly that many sign-extended `next` links. The final cursor needs
 no successor. Repeats are allowed. This Boolean expression expands to
 ordinary guarded reads and a bounded `G.Walk`. The caller supplies no
 loop body, fuel or expected result.
+
+[Checking a cached slice of symbols](../examples/lifetimes/decode-symbols.json)
+takes two walks. `life_watch_can_decode_lsyms` returns false for a negative
+function index or one outside `watch_fn_sym_base`. Otherwise it also reads
+`watch_fn_sym_count`, even when the base is negative. A negative base or
+a count mismatch stops the check before either walk.
+
+The first walk counts formal parameters, starting at the function node's
+`first` and following `next` to a negative index. Each reached row must
+exist. A cycle exhausts the bound supplied by the nodes table. The second
+walk checks up to `count` cells from `first` in the encoded slice. A
+nonnegative code indexes `p.symbols`. A code from −999999 to −1 denotes
+local index `-1 - code`. Smaller codes denote formal index
+`-1000000 - code`. Each index must be below its corresponding count for
+the check to succeed.
+
+The condition guards each reached read and signed addition or subtraction.
+The first invalid code returns false immediately, so no later row in that
+slice needs to exist. The [examples](../tests/decode_symbols.py) include a
+one-cell slice with the maximum signed i64 count and an invalid first code.
+
+The checked source subtracts `1000000` from zero. The machine uses the
+negative constant directly. To avoid expanding a 64-bit word into unary
+during loop conversion, `initial_magnitude` keeps the low seven bits
+symbolic until the length of `enc` is known. Both branches return those
+bits unchanged. The proof checks the identity on the source tree, the
+condition and the Wasm instructions. It then checks that the two literal
+magnitudes add to `2^64` and that the subtraction yields the Wasm word.
 
 A table cell can supply the index of a later lookup. For instance, the
 [C code generator](../examples/tables/pool-mode) reads a symbol to get

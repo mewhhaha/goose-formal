@@ -122,3 +122,26 @@ def threshold() ->
    S.word(B.value(B.expand(groups(),64n))) : S.Value}:
   bridge([64n,4n,61n],groups(),
     B.expand([4n,61n],57n),{==},{==},{==},{==},{==},{==})
+
+# A nonzero magnitude and its two's complement sum to the word modulus.
+def wrapped(+w: Nat,+x: Nat,+y: Nat,nz: A.Truth(Nat.is_gt(x,0n)),
+            total: {Nat.add(x,y) == Z.weight(w) : Nat}) ->
+  {S.difference(w,0n,x) == y : Nat}:
+  match x:
+    case 0n: match nz:
+    case 1n+ +j:
+      %total : {Nat.sub(_,1n+j) == y : Nat}
+      L.cancel(1n+j,y)
+
+def negative(+k: Nat,+p: List<&2,Nat>,+q: List<&2,Nat>,+t: List<&2,Bool>,
+             w: {Nat.add(k,1n+B.width(t)) == 64n : Nat},
+             l: {B.expand(p,64n) == B.zeros(k,True{} <> t) : List<&2,Bool>},
+             r: {B.expand(q,64n) == B.zeros(k,True{} <> flip(t)) : List<&2,Bool>},
+             nz: A.Truth(Nat.is_gt(B.value(B.zeros(k,True{} <> t)),0n))) ->
+  {S.difference(64n,0n,B.value(B.expand(p,64n))) == B.value(B.expand(q,64n)) : Nat}:
+  %Equal.sym(List<&2,Bool>,B.expand(p,64n),B.zeros(k,True{} <> t),l) :
+    {S.difference(64n,0n,B.value(_)) == B.value(B.expand(q,64n)) : Nat}
+  %Equal.sym(List<&2,Bool>,B.expand(q,64n),B.zeros(k,True{} <> flip(t)),r) :
+    {S.difference(64n,0n,B.value(B.zeros(k,True{} <> t))) == B.value(_) : Nat}
+  %w : {S.difference(_,0n,B.value(B.zeros(k,True{} <> t))) == B.value(B.zeros(k,True{} <> flip(t))) : Nat}
+  wrapped(Nat.add(k,1n+B.width(t)),B.value(B.zeros(k,True{} <> t)),B.value(B.zeros(k,True{} <> flip(t))),nz,scale(k,t))

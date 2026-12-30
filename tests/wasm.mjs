@@ -4719,6 +4719,53 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   tableHeader(bytes, 1213, bytes.length, 0);
   readOnly(() => assert.equal(call(p, 0n), 0));
   console.log(name, "passed", cases.length + outside.length + 1, "calls and", tokens.length - cases.length, "invalid spans");
+} else if (name === "cc_compiler_parallel_used") {
+  const marker = Buffer.from("GP_COMPILER_PARALLEL_MARKER");
+  assert.equal(marker.length, 27);
+  const {s} = instance.exports;
+  const frame = s.value;
+  let checked = 0, traps = 0;
+  function check(text, tokens, symbols, answer) {
+    const {p, rows, readOnly} = programTables([], [], symbols.map(([token, flags]) => ({token, flags})));
+    rows(0, 1201, 1, Array.from(text, value => ({value})), [["value", 0, 8]]);
+    rows(12, 1241, 32, tokens.map(([start, end]) => ({start, end})), [["start", 8, 32], ["end", 12, 32]]);
+    if (answer === null) {
+      assert.throws(() => call(p), /unreachable|unexpected import call/);
+      s.value = frame;
+      traps++;
+    } else {
+      readOnly(() => assert.equal(call(p), Number(answer)));
+      assert.equal(s.value, frame);
+      checked++;
+    }
+  }
+  check([], [], [], false);
+  const global = [0, 2n];
+  for (const token of [-1n, -(1n << 63n), 1n, 1n << 32n, (1n << 63n) - 1n]) {
+    check(marker, [[0, 27]], [[token, 2n]], false);
+  }
+  for (const flags of [0n, 1n, 2n, 3n, 4n, -1n, 1n << 61n]) {
+    check(marker, [[0, 27]], [[0, flags]], (flags & 2n) !== 0n);
+  }
+  // The skipped row must not decide how many bytes the next row compares.
+  for (const end of [0, 1, 26, 27, 28]) {
+    check(marker, [[0, end], [0, 27]], [[0, 0], [1, 2]], true);
+  }
+  const both = [[0, 27], [28, 55]];
+  for (let i = 0; i < marker.length; i++) {
+    const changed = Buffer.from(marker);
+    changed[i] ^= 0x80;
+    check(changed, [[0, 27]], [global], false);
+    check(Buffer.concat([changed, Buffer.from([0]), marker]), both, [global, [1, 2]], true);
+  }
+  check(marker, [[0, 26]], [global], false);
+  check(marker, [[0, 28]], [global], false);
+  check(marker, [[-1, 26]], [[0, 0]], false);
+  check(marker, both, [global, [1, 2]], true);
+  check(marker, [[1, 28]], [global], null);
+  check(marker, [[-1, 26]], [global], null);
+  assert.equal(checked, 76);
+  assert.equal(traps, 2);
 } else if (name === "source_shader_stage" || name === "cc_parallel_range_name") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

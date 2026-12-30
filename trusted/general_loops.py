@@ -883,7 +883,7 @@ class GeneralLoops:
                 # The caller's own callers say which input this parameter is.
                 self.unsettled.setdefault(caller["root"], []).append((item, handed[0]))
             elif texts or tables:
-                item["bound"] = (texts or tables)[0]
+                item.setdefault("bound", (texts or tables)[0])
 
     def parameter_slot(self, arg):
         """The slot of a text that is handed on under its name, or None."""
@@ -934,6 +934,18 @@ class GeneralLoops:
         another slice can still have another length.
         """
         fixed = [i for i, a in enumerate(args) if self.parameter_slot(a) in caller["slots"]]
+        literal = None
+        if (not fixed and len(args) == 2 and args[0]["kind"] == 23 and args[1]["kind"] == 14
+                and target["params"] == [target.get("slice_id"), target.get("frozen_slice_id")]
+                and target["results"] == [1] and target["loops"] == [{"limit": ["length", 0], "loops": []}]):
+            # A different part of a text can reach this comparison on each
+            # visit. The literal is fixed even on visits that skip the call.
+            from .capture import byte_literal
+            token = self.record(args[1])
+            text = token["text"]
+            if token["kind"] == 4 and byte_literal(text, LITERAL - 1):
+                fixed = [1]
+                literal = len(text) - 2
         if not fixed:
             return
         moving = [target["slots"][i] for i, a in enumerate(args) if self.is_bytes(a["type_id"]) and i not in fixed]
@@ -946,6 +958,8 @@ class GeneralLoops:
         for item in target["loops"]:
             if item.get("limit", [None])[0] == "length" and item["limit"][1] not in fixed:
                 item["limit"] = ["length", fixed[0]]
+                if literal is not None:
+                    item["bound"] = ["literal", 1 + literal]
 
     def loop_limit(self, entry, table, written=None, start=None):
         """The input that bounds the rounds, and the term that expands them.

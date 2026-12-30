@@ -542,6 +542,12 @@ def stack(+a: W.Code, +b: W.Code, +to: W.Frames, same: {a == b : W.Code}, need: 
   need
 
 # Evaluate the sides of an equality one at a time. The kernel has a limit for each proof.
+def predicate_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a == c : S.Value}, right: {b == d : S.Value}, rest: {S.predicate(c) == S.predicate(d) : Maybe<&2,Bool>}) ->
+  {S.predicate(a) == S.predicate(b) : Maybe<&2,Bool>}:
+  %Equal.sym(S.Value,a,c,left) : {S.predicate(_) == S.predicate(b) : Maybe<&2,Bool>}
+  %Equal.sym(S.Value,b,d,right) : {S.predicate(c) == S.predicate(_) : Maybe<&2,Bool>}
+  rest
+
 def evaluated_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a == c : S.Value}, right: {b == d : S.Value}, rest: {c == d : S.Value}) ->
   {a == b : S.Value}:
   %Equal.sym(S.Value,a,c,left) : {_ == b : S.Value}

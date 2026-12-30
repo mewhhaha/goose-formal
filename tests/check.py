@@ -1565,6 +1565,10 @@ def compiler_runtime(name, folder):
     elif name == "format_token_location":
         import location_text
         location_text.check(folder)
+    elif name == "cc_compiler_parallel_used":
+        import parallel_marker
+        parallel_marker.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("cc_parse_helper_id", "cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1822,6 +1826,9 @@ def compiler_runtime(name, folder):
         elif name == "check_names_storage":
             import storage_names
             storage_names.check(folder)
+        elif name == "life_watch_can_decode_lsyms":
+            import decode_symbols
+            decode_symbols.check(folder)
         elif name == "life_root_relation":
             import root_relations
             root_relations.check(folder)

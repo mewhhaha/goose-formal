@@ -1346,6 +1346,22 @@ const UPDATES = {
   wchk_mapped_type([module], store_tid) {
     return store_tid < 0n ? -1n : at(module.watch_chk_type_map, store_tid);
   },
+  life_watch_can_decode_lsyms([{watch_fn_sym_base: bases, watch_fn_sym_count: counts}, p], fn, enc, first, count, expected) {
+    if (fn < 0n || fn >= BigInt(bases.length)) return 0;
+    const base = at(bases, fn), locals = at(counts, fn);
+    if (base < 0n || locals !== expected) return 0;
+    let formals = 0n, i = at(p.nodes, fn).first;
+    while (i >= 0n) {
+      i = at(p.nodes, i).next;
+      if (++formals > BigInt(p.nodes.length)) throw new ProbeCycle();
+    }
+    for (let i = 0n; i < count; i++) {
+      const code = at(enc, first + i);
+      if (code >= 0n ? code >= BigInt(p.symbols.length) :
+          code <= -1000000n ? -1000000n - code >= formals : -1n - code >= locals) return 0;
+    }
+    return 1;
+  },
   watch_syntax_slot([module, p], id) {
     if (id < 0n) return -1n;
     const {token} = at(p.nodes, id);
@@ -1784,7 +1800,15 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
   const storage = name === "check_names_storage";
-  if (attaches || storage) counts.cycles = 0;
+  const decodeSymbols = name === "life_watch_can_decode_lsyms";
+  // Two globals, two locals and two formals. Exercise the last valid
+  // and first missing indices before generating arbitrary links.
+  const encodings = decodeSymbols ? [
+    [[1n, -2n, -1000001n], 1], [[2n], 0], [[-3n], 0],
+    [[-999999n], 0], [[-1000000n], 1], [[-1000002n], 0],
+    [[2n], 0, (1n << 63n) - 1n],
+  ] : [];
+  if (attaches || storage || decodeSymbols) counts.cycles = 0;
   if (summary) counts.cycles = counts.outside = 0;
   const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
   const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
@@ -1806,6 +1830,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
   const first = Math.max(8203 + (records.find(r => r.variables)?.bytes ?? 0), ...switches.map(x => x.address + 72));
   for (let run = 0; run < 20000; run++) {
+    const encoding = encodings[run];
     memory.fill(0xa7, first - 64, first + page);
     let next = first;
     const take = size => { const pos = next; next += size + 1 + pick(17); return pos; };
@@ -1824,7 +1849,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
           continue;
         }
         const {mode, stride, columns, fields, row: element} = field.table;
-        const length = common.rows && fields.length ? common.rows : pick(5);
+        const length = encoding ? 2 : common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
         const spare = (numbered.get(i) ?? 0) + field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
           stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
@@ -1866,7 +1891,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         return text;
       }
       if (type !== integers) return value(type, "arguments");
-      const numbers = Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
+      const numbers = encoding?.[0] ?? Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
       places.push(() => numbers.map((x, i) => [4, pos + 4 * i, x]));
       lists.set(numbers, BigInt(numbers.length) << 32n | BigInt(pos));
       return numbers;
@@ -1882,6 +1907,22 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     let args = (integers || params.includes(12) || ALIKE[name]) ? draw() : undefined;
     if (name === "opt_collect_name" && pick(4)) args[0] = BigInt(pick(model[1].nodes.length));
     ALIKE[name]?.(model, ...args, pick);
+    if (decodeSymbols && (encoding || pick(4))) {
+      // Draw valid frames and boundary codes as well as arbitrary links.
+      const [{watch_fn_sym_base: bases, watch_fn_sym_count: counts}, p] = model;
+      const enc = args[1], end = BigInt(p.symbols.length);
+      const codes = [0n, end - 1n, end, -1n, -2n, -3n, -999999n, -1000000n, -1000001n, -1000002n];
+      if (bases.length) bases[0] = 0n;
+      if (counts.length) counts[0] = 2n;
+      if (p.nodes.length && (encoding || pick(4))) {
+        p.nodes[0].first = 0n;
+        p.nodes.forEach((node, i) => { node.next = i + 1 < p.nodes.length ? BigInt(i + 1) : -1n; });
+      }
+      if (!encoding) for (let i = 0; i < enc.length; i++) enc[i] = codes[pick(codes.length)];
+      const start = encoding ? 0n : BigInt(pick(2));
+      const count = encoding?.[2] ?? BigInt(enc.length) - start + BigInt(!encoding && !pick(8));
+      args = [0n, enc, start, count, 2n];
+    }
     if (parameterUse && run < 3) {
       // Both sides of the signed increment and the first missing row.
       model[0]["batch.parameter_uses_len"] = [(1n << 63n) - 2n, (1n << 63n) - 1n, -1n][run];
@@ -2048,11 +2089,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
       if (layoutCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
-      if ((summary || attaches || storage) && error instanceof ProbeCycle) { counts.cycles++; continue; }
+      if ((summary || attaches || storage || decodeSymbols) && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
     if (example) assert.equal(answer, example[1]);
+    if (encoding) assert.equal(answer, encoding[1]);
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(params[i] === 2 ? BigInt.asIntN(8, v) : v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
@@ -2112,7 +2154,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
   if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);
-  if (attaches || storage) assert(counts.cycles > 0 && counts.faults > 0);
+  if (attaches || storage || decodeSymbols) assert(counts.cycles > 0 && counts.faults > 0);
   if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
   const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
