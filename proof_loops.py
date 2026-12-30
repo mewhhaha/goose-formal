@@ -4612,7 +4612,7 @@ def beyond(test, edges):
 
 
 def procedure(capture, target, started, limits):
-    """The run of a procedure with loops, as W.run_looped in the statement of the theorem."""
+    """The run of a procedure with loops, with its record in a local or the module environment."""
     number = lambda n: Term("#", (n,))
     keys = Term(".Nil")
     for f in reversed(capture.written_fields):
@@ -4622,6 +4622,12 @@ def procedure(capture, target, started, limits):
     for n in lengths:
         room = Term("Nat.add", (room, n)) if room else n
     place = capture.written if capture.written is not None else 0
+    if capture.records[place].get("variables"):
+        code = Term("Target_3a_code")
+        return Term("Wasm_3a_procedure__looped", (
+            number(target["procedure"]["depth"]), code, started, Term("Wasm_3a_module__record", (started,)), var("m"),
+            Term("Target_3a_plan"), keys, room, number(target["procedure"]["stack"]),
+            Term("Wasm_3a_with__trips", (code, *limits))))
     name, sizes = "Wasm_3a_run__looped", ()
     if joined_sizes(capture.evidence["functions"][0]):
         sizes = Term(".Nil")

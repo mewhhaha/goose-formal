@@ -1314,6 +1314,10 @@ const UPDATES = {
   check_note_literal_use([c], symbol, type_id) {
     if (!c.literal_uses.some(x => x.symbol === symbol && x.type_id === type_id)) c.literal_uses.push({symbol, type_id});
   },
+  cg_ws_push_ext_line([module], tok, orig_line, sid) {
+    const table = module.cg_ws_ext_lines;
+    if (!table.some(row => row.tok === tok)) table.push({tok, orig_line, sid});
+  },
   watch_set_last_probe_sid([module], source_id) {
     if (module.watch_probes.length) module.watch_probes.at(-1).source_id = word(source_id);
   },
@@ -1735,6 +1739,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
+  const lines = name === "cg_ws_push_ext_line";
+  const scanning = abort || lines || name === "check_note_literal_use";
   const span = name === "cg_emit_in_span";
   const channelTarget = name === "cc_channel_target";
   const serialWriter = name === "cc_run_writer" || name === "cc_image_padding" || channelTarget;
@@ -1950,10 +1956,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         }
       }
     }
-    if (!outside && (abort || name === "check_note_literal_use")) {
-      const match = abort
-        ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
-        : model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
+    if (!outside && scanning) {
+      let match;
+      if (lines) match = model[0].cg_ws_ext_lines.findIndex(row => row.tok === args[0]);
+      else if (abort) match = model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1]);
+      else match = model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
       search[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
     }
     if (name === "coro_path_pop") {
@@ -2074,11 +2081,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);
     assert.equal(counts.faults, 0);
   }
-  if (abort || name === "check_note_literal_use") {
+  if (scanning) {
     assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
   }
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
-  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation",
+  const total = ["check_note_literal_use", "cg_ws_push_ext_line", "check_push_type_chain", "cg_value_array_adaptation",
                  "cg_canonical_address", "cg_vector_memory", "cc_field_index", "cc_is_packed"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   if (widthCaller) {

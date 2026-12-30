@@ -28,6 +28,8 @@ var on: bool = true;
 var box: Box;
 struct Node { left: i64, right: i64, kind: i32 }
 var nodes: Node[>..] = [];
+struct Line { tok: i32, line: i32, sid: i32 }
+var lines: Line[>..] = [];
 
 export fn setter(i: i64) { total = i; }
 export fn turn(b: bool) { on = b; }
@@ -59,6 +61,10 @@ recursive fn query(node: i64) -> bool {
     return n.kind == 2;
 }
 export fn search(node: i64) -> bool { return query(node) || query(nodes[node].left); }
+export fn note(tok: i32, line: i32, sid: i32) {
+    for entry in lines { if entry.tok == tok { return; } }
+    lines.push(Line { tok: tok, line: line, sid: sid });
+}
 fn main() { }
 """
 # The variables that each function uses. The first address is 1024. The array
@@ -126,9 +132,29 @@ def call_arities(ir, binary, indices, data, path, level):
     assert "explicit receiver for a recursive query" in refused(wasm.decode, ir, search, path, indices, binary)
 
 
+def table_scan(cli, path, level):
+    """The first local is the key, even though the loop scans a module variable."""
+    request = SimpleNamespace(function="note", params=None, returns=None, assumes=None, general=False,
+                              partial=False, known=(), module=None)
+    (model, captured, (target, data), record), = cli.extract_many(path, [request], level)
+    assert captured.reading == "$=" and b"S.word32(p1), S.word32(p2), S.word32(p3)" in model
+    meta = target.metadata
+    assert len(layout(data).body(meta["function_index"])[1][0]) == 3
+    assert meta["procedure"]["rows"] == [[176, 1]]
+    execution = target.modules(captured, True, False)[0]
+    assert "W.module_record(inputs(p0, p1, p2, p3, record, data0))" in execution
+    assert "W.Trip{1n+S.rows(p0)," in execution
+
+    signature = copy.deepcopy(record["signature"])
+    signature["emission"]["steps"] = False
+    message = refused(kernel.procedure_call, "slots", 6, signature, meta, ("width", "trips", "callees"))
+    assert "expected one written module record" in message
+
+
 def bodies(cli, goosew, path, folder):
     """The addresses in the bodies of a whole module, and two variables that trade places."""
     for level in (0, 2):
+        table_scan(cli, path, level)
         options, _, ir = cli.checked_ir(goosew, path, level)
         ir = json.loads(ir)
         wasm, stats = folder / f"{level}.wasm", folder / f"{level}.json"
