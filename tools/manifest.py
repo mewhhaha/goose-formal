@@ -177,6 +177,21 @@ def diagnose_all(ir, tree):
     return dict(zip(declared, found, strict=True))
 
 
+def check_call_totals(calls, members, uses, pairs):
+    # The module checker also counts each specialization as conditional
+    # or unconditional. The manifest gives it a single, distinct status.
+    # A transferred call inherits the entry of its origin. A separately
+    # proved leaf has an answer for all inputs.
+    guarded = sum(uses[s["root"]] for s in calls["specializations"]
+                  if "proof_sha256" not in s and members[s["origin"]]["requires"] is not None)
+    free = calls["specialized_pairs"] - guarded
+    expected = Counter({"matches": calls["conditional"] - guarded, "unconditional": calls["unconditional"] - free,
+                        "specialization": calls["specialized_pairs"], "another table": calls["other_table"],
+                        "row query": calls["row_query"]})
+    if pairs != expected or sum(pairs.values()) != calls["pairs"]:
+        raise ValueError("inconsistent compiler call totals")
+
+
 def summarize(folder, archive, calls, replay, diagnoses=None):
     origins = {s["root"]: s["origin"] for s in calls["specializations"]} if calls else {}
     raw = (folder / "Checked.json").read_bytes()
@@ -202,6 +217,7 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
         raise ValueError("inconsistent declaration inventory")
     callers = defaultdict(set)
     pairs = Counter()
+    uses = Counter()
     modules, families, blockers = defaultdict(list), defaultdict(list), defaultdict(list)
     first = Counter()
     rows = []
@@ -268,6 +284,7 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
                 call = dict(root=fn["root"], function=fn["function"], status=status)
                 if status == "specialization":
                     call["origin"] = origins[fn["root"]]
+                    uses[fn["root"]] += 1
                 row["captured_calls"].append(call)
                 pairs[status] += 1
             row.update(source_proof=True, wasm_proof="compiled" in receipt["checks"],
@@ -280,12 +297,7 @@ def summarize(folder, archive, calls, replay, diagnoses=None):
             families[record].append(row)
         rows.append(row)
     if calls is not None:
-        direct = calls["unconditional"] - calls["specialized_pairs"]
-        expected = Counter({"matches": calls["conditional"], "unconditional": direct,
-                            "specialization": calls["specialized_pairs"], "another table": calls["other_table"],
-                            "row query": calls["row_query"]})
-        if pairs != expected or sum(pairs.values()) != calls["pairs"]:
-            raise ValueError("inconsistent compiler call totals")
+        check_call_totals(calls, members, uses, pairs)
     for row in rows:
         row["callers"] = sorted(callers[row["root"]])
     external = {}
