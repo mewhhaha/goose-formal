@@ -980,6 +980,30 @@ function emissionAnswer(value, fields) {
     build('S.Pair', slot, record(build('S.Field', 0n, locals, build('S.EmptyRecord')))))
 }
 
+// A one-field writer can return its table or buffer directly. Known calls
+// read updates by source ordinal, even when there is only one. For an
+// append the new row index stays outside the record.
+function fieldAnswer(records, value) {
+  assert.equal(records.length, 1)
+  const { fields } = records[0]
+  assert.equal(fields.length, 1)
+  return build('S.Field', BigInt(fields[0].ordinal), value, build('S.EmptyRecord'))
+}
+
+function knownAnswer(callee, value) {
+  if (callee.eventFields) return emissionAnswer(value, callee.eventFields)
+  if (/^W\.field_pairs\(/.test(callee.call)) {
+    assert.equal(value.$, 'Buffer')
+    return fieldAnswer(callee.records, value)
+  }
+  if (value.$ === 'Table') return fieldAnswer(callee.records, value)
+  if (value.$ === 'Pair' && value.second.$ === 'Table') {
+    assert(['Word', 'Bit'].includes(value.first.$))
+    return build('S.Pair', value.first, fieldAnswer(callee.records, value.second))
+  }
+  return value
+}
+
 class Unanswered extends Error {}
 
 /** The answers of a callee with its own proof, computed by its own interpreted code.
@@ -990,17 +1014,7 @@ function answersOf(callee) {
     env.inputs = evaluate(callee.inputs, env)
     const answer = evaluate(callee.run, env)
     if (answer.$ === 'Fault') throw new Unanswered(callee.name)
-    if (callee.eventFields) return emissionAnswer(answer.value, callee.eventFields)
-    // A field writer returns its one updated buffer directly. Its
-    // caller selects that buffer by ordinal from the record answer.
-    if (/^W\.field_pairs\(/.test(callee.call)) {
-      assert.equal(callee.records.length, 1)
-      const { fields } = callee.records[0]
-      assert.equal(fields.length, 1)
-      assert.equal(answer.value.$, 'Buffer')
-      return build('S.Field', BigInt(fields[0].ordinal), answer.value, build('S.EmptyRecord'))
-    }
-    return answer.value
+    return knownAnswer(callee, answer.value)
   } }
 }
 
@@ -1102,6 +1116,13 @@ own = own.filter(f => !unknown[f.name])
 for (const f of own) if (EMPTY_REHASH.has(f.name)) {
   const env = { ...f.env, ...EMPTY_REHASH.get(f.name) }
   assert.strictEqual(compare(f, env, f.linked, ''), '', `${f.name} must rebuild the empty table`)
+}
+// operation_return appends a node and then links it to a child and to
+// its parent. Both append_child calls must see the previous table update.
+for (const f of own) if (f.name === 'operation_return') {
+  const node = kind => list([kind, 0n, 0n, 0n, ...Array(10).fill(0xffffffffn)])
+  const env = { ...f.env, p0: list([node(38n), node(17n)]), p1: 0n, p2: 1n, p3: 33n }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', 'operation_return must link both nodes')
 }
 const silent = own.filter(f => !answered.has(f.name)).map(f => f.name)
 if (own.length > 50) {
