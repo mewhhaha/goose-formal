@@ -28,8 +28,8 @@ import proof_unfolding
 import proof_guards
 import proof_search
 from proof_export import exported
-from proof_paths import (STORES, _reduction_lock, closed_value, constant_bits, keep_entry_tests,
-                         named_numbers, rank_tests, replace, row_edit, terms)
+from proof_paths import (STORES, _reduction_lock, closed_value, constant_bits, copies_flags, keep_entry_tests,
+                         named_numbers, rank_tests, replace, revises_many, row_edit, terms)
 from proof_recursion import ALIASES, COMPARE, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
@@ -74,6 +74,7 @@ FILLING = {**WRITTEN, "#": "Nat", "Bits_3a_masked": "Nat"}
 
 # What a step replaces there, with its type.
 HOLES = {"Bits_3a_fill": "Nat", "Bits_3a_low": "Nat", "Signed_3a_high": "Bool", "Wasm_3a_run": "S.Value", "Goose_3a_execute": "S.Value", "Wasm_3a_stack__use": "W.Frames",
+         "Wasm_3a_placed__row": "List<&2,List<&2,Nat>>",
          "Semantics_3a_joined": "List<&2,Nat>", "Leb.encode": "List<&2,Nat>", "Nat.cmp": "Cmp", "Cmp.is__lt": "Bool", "Cmp.is__eq": "Bool"}
 
 
@@ -110,6 +111,7 @@ class LoopBook(Book):
     # Whether the writers of signed numbers stay as they are.
     closed = False
     shared_quotes = None
+    replacing = False
 
     def quote(self, value):
         """Share equal syntax rebuilt by different calls to the same loop."""
@@ -160,6 +162,14 @@ class LoopBook(Book):
             rounds = self.quote(args[0])
             if rounds != Term("#", (0,)) and not (self.known and rounds.name == "#") and not (rounds.name == ".Succ" and rounds.args[0].name.startswith("$")):
                 return self.wrap_call(fn, args)
+        # Keep a staged row intact until its column widths are symbolic.
+        if self.replacing and fn == "Wasm_3a_placed__row":
+            return self.wrap_call(fn, args)
+        # A field initialized to -1 is a boundary in the source but a
+        # mask after the compiled frame copy. B.boundary(False{}, n)
+        # reduces to Z.mask(n). Use the same term for the next iteration.
+        if self.replacing and fn == "Bits_3a_boundary" and self.quote(args[0]) == Term(".False"):
+            return self.invoke("Signed_3a_mask", args[1:])
         if fn == "Bits_3a_word__or" and self.quote(args[0]) == Term("#", (64,)):
             # The name that `joined` gives a union of 64 bits.
             fn = "Bits_3a_disjoin"
@@ -392,6 +402,15 @@ class Rounds(Text):
                     needed.update(names.findall(text))
             definitions = [(name, text) for name, text in definitions if name in needed]
         return "\n\n".join(text for _, text in definitions)
+
+
+def mask_width(term):
+    """The literal width of an unsigned maximum, before or after decoding."""
+    if (term.name in ("Signed_3a_mask", ".Semantics_3a_Ones")
+            or term.name == ".Semantics_3a_Limit" and term.args[0] == Term(".False")):
+        size = term.args[-1]
+        if size.name == "#":
+            return size
 
 
 def counted_out(term):
@@ -875,6 +894,16 @@ class Loop(Search):
             self.text.LONG = 178
             self.text.lighten()
             self.text.heavy = {**self.text.heavy, **LINKS}
+        if plan.shared_edits:
+            # Even the machine proof can name a row once and share it
+            # across the separate writes to its fields.
+            if prefix.startswith("runs"):
+                self.text.spelled = False
+                self.text.sharing = True
+            self.text.LONG = 278 if prefix.startswith("runs") else 181
+            self.text.lighten()
+            self.text.heavy = {**self.text.heavy, **LINKS, "Goose_3a_descend": "G.Expr",
+                               "Goose_3a_walk": "G.Expr"}
         self.lemmas = lemmas
         # The loops whose induction hypothesis is available.
         self.around = inside
@@ -1096,6 +1125,22 @@ class Loop(Search):
         if self.plan.masked_digits and self.prefix.startswith("runs"):
             if proof := self.masked_digit(left, right):
                 return proof
+        if self.book.replacing:
+            # One row edit can copy a maximum to many fields. Prove the
+            # whole step at an arbitrary width before supplying the actual
+            # one. Keep offsets, loop bodies and unrelated numbers fixed.
+            for side in (left, right):
+                for part in terms(side):
+                    if width := mask_width(part):
+                        return self.any_number(left, right, width, mask=True)
+            for side in (left, right):
+                for part in terms(side):
+                    if part.name == "Wasm_3a_placed__row":
+                        cells, i, xs, start = part.args
+                        decoded = Term("Semantics_3a_materialize", (cells,))
+                        after = Term("Wasm_3a_placed__numbers", (decoded, i, xs, start))
+                        lemma = call("placed_values", *map(self.text.show, part.args))
+                        return self.rewrite(left, right, part, after, lemma)
         # A previous call's chain check decides whether the next walk is needed.
         if self.plan.shared_entry:
             for side in (left, right):
@@ -1394,12 +1439,20 @@ class Loop(Search):
         self.params[name] = "Nat"
         return var(name)
 
-    def any_number(self, left, right, number):
+    def any_number(self, left, right, number, *, mask=False):
         """Prove a goal for any number in the place of one, whose bits the kernel would count out."""
         name = self.number().name[1:]
         self.text.count(left)
         self.text.count(right)
-        open_ = [replace(x, number, var(name)) for x in (left, right)]
+        if mask:
+            def parameter(t):
+                if mask_width(t) == number:
+                    return Term(t.name, (*t.args[:-1], var(name)))
+                return t
+
+            open_ = [rebuilt(x, change=parameter) for x in (left, right)]
+        else:
+            open_ = [replace(x, number, var(name)) for x in (left, right)]
         proof = f"  {self.prove(*map(self.simplify, open_))}\n"
         values, facts = self.scope(open_, proof)
         lemma = self.helper(self.binders(values, facts), self.goal(*open_), proof)
@@ -1409,7 +1462,7 @@ class Loop(Search):
         kind = HOLES.get(before.name)
         if self.text.share_bound and before.name == "Semantics_3a_fetch":
             kind = "S.Value"
-        if self.plan.filling and before.name == "Semantics_3a_rows":
+        if (self.plan.filling or self.plan.shared_edits) and before.name == "Semantics_3a_rows":
             kind = "Nat"
         if self.text.light and not kind:
             kind = "Cmp" if before.name in COMPARE else "Bool" if before.name.startswith("Cmp.is__") or self.is_test(before) else None
@@ -3365,6 +3418,7 @@ class Plan:
         self.several_records = False
         self.checked_lookup = False
         self.linked_calls = False
+        self.shared_edits = False
         self.separate_walks = False
         self.answered_entry = None
         self.shared_entry = False
@@ -4758,6 +4812,32 @@ def allows(+v: S.Value, ok: {v == S.bit(True{}) : S.Value}) -> Rec.Yes(flag(v)):
   {==}
 """
 
+# The two representations of a frame copy agree, including on an empty
+# table, where ones_in deliberately avoids computing the maximum.
+PLACED_ROW = """
+def saved_ones(+xs:List<&2,List<&2,Nat>>, +i:Nat, +c:Nat, +n:Nat) ->
+  {S.replaced(xs,i,c,Z.mask(n)) == S.replaced(xs,i,c,S.ones_in(xs,n)) : List<&2,List<&2,Nat>>}:
+  match xs i:
+    case Nil{} 0n: {==}
+    case Nil{} 1n+t: {==}
+    case h <> t 0n: {==}
+    case h <> t 1n+j: {==}
+
+def placed_values(cells:List<&2,S.Cell>, +i:Nat, +xs:List<&2,List<&2,Nat>>, +c:Nat) ->
+  {W.placed_numbers(S.materialize(cells),i,xs,c) == W.placed_row(cells,i,xs,c) : List<&2,List<&2,Nat>>}:
+  match cells:
+    case Nil{}: {==}
+    case S.Scalar{x} <> t:
+      placed_values(t,i,S.replaced(xs,i,c,x),1n+c)
+    case S.PowerCell{n} <> t:
+      placed_values(t,i,S.replaced(xs,i,c,Z.weight(n)),1n+c)
+    case S.Ones{+n} <> +t:
+      %saved_ones(xs,i,c,n) :
+        {W.placed_numbers(S.materialize(t),i,S.replaced(xs,i,c,Z.mask(n)),1n+c)
+          == W.placed_row(t,i,_,1n+c) : List<&2,List<&2,Nat>>}
+      placed_values(t,i,S.replaced(xs,i,c,Z.mask(n)),1n+c)
+"""
+
 # What an earlier read shows about the sign of its index.
 SIGNS = """
 def not_less(+c: Cmp, sign: {Cmp.is_lt(c) == False{} : Bool}) -> {True{} == Cmp.is_ge(c) : Bool}:
@@ -5478,6 +5558,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         book.opaque |= callee.opaque
     writer = capture.emission and re.search(r"^def writer\d+\(\) -> W.Code:\n  callee(\d+)\(\)", target_text, re.M)
     book.closed = bool(writer or capture.emission and capture.known)
+    book.replacing = not capture.known and revises_many(capture)
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = ", ".join(params)
     values = tuple(map(var, params))
@@ -5593,6 +5674,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
                 and contracts.calls and eligible(capture) and not callee
                 and not (plan.narrow or plan.several or plan.filling or plan.long)
                 and sum(t.name == ".Goose_3a_Call" for t in terms(plan.normal(Term("Capture_3a_tree")))) > 1)
+    # Saving a row for undo and replacing a wide row both repeat the
+    # table and its index in the proof of each successive store.
+    plan.shared_edits = (not (plan.narrow or plan.several or plan.filling or callee)
+                         and (bool(contracts and contracts.calls) and copies_flags(capture)
+                              or not plan.long and book.replacing))
+    repeated = repeated or plan.shared_edits
     ranked = plan.narrow and "Semantics_3a_layout" in book.opaque
     if ranked:
         # Paired layout ranks inline the same closed field traversal in each guard.
@@ -5837,6 +5924,7 @@ def T.execution({here}):
 """
     if ranked:
         final = named_numbers(final, "def T.execution(", minimum=4)
+    signs = PLACED_ROW + SIGNS if "placed_values(" in runs else SIGNS
     return script, IMPORTS + parts + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
@@ -5845,5 +5933,5 @@ import ./Falling.bend as Falling
 import ./LoopFrames.bend as Frames
 import ./RowEdit.bend as E
 import ./Trailing.bend as Trailing
-{proof_calls.MACHINE + SIGNS + callee.machine if callee else SIGNS}
+{(proof_calls.MACHINE if callee else "") + signs + (callee.machine if callee else "")}
 """ + final

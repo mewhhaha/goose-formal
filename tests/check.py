@@ -1812,7 +1812,7 @@ def compiler_runtime(name, folder):
             import layout_queries
             layout_queries.check(folder)
         elif name in ("cg_push_parameter_use", "cg_region_call", "life_summary_seen",
-                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms"):
+                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms", "wchk_set_replay_key"):
             import record_entries
             record_entries.check(folder)
         elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
@@ -1841,6 +1841,9 @@ def compiler_runtime(name, folder):
         elif name == "lin_fresh_remove":
             import fresh_remove
             fresh_remove.check(folder)
+        elif name == "parse_rewind":
+            import rewind
+            rewind.check(folder)
         elif name in ("parse_refresh", "parse_next", "parse_accept"):
             import parse_entries
             parse_entries.check(folder)

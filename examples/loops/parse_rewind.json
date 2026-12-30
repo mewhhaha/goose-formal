@@ -1,0 +1,6 @@
+[
+  {"function": "parse_rewind", "requires":
+    ["&&",
+      ["signed>=", "count", 0],
+      ["signed>=", ["len", ["field", "p", "nodes"]], 0]]}
+]

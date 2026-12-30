@@ -1,0 +1,11 @@
+[
+  {"function": "wchk_set_replay_key", "requires":
+    ["if",
+      ["signed<", "fn_node", 0],
+      true,
+      ["&&",
+        ["add-safe", "fn_node", 1],
+        ["&&",
+          ["signed>=", ["len", ["field", "module", "watch_fn_replay_key"]], 0],
+          ["<=", ["i64.add", "fn_node", 1], 4294967295]]]]}
+]

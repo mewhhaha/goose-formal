@@ -3204,6 +3204,14 @@ It fills gaps with `-1` for bases and zero for counts before writing
 both fields at the selected index. The
 [tests](../tests/record_entries.py) check every row of the resulting tables.
 
+[`wchk_set_replay_key`](../examples/step_writers/wchk_set_replay_key.json)
+also ignores negative function IDs. It grows just the replay-key array.
+The [proof](../examples/checker/replay-key/PROOF.bend) gives the complete
+result for any starting contents. It preserves existing entries outside
+the selected index and fills missing entries before it with the all-ones
+i32 sentinel. The guard checks the signed length and the increment,
+then requires the resulting length to fit a u32.
+
 ### Looking up a local for an index expression
 
 [`cg_index_simple_local`](../examples/known/cg_index_simple_local.json)
@@ -3350,6 +3358,18 @@ maps for the helpers. The kernel checks each local binding and then
 their composition against the original entry. This avoids evaluating
 all the earlier table updates anew at every step. The general proofs
 still take arbitrary answer maps.
+
+### Rewinding parser nodes
+
+[`parse_rewind`](../examples/loops/parse_rewind.json) takes a nonnegative
+signed count. The number of nodes must also fit in a nonnegative signed
+64-bit word. Every index visited lies between the count and the last
+node. Incrementing that index can reach the table length without overflowing.
+
+The loop leaves the table length and the prefix before the count intact.
+It overwrites each remaining row with an empty node, clearing the integer
+and flags, setting the kind to `N_EMPTY` and resetting the eleven 32-bit
+references to `-1`. A count at or beyond the end leaves every row intact.
 
 ### Advancing a token cursor
 
