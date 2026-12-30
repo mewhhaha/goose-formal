@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
@@ -12,6 +12,7 @@ body = expose(body, Number(parser), 0, "u");
 body = expose(body, Number(namespace), 0, "v");
 body = expose(body, Number(angle), 0, "w");
 body = expose(body, Number(expectation), 0, "j");
+body = expose(body, Number(validation), 0, "t");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
 const aborted = new Error("compiler abort");
@@ -21,7 +22,7 @@ for (const { module: host, name } of WebAssembly.Module.imports(module)) {
     throw Error("unexpected import " + name);
   };
 }
-const { x, y, g, c, r, u, v, w, j: expectToken, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, j: expectToken, t: target, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
@@ -42,6 +43,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
+let badTargets = 0;
 let runs = 0, traps = 0, expectTraps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 let expectAdvance = 0, expectCurrent = 0, expectReload = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
@@ -92,6 +94,16 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     [0, 2, failure.last].forEach((value, i) => nodes.writeInt32LE(value, 64 * i + 20));
     if (failure.ident !== undefined) nodes.writeInt32LE(failure.ident, 64 * Number(decl) + 16);
     if (failure.value) nodes.writeInt32LE(43, 64 * Number(decl) + 16);
+    if (failure.fn === target) {
+      // The call is node 2, the function is node 1. Their flags and
+      // tokens must not be interchanged. Symbol 0 has no function bit.
+      const syms = Buffer.alloc(2 * 112);
+      syms.writeBigInt64LE(failure.definition, 112 + 16);
+      syms.writeBigInt64LE(failure.functionFlags, 112 + 40);
+      nodes.writeBigInt64LE(failure.nodeFlags, 64 + 8);
+      nodes.writeBigInt64LE(0n, 128 + 8);
+      setup(7, 48, syms, 2);
+    }
     setup(6, 16, nodes, 3);
   }
   const dest = setup(4, 52, Buffer.alloc(0), 0, 64);
@@ -107,7 +119,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (failure?.ns) {
     failure.ns.prefix.copy(bytes, argument);
     failure.ns.suffix.copy(bytes, argument + 1024);
-  } else message.copy(bytes, argument);
+  } else if (failure?.fn !== target) message.copy(bytes, argument);
   const known = failure?.ident !== undefined && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
@@ -256,6 +268,20 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       return;
     }
   }
+  if (failure?.fn === target && failure.outcome) {
+    const invoke = () => target(p, failure.node, failure.symbol);
+    if (failure.outcome === "trap") {
+      assert.throws(invoke, error => error === aborted);
+      badTargets++;
+    } else {
+      assert.equal(failure.outcome, "skip");
+      invoke();
+      runs++;
+    }
+    assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+    assert(bytes.equals(expected), "thread check changed memory before reporting");
+    return;
+  }
   if (failure?.parallel) {
     expected[receiver + 98] = 1;
     r(p, receiver, failure.node, slice(argument, message.length));
@@ -276,6 +302,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     const view = slice(argument, message.length);
     if (failure?.fn === u) report();
     else if (failure?.fn === r) r(p, receiver, failure.node, view);
+    else if (failure?.fn === target) target(p, failure.node, failure.symbol);
     else if (failure) failure.fn(p, failure.node, view);
     else if (token === undefined) x(p, 0n, 5n, 7n, view);
     else y(p, token, view);
@@ -673,6 +700,29 @@ for (const before of [false, true]) {
     retryEdges(take);
   }
 }
+const threadMessage = Buffer.from("thread_fn is spawned with thread_spawn, not called");
+const thread = { fn: target, symbol: 1n, definition: 1n, node: 2n, functionFlags: 1n, nodeFlags: 65536n, last: 0 };
+for (const extra of [0n, 2n, 1n << 61n, -(1n << 63n)]) {
+  const valid = { ...thread, functionFlags: extra | 1n, nodeFlags: extra | 65536n };
+  for (const last of [0, 2, -1, -0x80000000, 0x7fffffff]) {
+    const check = { ...valid, last };
+    run(-1n, threadMessage, BigInt(last), [], 0, false, -1n, check);
+    run(0n, threadMessage, BigInt(last), [], 0, false, -1n, check);
+    run(2n, threadMessage, BigInt(last), [1, 1], 1, false, -1n, check);
+  }
+  run(depth, threadMessage, 0n, mixed, 1, false, -1n, valid);
+  run(8n, threadMessage, 0n, alternating, sequence, true, -1n, valid);
+  // A missing later row must be ignored on an earlier exit.
+  for (const skip of [{ symbol: -1n }, { symbol: -(1n << 63n) }, { symbol: 0n }, { functionFlags: extra },
+                      { definition: -1n }, { definition: -(1n << 63n) }, { nodeFlags: extra }])
+    run(0n, threadMessage, 0n, [], 0, false, -1n, { ...valid, node: 3n, ...skip, outcome: "skip" });
+  for (const fault of [{ symbol: 2n }, { definition: 3n }, { node: 3n }, { node: -1n },
+                       { symbol: (1n << 63n) - 1n }, { definition: (1n << 63n) - 1n },
+                       { node: -(1n << 63n) }, { node: (1n << 63n) - 1n }])
+    run(0n, threadMessage, 0n, [], 0, false, -1n, { ...valid, ...fault, outcome: "trap" });
+}
+assert.equal(badTargets, 32);
+console.log("validation_thread_call_target traps outside the selected tables", badTargets);
 assert.equal(currentTraps, 32);
 console.log("parse_angle_end traps on missing current rows", currentTraps);
 assert.equal(reloadTraps, 40);

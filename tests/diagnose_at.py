@@ -19,6 +19,7 @@ import diagnostic_parser as parser
 import diagnostic_ns as namespace
 import diagnostic_angle as angle
 import diagnostic_expect as expectation
+import diagnostic_thread as thread
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -561,15 +562,17 @@ def roots(folder, module):
     angle_root = root("parse_angle_end")
     kind = angle.origin(ir, printer, angle_root, root("parse_accept"), root("parse_kind"), entry,
                         root("parse_next"), root("parse_refresh"))
+    validation = root("validation_thread_call_target")
+    thread_source = thread.origin(ir, validation, outer)
     expect_root = root("parse_expect")
     expectation.origin(printer, expect_root, root("parse_accept"), entry)
     return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
             location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind),
-            indices[expect_root])
+            indices[expect_root], (indices[validation], thread_source))
 
 
 def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index,
-           ns_index, angle_index, expect_index):
+           ns_index, angle_index, expect_index, validation_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -608,10 +611,11 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     ns_body, ns_entry = namespace.quoted(module, ns_index, parse_index, bodies, linked)
     angle_body, angle_entry = angle.quoted(module, angle_index, parse_index, bodies, linked)
     expect_body, expect_entry = expectation.quoted(module, expect_index, parse_index, bodies, linked)
+    validation_body, validation_entry = thread.quoted(module, validation_index, outer, bodies, linked)
     target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
                        note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
-                       namespace=ns_entry, angle=angle_entry, expectation=expect_entry)
-    return code + extra + extra_body + parser_body + ns_body + angle_body + expect_body, target_info
+                       namespace=ns_entry, angle=angle_entry, expectation=expect_entry, thread=validation_entry)
+    return code + extra + extra_body + parser_body + ns_body + angle_body + expect_body + validation_body, target_info
 
 
 def image_slots(images, ls):
@@ -656,8 +660,9 @@ def invoke(tail: W.Code) -> W.Code:
 {caller.sections(code, linked=True)}{source}"""
 
 
-def prepare(work, code, formatter, images, outer, location, rules, failure_source, cap, text, parse, kind):
+def prepare(work, code, formatter, images, outer, location, rules, failure_source, cap, text, parse, kind, thread_source):
     (work / "KindSource.bend").write_text(kind.modules()["Capture.bend"])
+    (work / "ThreadSource.bend").write_text(thread_source.modules()["Capture.bend"])
     (work / "ParserSource.bend").write_text(parse.modules()["Capture.bend"])
     (work / "TokenSource.bend").write_text(text.modules()["Capture.bend"])
     (work / "BodySource.bend").write_text(cap.modules()["Capture.bend"])
@@ -685,6 +690,8 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticMatch.bend",
                  ROOT / "tests/DiagnosticExpectEdges.bend", ROOT / "tests/DiagnosticExpectRefresh.bend",
                  ROOT / "tests/DiagnosticExpectStop.bend",
+                 ROOT / "tests/DiagnosticThread.bend", ROOT / "tests/DiagnosticThreadLink.bend",
+                 ROOT / "tests/DiagnosticThreadExit.bend",
                  ROOT / "tests/DiagnosticExpectRetry.bend", ROOT / "tests/DiagnosticExpectShort.bend",
                  ROOT / "tests/DiagnosticAccept.bend", ROOT / "tests/DiagnosticRefresh.bend",
                  ROOT / "tests/DiagnosticAdvanceTrap.bend", ROOT / "tests/DiagnosticLast.bend",
@@ -711,6 +718,8 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                                      "import ./DiagnosticMatch.bend as M\n"
                                      "import ./DiagnosticExpectRefresh.bend as G\n"
                                      "import ./DiagnosticExpectStop.bend as O\n"
+                                     "import ./DiagnosticThreadLink.bend as J\n"
+                                     "import ./DiagnosticThreadExit.bend as Early\n"
                                      "import ./DiagnosticExpectRetry.bend as I\n"
                                      "import ./DiagnosticExpectShort.bend as Z\n"
                                      "import ./DiagnosticAccept.bend as A\n"
@@ -732,14 +741,18 @@ def prove(work):
     kernel.kernel_check(work)
 
 
+def diagnostic_images(entry):
+    return entry["static_views"] + entry["note_views"] + [entry["angle"]["image"], entry["thread"]["image"]]
+
+
 def check_images(module, images):
     for image in images:
         if module.image(image["address"], len(image["bytes"])) != image:
             raise ValueError("changed diagnostic text in active data")
 
 
-def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
-    check_images(layout(raw), entry["static_views"] + entry["note_views"] + [entry["angle"]["image"]])
+def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind, thread_source):
+    check_images(layout(raw), diagnostic_images(entry))
     book = (work / "Proof.bendtt").read_text()
     reference.audit(work, book, target=True, contracts=True)
     modules = location.modules()
@@ -758,6 +771,7 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
     namespace.audit(terms, book, raw, entry)
     angle.audit(terms, book, raw, entry)
     expectation.audit(terms, book, raw, entry)
+    thread.audit(terms, book, raw, thread_source, entry)
     failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
@@ -953,7 +967,7 @@ def variants(data, calls, callee):
 def reject_location(book, raw, entry, formatter):
     """Check the active data for the caller and formatter and both location call targets."""
     module = layout(raw)
-    for image in entry["static_views"] + entry["note_views"] + [entry["angle"]["image"]]:
+    for image in diagnostic_images(entry):
         text = bytes(image["bytes"])
         different = b"!" + text[1:]
         data = module.data.replace(text, different)
@@ -1149,6 +1163,7 @@ def reject_changes(work, book, raw, root, index, callee):
     parser.reject_steps(proof, baseline, reject)
     namespace.reject_steps(proof, baseline, reject)
     angle.reject_steps(proof, baseline, reject)
+    thread.reject_steps(proof, baseline, reject)
     expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
@@ -1197,21 +1212,22 @@ def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     module = layout(raw)
     (index, callee, outer, formatter, origin, location, failures,
-     (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index) = roots(folder, module)
+     (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index,
+     (validation_index, thread_source)) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
-                         caller_index, parse_index, ns_index, angle_index, expect_index)
+                         caller_index, parse_index, ns_index, angle_index, expect_index, validation_index)
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
                     *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
-                    str(expect_index)],
+                    str(expect_index), str(validation_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
         prepare(work, code, formatter, entry["static_views"], caller_target(code, origin, index), location, rules,
-                common, cap, text, parse, kind)
+                common, cap, text, parse, kind, thread_source)
         prove(work)
-        book = audit(work, raw, entry, location, rules, captures, cap, text, parse, kind)
+        book = audit(work, raw, entry, location, rules, captures, cap, text, parse, kind, thread_source)
         failure.reject_bytes(book, raw, entry)
         reject_location(book, raw, entry, formatter)
         reject_changes(work, book, raw, entry, index, callee)
@@ -1222,6 +1238,7 @@ def check(folder):
     print("parse_expect checked on scans of invalid tokens and short refresh slices")
     print("parse_expect checked on mismatch through suppression, bad read and diagnostic handoff")
     print("parse_expect tentative, fatal EOF and missing-row mismatches checked on the complete caller and parse_error")
+    print("validation_thread_call_target checked on returns, traps and the thread report through recording")
     print("parse_expect and parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
     print("checked through recording at nonpositive depth,")
