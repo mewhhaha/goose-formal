@@ -512,6 +512,15 @@ export const loopFunctions = {
       +(type < 0 || at(types, type).kind === VOID || type < flags.length && (flags[type].value & 64) !== 0),
     columns: {value: [0, 64, 191, 255], kind: [VOID, 5]},
   },
+  life_tf_holds: {
+    list: true,
+    columns: {...heldAnswers, "ro.type_flags.value": [0, 1, 2, 4, 253, 255]},
+    answer(program, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
+      if (type < 0) return false;
+      if (ready && type < flags.length) return (flags[type].value & 2) !== 0;
+      return loopFunctions.life_holds.answer(program, type);
+    },
+  },
   life_tf_is_ref: {
     answer({types}, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
       if (type < 0) return 0;

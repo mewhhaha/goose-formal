@@ -2903,10 +2903,20 @@ the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
 number that the call returned.
 
-Records by value, module variables read as a record, work lists, intrinsics
-and functions with several results have no such form yet. The function must
-also keep a compiled call: one that the compiler copied into its caller is
-refused. [known_calls.py](../tests/known_calls.py) proves small examples and
+The [type flag query](../examples/lists/flags) can use a separate proof
+whose helper has a private work list. All functions in that proof must
+be read-only Boolean loops over the same const record reference and an
+`i64`. Only one helper may hold a list of `i64`, and none of these
+functions may depend on further replies or module variables. The list
+never crosses the call boundary. The caller's receipt retains the free
+channel and push-space assumption, even through further calls. The
+module check rejects a missing requirement. Reading an embedded table
+beside a reply is allowed only for a const predicate with no effects
+or module flags.
+
+Records by value, module variables read as a record, intrinsics and
+functions with several results have no such form yet. The compiler
+must keep the call. A body copied into its caller is refused. [known_calls.py](../tests/known_calls.py) proves small examples and
 tries forged receipts, and [wasm_functions.py](../tests/wasm_functions.py)
 runs callers in an engine together with the real code of these functions.
 

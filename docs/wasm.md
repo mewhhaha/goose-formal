@@ -1718,6 +1718,27 @@ at the end of such an array: its elements are different rows of a table, so
 it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
 describes a loop that looks for a number in the array.
 
+The [lifetime query](../examples/lists/holds) returns false for a negative
+type index without consulting a table. For a nonnegative index the entry
+requires a type row. A slice, a reference or a scalar gives a direct
+answer. Only the array, struct, enum and tuple cases require the bounds
+for the [work-list traversal](../examples/lists/holds_walk). The proof
+covers the two inlined walks in the optimized caller. While a walk
+searches the list for an element, it keeps the current field in range
+for the subsequent read of the next field. A cached answer can end this
+search early. It does not relax the bounds in the entry condition.
+
+The [type flag query](../examples/lists/flags) reads bit 1 only when
+the flags are prepared and the index is in range. A negative index
+returns false. On a miss it calls `life_holds` with the original program
+and type. Its proof accepts any table of Boolean replies and proves the
+callee's entry condition on that path. The module check matches this
+call to the separate traversal proof. It also checks that the caller
+retains the callee's 48 bytes of stack, forwarding restrictions and
+requirement for a free channel with room for each push. The callee
+runs its own bounded loops. The caller does not run them under a new
+loop limit.
+
 The [nested reference query](../examples/lists/nested_ref) starts with
 an empty list of syntax nodes. Its outer loop follows aliases. Each round
 first scans the list, returning false on a repeated node, then pushes the

@@ -1841,6 +1841,12 @@ def compiler_runtime(name, folder):
         elif name == "lin_fresh_remove":
             import fresh_remove
             fresh_remove.check(folder)
+        elif name == "life_holds":
+            import held_types
+            held_types.check(folder)
+        elif name == "life_tf_holds":
+            import held_types
+            held_types.check_flags(folder)
         elif name == "parse_rewind":
             import rewind
             rewind.check(folder)
