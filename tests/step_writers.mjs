@@ -80,6 +80,7 @@ const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(i
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
 const S_FUNCTION = 1n, S_GLOBAL = 2n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISPATCH = 1n << 33n;
 const N_MEMBER = 21n, N_INDEX = 22n, N_SLICE = 23n, N_CALL = 20n, N_WHILE = 28n, N_LOOP = 30n, N_MATCH = 31n, N_GUARD = 44n;
+const TYPE_U8 = 6n, TF_OPTIONAL = 2n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
@@ -409,6 +410,21 @@ const fixed = (p, id, depth = 0) => id < 0n || id >= BigInt(p.types.length) || r
 // With no fields, a struct size miss stores class zero without making a recursive call.
 const emptyFields = (p, type) => type.declaration < 0n || p.nodes[Number(type.declaration)]?.first < 0n;
 
+// A self link and a trailing byte array can form a self-relative image.
+const selfRelative = (p, id) => recalled(p, id, 4n, type => {
+  if (type.kind !== TY_STRUCT) return false;
+  if (!(own(p, id) & 3n) && emptyFields(p, type)) mark(p, id, ~3n, 1n);
+  if (!oneImage(p, id)) return false;
+  let link = false, text = false;
+  for (const {flags, type_id, next} of linked(p, at(p.nodes, type.declaration).first)) {
+    if (flags & F_PAD) continue;
+    const t = at(p.types, type_id);
+    if (t.kind === TY_REF && t.element === id && t.length_storage > 0n && t.pool < 0n && !(t.flags & TF_OPTIONAL)) link = true;
+    else if (t.kind === TY_ARRAY && t.array_kind === A_VAR && t.element === TYPE_U8 && next < 0n) text = true;
+    else if ((t.kind !== TY_INT && t.kind !== TY_BOOL) || t.storage !== 0n) return false;
+  }
+  return link && text;
+});
 // Whether a struct holds only numbers and relative references to parts whose image has a fixed size.
 const flat = (p, id) => recalled(p, id, 6n, type => {
   if (type.kind !== TY_STRUCT) return false;
@@ -627,6 +643,7 @@ const UPDATES = {
     return Number(kind === N_CALL || regionValue(p, frozen, resultAt(p, type_id, ordinal)));
   },
   cc_flat_relative_image([p], id) { return Number(flat(p, id)); },
+  cc_bounded_relative_image([p], id) { return Number(flat(p, id) || selfRelative(p, id)); },
   // The name of a field in a record inside another one has both names.
   cg_push_parameter_use([m, use]) {
     const at = m["batch.parameter_uses_len"];
@@ -1605,6 +1622,11 @@ const COMMON = {
   life_summary_base_hash: {arguments: [-3n, -2n, -1n, 0n, 9n], kind: [0n, 4n, 4n, 5n]},
   cc_field_index: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
   cc_is_packed: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
+  cc_bounded_relative_image: {
+    ...RESULTS, kind: [TY_INT, TY_BOOL, TY_STRUCT, TY_STRUCT, TY_REF, TY_ARRAY], declaration: [0n, 1n], pool: [-1n, 0n],
+    size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
+    cc_memo_flags: [2n, 1n, 3n, 64n, 128n, 192n, 96n, 112n, 160n, 224n, 240n],
+  },
   cc_flat_relative_image: {
     ...RESULTS, kind: [TY_STRUCT, TY_STRUCT, TY_REF, TY_REF, TY_REF, TY_INT, TY_BOOL, TY_ARRAY], pool: [-1n, 0n, 0n, 1n], declaration: [0n, 1n],
     size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
@@ -1656,7 +1678,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1756,8 +1778,9 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const imageCaller = !partial && (name === "cg_image_owner" || name === "cg_region_value");
   const tupleCaller = !partial && name === "cc_tuple_channels";
   const flatCaller = !partial && name === "cc_flat_relative_image";
+  const boundedCaller = !partial && name === "cc_bounded_relative_image";
   const flatPaths = new Set();
-  const layoutCaller = frameCaller || imageCaller || tupleCaller || flatCaller;
+  const layoutCaller = frameCaller || imageCaller || tupleCaller || flatCaller || boundedCaller;
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
   const storage = name === "check_names_storage";
@@ -1996,6 +2019,16 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
     // Check the full-proof entry separately from the other modeled paths.
     let flatEntry;
+    if (boundedCaller && args[0] >= 0n && args[0] < 2147483648n) {
+      const row = model[0].types[Number(args[0])];
+      if (row && row.cc_memo_id === args[0]) {
+        const pair = row.cc_memo_flags >> 6n & 3n, self = row.cc_memo_flags >> 4n & 3n;
+        if (pair === 2n) flatEntry = "short circuit";
+        else if (pair && [TY_INT, TY_BOOL].includes(row.kind)) {
+          flatEntry = self === 2n ? "self yes" : self ? "self no" : "self miss";
+        }
+      }
+    }
     if (flatCaller) {
       const row = model[0].types[Number(args[0])];
       if (row && args[0] >= 0n && args[0] < 2147483648n) {
@@ -2083,10 +2116,13 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
   const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
+  if (boundedCaller) {
+    assert.deepEqual(flatPaths, new Set(["short circuit", "self yes", "self no", "self miss"]));
+  }
   if (flatCaller) {
     assert.deepEqual(flatPaths, new Set(["cached true", "cached false", "nonstruct miss", "terminal size"]));
   }
-  const indexed = linked || imageCaller || tupleCaller || flatCaller || storage || flowWriter || name === "cc_stage_leave" ||
+  const indexed = linked || imageCaller || tupleCaller || flatCaller || boundedCaller || storage || flowWriter || name === "cc_stage_leave" ||
     attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",

@@ -2526,6 +2526,7 @@
   {"function": "location_token", "module": "model.goose", "auto": true, "contracts": "loops/location_token.json"},
   {"function": "life_nearest_recursive_slow", "module": "checker_lifetimes.goose", "contracts": "loops/life_nearest_recursive_slow.json", "proofs": "lifetimes/nearest-recursive"},
   {"function": "cc_flat_relative_image", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_size_class"], "contracts": "known/cc_flat_relative_image.json"},
+  {"function": "cc_bounded_relative_image", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_self_relative_image", "cc_size_class"], "contracts": "known/cc_bounded_relative_image.json"},
   {"function": "cc_tuple_channels", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_frame_size"], "contracts": "known/cc_tuple_channels.json"},
   {"function": "cc_stage_leave", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_stage_leave.json"},
   {"function": "cc_channel_target", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_channel_target.json"},

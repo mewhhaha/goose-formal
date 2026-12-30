@@ -260,6 +260,13 @@ class Rounds(Text):
     # No step before a loop runs it then, because the kernel cannot look into the name.
     closing, closed = None, "loop{}"
     share_bound = False
+    initial_env = None
+
+    def show_bindings(self, env, inputs):
+        """Keep the original input name but expose every later G.Bind to Unfold.let_scope."""
+        self.inline = (proof_unfolding.BIND,)
+        self.initial_env = env
+        self.names[env] = inputs
 
     def plain(self, term):
         if self.share_bound and term.name == "Semantics_3a_chain" and term.args[1].name == FUNCTION:
@@ -321,6 +328,12 @@ class Rounds(Text):
             if term in self.pieces:
                 self.names[term] = self.pieces[term][0]
         text = super().show(term)
+        if (self.saved and term.name in self.saved.closed and 110 < len(text) <= 65536
+                and text not in self.saved.parts and not variables(term)):
+            self.saved.record(text, "G.Expr", {})
+        if self.saved and self.initial_env is not None and term.name == proof_unfolding.BIND and term != self.initial_env:
+            # The same environment may already have been printed elsewhere in the proof.
+            self.saved.visible.add(text)
         if self.saved and 110 < len(text) <= 2200 and term.name in self.fixed and text not in self.saved.parts:
             # The same row lookup can depend on a loop-local value.
             # Pass that value explicitly, leaving the environment visible.
@@ -925,7 +938,7 @@ class Loop(Search):
     def is_test(self, term):
         return (super().is_test(term) or term.name in ("Semantics_3a_seen", "Semantics_3a_answer__bit")
                 or term.name in ("Semantics_3a_frame__allowed", "Semantics_3a_intervals")
-                or term.name == "Semantics_3a_layout" and term.name in self.book.opaque
+                or term.name in ("Semantics_3a_layout", "Semantics_3a_image") and term.name in self.book.opaque
                 or self.plan.shared_entry and term.name == "Semantics_3a_acyclic")
 
     def prove(self, left, right):
@@ -1313,6 +1326,59 @@ class Loop(Search):
     # The turns of the machine that one law runs.
     STRIDE = 8
 
+    @staticmethod
+    def whole_result(term):
+        """The result of a nested run, while the caller waits to unpack it."""
+        if term.name == LOOPED:
+            walk = term.args[4]
+            if walk.name == ".Wasm_3a_Walk" and walk.args[0].name == ".Wasm_3a_Back":
+                landing = walk.args[0].args[0]
+                if landing.name == "Wasm_3a_land__whole":
+                    return landing.args[0]
+        return None
+
+    def entered_call(self, term, end):
+        """A single turn can start the entire nested procedure."""
+        if not self.plan.narrow or "Semantics_3a_image" not in self.book.opaque:
+            return None
+        answer = self.whole_result(end)
+        if answer is None or answer.name != "Semantics_3a_choose":
+            return None
+        # The callee starts with its own turn count. Re-evaluate the head,
+        # keeping that count open to expose the call before it runs.
+        opaque = self.book.opaque
+        self.book.opaque = opaque | {"Wasm_3a_plan__turns"}
+        try:
+            inner = self.whole_result(self.book.quote(self.book.resume(term)))
+        finally:
+            self.book.opaque = opaque
+        if inner is not None and inner.name == LOOPED and inner.args[3].name == "Wasm_3a_plan__turns":
+            run = Term(LOOPED, tuple(map(self.plan.normal, inner.args)))
+            if term.args[0] == end.args[0] == self.plan.normal(more(run.args[0], 1)) and self.plan.normal(run) == answer:
+                return answer, run, self.ran_to(run, answer)
+        return None
+
+    def waiting_answer(self, term):
+        """The value a sequence or suspended caller reads before it continues."""
+        if term.name == "Semantics_3a_seq":
+            return term.args[0]
+        if not self.plan.narrow or "Semantics_3a_image" not in self.book.opaque:
+            return None
+        # Both interpreters suspend the caller around the nested scan.
+        # Prove the scan with the same short laws as a top-level loop.
+        inner = self.whole_result(term)
+        if inner is not None and inner.name == LOOPED:
+            copies = inner.args[2]
+            if copies.name == "Wasm_3a_rounds__left" and copies.args[0].name == ".Succ":
+                return inner
+        if term.name == "Semantics_3a_chain":
+            inner = term.args[0]
+            while inner.name == "Semantics_3a_seq":
+                inner = inner.args[0]
+            if next_round(inner):
+                return inner
+        return None
+
     def ran_to(self, term, end):
         """The proof that a program evaluates to its value.
 
@@ -1348,13 +1414,30 @@ class Loop(Search):
         else:
             waits = True
         if not waits:
+            nested = self.entered_call(general, after)
             self.text.holes = dict.fromkeys(free, "Nat")
             try:
                 goal = self.goal(general, after)
+                if nested:
+                    # The machine first inspects its call depth. Prove the handoff
+                    # at arbitrary depth to compare plans without running the callee.
+                    answer, run, lemma = nested
+                    self.text.holes["child"] = "Nat"
+                    depth = var("child")
+                    inside = Term(LOOPED, (depth, *run.args[1:]))
+                    parent = lambda x: Term(LOOPED, (more(depth, 1), *x.args[1:]))
+                    handoff = self.goal(parent(general), parent(replace(after, answer, inside)))
+                    motive = self.goal(general, replace(after, answer, var("_")))
             finally:
                 self.text.holes = {}
             values, facts = self.scope((term,), "")
-            law = self.helper([*self.binders(values, facts), *(f"+{x}: Nat" for x in free)], goal, "  {==}\n")
+            params = [*self.binders(values, facts), *(f"+{x}: Nat" for x in free)]
+            step = "  {==}\n"
+            if nested:
+                bridge = self.helper([*params, "+child: Nat"], handoff, step)
+                done = call(bridge, *values, *(n for n, _ in facts), *free, show(run.args[0]))
+                step = f"  %{lemma} : {motive}\n  {done}\n"
+            law = self.helper(params, goal, step)
             now, rest = substitute(after, put), "{==}"
             begun_text, spelled = show(more(put["fuel"], turns)), list(map(show, term.args))
             run = show(Term(LOOPED, (*term.args[:3], var("n"), *term.args[4:])))
@@ -1384,9 +1467,8 @@ class Loop(Search):
         elif start := self.first_state(term):
             state, lemma = start
             body = f"  %Equal.sym(S.Value,{show(term)},{show(state)},{lemma}) : {self.goal(var('_'), end)}\n  {self.ran_to(state, end)}\n"
-        elif term.name == "Semantics_3a_seq" and (value := self.plan.normal(term.args[0])) != term.args[0]:
+        elif (part := self.waiting_answer(term)) is not None and (value := self.plan.normal(part)) != part:
             # The parts of an answer are read one by one, and each of them would evaluate it again.
-            part = term.args[0]
             self.text.count(part)
             self.text.count(value)
             body = (f"  %Equal.sym(S.Value,{show(part)},{show(value)},{self.ran_to(part, value)}) : "
@@ -1397,6 +1479,7 @@ class Loop(Search):
             tree = self.plan.normal(round_)
             self.helpers += proof_unfolding.reached(name, {x: self.params[x] for x in values}, tree, *term.args[1:],
                                                     show(end), self.plan.normal, show, once=True,
+                                                    share=self.prefix.startswith("runs") and "Semantics_3a_image" in self.book.opaque,
                                                     compact="Semantics_3a_layout" in self.book.opaque)
             body = (f"  %Equal.sym(G.Expr,{show(round_)},{show(tree)},{{==}}) : {self.goal(Term(term.name, (var('_'), *term.args[1:])), end)}\n"
                     f"  {call(name, *values)}\n")
@@ -2445,7 +2528,9 @@ class Loop(Search):
         known = self.known_sign(index)
         # An unsigned check of the same index can stand beside the read.
         order = Term("Nat.cmp", tests[2].args)
-        ordered = any(order in terms(replace(side, tests[0], var("inside"))) for side in (left, right))
+        # The fallback image rank can need the unsigned bound again after the first read.
+        ordered = ("Semantics_3a_image" in self.book.opaque
+                   or any(order in terms(replace(side, tests[0], var("inside"))) for side in (left, right)))
         if ordered:
             tests = order, *tests[1:]
         sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
@@ -3528,9 +3613,13 @@ def begun(plan, name, params, whole, right, kind, source, proof, search):
 
         ran = proof_unfolding.reached(name + "_reached", {**dict.fromkeys(every, "G.Expr"), **params}, rebuilt(expanded, stop=close),
                                       inputs, policy, call(name + "_value", *every, names), plan.normal, show, once=True,
+                                      share="Semantics_3a_image" in plan.book.opaque,
                                       compact=bool(Rounds.saved), named=bool(Rounds.saved))
         if Rounds.saved:
             program = call(name + "_reached_start", *trees, names)
+    if "Semantics_3a_image" in plan.book.opaque:
+        env = plan.normal(inputs)
+        outside.show_bindings(env, show(env))
     before = [
         *(f"def {t} -> G.Expr:\n  {show(body)}" for t, body in zip(trees, loops)),
         *proof_unfolding.expanded(name + "_expanded", params, tree, inputs, expanded, plan.normal, outside.show),
@@ -3662,14 +3751,13 @@ def started_product(params, machine, first, proof, origin, show):
 
 def expand(plan, name, params, tree, inputs, expanded, show, *, shared=None):
     """Match the explicit local in Unfold.let_scope at every use of its premise."""
-    if Rounds.share_bound:
+    if Rounds.share_bound or "Semantics_3a_image" in plan.book.opaque:
         # The input environment can keep its name. If a later binding gets
         # a name, converting a call of the premise to its type unfolds the
         # entire rest of both programs to compare the two environments.
         text = Rounds({}, "", "")
-        text.inline = (proof_unfolding.BIND,)
         env = plan.normal(inputs)
-        text.names[env] = show(env)
+        text.show_bindings(env, show(env))
         show = text.show
     return proof_unfolding.expanded(name, params, tree, inputs, expanded, plan.normal, show, shared=shared)
 
@@ -4497,7 +4585,8 @@ class Opened:
         # each reference to an earlier local.
         for side, program, value in zip(("checked", "plain"), closed, values):
             out += proof_unfolding.reached(name + "_" + side, types, *program.args, value,
-                                           plan.normal, show, once=True, compact=True, named=True)
+                                           plan.normal, show, once=True, compact=True, named=True,
+                                           share="Semantics_3a_image" in plan.book.opaque)
         a, b = values
         args = ", ".join(types)
         decide = lambda a, b: f"{{{b} == decide({show(entry)},{a},{b}) : S.Value}}"
@@ -4740,6 +4829,23 @@ def asks_answer(tree):
     return any(t.name == ".Goose_3a_Known" for t in terms(tree))
 
 
+def cache_hits(condition, capture, width):
+    """Try a single cache hit on row zero while its key stays zero."""
+    if not isinstance(condition, list):
+        return
+    match condition:
+        case ["if", ["!=", ["cell", ref, key, str(key_name)], ["i32.cast", index]], 0,
+              ["mask", 32, ["u64.shr", ["cell", ["field", _, member] as table, row, str(name)], shift], 3]]:
+            if ref == table and key == row == index and type(shift) is int and 0 <= shift < 7:
+                for i, t in capture.tables.items():
+                    if capture.fields[i].get("name") == member:
+                        columns = {c.get("name"): c["ordinal"] for c in t["columns"]}
+                        if key_name != name and max(columns.get(k, width) for k in (key_name, name)) < width:
+                            yield i, columns[name], 2 << shift
+    for part in condition[1:]:
+        yield from cache_hits(part, capture, width)
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -4804,6 +4910,13 @@ def witness(plan, capture, condition):
                         yield sample
 
     positive = list(islice(hits(), 64)) if reverse(condition) and capture.tables else []
+    # Repeating the same value in every cell also sets the key.
+    if "Semantics_3a_image" in plan.book.opaque:
+        for i, column, tag in dict.fromkeys(cache_hits(condition, capture, width)):
+            if choices[i] is rows:
+                cells = [zero] * width
+                cells[column] = Term("#", (tag,))
+                positive.append([*first[:i], pack([pack(cells)]), *first[i + 1:]])
     # For a call inside a linked walk, a negative head can skip the
     # whole walk. Leave the other tables empty to avoid expanding
     # negative cells in every copy of the arguments of the known call.
@@ -4969,6 +5082,14 @@ def used_numbers(machine, value):
     """Align the runner arguments without normalizing an entire run at the final join."""
     goal = f"{{{machine} == {value} : S.Value}}"
     proof = ""
+    # A large runner argument can already be named when Rounds builds
+    # its pieces. Restore each public literal before the ordinary kN
+    # rewrites, so the kernel need not unfold a concrete execution.
+    public = goal
+    for n in dict.fromkeys(re.findall(r"\bnumber(\d+)\(\)", goal)):
+        atom = re.compile(rf"\bnumber{n}\(\)")
+        proof = f"%Unfold.same_number(number{n}(), {n}n, {{==}}) :\n    {atom.sub('_', public)}\n  " + proof
+        public = atom.sub(f"{n}n", public)
     for n in dict.fromkeys(re.findall(r"\b(\d+)n\b(?!\+)", goal)):
         if int(n) < 4:
             continue
@@ -4985,6 +5106,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         ranks = ("Semantics_3a_frame__allowed",)
         if eligible(capture) and contracts.entry and "Semantics_3a_layout" in rank_tests(contracts.scope["entry"]["requires"]):
             ranks += ("Semantics_3a_layout",)
+            if "Semantics_3a_image" in rank_tests(contracts.scope["entry"]["requires"]):
+                ranks += ("Semantics_3a_image",)
         keep_entry_tests(book, contracts, ranks=ranks)
     loops = capture.evidence["functions"][0].get("loops", ())
     plan.one_call_loop = len(loops) == 1 and "callee" in loops[0]
@@ -5091,7 +5214,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
                 and sum(t.name == ".Goose_3a_Call" for t in terms(plan.normal(Term("Capture_3a_tree")))) > 1)
     ranked = plan.narrow and "Semantics_3a_layout" in book.opaque
     if ranked:
-        Rounds.saved = proof_unfolding.Shared("source")
+        # Paired layout ranks inline the same closed field traversal in each guard.
+        closed = ()
+        if "Semantics_3a_image" in book.opaque:
+            closed = {f".Goose_3a_{name}" for name in
+                      ("Let", "If", "LimitedRows", "Binary", "Share", "Block", "Update", "Known", "Column", "Return")}
+        Rounds.saved = proof_unfolding.Shared("source", closed=closed)
     if plan.narrow or repeated:
         # The statement about a loop and the step that proves it name the same parts of the tree.
         Rounds.pieces, Rounds.inputs = {}, params

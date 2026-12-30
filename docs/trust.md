@@ -2390,6 +2390,14 @@ current at that point. A direct return of the call forwards both
 values. A scalar-only `returns` contract cannot stand in for this
 state change.
 
+For a nested Wasm call, `procedure_result` pairs the returned scalar with
+the borrowed fields. `land_whole` restores those fields at their original
+offsets and pushes the scalar above the caller's remaining operands.
+An i64 becomes a `Long`. A Boolean becomes a `Flag`, as in the short-circuit
+call from `cc_bounded_relative_image` to `cc_flat_relative_image`.
+Either Boolean can accompany updates to the type table. A fault or a
+pair containing an unsupported scalar still fails the call.
+
 The [table examples](../examples/table_roles) also cover a loop in a
 callee. For `visit_from`, the cursor follows `nodes` and a hit revises
 `types`. Each call maps the cursor's record parameter back to the

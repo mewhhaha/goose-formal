@@ -12055,6 +12055,7 @@ def land_bytes(result: S.Value, +fields: Slot, stack: Stack) -> Landing:
 def land_whole(result: S.Value, fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>, stack: Stack) -> Landing:
   match result:
     case S.Good{S.Pair{S.Word{i},out}}: Landed{absorbed(fields,want,free,out),Push{Long{i},stack}}
+    case S.Good{S.Pair{S.Bit{b},out}}: Landed{absorbed(fields,want,free,out),Push{Flag{b},stack}}
     case S.Good{S.Pair{_,_}}: NoLanding{}
     case S.Good{out}: Landed{absorbed(fields,want,free,out),stack}
     case S.Fault{}: NoLanding{}

@@ -1617,6 +1617,14 @@ scan and remains outside this entry. The caller keeps all five layout
 helpers as known functions and checks the four memo calls against
 their own entries.
 
+The [bounded relative image entry](../examples/known/cc_bounded_relative_image.json)
+requires the same index bounds and a flat memo hit. A true hit skips
+the self-relative query even when its own conditions would fail.
+A false hit requires the [self-relative entry](../examples/memo/self_relative_image/conditions.json).
+The caller returns that query's answer and replaces only the type table
+with the one it returns. The flat scan is inlined, with its five layout
+queries and the self-relative query checked against their own proofs.
+
 The [tuple channel test](../examples/known/cc_tuple_channels.json)
 asks for a frame only for a tuple. A signed size above 4096 ends the
 query. For smaller answers, the first link and every component kind

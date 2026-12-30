@@ -1861,6 +1861,9 @@ def compiler_runtime(name, folder):
         elif name == "cc_flat_relative_image":
             import flat_entries
             flat_entries.check(folder)
+        elif name == "cc_bounded_relative_image":
+            import bounded_entries
+            bounded_entries.check(folder)
         elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target"):
             import channel_entries
             channel_entries.check(folder)
