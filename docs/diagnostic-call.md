@@ -131,6 +131,7 @@ the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`,
 `cg_body_fail`, `parse_error`, `parse_ns_error` and `parse_angle_end`.
 The last two are among four roots with a shortest path through
 `parse_error`. The other two surrounding callers remain open.
+The additional caller `parse_expect` is outside that historical cohort.
 
 The two incomplete plans cover
 six distinct roots in this cohort. [Reported calls](../examples/reported.json)
@@ -195,6 +196,103 @@ tables. They check all memory on each early return and the cursor
 and diagnostic buffers when reporting. The negative controls change
 the failed store, the tentative and fatal tests, the cursor reads,
 the helper's comparison, and the forwarded position and message.
+
+## Expected tokens
+
+[The expectation proof](../tests/DiagnosticExpect.bend) covers the branch
+of `parse_expect` where `parse_accept` returns false. The caller saves
+`c.at` before testing the requested 64-bit kind. A pending half of
+`>>` supplies `T_GT` (40) in place of the cached byte. The check uses
+the captured `parse_kind` for both cases and includes the unselected
+consume loop in the encoding of the original caller.
+
+[The source check](../tests/diagnostic_expect.py) verifies the snapshot,
+negation, bindings and return against the checked IR. The selected Wasm
+path supplies the same program, cursor and dynamic message to the
+`parse_error` proof. Its cursor conditions and layout assumptions apply.
+
+- When reporting is suppressed, `suppressed` resumes the caller with
+  the failure flag set and proves that the final instructions return the
+  saved index. On a tentative parse, `early` proves this result directly
+  for the entire optimized body, including the real `parse_error` call
+  and return. A required read of a missing row gives `trapped`.
+- When reporting is required, [the handoff](../tests/DiagnosticExpectLink.bend)
+  reaches the same recorder under the message, position, frame and
+  capacity conditions below. The return instructions preserve any state
+  passed back on a normal void return. This step does not establish a
+  return from the recorder to the parser in shared linear memory.
+
+[The non-tentative stops](../tests/DiagnosticExpectStop.bend) also run
+the whole caller when the signed index is below the logical end. They
+check the parameter slots that `W.enter` writes in reverse order,
+the store to `failed` and the token check in the callee.
+
+- A physical EOF row with the low bit of its flags set prevents a
+  report. The whole execution then returns the old index. The proof
+  checks that the result agrees with the resumed caller above.
+- An absent row traps on the first unsigned check after the store.
+  The proof links that trap to the invalid outcome at the call boundary.
+
+The reporting proof still composes execution fragments at the call
+boundary. The compiler plan remains unchanged.
+
+[The matching branch](../tests/DiagnosticMatch.bend) executes the entire
+optimized `parse_expect` when the expected kind matches and the next
+row satisfies the [fast-path conditions](../tests/DiagnosticAccept.bend).
+The incremented 64-bit index must be below `c.end` in signed order,
+within the physical slice in unsigned order and point to a kind other
+than `T_INVALID` (255). The proof checks that the cursor advances,
+clears the pending half, caches that byte and preserves `failed`.
+The guard skips the diagnostic call and the caller returns the index it
+saved before the match.
+
+[The other successor cases](../tests/DiagnosticExpectEdges.bend) keep
+the caller's snapshot in local 7 and the inlined `parse_next` snapshot
+in local 5. A successor below the signed limit but outside the physical
+slice traps in the complete optimized body. A separate lemma stops at
+the last successful store. The index has advanced, the half-angle flag
+is clear and the cached kind is unchanged.
+
+[The refresh proof](../tests/DiagnosticExpectRefresh.bend) covers a
+successor at or beyond the signed limit. The old index remains in the
+cursor and must be tested separately.
+
+- If the old index also reaches the limit, the code stores EOF without
+  reading any token. If it is below the limit but the row is absent,
+  the read traps. Both proofs run the original body without a loop budget.
+- For a present last row the proof runs `W.budgeted` on the complete
+  caller with one loop visit. It checks both exit branches and publishes
+  the byte read from the old row, including a final 255. No backedge
+  is taken.
+
+Both returning paths check the return from `parse_next` and the final
+return of the caller's saved index.
+
+[A scan](../tests/DiagnosticExpectRetry.bend) starts when the successor
+is readable and has kind 255. This is the other inlined copy of
+`parse_refresh`. It reuses the [angle proof's scan](../tests/DiagnosticRetry.bend)
+but checks the local slots, both saved indices and the two final stores
+against this caller. The result publishes either the first non-invalid
+kind or the last invalid kind allowed by the signed end. If another
+read is allowed but the next physical row is missing,
+[the failing iteration](../tests/DiagnosticExpectShort.bend) traps
+before publication. The runtime tests check that the first invalid index
+and byte are still in the cursor on that failure.
+
+These two theorems use `W.budgeted` on the complete caller. For any
+finite number of successful backedges they provide one additional visit
+for the exit test or failed bounds check. They require a witness of the
+corresponding row conditions for that scan. They do not prove termination
+of an arbitrary unbudgeted loop.
+
+The tests reject 20 edits of the checked source, 76 edits to the
+encoded instructions and 64 changed proof inputs. The controls include
+returning the incremented index instead of the snapshot, clearing the
+wrong field and writing to `tentative` in place of the callee's write
+to `failed`. Runtime matches include advancing from −1 to 0 without
+reading the old row, a wrapping successor and empty or short slices.
+Mismatches vary the high bits of the physical EOF flags independently
+of the low bit and the cached kind.
 
 ## Namespace errors
 
@@ -594,7 +692,7 @@ remain. All visited frames must be in bounds.
 
 The `repeated` theorems use this induction at the `diagnose`, `cg_fail`,
 `cc_fail`, serial `cg_body_fail` and reporting `parse_error`,
-`parse_ns_error` and `parse_angle_end` handoffs.
+`parse_ns_error`, `parse_angle_end` and `parse_expect` handoffs.
 They include the formatter's ordinary input requirements and the
 recorder's position and capacity conditions. Multiple emissions remain
 outside these theorems.

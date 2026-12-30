@@ -18,6 +18,7 @@ import diagnostic_body as body_caller
 import diagnostic_parser as parser
 import diagnostic_ns as namespace
 import diagnostic_angle as angle
+import diagnostic_expect as expectation
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -560,11 +561,15 @@ def roots(folder, module):
     angle_root = root("parse_angle_end")
     kind = angle.origin(ir, printer, angle_root, root("parse_accept"), root("parse_kind"), entry,
                         root("parse_next"), root("parse_refresh"))
+    expect_root = root("parse_expect")
+    expectation.origin(printer, expect_root, root("parse_accept"), entry)
     return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
-            location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind))
+            location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind),
+            indices[expect_root])
 
 
-def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index, ns_index, angle_index):
+def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index,
+           ns_index, angle_index, expect_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -602,10 +607,11 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     parser_body, parser_entry = parser.quoted(module, parse_index, outer, bodies, linked)
     ns_body, ns_entry = namespace.quoted(module, ns_index, parse_index, bodies, linked)
     angle_body, angle_entry = angle.quoted(module, angle_index, parse_index, bodies, linked)
+    expect_body, expect_entry = expectation.quoted(module, expect_index, parse_index, bodies, linked)
     target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
                        note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
-                       namespace=ns_entry, angle=angle_entry)
-    return code + extra + extra_body + parser_body + ns_body + angle_body, target_info
+                       namespace=ns_entry, angle=angle_entry, expectation=expect_entry)
+    return code + extra + extra_body + parser_body + ns_body + angle_body + expect_body, target_info
 
 
 def image_slots(images, ls):
@@ -675,6 +681,11 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticNames.bend", ROOT / "tests/DiagnosticQuote.bend",
                  ROOT / "tests/DiagnosticValue.bend",
                  ROOT / "tests/DiagnosticAngle.bend", ROOT / "tests/DiagnosticAngleLink.bend",
+                 ROOT / "tests/DiagnosticExpect.bend", ROOT / "tests/DiagnosticExpectLink.bend",
+                 ROOT / "tests/DiagnosticMatch.bend",
+                 ROOT / "tests/DiagnosticExpectEdges.bend", ROOT / "tests/DiagnosticExpectRefresh.bend",
+                 ROOT / "tests/DiagnosticExpectStop.bend",
+                 ROOT / "tests/DiagnosticExpectRetry.bend", ROOT / "tests/DiagnosticExpectShort.bend",
                  ROOT / "tests/DiagnosticAccept.bend", ROOT / "tests/DiagnosticRefresh.bend",
                  ROOT / "tests/DiagnosticAdvanceTrap.bend", ROOT / "tests/DiagnosticLast.bend",
                  ROOT / "tests/DiagnosticLastTrap.bend",
@@ -696,6 +707,12 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
         "import ./Target.bend as T", "import ./CallerTarget.bend as T"))
     (work / "LocationTarget.bend").write_text(location_target(formatter, images))
     (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticAngleLink.bend as F\n"
+                                     "import ./DiagnosticExpectLink.bend as D\n"
+                                     "import ./DiagnosticMatch.bend as M\n"
+                                     "import ./DiagnosticExpectRefresh.bend as G\n"
+                                     "import ./DiagnosticExpectStop.bend as O\n"
+                                     "import ./DiagnosticExpectRetry.bend as I\n"
+                                     "import ./DiagnosticExpectShort.bend as Z\n"
                                      "import ./DiagnosticAccept.bend as A\n"
                                      "import ./DiagnosticRefresh.bend as E\n"
                                      "import ./DiagnosticAdvanceTrap.bend as R\n"
@@ -740,6 +757,7 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
     parser.audit(terms, book, raw, parse, entry)
     namespace.audit(terms, book, raw, entry)
     angle.audit(terms, book, raw, entry)
+    expectation.audit(terms, book, raw, entry)
     failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
@@ -782,8 +800,9 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
                 "DiagnosticRepeat_3a_cleared", "DiagnosticRevisit_3a_resumed", "DiagnosticFirstNote_3a_selected",
                 "DiagnosticValue_3a_identified", "DiagnosticSpelling_3a_rendered", "Record_3a_recorded"}
     for caller_name in ("DiagnosticPositive", "DiagnosticFailure", "DiagnosticBody", "DiagnosticParserLink",
-                        "DiagnosticNamespaceLink", "DiagnosticAngleLink"):
-        handoff = "connected" if caller_name in {"DiagnosticNamespaceLink", "DiagnosticAngleLink"} else "entered"
+                        "DiagnosticNamespaceLink", "DiagnosticAngleLink", "DiagnosticExpectLink"):
+        handoff = "connected" if caller_name in {
+            "DiagnosticNamespaceLink", "DiagnosticAngleLink", "DiagnosticExpectLink"} else "entered"
         assert one_note | {caller_name + "_3a_" + handoff} <= reached(terms, [caller_name + "_3a_repeated"])
     assert "DiagnosticBoundary_3a_seven" in terms
     assert {"DiagnosticBoundary_3a_limit", "DiagnosticBoundary_3a_eight", "DiagnosticBoundary_3a_handed",
@@ -800,11 +819,12 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind):
                      } <= reached(terms, ["DiagnosticRun_3a_diagnosed"])
     for caller_name, link in (("Run", "Positive_3a_entered"), ("Failure", "Failure_3a_entered"),
                               ("Body", "Body_3a_entered"), ("ParserLink", "ParserLink_3a_entered"),
-                              ("NamespaceLink", "NamespaceLink_3a_connected"), ("AngleLink", "AngleLink_3a_connected")):
+                              ("NamespaceLink", "NamespaceLink_3a_connected"), ("AngleLink", "AngleLink_3a_connected"),
+                              ("ExpectLink", "ExpectLink_3a_connected")):
         chain = reached(terms, ["Diagnostic" + caller_name + "_3a_interleaved"])
         assert visits | {"DiagnosticRun_3a_mixed", "Diagnostic" + link,
                          "DiagnosticPositive_3a_entered", "DiagnosticCall_3a_passed"} <= chain
-        if caller_name in ("NamespaceLink", "AngleLink"):
+        if caller_name in ("NamespaceLink", "AngleLink", "ExpectLink"):
             assert "DiagnosticParserLink_3a_interleaved" in chain
     # Reaching these from the first note alone would miss regressions
     # that reset later labels to the unnamed fallback.
@@ -1129,6 +1149,7 @@ def reject_changes(work, book, raw, root, index, callee):
     parser.reject_steps(proof, baseline, reject)
     namespace.reject_steps(proof, baseline, reject)
     angle.reject_steps(proof, baseline, reject)
+    expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
     after_note = {"unused": "previous", "read_token": "copied", "same_place": "compared"}
@@ -1176,13 +1197,14 @@ def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     module = layout(raw)
     (index, callee, outer, formatter, origin, location, failures,
-     (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind)) = roots(folder, module)
+     (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
-                         caller_index, parse_index, ns_index, angle_index)
+                         caller_index, parse_index, ns_index, angle_index, expect_index)
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
-                    *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index)],
+                    *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
+                    str(expect_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
@@ -1195,7 +1217,12 @@ def check(folder):
         reject_changes(work, book, raw, entry, index, callee)
     print("parse_angle_end checked on split, fast acceptance, EOF, last-token and invalid-run refresh,",
           "bad current row, bad successor, short reload and reporting paths")
-    print("parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
+    print("parse_expect checked on a match with a valid in-bounds successor")
+    print("parse_expect checked on successor and current-row traps, EOF and last-token refresh")
+    print("parse_expect checked on scans of invalid tokens and short refresh slices")
+    print("parse_expect checked on mismatch through suppression, bad read and diagnostic handoff")
+    print("parse_expect tentative, fatal EOF and missing-row mismatches checked on the complete caller and parse_error")
+    print("parse_expect and parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
     print("checked through recording at nonpositive depth,")
     print("with skipped sites or one note, including mixed skips and repeated call tokens")
