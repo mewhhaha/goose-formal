@@ -996,6 +996,17 @@ A loop over `0..n`, with n a constant from 1 to 16, is captured trip by
 trip if its body only assigns to locals. [`float_bits`](../examples/floats/bits)
 uses both to return the bits of an f64 as an i64.
 
+### Large multipliers in signed products
+
+A large immediate on the right of a signed 64-bit product can arrive as
+a list of bits. The [source interpreter](../src/Semantics.bend) keeps
+that list compact until the other operand is known. A zero multiplicand
+always fits. For every other input, the same signed overflow test runs
+on the value of the bits. The [product law](../src/Product.bend)
+proves equality with an ordinary word operand for the overflow test,
+the checked product and the wrapping product. The refinement proof
+relates successful source results to their wrapping counterparts.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result

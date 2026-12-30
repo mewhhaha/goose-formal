@@ -952,6 +952,34 @@ class Search:
         self.used_guards.add("decimal")
         return f"Digit.{method}(Digit.{kind}{{}}, {x.pretty()}{extra})"
 
+    def returned_slice(self, value):
+        """Recognize the two bounds checks around an offset and a returned length."""
+        good, bit = ".Semantics_3a_Good", ".Semantics_3a_Bit"
+        fault = Term(".Semantics_3a_Fault")
+        for before in terms(value):
+            if before.name != "Semantics_3a_choose" or before.args[1] != fault:
+                continue
+            guard, _, result = before.args
+            if guard.name != good or guard.args[0].name != bit:
+                continue
+            bad = guard.args[0].args[0]
+            if bad.name != "Bool.or" or not all(t.name == "Wasm_3a_greater" for t in bad.args):
+                continue
+            (start, stop), (end, size) = (t.args for t in bad.args)
+            if stop != end or size.name != "Semantics_3a_count":
+                continue
+            xs = size.args[0]
+            length = Term("Semantics_3a_difference", (Term("#", (64,)), stop, start))
+            check = Term("Cmp.is__le", (Term("Nat.cmp", (Term("Nat.add", (start, length)), size)),))
+            answer = Term(good, (Term(".Semantics_3a_View", (start, length, xs)),))
+            if result != Term("Semantics_3a_choose", (Term(good, (Term(bit, (check,)),)), answer, fault)):
+                continue
+            whole = Term(".Semantics_3a_View", (Term("#", (0,)), size, xs))
+            pair = Term(".Semantics_3a_Pair", tuple(Term(".Semantics_3a_Word", (i,)) for i in (start, stop)))
+            after = self.simplify(Term("Semantics_3a_subview", (whole, pair)))
+            args = ", ".join(self.render(t) for t in (xs, start, stop))
+            return before, after, f"Equal.sym(S.Value, {self.render(before)}, {self.render(after)}, Sl.returned({args}))"
+
     def unsigned_shortcuts(self, compiled, source):
         # The optimizer uses unsigned instructions below a signed
         # lower-bound check. Keep the low branch unchanged. On the high
@@ -1028,6 +1056,12 @@ class Search:
                 steps.append(f"%{lemma} : {motive}")
                 data = tuple(self.simplify(replace(t, before, Term(".False"))) for t in data)
             if goal == "Target.execution":
+                while view := self.returned_slice(data[0]):
+                    before, after, lemma = view
+                    self.used_guards.add("view")
+                    motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
+                    steps.append(f"%{lemma} : {motive}")
+                    data = tuple(self.simplify(replace(t, before, after)) for t in data)
                 for before, after, lemma in self.unsigned_shortcuts(*data):
                     self.used_guards.add("unsigned")
                     motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
@@ -1762,6 +1796,7 @@ LEMMAS = {
     "edit": "import ./RowEdit.bend as E\n",
     "appended": "import ./Appended.bend as Appended\n",
     "bytes": "import ./Parts.bend as Parts\n",
+    "view": "import ./ReturnedSlice.bend as Sl\n",
     "constant": "import ./ConstantCall.bend as Constant\n",
 }
 

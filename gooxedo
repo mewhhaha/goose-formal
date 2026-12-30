@@ -318,7 +318,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
                      "ArrayRefCode.bend", "ArrayRefQuery.bend", "ArrayRefRun.bend", "ArrayRefMachine.bend",
-                     "DecimalCounter.bend", "CounterCall.bend",
+                     "DecimalCounter.bend", "CounterCall.bend", "ReturnedSlice.bend",
                      "LocationAppend.bend", "LocationCases.bend", "LocationCode.bend", "LocationDigits.bend", "LocationEntry.bend", "LocationExact.bend", "LocationFuel.bend",
                      "LocationKnown.bend", "LocationLine.bend", "LocationLoop.bend", "LocationNumber.bend", "LocationPath.bend", "LocationRest.bend", "LocationSign.bend",
                      "LocationSource.bend", "LocationText.bend", "LocationTotal.bend", "LocationTree.bend", "LocationTrip.bend", "LocationWrite.bend",

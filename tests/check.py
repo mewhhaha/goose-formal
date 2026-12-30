@@ -1789,6 +1789,10 @@ def compiler_runtime(name, folder):
         import cycle_destination
         cycle_destination.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "cg_capture_pair_slot":
+        import pair_slots
+        pair_slots.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "life_class_frame":
         import class_frames
         class_frames.check(folder)
@@ -1862,6 +1866,9 @@ def compiler_runtime(name, folder):
         elif name == "life_nearest_recursive_slow":
             import nearest_frames
             nearest_frames.check(folder)
+        elif name == "cc_split_source_path":
+            import source_path
+            source_path.check(folder)
         elif name == "location_token":
             import location_lookup
             location_lookup.check(folder)

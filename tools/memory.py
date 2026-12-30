@@ -74,6 +74,7 @@ LARGE = {
     "life_cycle_destination": 5,
     "cc_compiler_parallel_used": 4,
     "life_holds": 6,
+    "format_token_location": 6,
     "cg_index_simple_local": 4,
     "cg_hoist_find": 4,
     "operation_variant_arm": 4,

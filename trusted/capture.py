@@ -14210,7 +14210,11 @@ class Projection(KnownCalls, GeneralLoops):
             low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+"
+            # When a record query returns a byte slice, the compiled result
+            # carries an offset and a length. It tests the wrapped endpoint.
+            fn = self.functions[self.active[-1]]
+            returns_view = fn["results"] == [12] and 0 in record_positions(fn)
+            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+" and not returns_view
                     and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1

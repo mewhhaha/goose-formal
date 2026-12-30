@@ -2314,12 +2314,32 @@ def by_power(mul: Bool,op: Op,policy: Policy,x: Nat,bits: Nat) -> Value:
       arithmetic(op,policy,x,factor(x,bits))
     case False{}: threshold(op,False{},bits,x)
 
+# Keep the immediate compact until the multiplicand is known. The zero
+# case follows the first branch of product_fits_at for every multiplier.
+def literal_fits(x: Nat, bits: List<&2,Bool>) -> Bool:
+  match x:
+    case 0n: True{}
+    case 1n+i: product_fits(1n+i,B.value(bits))
+
+def checked_product(op: Op) -> Maybe<&2,Bool>:
+  match op:
+    case SignedMul{check}: Some{check}
+    case _: None{}
+
+def by_bits(test: Maybe<&2,Bool>, op: Op, policy: Policy, +x: Nat, +bits: List<&2,Bool>) -> Value:
+  match test:
+    case Some{check}:
+      decide(check,policy,literal_fits(x,bits),by_literal(64n,x,bits))
+    case None{}:
+      with_flags(op,x,bits)
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
       arithmetic(op, policy, a, y)
     case Good{Flags{bits}}:
-      with_flags(op,a,bits)
+      +op = op
+      by_bits(checked_product(op),op,policy,a,bits)
     case Good{Power{bits}}:
       +op = op
       by_power(product(op),op,policy,a,bits)

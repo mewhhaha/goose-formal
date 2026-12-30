@@ -21,6 +21,15 @@ def factor(+x: Nat,+bits: Nat) ->
     case 0n: ({==},{==})
     case 1n++i: same_factor(1n+i,Z.weight(bits),S.factor(1n+i,bits),{==})
 
+# A checked large literal on the right has the same value and overflow
+# check as the ordinary signed product, for both evaluation policies.
+def literal(+check: Bool, +policy: S.Policy, x: Nat, +bits: List<&2,Bool>) ->
+  {S.binary(S.SignedMul{check},policy,S.word(x),S.Good{S.Flags{bits}}) ==
+   S.binary(S.SignedMul{check},policy,S.word(x),S.word(B.value(bits))) : S.Value}:
+  match x:
+    case 0n: {==}
+    case 1n+i: {==}
+
 # A left shift is a product by a power of two with the high bits
 # discarded. For Wasm i64.shl the exponent is the low six count bits.
 law shifted:

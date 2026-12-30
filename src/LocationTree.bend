@@ -7,6 +7,7 @@ import ./LocationCases.bend as X
 import ./LocationKnown.bend as Kn
 import ./LocationLine.bend as Li
 import ./LocationPath.bend as P
+import ./ReturnedSlice.bend as Sl
 import ./LocationRest.bend as K
 import ./LocationSource.bend as Src
 import ./LocationTrip.bend as Q
@@ -135,7 +136,7 @@ def Known(+u: Bool,+v: Bool,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+r: List<&2,
 
 def fits(+text: List<&2,Nat>,+a: Nat,+b: Nat,+eu: {Nat.is_le(a,Kn.end(a,b)) == True{} : Bool},+ev: {Nat.is_le(Kn.end(a,b),S.count(text)) == True{} : Bool}) ->
   {Nat.is_le(Nat.add(a,Nat.sub(Kn.end(a,b),a)),S.count(text)) == True{} : Bool}:
-  %P.exact(a,Kn.end(a,b),P.truth(Nat.is_le(a,Kn.end(a,b)),eu)) : {Nat.is_le(Nat.add(a,_),S.count(text)) == True{} : Bool}
+  %Sl.exact(a,Kn.end(a,b),Sl.truth(Nat.is_le(a,Kn.end(a,b)),eu)) : {Nat.is_le(Nat.add(a,_),S.count(text)) == True{} : Bool}
   P.ends(text,a,b,eu,ev)
 
 def runs(+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+r: List<&2,Nat>,+q: List<&2,Nat>,+m: Nat,+ys: List<&2,Nat>) ->

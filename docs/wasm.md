@@ -920,6 +920,14 @@ Wasm. A mathematical sum would make the comparison false for sums from
 2^64 on. The bounds count as signed if the function has a loop over a
 signed range, which may stand inside a branch or a block.
 
+For a query whose first argument is a projected record and whose sole
+result is a byte slice, a sum at the upper bound also uses signed i64
+arithmetic. The Wasm comparison checks the wrapped endpoint even for
+inputs outside the entry condition. [ReturnedSlice](../src/ReturnedSlice.bend)
+proves that the two bounds checks and the returned offset and length
+give the same answer as the slice operation. Its ordered difference
+lemmas also serve the location formatter.
+
 The proof runs the loop for a variable number of visits.
 [LocationLoop](../src/LocationLoop.bend) covers one visit,
 [LocationFuel](../src/LocationFuel.bend) shows that more visits than bytes

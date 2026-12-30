@@ -1961,6 +1961,21 @@ distinguishes a node that ends the walk from a missing node. The
 [closed cases](../tests/checkfree.py) exercise the independent limit
 on visits imposed by the size of the node table.
 
+### A pair of capture keys
+
+The [capture lookup](../examples/loops/cg_capture_pair_slot.json) multiplies
+the function and symbol by 1,000,003 and 16,777,619. Both products must
+fit in a signed 64-bit word. Their bitwise XOR, masked by the number of
+slots minus one, supplies the first index. A nonpositive slot ends the
+search. A positive slot is a one-based index into the capture rows.
+
+The condition follows the same probes as the body. It checks each slot
+and each capture row that the search reads. The first matching pair
+ends the walk, even in a full table. On a mismatch, adding one must
+be safe and the mask applies again. An empty table is refused. A cycle
+without a match or a free slot exhausts the walk's budget. No condition
+is imposed on unvisited rows.
+
 ### A search of hash slots
 
 `["probe", slots, rows, column, key, start, free, found]` follows open
@@ -3395,6 +3410,19 @@ on the cursor it actually passes. `parse_accept` checks both that nested
 call and the call to `parse_next` on a match. The
 [cursor tests](../tests/parse_entries.py) check the guard, the result
 and the entire projected cursor.
+
+### Reading a source path
+
+[`cc_split_source_path`](../examples/known/cc_split_source_path.json)
+returns the empty string for a negative or past-end token or a past-end
+source ID. These branches need no valid path. On the other branch the
+token and its source must be in bounds. The signed i64 addition of
+`path_start` and `path_len` must succeed, and the interval must lie
+inside the program text. An empty path can start at the end of the text.
+
+The compiled result carries an offset and a length. The
+[tests](../tests/source_path.py) check the offset, the length and the
+backing text, including a zero-length slice of a nonempty buffer.
 
 ### Locating a library token
 

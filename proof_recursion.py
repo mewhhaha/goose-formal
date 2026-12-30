@@ -46,7 +46,7 @@ COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32", "Semantics_3a_
 TESTS = (
     "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Signed_3a_fits", "Semantics_3a_safe", "Semantics_3a_product__fits",
     "Semantics_3a_negative__equal", "Semantics_3a_bound__safe", "Semantics_3a_walked",
-    "Semantics_3a_toured",
+    "Semantics_3a_toured", "Semantics_3a_literal__fits",
 )
 RUN = "Wasm_3a_dispatch__by."
 # The types of terms that several goals may share as a definition.
