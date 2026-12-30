@@ -204,6 +204,8 @@ def check(folder):
     reject_body_uses(folder, 91)
     examples(ClosedBook((folder / "Proof.bendtt").read_text()))
     # Execution is unconditional, including the field scan past a class-one size.
+    # The first execution lemma matches the complete instruction list.
+    # Each edit already fails there, before the loop induction.
     reject_wasm(folder, receipt, [
         ("return true for reserved cache bits", "200341024621020c01", "200341034621020c01"),
         ("leave the cursor stale", "21050240200941c000", "21060240200941c000"),
@@ -211,4 +213,4 @@ def check(folder):
         ("retain the success flag on a rejected reference", "21072008240b0c04", "21062008240b0c04"),
         ("return before the memo update", "21072008240b0c03", "22072008240b0f00"),
         ("clear the new memo bits", "2004410674722104", "2004410674712104"),
-    ], goal="runs*")
+    ], goal="runs_start*")
