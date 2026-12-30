@@ -327,6 +327,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
                      "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
+                     "LifetimeWords.bend", "LifetimeBranches.bend",
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",

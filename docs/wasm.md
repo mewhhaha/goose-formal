@@ -299,6 +299,16 @@ XOR on words of any positive width.
 The theorem concerns this one update, including the final logical
 shift. Neither proof makes a claim about collision resistance.
 
+[`life_alt_hash_step`](../examples/lifetimes/alternative/LAWS.bend)
+packs a lifetime alternative into three words. The first pairs the root
+and origin, the second pairs the target and bound, and the third puts
+the exact, slot-read and byte-view flags above the component. The proof
+covers all eight flag combinations and any incoming accumulator.
+[`life_atom_hash`](../examples/lifetimes/atom/LAWS.bend) starts with
+the fixed seed, applies this update and finishes the result. Its law
+also proves the final word lies below 2^63. Both backend proofs check
+the packed loads and branches against the optimized code.
+
 [Mix.from_seed](../src/Mix.bend) proves that a sequence of one or more
 hash steps followed by a single right shift fits the signed range.
 The [two-component hash](../examples/buckets/mix) starts with

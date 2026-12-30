@@ -47,6 +47,29 @@ def asked(+b: Bool, +e: Bool, on: Rec.Yes(e), ok: Rec.Yes(Rec.unless(b,Bool.not(
 """
 
 
+SCANS = """
+def decided_after(+b: Bool,+test: S.Value,+yes: S.Value,+x: S.Value,+y: S.Value,
+                  tail: {x == decide(b,y,x) : S.Value}) ->
+  {S.choose(test,yes,x) == decide(b,S.choose(test,yes,y),S.choose(test,yes,x)) : S.Value}:
+  match b:
+    case True{}:
+      %tail : {S.choose(test,yes,x) == S.choose(test,yes,_) : S.Value}
+      {==}
+    case False{}: {==}
+
+# The checked program, its entry walk and the original program take a
+# round together. Reduce each before comparing their answers.
+def decided_sides(+a: S.Value, +b: S.Value, +c: S.Value, +x: S.Value, +y: S.Value, +z: S.Value,
+                  plain: {a == x : S.Value}, entry: {b == y : S.Value}, checked: {c == z : S.Value},
+                  rest: {x == decide(flag(y),z,x) : S.Value}) ->
+  {a == decide(flag(b),c,a) : S.Value}:
+  %Equal.sym(S.Value,a,x,plain) : {_ == decide(flag(b),c,_) : S.Value}
+  %Equal.sym(S.Value,b,y,entry) : {x == decide(flag(_),c,x) : S.Value}
+  %Equal.sym(S.Value,c,z,checked) : {x == decide(flag(y),_,x) : S.Value}
+  rest
+"""
+
+
 # A caller and the function it calls may rely on the same scan. Each
 # obligation starts with the original fuel, even when both scans run.
 NESTED = """

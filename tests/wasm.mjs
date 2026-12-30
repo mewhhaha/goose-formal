@@ -33,7 +33,8 @@ import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { rowSlices } from "./row_slices.mjs";
 import { classOrdinal } from "./record_slices.mjs";
-import { decodeRoot } from "./stored_records.mjs";
+import { compareIsland } from "./island_compare.mjs";
+import { decodeRoot, decodeSet } from "./stored_records.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
@@ -1275,8 +1276,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_isl_cmp_fn") {
+  compareIsland(name, call, programTables);
 } else if (name === "life_isl_enc_cls_ord") {
   classOrdinal(name, call, programTables);
+} else if (name === "life_isl_can_decode_set") {
+  decodeSet(name, call, programTables, signature.projected);
 } else if (name === "life_isl_can_decode_root") {
   decodeRoot(name, call, programTables);
 } else if (name === "life_field_killed") {
@@ -4076,6 +4081,42 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
       assert(actual >= 0n && actual < count);
     }
   }
+} else if (name === "life_alt_hash_step" || name === "life_atom_hash") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const step = name === "life_alt_hash_step";
+  const edges = [0, -1, 1, -2147483648, 2147483647, -2, 0x12345678, -987654321];
+  let seed = 0x817cc1b7, checks = 0;
+  function next() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed | 0;
+  }
+  for (let i = 0; i < 256; i++) {
+    const p = bytes.length - (i % 2 ? 27 : 32);
+    const alt = bytes.subarray(p, p + 27);
+    alt.fill(0xa5);
+    for (const [j, offset] of [0, 4, 8, 12, 20].entries()) {
+      alt.writeInt32LE(i < 8 ? edges[(i + 3 * j) % 8] : next(), offset);
+    }
+    const h = step ? (i < 4 ? [0n, -1n, 1n << 63n, (1n << 63n) - 1n][i]
+      : BigInt(next()) << 32n | BigInt(next() >>> 0)) : 1469598103934665603n;
+    const x = BigInt.asUintN(64, (h ^ alt.readBigUInt64LE(0)) * 11400714819323198485n);
+    const y = BigInt.asUintN(64, (x ^ alt.readBigUInt64LE(8)) * 14029467366897019727n);
+    for (let mask = 0; mask < 8; mask++) {
+      for (let j = 0; j < 3; j++) alt[24 + j] = mask >> j & 1;
+      const z = y ^ BigInt(alt.readUInt32LE(20)) ^ (BigInt(mask) << 32n);
+      const mixed = BigInt.asUintN(64, (z ^ (z >> 29n)) * 1099511628211n);
+      const expected = step ? BigInt.asIntN(64, z) : (mixed ^ (mixed >> 31n)) >> 1n;
+      // Changing the unprojected field must leave both results alone.
+      for (const unused of [0, -1]) {
+        alt.writeInt32LE(unused, 16);
+        const before = Buffer.from(alt);
+        assert.equal(step ? call(h, p) : call(p), expected);
+        assert.deepEqual(alt, before);
+        checks++;
+      }
+    }
+  }
+  console.log(name, "matched", checks, "packed records");
 } else if (name === "life_alt_flags") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const p = bytes.length - 27;
