@@ -1858,6 +1858,9 @@ def compiler_runtime(name, folder):
         elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed"):
             import flow_entries
             flow_entries.check(folder)
+        elif name == "cc_flat_relative_image":
+            import flat_entries
+            flat_entries.check(folder)
         elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target"):
             import channel_entries
             channel_entries.check(folder)

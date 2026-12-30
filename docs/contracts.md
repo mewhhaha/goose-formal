@@ -1604,6 +1604,19 @@ that frame is at most 4096 bytes, the storage rank is checked on the
 table returned with the frame size. The call proof checks the condition
 of the inlined `cc_indirect` as well as those of the five known queries.
 
+The [flat relative image entry](../examples/known/cc_flat_relative_image.json)
+requires a type index in range and below 2³¹. A matching memo key and
+a nonzero pair of bits at offset 6 admit any kind. The pair 2 returns
+true, while 1 and 3 return false. A hit preserves the full program.
+On a miss a non-struct records false. A struct first requires the
+size rank on the original tables. If the size query returns a class
+other than one, the key must still be in range on the returned table.
+The caller then records false on that table. A stale key clears the
+old flags before setting the new pair. Class one reaches the field
+scan and remains outside this entry. The caller keeps all five layout
+helpers as known functions and checks the four memo calls against
+their own entries.
+
 The [tuple channel test](../examples/known/cc_tuple_channels.json)
 asks for a frame only for a tuple. A signed size above 4096 ends the
 query. For smaller answers, the first link and every component kind
@@ -2800,12 +2813,24 @@ on the raw `-O2` archive gave one Python projection, one Goose
 projection and one decoded target. All three are `cc_flat_relative_image`.
 Neither source reader projects any of the other seven.
 
-The [agreement plan](../examples/agreed.json) also lists a partial
-proof of this caller with five known callees. That proof covers the
-answers reached by the source. The binding test checks all 14 linked
-bodies and establishes when the checked rule gives an answer. It adds
-**zero new compiler receipts**. A full receipt needs a generated
-contract for the input check and a proof connecting it to that contract.
+The [compiler plan](../examples/compiler.json) checks this caller
+with five known layout helpers. The proof preserves every answer
+reached by the source across translation and compiled execution.
+It also proves that the caller gives an answer on every input admitted
+by its [entry](../examples/known/cc_flat_relative_image.json).
+The entry requires a valid key and admits memo hits and non-struct
+misses. A struct miss also requires the size rank on the original
+tables. The size query must leave the key in range on the updated
+table and return a class other than one.
+
+The [entry tests](../tests/flat_entries.py) compare the source and
+model on twelve class-one scans and check that the entry excludes
+each of them. The binding test covers the class-one scan too. It
+checks all 14 linked bodies on the raw archive and proves that
+the input check admits exactly the calls on which the checked rule
+gives an answer. A compiler receipt for the linked result still
+needs a generated contract and a proof connecting it to that input
+check.
 
 To repeat the projection count, use a raw directory with `Checked.json`,
 `Stats.json` and `Module.wasm` from the same optimized archive.
