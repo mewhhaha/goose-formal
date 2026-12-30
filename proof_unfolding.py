@@ -158,9 +158,11 @@ def calls_first(tree):
 class Shared:
     """Give repeated parts of a large generated proof names within their original scope."""
 
-    def __init__(self, name):
+    def __init__(self, name, *, closed=()):
         self.name = name
         self.parts = {}
+        self.closed = closed
+        self.visible = set()
 
     def record(self, text, kind, scope):
         # A printer can replace a whole loop body by its parameter.
@@ -174,6 +176,8 @@ class Shared:
         # Work from the outside in. An inner term also occurs in the
         # definitions already made, so name it before those definitions.
         for i, text in enumerate(sorted(self.parts, key=len, reverse=True)):
+            if text in self.visible:
+                continue
             kind, used = self.parts[text]
             name = f"{self.name}_scope{i}"
             head = ", ".join(f"+{x}: {t}" for x, t in used.items())

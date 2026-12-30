@@ -208,6 +208,41 @@ def check_source(folder):
     reject_ir(ir, root, edits, known=dict(original.order))
 
 
+def forwarded_landing(book):
+    # The helper returns one changed field. Its caller has a preceding
+    # field and a stack operand that neither result may overwrite.
+    def wasm(name, *args):
+        return wrap("Wasm_3a_" + name, *args)
+
+    def cells(value, tail):
+        return wasm("Cell", 16, wasm("Long", 3), wasm("Cell", 24, wasm("Long", value), tail))
+
+    def single(item):
+        return wrap("Con", item, wrap("Nil"))
+
+    tail = wasm("Cell", 32, wasm("Flag", wrap("True")), wasm("Unknown"))
+    stack = wasm("Push", wasm("Long", 77), wasm("EmptyStack"))
+    borrowed = wasm("Cell", 24, wasm("Long", 4), wasm("Unknown"))
+    updated = atom("Field", 5, atom("Word", 4), atom("EmptyRecord"))
+
+    def land(result):
+        value = book.invoke("Wasm_3a_land__whole", (result, cells(2, tail), single(24), single(0), stack))
+        return book.quote(value)
+
+    for scalar, value in (
+        (wasm("Flag", wrap("True")), bit(True)),
+        (wasm("Flag", wrap("False")), bit(False)),
+        (wasm("Long", 42), atom("Word", 42)),
+    ):
+        answer = book.invoke("Wasm_3a_procedure__result",
+                             (wasm("Push", scalar, wasm("EmptyStack")), borrowed, single(5)))
+        assert book.quote(answer) == book.quote(atom("Good", pair(value, updated)))
+        assert land(answer) == book.quote(wasm("Landed", cells(4, tail), wasm("Push", scalar, stack)))
+    assert land(atom("Good", updated)) == book.quote(wasm("Landed", cells(4, tail), stack))
+    assert land(atom("Fault")) == book.quote(wasm("NoLanding"))
+    assert land(atom("Good", pair(updated, updated))) == book.quote(wasm("NoLanding"))
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
@@ -221,7 +256,10 @@ def check(folder):
     assert {"calls", "execution", "total", "satisfiable"} <= receipt["checks"].keys()
     assert {rule["function"] for rule in receipt["contracts"]["calls"]} == calls
     check_source(folder)
-    examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
+    book = ClosedBook((folder / "Proof.bendtt").read_text())
+    if region:
+        forwarded_landing(book)
+    examples(book, name)
     changes = [
         ("skip the first non-builtin type", "200b420d53", "200b420e53"),
         ("classify variable arrays as fixed", "200a420151047f", "200a420051047f"),
