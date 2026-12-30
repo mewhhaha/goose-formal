@@ -149,6 +149,28 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     bytes[receiver + 72] = Number(tentative);
     bytes[receiver + 73] = Number(before);
   }
+  // A damaged old row fails inside record_diagnostic. Use a fresh
+  // instance for each abort, since no epilogue runs on these paths.
+  if (failure?.damage) {
+    const fault = new WebAssembly.Instance(module, imports).exports;
+    fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+    const copy = Buffer.from(fault.memory.buffer);
+    copy.set(bytes);
+    copy.writeUInt32LE(1, dest.header + 4);
+    copy.writeUInt32LE(dest.data + 64, dest.end);
+    const [offset, length] = failure.damage;
+    [0n, 5n, 7n, 2n, 2n, offset, length, 1n].forEach((x, i) =>
+      copy.writeBigInt64LE(x, dest.data + 8 * i));
+    if (failure.shortRow) copy.writeUInt32LE(copy.length - 63, dest.header);
+    const want = Buffer.from(copy.subarray(base));
+    want[receiver - base + 73] = 1;
+    assert.throws(() => fault.j(p, receiver, failure.request, slice(argument, message.length)),
+                  err => failure.shortRow ? err instanceof WebAssembly.RuntimeError : err === aborted);
+    assert.deepEqual([fault.s.value, fault.n.value], [frame + 232, channel + 1]);
+    assert(copy.subarray(base).equals(want), "damaged row changed persistent storage");
+    assert(copy.subarray(low, low + message.length).equals(message));
+    return;
+  }
   const expected = Buffer.from(bytes);
   const local = failure?.ns;
   if (local?.invalid) {
@@ -594,6 +616,15 @@ function retryEdges(take) {
     take(0n, [31, ...bad], { end: BigInt(n + 2), badReload: true });
   }
 }
+
+// A reversed interval, an interval past the end, wraparound and a
+// physically truncated row all fail after the parser store.
+for (const [offset, length, shortRow] of [[2n, -1n], [3n, 2n], [-1n, 2n], [0n, 0n, true]]) {
+  run(0n, binary, 0n, [], 0, false, -1n, {
+    fn: u, end: 1n, size: 1, cached: 40, kind: 1, request: 44n, damage: [offset, length], shortRow
+  });
+}
+console.log("parse_expect recorder traps on damaged rows", 4);
 
 // parse_expect snapshots c.at before the test. Compare all 64 bits
 // of the requested kind, including when a pending half masks the cache.
