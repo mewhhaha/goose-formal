@@ -1560,6 +1560,13 @@ condition at each call. The [result](../examples/lifetimes/reads-rehash/LAWS.ben
 follows both tables from the initial fill. It preserves the previous
 bucket head in the current row before publishing its index.
 
+A loop can keep a borrow while it changes a different record. The row
+must come from a direct field of an unwritten parameter. Both readers
+also check for assignments to this row type in the function and its
+callees. For example, `check_has_format_hooks` scans `Program.symbols`
+while updating the checker. The [reader tests](../tests/read_rehash.py)
+cover both argument orders and reject a borrow from the written record.
+
 The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
 exceeds twice the next list count. It copies the old slots to an empty
 local array, clears the table, fills it and scans the copy. A collision
@@ -1626,8 +1633,10 @@ of a loop are copies of one body, so the stack that a callee needs is that of
 one round. This relies on the module being valid Wasm, which the proof run
 checks first. A limit that is too small faults. The limit of a loop over a slice
 in a callee is given by the checked function: the length of its own slice
-parameter, or of the text that the slice is part of. A wrong choice loses a
-proof and cannot make one, so the capture may take it from any call.
+parameter, or of the text that the slice is part of. A helper can also
+pass on a fixed text. In that case the limit counts the bytes of the
+decoded literal and one last test. A wrong choice loses a proof and
+cannot make one, so the capture may take it from any call.
 
 The part `Reading` holds the record while nothing in it is written. The
 frame can then keep a copy of one row, as `for d in rows` makes it. A store to
@@ -3080,8 +3089,7 @@ has one, [`proof_guards.py`](../proof_guards.py) proves that each call
 meets the condition. It writes a value that asks only those conditions, in
 the order of the evaluation, and shows that the caller's condition gives
 an answer to all of them. Then the checked program and the source program
-agree, with the result of each loop as a variable. A call with a condition
-inside a loop still needs a manual proof. The plan proves
+agree, with the result of each loop as a variable. The plan proves
 [`cg_slot_at`](../examples/loops/cg_slot_at.json) this way.
 
 The limits of a callee's loops are taken before the caller's first round. If
@@ -3098,6 +3106,15 @@ in the machine plan and uses the literal slot for the source loop.
 The extracted program still reads the actual slice. The proofs
 check that the two computations agree and that the entry condition
 suffices to finish the scan.
+
+In [the format hook search](../examples/loops/check_has_format_hooks.json),
+`token_is` receives `"format"` inside the loop and forwards it to
+`same_bytes`. The generator proves the call condition at each eligible row
+by induction on the symbol scan. It keeps the inner loop count variable
+when proving agreement, then instantiates it with seven rounds. For
+totality it uses the checked end of the token and the length comparison
+to prove that each of the six byte reads is in bounds. The kernel checks
+both the count substitution and the byte bounds.
 
 The position in an element loop is an ordinary `i64` sum. In a function with
 such loops the Wasm rules don't take a sum for a position in the text of the

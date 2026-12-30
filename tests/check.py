@@ -1809,6 +1809,9 @@ def compiler_runtime(name, folder):
         if name in ("check_binding_at", "check_interval_at"):
             import counting_rows
             counting_rows.check(folder)
+        elif name == "check_has_format_hooks":
+            import format_hooks
+            format_hooks.check(folder)
         elif name in ("ws_restore_pre_cg_flags", "ws_apply_post_cg_flags"):
             import watch_flags
             watch_flags.check(folder)

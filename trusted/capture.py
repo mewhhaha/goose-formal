@@ -11205,6 +11205,10 @@ class Projection(KnownCalls, GeneralLoops):
     def is_scalar(self, ty):
         return ty in TYPES and ty != 12
 
+    def literal_length(self, n):
+        """Length in bytes after decoding a string passed to a loop."""
+        return len(output_bytes(self.record(n)["text"]))
+
     def is_bytes(self, ty):
         return ty in TYPES and ty == 12 or byte_view(row(self.types, ty))
 

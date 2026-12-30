@@ -23,6 +23,7 @@ import { daemonSock } from "./daemon_sock.mjs";
 import { readRehash } from "./read_rehash.mjs";
 import { listRehash } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
+import { formatHooks } from "./format_hooks.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1862,6 +1863,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   recordWriter(name, call, instance, signature, wasm);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
+} else if (name === "check_has_format_hooks") {
+  formatHooks(call, instance.exports, wasm);
 } else if (name === "driver_daemon_sock") {
   daemonSock(call, instance.exports.memory, {signature, wasm});
 } else if (name === "life_prep_ev") {

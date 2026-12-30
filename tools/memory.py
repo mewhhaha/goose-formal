@@ -22,6 +22,7 @@ USUAL = 3
 # largest process as `peak-kb`. Large scripts run BendTT separately.
 LARGE = {
     "cg_branch": 10,
+    "check_has_format_hooks": 9,
     "check_effect_remove": 6,
     "operation_reject_if": 10,
     "cg_mark_regions": 10,

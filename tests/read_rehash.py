@@ -51,6 +51,39 @@ def readers():
     }
     check_cases(HEADER, cases)
     print("Both readers rejected", len(cases) - 1, "changes to the sizing loop or row borrow")
+    separate_rows()
+
+
+def separate_rows():
+    """The row stays put when the cursor of another record advances."""
+    header = """struct Row { key: i64 }
+root struct Source { rows: Row[>..]& }
+root struct Cursor { at: i64, found: i64, rows: Row[>..]& }
+fn main() {}
+"""
+    body = """
+fn rebuild(s: Source&, c: Cursor&) -> i64 {
+    while c.at < s.rows.len {
+        let r: const Row& = s.rows[c.at];
+        c.at += 1;
+        c.found = r.key;
+    }
+    return c.found;
+}
+"""
+    wrong = "a row is borrowed beside a record that changes"
+    scan = body.replace("while c.at < s.rows.len", "for i in 0..s.rows.len").replace("s.rows[c.at]", "s.rows[i]")
+    clear = scan.replace("c.at += 1;", "c.rows.clear(); c.at += 1;")
+    check_cases(header, {
+        "first": (body, None),
+        "second": (body.replace("s: Source&, c: Cursor&", "c: Cursor&, s: const Source&"), None),
+        "same": (body.replace("s: Source&, ", "").replace("s.rows", "c.rows"), wrong),
+        "another": (body.replace("s.rows[c.at]", "c.rows[c.at]"), wrong),
+        "stored": (body.replace("c.at += 1;", "c.rows[c.at].key = 1; c.at += 1;"), None),
+        "separate": (clear, None),
+        "moved": (clear.replace("s: Source&, ", "").replace("s.rows", "c.rows"),
+                  "a row is borrowed from a table that changes"),
+    })
 
 
 def check_cases(header, cases):

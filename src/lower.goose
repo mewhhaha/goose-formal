@@ -58,7 +58,7 @@ root struct Work {
     first_version: i64 = -1,
     copied: i64 = -1, copied_item: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
-    root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false, initial_power: bool = false,
+    root: i64 = -1, loop_caller: i64 = -1, given_first: i64 = -1, initial_groups: bool = false, initial_power: bool = false,
     initial_magnitude: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
@@ -1127,6 +1127,23 @@ fn row_value(ir: IR, value: Node) -> i64 {
         return value.left;
     }
     return -1;
+}
+
+// A row borrowed from another record stays as it was if the procedure
+// never writes that parameter. Only accept a direct field of the owner.
+fn read_only_row(ir: IR, f: Node, n: Node, written: i64) -> bool {
+    if !const_row(ir, n.ty) || n.right < 0 { return false; }
+    let index = row_value(ir, ir.nodes[n.right]);
+    if index < 0 || ir.nodes[index].left < 0 { return false; }
+    var field = ir.nodes[ir.nodes[index].left];
+    if field.kind == N_UNARY && field.integer == 23 && field.left >= 0 { field = ir.nodes[field.left]; }
+    if field.kind != N_MEMBER || field.left < 0 { return false; }
+    let base = ir.nodes[field.left];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 { return false; }
+    let name = ir.nodes[base.left];
+    let slot = named_parameter(ir, f, name.symbol);
+    return name.kind == N_NAME && projected(ir, name.ty) && slot >= 0 && slot != written &&
+           !writes_parameter(ir, f, name.symbol) && !live_borrow(ir, f, n.ty);
 }
 
 // Whether a function, or one that it calls, assigns to a record of this
@@ -2340,8 +2357,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         // A live borrow holds the original index. Its bounds check must
         // happen here even if no later statement uses the reference.
         let named = n.kind != N_INDEX && live_borrow(ir, c.function, n.ty);
-        // Without its row, a name has no value in the model, and a proof would say nothing about what follows.
-        if named && drops_record(ir, c.function, ir.types[n.ty].element) { reject(ir, n, "a row is borrowed from a table that can lose it"); }
+        // A live index needs its row. A snapshot of a borrow must also
+        // stay valid if the owner is written. Another parameter can
+        // lose a row of this type without changing a read-only owner.
+        if ir.steps && n.kind != N_INDEX && drops_record(ir, c.function, ir.types[n.ty].element) &&
+           (named || slot < 0 || slot >= c.bindings.len || writes_parameter(ir, c.function, c.bindings[slot].symbol)) {
+            reject(ir, n, "a row is borrowed from a table that can lose it");
+        }
         let live = n.kind != N_INDEX && work.revising || named;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
@@ -11005,14 +11027,14 @@ fn is_parameter(ir: IR, f: Node, n: Node) -> bool {
 // round of the caller. Any choice is safe.
 fn bounding_slice(c: Context, base: Node, work: const Work&) -> Node {
     if work.given_first < 0 || base.kind != N_NAME || base.ty < 0 || !byte_slice(c.ir.types[base.ty]) { return base; }
-    let root = c.ir.nodes[work.root];
+    let caller = c.ir.nodes[work.loop_caller];
     var fixed = base;
     var found = false;
     var arg = work.given_first;
     var param = c.function.first;
     while arg >= 0 && param >= 0 {
         let p = c.ir.nodes[param];
-        if p.ty >= 0 && byte_slice(c.ir.types[p.ty]) && is_parameter(c.ir, root, c.ir.nodes[arg]) {
+        if p.ty >= 0 && byte_slice(c.ir.types[p.ty]) && is_parameter(c.ir, caller, c.ir.nodes[arg]) {
             if p.symbol == base.symbol { return base; }
             if !found { fixed = Node { kind: N_NAME, symbol: p.symbol, ty: p.ty, .. }; found = true; }
         }
@@ -11625,6 +11647,7 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
             var later = n.next;
             while later >= 0 {
                 if (loop_targets(ir, later, bs, work.written) & (1 << work.written)) != 0 {
+                    if read_only_row(ir, f, n, work.written) { break; }
                     let first = ir.nodes[n.next];
                     if later == n.next || first.kind != N_VARIABLE || first.ty < BOOL || first.ty > U64 ||
                        (first.flags & F_VAR) != 0 || has_effects(ir, n.next) || mentions(ir, first.next, n.symbol) {
@@ -15797,8 +15820,21 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         if ir.steps { for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } } }
         for s in given { if s.function == index { work.same_field = s.field; } }
         if work.general && index != root {
-            let call = call_of(ir, f.right, ir.nodes[index].symbol);
             work.root = root;
+            work.loop_caller = root;
+            var call = call_of(ir, f.right, ir.nodes[index].symbol);
+            if call < 0 {
+                // A helper can pass its own slice to a comparison. The
+                // nearest closing marker on the stack names that helper.
+                var at = stack.len;
+                while at > 0 {
+                    at -= 1;
+                    if stack[at] >= 0 { continue; }
+                    work.loop_caller = -1 - stack[at];
+                    call = call_of(ir, ir.nodes[work.loop_caller].right, ir.nodes[index].symbol);
+                    break;
+                }
+            }
             work.given_first = if call >= 0 { ir.nodes[call].first } else { -1 };
         }
         ordinal++;
