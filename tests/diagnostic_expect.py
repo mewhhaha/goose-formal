@@ -172,6 +172,15 @@ def audit(proof, book, raw, entry):
                     "DiagnosticExpectLink_3a_connected", "Record_3a_recorded"}
         assert common | required <= reached(proof, ["DiagnosticExpectLink_3a_" + law])
 
+    assert {"DiagnosticReturn_3a_stopped", "DiagnosticReturn_3a_wrong__frame"} <= proof.keys()
+    resumed = reached(proof, ["DiagnosticReturn_3a_resumed"])
+    assert common | {"DiagnosticExpectLink_3a_recorded", "DiagnosticReturn_3a_complete",
+                     "DiagnosticReturn_3a_total", "DiagnosticReturn_3a_released", "DiagnosticReturn_3a_closed",
+                     "DiagnosticParser_3a_passed", "Record_3a_recorded", "Record_3a_quit", "Write_3a_ended",
+                     "Target_3a_drop__channel", "Target_3a_restore", "CallerTarget_3a_close",
+                     "Target_3a_parser__return", "Target_3a_expect__return", "Target_3a_expect__result",
+                     "Wasm_3a_resume"} <= resumed
+
     accepted = reached(proof, ["DiagnosticMatch_3a_accepted"])
     assert split <= accepted
     assert {"DiagnosticMatch_3a_" + name for name in (
@@ -284,6 +293,19 @@ def audit(proof, book, raw, entry):
             assert str(exc) == "Wasm instructions differ from the BendTT encoding theorem", exc
         else:
             raise AssertionError(f"accepted edited parse_expect at {at}")
+
+
+def reject_returns(proof, baseline, reject):
+    # Recheck the execution law, independently of the shape checks on
+    # the epilogue. Both changes select an i32 local with a frame offset.
+    goal = "DiagnosticReturn_3a_released"
+    baseline(goal)
+    for name, old in (("drop__channel", 18), ("restore", 13)):
+        piece = "Target_3a_" + name
+        head = "(.Wasm_3a_Get, ("
+        before, after = head + kernel.nat(old) + ",", head + kernel.nat(17) + ","
+        assert proof[piece].count(before) == 1
+        reject(goal, piece, proof[piece].replace(before, after), "bad saved " + name)
 
 
 def reject_steps(proof, baseline, reject, parse):

@@ -366,9 +366,10 @@ path supplies the same program, cursor and dynamic message to the
   and return. A required read of a missing row gives `trapped`.
 - When reporting is required, [the handoff](../tests/DiagnosticExpectLink.bend)
   reaches the same recorder under the message, position, frame and
-  capacity conditions below. The return instructions preserve any state
-  passed back on a normal void return. This step does not establish a
-  return from the recorder to the parser in shared linear memory.
+  capacity conditions below. At nonpositive depth the
+  [return proof](../tests/DiagnosticReturn.bend) also follows the
+  report back to the saved index. Positive-depth paths still end at
+  the recording result.
 
 [The non-tentative stops](../tests/DiagnosticExpectStop.bend) also run
 the whole caller when the signed index is below the logical end. They
@@ -381,8 +382,53 @@ the store to `failed` and the token check in the callee.
 - An absent row traps on the first unsigned check after the store.
   The proof links that trap to the invalid outcome at the call boundary.
 
-The reporting proof still composes execution fragments at the call
-boundary. The compiler plan remains unchanged.
+### Returning from a report
+
+For a mismatch that forwards a report at signed depth at most zero,
+`DiagnosticReturn.complete` composes the checked fragments of
+`parse_expect → parse_error → diagnose → diagnose_at → record_diagnostic`.
+The parser's edited cursor stays suspended. Both recorder exits require
+an empty operand stack and restoration of the 128-byte frame in
+`Record.quit` or `Write.ended`. A broken recording has no continuation.
+The result keeps the complete recorder output beside the caller flow.
+
+`resumed` derives a normal return from input conditions. In addition
+to the existing position, table and capacity conditions, `ranges`
+checks that every old message interval is ordered, ends inside the
+buffer and fits when added without wraparound. This is sufficient
+even when an earlier match would skip a bad row. The theorem checks
+both saved channel writes and the 72-byte frame release, then uses
+the actual suspended locals to close the 32-byte frame on both token
+branches. The remaining parser instructions return the original index
+with the failure flag set, for both duplicate and fresh diagnostics.
+
+The Bend proof uses disjoint slots and relative frame bases. It still
+assumes the physical separation and space described above. Its local
+channel exit rule accepts the 72-byte frame and delegates the frame
+write to the interpreter. The existing text exit uses a 24-byte frame.
+The trusted kernel and compiler plan are unchanged.
+
+[The independent path check](../tests/diagnostic_memory.py) executes
+the linked instructions, including runtime helpers, in one byte-addressed
+memory. It checks an in-range token, both failed bounds and message
+lengths 0, 1, 5 and 17 at zero or negative depth. For each layout it
+leaves the message bytes and unspecified storage symbolic, appends,
+then calls again with a full destination.
+It checks each call's operands, globals and suspended frame bytes on
+return, the final cursor, row, message, headers and unchanged storage.
+An undecidable branch fails the check. Controls overlap the message
+output with a live frame and mutate five return operands. Separate
+native Wasm cases exercise bad old message ranges and a short physical
+row after the parser store.
+
+This bounded check is outside BendTT. A general linear-memory theorem
+would need a checked relation between slots and byte ranges, including
+non-wrapping address arithmetic, live frame separation, channel ownership
+and capacity. Calls would have to thread that memory through both writes
+and every return, preserving trap state. The current proof does not
+establish those conditions for arbitrary pointers.
+
+### Matching tokens
 
 [The matching branch](../tests/DiagnosticMatch.bend) executes the entire
 optimized `parse_expect` when the expected kind matches and the next
