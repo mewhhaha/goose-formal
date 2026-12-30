@@ -58,7 +58,7 @@ import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, fieldOrd, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive, setRefs } from "./pair_writes.mjs";
-import { decimal } from "./decimal_text.mjs";
+import { decimal, helperId } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { frameOwner } from "./frame_owner.mjs";
@@ -4253,6 +4253,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
   assert(yes > 0 && no > 0);
   console.log(name, {yes, no});
+} else if (name === "cc_parse_helper_id") {
+  helperId(call, instance.exports.memory);
 } else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {

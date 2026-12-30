@@ -123,6 +123,26 @@ def narrowed(+b: Nat, +low: {Cmp.is_lt(Nat.cmp(b,48n)) == False{} : Bool},
   %rebuilt(48n,b,low) : Digit(_)
   ten(Nat.sub(b,48n),offset(48n,b,low,top))
 
+# The optimized loop subtracts at 32 bits and masks to a byte.
+# Both comparisons must have succeeded on this very same load.
+def byte_value(v: S.Value) -> Nat:
+  match v:
+    case S.Good{S.Word{x}}: x
+    case _: 0n
+
+def masked(+b: Nat, +lo: Cmp, +hi: Cmp, low: {lo == Nat.cmp(b,48n) : Cmp}, high: {hi == Nat.cmp(b,57n) : Cmp},
+           lower: {Cmp.is_lt(lo) == False{} : Bool}, upper: {Cmp.is_gt(hi) == False{} : Bool}) ->
+  {S.difference(8n,b,48n) == E.digit(b) : Nat}:
+  +small : {Cmp.is_lt(Nat.cmp(b,48n)) == False{} : Bool} =
+    %low : {Cmp.is_lt(_) == False{} : Bool}
+    lower
+  +big : {Cmp.is_gt(Nat.cmp(b,57n)) == False{} : Bool} =
+    %high : {Cmp.is_gt(_) == False{} : Bool}
+    upper
+  %Equal.sym(S.Value,S.word(S.difference(8n,b,48n)),S.word(E.digit(b)),narrowed(b,small,big)) :
+    {byte_value(_) == E.digit(b) : Nat}
+  {==}
+
 def passed(+b: Nat, +low: Cmp, +top: Cmp, a: {Cmp.is_lt(low) == False{} : Bool}, c: {Cmp.is_gt(top) == False{} : Bool},
            f: {Nat.cmp(b,48n) == low : Cmp}, g: {Nat.cmp(b,57n) == top : Cmp}) -> Digit(b):
   narrowed(b,

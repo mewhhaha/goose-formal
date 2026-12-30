@@ -2544,8 +2544,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
               ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
-              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES && !signed_range(ir, c.function) {
-        // A successful offset addition must fit the leading slice.
+              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES && !signed_range(ir, c.function) &&
+              !(work.general && general_loop(ir, c.function)) {
+        // In the offset rule a successful addition must fit the leading slice.
+        // A general loop can instead build an integer greater than the slice length.
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');

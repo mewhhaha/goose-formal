@@ -2343,6 +2343,8 @@
   {"function": "cg_invert_comparison", "module": "codegen.goose", "proofs": "invert"},
   {"function": "cg_assignment_operator", "module": "codegen.goose", "proofs": "operator"},
   {"function": "cc_word_byte", "module": "codegen_c.goose", "proofs": "word"},
+  {"function": "cc_parse_helper_id", "module": "codegen_c.goose", "proofs": "loops/helper-id",
+   "contracts": "loops/helper-id/conditions.json", "general": true},
   {"function": "cc_split_word", "module": "codegen_c_split.goose", "proofs": "word"},
   {"function": "check_primitive_token", "module": "checker.goose", "proofs": "checker/token"},
   {"function": "gp_wtime_aot_emit", "module": "driver.goose", "proofs": "platform/aot"},

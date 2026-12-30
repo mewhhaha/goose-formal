@@ -3,14 +3,106 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_body_uses, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from loop_cases import seq
+from proof_terms import wrap
+from step_entries import outcome
+
+
+def helper_ids():
+    # Range checks that can be decided without a load, including negatives.
+    cap = 1 << 59
+    for start, end in [(0, 0), (1, 0), (-1, -1), (0, -1), (1 << 32, 0)]:
+        yield b"", start, end, cap, True, -1
+    for start, end in [(-1, 0), (1, 2), (1 << 32, 1 << 33), (0, 2)]:
+        yield b"9", start, end, 100, False, None
+    yield b".", 0, 2, 100, False, -1
+    yield b"4:", 0, 4, 25, False, 4
+    for c in b"09/.:_aAzZ\0\xff":
+        yield bytes([c]), 0, 1, 100, True, c - 48 if 48 <= c <= 57 else -1
+    for c in b"_aAzZ":
+        yield bytes([55, c]), 0, 2, 8, True, -1
+        yield bytes([55, c]), 0, 1, 8, True, 7
+    for c in b"+/:[@\\\x60{\0\xff":
+        yield bytes([55, c]), 0, 2, 8, True, 7
+    # The accumulator has its own bound. A single byte can encode nine.
+    for text, value in [(b"9", 9), (b"19", 19), (b"102", 102), (b"00017", 17)]:
+        for limit in [value - 1, value, value + 1, cap - 1, cap]:
+            yield b"!" + text + b".", 1, len(text) + 2, limit, limit < cap, value if value < limit else -1
+    for limit in [0, -1, -(1 << 63), 9, 10, 99]:
+        yield b"9928:", 0, 5, limit, True, -1
+
+
+def id_result(value):
+    if value is None:
+        return wrap("Semantics_3a_Fault")
+    if type(value) is bool:
+        atom = wrap("Semantics_3a_Bit", wrap(str(value)))
+    elif value == -1:
+        atom = wrap("Semantics_3a_Limit", wrap("True"), 0)
+    else:
+        atom = wrap("Semantics_3a_Word", value)
+    return wrap("Semantics_3a_Good", atom)
+
+
+def check_ids(book):
+    limit = sys.getrecursionlimit()
+    fuel, size = book.fuel, book.nodes
+    try:
+        sys.setrecursionlimit(max(limit, 20000))
+        for i, (text, start, end, cap, allowed, expected) in enumerate(helper_ids(), 1):
+            args = seq(list(text)), start % (1 << 64), end % (1 << 64), cap % (1 << 64)
+            for entry, wanted in (("Requires_3a_entry", allowed), ("Capture_3a_tree", expected),
+                                  ("Model_3a_run", expected)):
+                book.fuel, book.nodes = fuel, size
+                answer = book.quote(book.invoke(entry, args)) if entry == "Model_3a_run" else outcome(book, args, entry)
+                assert answer == book.quote(id_result(wanted)), (i, entry, answer.pretty(), wanted)
+    finally:
+        sys.setrecursionlimit(limit)
+        book.fuel, book.nodes = fuel, size
+    print("Checked", i, "entries, model and source results for cc_parse_helper_id")
 
 
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    if name == "cc_parse_helper_id":
+        assert "partial" not in receipt and {"total", "satisfiable", "execution"} <= receipt["checks"].keys()
+        reject_body_uses(folder, 29)
+        check_ids(ClosedBook((folder / "Proof.bendtt").read_text()))
+        edits = [
+            ("unsigned entry range", "590d002001", "5a0d002001"),
+            ("reversed first load bound", "590d00200120004220885a", "590d002001200042208858"),
+            ("refuse initial zero", "4130490d00", "4131490d00"),
+            ("refuse initial nine", "41394d0d01", "41384d0d01"),
+            ("return zero for missing digits", "4d0d010b427f", "4d0d010b4200"),
+            ("initialize to one", "42002105", "42012105"),
+            ("start at the end", "20012106", "20022106"),
+            ("reverse scan stop", "590d0120062007", "550d0120062007"),
+            ("reverse scan load bound", "590d01200620075a", "590d012006200756"),
+            ("skip zero in a run", "4130490d01", "4131490d01"),
+            ("skip nine in a run", "41394b0d01", "41384b0d01"),
+            ("reverse the accumulation test", "590d002005", "550d002005"),
+            ("wrong radix", "2005420a", "2005420b"),
+            ("reverse digit load bound", "5a044041820e", "56044041820e"),
+            ("wrong digit base", "41306b41ff01", "41316b41ff01"),
+            ("subtract the digit", "7c21050b", "7d21050b"),
+            ("skip a byte", "20064201", "20064202"),
+            ("reject small results", "590d002006", "550d002006"),
+            ("look beyond the endpoint", "590d0120062000", "550d0120062000"),
+            ("reverse suffix load bound", "5a044041850e", "56044041850e"),
+            ("allow an underscore suffix", "41df0046", "41de0046"),
+            ("allow a lowercase a suffix", "41e1004f", "41e2004f"),
+            ("allow a capital Z suffix", "41da004d", "41d9004d"),
+            ("return zero for a rejected result", "450d010b427f", "450d010b4200"),
+            ("return the cursor", "20052104", "20062104"),
+        ]
+        reject_wasm(folder, receipt, edits, goal="BACKEND.runs")
+        return
     if name == "driver_size":
         check_size(folder, receipt)
         return

@@ -96,3 +96,69 @@ export function decimal(name, call, memory) {
   }
   console.log(`${name} read ${good} numbers and rejected ${bad} texts.`);
 }
+
+// Parse the whole digit run using unbounded integers, independently of
+// the optimized accumulator stopping once it reaches the limit.
+export function helperId(call, memory) {
+  function expected(text, at, to, limit) {
+    if (at >= to) return -1n;
+    if (at < 0n || at >= BigInt(text.length)) return null;
+    const slice = text.subarray(Number(at), Number(to)).toString("latin1");
+    const digits = /^[0-9]+/.exec(slice)?.[0];
+    if (!digits) return -1n;
+    if (digits.length === slice.length && to > BigInt(text.length)) return null;
+    if (/^[A-Za-z_]/.test(slice.slice(digits.length))) return -1n;
+    const value = BigInt(digits);
+    return value < limit ? value : -1n;
+  }
+
+  const bytes = Buffer.from(memory.buffer, 0, 2048);
+  let accepted = 0, refused = 0, traps = 0;
+  function trial(raw, start, end, cap) {
+    const text = Buffer.from(raw);
+    const at = BigInt(start), to = BigInt(end), limit = BigInt(cap);
+    const value = expected(text, at, to, limit);
+    for (const data of [83, 1031]) {
+      bytes.fill(0xa5);
+      bytes.set(text, data);
+      bytes[data + text.length] = 0x31;
+      const before = Buffer.from(bytes);
+      const packed = BigInt(text.length) << 32n | BigInt(data);
+      const run = () => call(packed, at, to, limit);
+      if (value === null) {
+        assert.throws(run, {message: "unexpected import call abort"});
+        traps++;
+      } else {
+        assert.equal(run(), value, [text.toString("hex"), at, to, limit].join(" "));
+        if (value >= 0n) accepted++;
+        else refused++;
+      }
+      assert.deepEqual(bytes, before);
+    }
+  }
+
+  const large = 1n << 59n;
+  for (let b = 0; b < 256; b++) {
+    trial([b], 0, 1, 100);
+    trial([55, b], 0, 2, 100);
+    trial([55, b], 0, 1, 8);
+    trial([55, b, 48], 0, 3, 7);
+    trial([b, 57, 57, 33], 1, 4, 100);
+  }
+  for (const text of ["", "0", "9", "19", "123", "00017_", "7a", "7 ", "17:3",
+                      String(large - 2n), String(large - 1n), "9".repeat(80), "0".repeat(80) + "7"]) {
+    for (const limit of [-1, 0, 1, 9, 10, 17, 18, 123, 124, large - 1n]) {
+      trial(text, 0, text.length, limit);
+      trial(text, 0, text.length + 1, limit);
+      trial(text, -1, text.length, limit);
+      trial(text, text.length, text.length, limit);
+      if (text.length) trial(text, 0, text.length - 1, limit);
+    }
+  }
+  trial("9", 0, 1, -(1n << 63n));
+  trial("7", 1n << 32n, TOP, 2);
+  trial("78", -(1n << 63n), -1, 9);
+  trial("78", -1, -1, 9);
+  assert(accepted > 500 && refused > 500 && traps > 100);
+  console.log("cc_parse_helper_id", accepted, "ids,", refused, "refusals,", traps, "traps");
+}

@@ -1005,7 +1005,32 @@ class Loop(Search):
                     if high in terms(right):
                         return self.rewrite(left, right, asked, high, call("Unfold.negative", show(x)))
 
+    def masked_digit(self, left, right):
+        """Relate a masked i32 subtraction to the byte subtraction on a digit path."""
+        eight, wide, zero, nine = (Term("#", (n,)) for n in (8, 32, 48, 57))
+        for value in terms(left):
+            if value.name != "Bits_3a_low" or value.args[0] != eight:
+                continue
+            sub = value.args[1]
+            if sub.name != "Semantics_3a_difference" or sub.args[0] != wide or sub.args[2] != zero:
+                continue
+            byte = sub.args[1]
+            # Both comparisons must refer to the same load, including its cursor.
+            low = self.seen.get(Term("Nat.cmp", (byte, zero)))
+            high = self.seen.get(Term("Nat.cmp", (byte, nine)))
+            if not (low and low[1] in ("EQ", "GT") and high and high[1] in ("EQ", "LT")):
+                continue
+            narrow = Term(sub.name, (eight, byte, zero))
+            if narrow in terms(right):
+                proof = call("Dec.masked", self.text.show(byte), low[1] + "{}", high[1] + "{}",
+                             low[0], high[0], "{==}", "{==}")
+                return self.rewrite(left, right, value, narrow, proof)
+        return None
+
     def step(self, left, right):
+        if self.plan.masked_digits and self.prefix.startswith("runs"):
+            if proof := self.masked_digit(left, right):
+                return proof
         # A previous call's chain check decides whether the next walk is needed.
         if self.plan.shared_entry:
             for side in (left, right):
@@ -3172,6 +3197,7 @@ class Plan:
         self.separate_walks = False
         self.answered_entry = None
         self.shared_entry = False
+        self.masked_digits = False
         # Whether the loops of a writer have values of their own.
         self.several = self.one_call_loop = False
         self.filling = self.nested_fill = False
@@ -4560,7 +4586,11 @@ def requests_agreement(capture, source):
     # The manual proof can relate the search and write-back paths.
     keyed = (entry.get("keyed") and entry.get("results") and entry.get("receiver") is not None
              and not writer and not capture.evidence.get("known"))
-    return (eligible(capture) and (local or table or keyed) and not proof_calls.eligible(capture)
+    # A byte scan can need a separate arithmetic invariant for totality.
+    # Agreement still uses the original source, model and machine code.
+    scan = (capture.evidence.get("general") and not writer and not capture.known
+            and entry.get("params", [])[:1] == [12] and entry["results"] == [5])
+    return (eligible(capture) and (local or table or keyed or scan) and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
 
 
@@ -5461,6 +5491,7 @@ import ./Capture.bend as C
         Rounds.more = FILLING
     if ranked:
         Rounds.saved = proof_unfolding.Shared("machine")
+    plan.masked_digits = "W.Mask32{}" in target_text and "W.Sub32{}" in target_text
     runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     digits = [text for _, text in plan.digits.values()]
     # Rewriting an initial literal can still mention additional pieces below.
@@ -5471,7 +5502,7 @@ import ./Capture.bend as C
         runs = Rounds.saved.compact(runs[:start]) + runs[start:]
         Rounds.saved = None
     here = ", ".join(inputs_)
-    parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("Unfolding", "Unfold"), ("TextPart", "Part"), ("TextPartCode", "PartCode"), ("KnownNumber", "Literal"), ("SignedAnswer", "Sent"), *proof_digits.MODULES)
+    parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("Unfolding", "Unfold"), ("TextPart", "Part"), ("TextPartCode", "PartCode"), ("KnownNumber", "Literal"), ("SignedAnswer", "Sent"), ("DecimalAgreement", "Dec"), *proof_digits.MODULES)
                     if f"{name}." in runs or ranked and name == "Unfold")
     rewrites = ""
     if opening or execution:

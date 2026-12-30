@@ -164,6 +164,22 @@ local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
 and the model then carries on from the word that the callee left there.
 Both extractors accept this only in a `let` with two results.
 
+[`cc_parse_helper_id`](../examples/loops/helper-id/conditions.json)
+reads a decimal helper number from `buf[at..to]`. An empty or reversed
+range returns −1 before reading any byte. Otherwise the proof requires
+`0 ≤ at < to ≤ buf.len` and a signed limit below 2⁵⁹. A nonpositive
+limit is allowed. The loop consumes every digit but updates the number
+only while it is below the limit. Each update therefore fits in a
+signed 64-bit word, even if the decimal run is arbitrarily long.
+
+The result must be strictly below the limit. A following ASCII letter
+or underscore inside the range also makes the reader return −1.
+The [proof](../examples/loops/helper-id/PROOF.bend) keeps the cursor
+within the slice. The accumulator is a number and can exceed the
+length of the slice, as it does on the one-byte input `9`.
+The machine proof uses both bounds on the digit before replacing
+its masked 32-bit subtraction with the source byte subtraction.
+
 `cache_parse_uint` walks the position across the text in a loop. The
 loop must be bounded by `pos < text.len`. The model gives it one trip
 per byte plus one, and running out of trips is a fault, so the proof has
