@@ -109,6 +109,7 @@ def receiver(link, module, archive, ir, binary, indices):
 
 def group(module, archive):
     names = {"same_bytes", "token_is", "source_shader_stage", "cc_parallel_range_name"}
+    names.add("cc_compiler_parallel_used")
     origins = {"same_bytes"}
     if any(f["function"] == "ws_fn_is_eligible" for f in archive["functions"]):
         names.update({"ws_fn_is_eligible", "library_node", "node_origin", "node_extra_slot", "node_extra_bucket"})
@@ -119,7 +120,8 @@ def group(module, archive):
     members = [r for r in archive["functions"] if r["function"] in names]
     with patch("trusted.syntax.collect", side_effect=AssertionError("used checkout during transfer")):
         lines = modulecheck.group_obligations(module.parent, members, transfer=archive)
-        callers = {"source_shader_stage", "cc_parallel_range_name", "ws_fn_is_eligible", "life_cycle_destination"}
+        callers = {"source_shader_stage", "cc_parallel_range_name", "ws_fn_is_eligible", "life_cycle_destination",
+                   "cc_compiler_parallel_used"}
         expected = 2 + sum(f["function"] in callers for f in members)
         assert any(f"Matched {expected} generated" in line for line in lines), lines
     try:

@@ -3062,6 +3062,15 @@ round. So when the first call also passes a text parameter of the checked
 function, as in `same_bytes(part, name)`, the length of that parameter is the
 limit. After a test that both have the same length, it fits every round.
 
+A comparison such as `same_bytes(part, "GP_COMPILER_PARALLEL_MARKER")`
+can take its bound from the second argument when that argument is a
+plain ASCII literal. The reader checks the slice types, token and
+single-loop shape. It counts the literal's bytes plus one final test
+in the machine plan and uses the literal slot for the source loop.
+The extracted program still reads the actual slice. The proofs
+check that the two computations agree and that the entry condition
+suffices to finish the scan.
+
 The position in an element loop is an ordinary `i64` sum. In a function with
 such loops the Wasm rules don't take a sum for a position in the text of the
 first parameter, which they do in functions that only cut that text.
