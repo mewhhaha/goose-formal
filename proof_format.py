@@ -191,35 +191,54 @@ def Safety.total(p0,p1,p2):
   L.defined(p0,p1,p2)
 """
 
-TAG_BACKEND = """
-def linked() -> {Target.code() == Tag.opened(J.emit(Tag.lead(),code0(Tag.tail()))) : W.Code}:
-  {==}
+LENGTH_FIELD = """G.Block{G.Let{0n, G.Append{G.Name{0n}, G.Name{1n}},
+    G.Let{0n, G.Push{G.Name{0n}, G.Integer{61n}},
+    G.Let{0n, G.Let{3n, G.Length{G.Name{2n}}, G.Append{G.Name{0n}, G.SignedText{3n}}},
+    G.Let{0n, G.Push{G.Name{0n}, G.Integer{58n}},
+    G.Let{0n, G.Append{G.Name{0n}, G.Name{2n}},
+    G.Let{0n, G.Push{G.Name{0n}, G.Integer{10n}},
+    G.Name{0n}}}}}}}}"""
 
-def Target.execution(p0,p1,p2,ptr0,ptr1,m):
+
+def tag_backend(length):
+    """The length comes from a packed view. The integer field takes a scalar."""
+    arguments = "p0,p1,p2,ptr0,ptr1" + (",ptr2" if length else "")
+    save = "\n  +ptr2 = ptr2" if length else ""
+    tail = "Tag.remaining()" if length else "Tag.tail()"
+    capacity = "Tag.capacity(p1,p2)" if length else "Tag.capacity(p1)"
+    number = "S.count(p2)" if length else "p2"
+    wide = "False{}" if length else "True{}"
+    return f"""
+def linked() -> {{Target.code() == Tag.opened(J.emit(Tag.lead(),code0({tail}))) : W.Code}}:
+  {{==}}
+
+def Target.execution({arguments},m):
   +p0 = p0
   +p1 = p1
   +p2 = p2
   +ptr0 = ptr0
-  +ptr1 = ptr1
+  +ptr1 = ptr1{save}
   +m = m
-  +output : S.Value = S.Good{Tag.result(p0,p1,p2)}
-  +value = Gs.eval(Capture.tree(),Capture.inputs(p0,p1,p2),S.Modulo{m})
+  +output : S.Value = S.Good{{Tag.result(p0,p1,p2)}}
+  +value = Gs.eval(Capture.tree(),Capture.inputs(p0,p1,p2),S.Modulo{{m}})
   %Equal.sym(S.Value,value,output,Tag.source(p0,p1,p2)) :
-    {W.run(Target.code(),Target.inputs(p0,p1,p2,ptr0,ptr1),m) == _ : S.Value}
-  Tag.written(p0,p1,p2,ptr0,ptr1,m,code0(Tag.tail()),linked(),
-    formatted0(True{},Tag.site(),Tag.rest(),Tag.tail(),Tag.ready(p0,p1,p2,ptr0,ptr1),
-      ptr0,m,W.Saved{},p0,Tag.field(p1),Tag.capacity(p1),32n,0n,W.BaseLocals{},p2,
-      {==},{==},{==},Unit{},Unit{},Tag.fits(p1,p2)))
+    {{W.run(Target.code(),Target.inputs({arguments}),m) == _ : S.Value}}
+  Tag.written({arguments},m,code0({tail}),linked(),
+    formatted0({wide},Tag.site(),Tag.rest(),{tail},Tag.ready({arguments}),
+      ptr0,m,W.Saved{{}},p0,Tag.field(p1),{capacity},32n,0n,W.BaseLocals{{}},{number},
+      {{==}},{{==}},{{==}},Unit{{}},Unit{{}},Tag.fits(p1,p2)))
 """
 
 
 def tagged(capture, target):
-    """Propose the tag, separator, integer and newline template."""
-    if not capture.writer or capture.parameters != [12, 12, 5] or capture.results:
+    """Propose an integer field or a length-prefixed byte field with an inline decimal site."""
+    length = capture.parameters == [12, 12, 12]
+    if not capture.writer or (not length and capture.parameters != [12, 12, 5]) or capture.results:
         return None
     if target.metadata.get("optimization") != 2 or not capture.definitions:
         return None
-    if capture.definitions[-1].partition("\n")[2].split() != TAGGED.split():
+    shape = LENGTH_FIELD if length else TAGGED
+    if capture.definitions[-1].partition("\n")[2].split() != shape.split():
         return None
     body = target.bodies[target.metadata["function_index"]]
     try:
@@ -236,7 +255,10 @@ import ./Goose.bend as Gs
 import ./InlineTag.bend as Tag
 import ./Target.bend as Target
 """
-    return TAG_PROOF, imports + helper.quote() + fragment + TAG_BACKEND
+    library = "InlineLength.bend" if length else "InlineTag.bend"
+    proof = TAG_PROOF.replace("InlineTag.bend", library)
+    imports = imports.replace("InlineTag.bend", library)
+    return proof, imports + helper.quote() + fragment + tag_backend(length)
 
 
 TEXT_IMPORTS = IMPORTS + """import ./Capture.bend as Capture

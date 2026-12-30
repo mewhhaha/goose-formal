@@ -21,7 +21,8 @@ assert.equal(aliases.value, 0);
 const name = process.argv[3];
 const thread = name === "cc_thread_emit_image", stage = name === "cc_stage_caught";
 const storage = name === "cc_storage_type";
-assert(thread || stage || storage || name === "cache_append_int_field");
+const sized = name === "cache_append_field";
+assert(thread || stage || storage || sized || name === "cache_append_int_field");
 const scratch = thread ? 160 : stage || storage ? 64 : 48;
 limit.value = frame + scratch;
 
@@ -69,12 +70,17 @@ function storageType(id, width, count) {
   return [Buffer.from(`uint${bits}_t`), [bits]];
 }
 
-function check(values, tag, prefix, count = 4) {
+function check(values, tag, prefix, count = 4, payload) {
   const [id, value, packet] = values;
   mem.fill(0xa5, page);
-  const [text, fields] = storage ? storageType(id, value, count) :
+  const body = page + 32768;
+  const [text, fields] = sized ?
+    [Buffer.concat([tag, Buffer.from("=" + payload.length + ":"), payload, Buffer.of(10)]), [payload.length]] :
+    storage ? storageType(id, value, count) :
     [render(id, value, packet, tag), thread ? [id, packet, id, value, value] : stage ? [id, id] : [id]];
-  const dst = data + prefix, end = dst + text.length, pool = dst + (thread ? 405 : stage ? 542 : storage ? 70 : tag.length + 66);
+  const dst = data + prefix, end = dst + text.length;
+  const pool = dst + (sized ? tag.length + payload.length + 67 :
+    thread ? 405 : stage ? 542 : storage ? 70 : tag.length + 66);
   mem.fill(0, header, header + 24);
   mem.writeUInt32LE(data, header);
   mem.writeUInt32LE(prefix, header + 4);
@@ -83,6 +89,7 @@ function check(values, tag, prefix, count = 4) {
   mem.writeUInt32LE(data, pool + 8);
   if (stage) mem.writeBigInt64LE(id, view + 204);
   else tag.copy(mem, view);
+  if (sized) payload.copy(mem, body);
   for (let i = 0; i < prefix; ++i) mem[data + i] = 17 + 53 * i;
   mem.copy(expected);
   expected.set(text, dst);
@@ -94,7 +101,8 @@ function check(values, tag, prefix, count = 4) {
   expected.writeUInt32LE(end, pool);
   expected.writeUInt32LE(end - data, header + 4);
   const input = BigInt(tag.length) << 32n | BigInt(view);
-  const args = thread ? [header, ...values] : stage ? [view, header] : storage ? [view, header, id] : [header, input, id];
+  const args = sized ? [header, input, BigInt(payload.length) << 32n | BigInt(payload === tag ? view : body)] :
+    thread ? [header, ...values] : stage ? [view, header] : storage ? [view, header, id] : [header, input, id];
   assert.equal(write(...args), undefined);
   assert.equal(memory.buffer, mem.buffer);
   assert.equal(sp.value, frame);
@@ -116,13 +124,29 @@ for (let power = 1n; power <= max; power *= 10n) {
 const tags = [Buffer.alloc(0), Buffer.from("target"), Buffer.of(0xff, 0, 61, 10, 0x80)];
 const all = [...values];
 let cases = 0;
-for (let i = 0; i < all.length; ++i) {
-  // Rotate the signed edge cases so a swapped argument changes the output.
-  const args = [all[i], all[(i + 17) % all.length], all[(i + 75) % all.length]];
-  for (const tag of thread || stage || storage ? [tags[0]] : tags) {
+if (sized) {
+  // Decimal boundaries, raw delimiters, and two views of the same memory.
+  for (const tag of tags) {
     for (const prefix of [0, 17]) {
-      check(args, tag, prefix);
+      check([], tag, prefix, 0, tag);
       ++cases;
+      for (const n of [0, 1, 2, 9, 10, 11, 99, 100, 101, 255, 256, 999, 1000, 1001, 9999, 10000, 10001]) {
+        const payload = Buffer.alloc(n);
+        for (let k = 0; k < n; ++k) payload[k] = (k * 53 + n) & 255;
+        check([], tag, prefix, 0, payload);
+        ++cases;
+      }
+    }
+  }
+} else {
+  for (let i = 0; i < all.length; ++i) {
+    // Rotate the signed edge cases so a swapped argument changes the output.
+    const args = [all[i], all[(i + 17) % all.length], all[(i + 75) % all.length]];
+    for (const tag of thread || stage || storage ? [tags[0]] : tags) {
+      for (const prefix of [0, 17]) {
+        check(args, tag, prefix);
+        ++cases;
+      }
     }
   }
 }
