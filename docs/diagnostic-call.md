@@ -126,10 +126,10 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from eight of the original 66 roots under
+standalone tests here start from ten of the original 66 roots under
 the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`,
-`cg_body_fail`, `parse_error`, `validation_thread_call_target`,
-`parse_ns_error` and `parse_angle_end`.
+`cg_body_fail`, `cg_branch`, `cg_break`, `parse_error`,
+`validation_thread_call_target`, `parse_ns_error` and `parse_angle_end`.
 The last two are among four roots with a shortest path through
 `parse_error`. The other two surrounding callers remain open.
 The additional caller `parse_expect` is outside that historical cohort.
@@ -141,6 +141,98 @@ lists `cg_branch`, `parse_angle_end`, `parse_error` and
 also lists that last function and adds `cg_fail` and `cc_fail`.
 These proofs stop at a reporting call. None of the 66 is included as
 a complete proof in the compiler plan.
+
+## Missing exit targets
+
+The optimized `cg_break` takes a reference to the break or continue
+node before it checks whether there are any exits. The
+[caller proof](../tests/DiagnosticBreak.bend) shows the whole
+original body trapping on a failed unsigned node bound. On a
+successful read, the node's signed symbol comes from column 11
+at offset 52 of the same 64-byte row as the token at offset 20.
+
+The search starts at the real length of `f.exits` at offset 25. For
+each positive signed cursor the [loop proof](../tests/DiagnosticBreakWalk.bend)
+checks the unsigned index and the physical row bounds on its
+wrapping predecessor. It copies that 80-byte exit to offset zero
+in the caller's 96-byte frame, replacing any previous snapshot.
+Only the copied `again` and `node` fields at offsets 8 and 16 are
+read on the paths proved here.
+
+[Two continue edges](../tests/DiagnosticBreakGuard.bend) can lead
+back to the loop header. A nonnegative symbol whose signed extension
+differs from the exit's 64-bit node skips that row immediately.
+An anonymous or matching exit also gets skipped for a continue
+with a negative `again`. A finite witness chooses one of these
+paths for each visit and must discharge its predicates on the
+actual row. The final cursor must be zero. The machine uses
+`W.budgeted` with that many backedges plus the exit visit and the
+original body's scratch allowance, preserving the nested branch
+depths, caller arguments and static message view.
+
+At a serial miss, [the handoff](../tests/DiagnosticBreakLink.bend)
+takes the program, original break node and the 45 bytes at address
+84038 from the `cg_fail` call stack. It follows them through the
+same five recording paths and their entry conditions, leaving
+restoration of the caller's frame open. The checked-IR tests inspect
+the setup, both skip guards and the reporting call. These are
+operand checks only. The Wasm proof includes the unentered hit
+paths in its byte quotation. It does not derive successful break
+or continue emission. Runtime controls check the parallel flag
+store separately and compare caller memory outside the frame.
+
+## Missing branch labels
+
+The optimized `cg_branch` searches a stack of labels and, on a miss,
+inlines `cg_body_fail`. The [operand proof](../tests/DiagnosticBranch.bend)
+checks the split and encoding of the whole body, including both
+arms of that conditional and the code that emits branch opcodes.
+The execution theorem follows a serial miss to the call operands.
+
+For an empty label stack, the first signed comparison succeeds and
+the backedge is never taken. The empty-stack proof gives that loop
+one visit under `W.budgeted`. The body is a contiguous 361-byte
+record with the label table at offset 21 and `parallel` false. It
+keeps the existing value of `failed`. The reporting block takes
+`f.function` at offset 99, independently of the label and of the
+conditional opcode flag. Its literal is the 44 bytes at address
+82130 in the active data segments.
+
+[The source projection](../tests/DiagnosticBranchSource.bend)
+selects the stop at `cg_fail`. With `parallel` true the same empty
+lookup instead sets `failed`. The ordinary capture includes the
+inlined reporter and the opcode writer. Its stopped expression
+has no model of the recording operation. The caller test checks
+the reporting arguments in the checked IR and separately checks
+the forwarding in the inlined reporter.
+
+[The serial handoff](../tests/DiagnosticBranchLink.bend) pops the
+three machine operands at `cg_fail` with the 24-byte scratch frame
+still on the caller's side. It carries the selected node, signed
+token or fallback, and unchanged program fields through the five
+recording paths. Their usual entry conditions apply. It leaves
+restoration of the caller's frame after the reporting call open.
+The parallel Wasm branch in this caller is a runtime control. The
+standalone `cg_body_fail` proof checks that branch separately.
+
+[The scan](../tests/DiagnosticBranchWalk.bend) also covers a finite
+reverse traversal with no equal label. The witness counts successful
+backedges, plus one final visit for the exit test. Each step requires
+a positive signed cursor, the unsigned upper check and physical
+address check on its wrapping predecessor, and inequality to the
+requested 64-bit label at that index. The final cursor must be zero.
+The loop starts at the real table length. The proof derives the new
+locals and keeps the program, body, label and static image through
+every visit. The handoff uses either the original empty-stack proof
+or the general scan with these entry conditions.
+
+The selected source execution through the stop is checked for an
+empty label stack. For nonempty stacks the general proof starts
+from the machine quotation. The Wasm controls exercise one, four
+and seventeen misses, labels differing only in the upper 32 bits,
+and the nearest match among duplicate labels. On a hit the test checks
+the bytes emitted with event recording disabled. There is no
+proof of code emission on a hit.
 
 ## Rejecting direct calls to a thread function
 

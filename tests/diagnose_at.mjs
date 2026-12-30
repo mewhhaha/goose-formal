@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation, dispatch, jump] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
@@ -13,6 +13,8 @@ body = expose(body, Number(namespace), 0, "v");
 body = expose(body, Number(angle), 0, "w");
 body = expose(body, Number(expectation), 0, "j");
 body = expose(body, Number(validation), 0, "t");
+body = expose(body, Number(dispatch), 0, "b");
+body = expose(body, Number(jump), 0, "h");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
 const aborted = new Error("compiler abort");
@@ -22,12 +24,12 @@ for (const { module: host, name } of WebAssembly.Module.imports(module)) {
     throw Error("unexpected import " + name);
   };
 }
-const { x, y, g, c, r, u, v, w, j: expectToken, t: target, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
 const upper = edge(channel + 2);
-assert(frame + 256 <= low && high - low > 8192 && upper - high > 8192);
+assert(frame + 328 <= low && high - low > 8192 && upper - high > 8192);
 memory.grow(Math.max(0, Math.ceil(upper / 65536) - memory.buffer.byteLength / 65536));
 const base = memory.grow(1) * 65536, bytes = Buffer.from(memory.buffer);
 const p = base + 13, text = Buffer.from("abc\ndef\n"), initial = Buffer.from([8, 29, 0, 7]);
@@ -43,7 +45,7 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let badTargets = 0;
+let badTargets = 0, badBreaks = 0;
 let runs = 0, traps = 0, expectTraps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 let expectAdvance = 0, expectCurrent = 0, expectReload = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
@@ -94,6 +96,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     [0, 2, failure.last].forEach((value, i) => nodes.writeInt32LE(value, 64 * i + 20));
     if (failure.ident !== undefined) nodes.writeInt32LE(failure.ident, 64 * Number(decl) + 16);
     if (failure.value) nodes.writeInt32LE(43, 64 * Number(decl) + 16);
+    if (failure.fn === exit && !failure.trap) nodes.writeInt32LE(failure.symbol, Number(failure.node) * 64 + 52);
     if (failure.fn === target) {
       // The call is node 2, the function is node 1. Their flags and
       // tokens must not be interchanged. Symbol 0 has no function bit.
@@ -119,7 +122,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (failure?.ns) {
     failure.ns.prefix.copy(bytes, argument);
     failure.ns.suffix.copy(bytes, argument + 1024);
-  } else if (failure?.fn !== target) message.copy(bytes, argument);
+  } else if (failure?.fn !== target && failure?.fn !== branch && failure?.fn !== exit) message.copy(bytes, argument);
   const known = failure?.ident !== undefined && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
@@ -135,7 +138,30 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     : token === 2n ? [65535n, -2147483648n, -7n, 1n, 1n] : [0n, 0n, 0n, 1n, 1n];
   const row = [...position, BigInt(initial.length), BigInt(full.length), 1n];
   const receiver = base + 61000;
-  if (failure?.fn === r) {
+  if (failure?.fn === branch) {
+    // The branch labels belong to CgBody, independently of p.nodes.
+    const header = receiver + 400, data = header + 24;
+    const end = data + failure.labels.length * 8;
+    bytes.writeUInt32LE(header, receiver + 21);
+    bytes.writeBigInt64LE(failure.node, receiver + 99);
+    bytes.fill(0, header, data);
+    [data, failure.labels.length, end].forEach((value, i) => bytes.writeUInt32LE(value, header + i * 4));
+    failure.labels.forEach((value, i) => bytes.writeBigInt64LE(value, data + 8 * i));
+    [end, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
+  }
+  if (failure?.fn === exit) {
+    const header = receiver + 400, data = header + 24;
+    const end = data + failure.exits.length * 80;
+    bytes.writeUInt32LE(header, receiver + 25);
+    bytes.fill(0, header, data);
+    [data, failure.exits.length, end].forEach((value, i) => bytes.writeUInt32LE(value, header + i * 4));
+    failure.exits.forEach(([node, again], i) => {
+      bytes.writeBigInt64LE(node, data + i * 80 + 16);
+      bytes.writeBigInt64LE(again, data + i * 80 + 8);
+    });
+    [end, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
+  }
+  if (failure?.fn === r || failure?.fn === branch || failure?.fn === exit) {
     // All the unmentioned bytes in this caller-owned record must survive.
     assert(argument + message.length < receiver);
     bytes[receiver + 97] = Number(!!failure.parallel);
@@ -160,6 +186,16 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     }
     bytes[receiver + 72] = Number(tentative);
     bytes[receiver + 73] = Number(before);
+  }
+  if (failure?.hit !== undefined) {
+    // A hit bypasses even the serial reporter. This control uses the
+    // real byte writer with a reserved pair and event capture off.
+    const header = receiver + 1100, data = header + 24, end = data + 2;
+    bytes.writeUInt32LE(header, receiver + 5);
+    bytes[receiver + 4] = 0;
+    bytes.fill(0, header, data);
+    [data, 0, end].forEach((value, i) => bytes.writeUInt32LE(value, header + i * 4));
+    [data, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   }
   const expected = Buffer.from(bytes);
   const local = failure?.ns;
@@ -268,6 +304,16 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       return;
     }
   }
+  if (failure?.fn === exit && failure.trap) {
+    const fault = new WebAssembly.Instance(module, imports).exports;
+    fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+    const copy = Buffer.from(fault.memory.buffer);
+    copy.set(bytes);
+    assert.throws(() => fault.h(p, argument, receiver, failure.node, failure.continuing), error => error === aborted);
+    assert(copy.subarray(base).equals(expected.subarray(base)), "bad break node reached the reporter");
+    badBreaks++;
+    return;
+  }
   if (failure?.fn === target && failure.outcome) {
     const invoke = () => target(p, failure.node, failure.symbol);
     if (failure.outcome === "trap") {
@@ -282,11 +328,29 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert(bytes.equals(expected), "thread check changed memory before reporting");
     return;
   }
+  if (failure?.hit !== undefined) {
+    const header = receiver + 1100, data = header + 24, end = data + 2;
+    expected[data] = failure.conditional ? 0x0d : 0x0c;
+    expected[data + 1] = failure.hit;
+    expected.writeUInt32LE(2, header + 4);
+    expected.writeUInt32LE(end, end);
+    branch(p, receiver, failure.label, failure.conditional);
+    assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+    unchanged(0, frame);
+    unchanged(frame + 24, bytes.length);
+    runs++;
+    return;
+  }
   if (failure?.parallel) {
     expected[receiver + 98] = 1;
-    r(p, receiver, failure.node, slice(argument, message.length));
+    if (failure.fn === branch) branch(p, receiver, failure.label, failure.conditional);
+    else if (failure.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
+    else r(p, receiver, failure.node, slice(argument, message.length));
     assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
-    assert(bytes.equals(expected), "parallel branch changed memory outside failed");
+    if (failure.fn === exit) {
+      unchanged(0, frame);
+      unchanged(frame + 96, bytes.length);
+    } else assert(bytes.equals(expected), "parallel branch changed memory outside failed");
     runs++;
     return;
   }
@@ -303,6 +367,8 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     if (failure?.fn === u) report();
     else if (failure?.fn === r) r(p, receiver, failure.node, view);
     else if (failure?.fn === target) target(p, failure.node, failure.symbol);
+    else if (failure?.fn === branch) branch(p, receiver, failure.label, failure.conditional);
+    else if (failure?.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
     else if (failure) failure.fn(p, failure.node, view);
     else if (token === undefined) x(p, 0n, 5n, 7n, view);
     else y(p, token, view);
@@ -312,7 +378,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert.equal(bytes.readUInt32LE(end - 16), start + full.length);
     assert(bytes.subarray(start, start + full.length).equals(full));
     unchanged(0, frame);
-    unchanged(frame + (local ? 256 : 232), low);
+    unchanged(frame + (failure?.fn === exit ? 328 : local || failure?.fn === branch ? 256 : 232), low);
     if (local) unchanged(low + message.length, high - 16);
     unchanged(start + full.length, end - 16);
     unchanged(end, bytes.length);
@@ -721,6 +787,61 @@ for (const extra of [0n, 2n, 1n << 61n, -(1n << 63n)]) {
                        { node: -(1n << 63n) }, { node: (1n << 63n) - 1n }])
     run(0n, threadMessage, 0n, [], 0, false, -1n, { ...valid, ...fault, outcome: "trap" });
 }
+// A miss reaches cg_body_fail in serial compilation. The label is
+// independent of the function node used to find the diagnostic token.
+const beforeBranch = runs;
+const branchMessage = Buffer.from("wasm: branch target is outside this function");
+for (const conditional of [0, 1]) for (const wasFailed of [false, true]) {
+  const miss = { fn: branch, node: 0n, wasFailed, labels: [], label: -(1n << 63n), conditional };
+  for (const [node, token] of [[0n, 0n], [1n, 2n], [-1n, -1n], [3n, -1n]]) {
+    const input = { ...miss, node };
+    run(-1n, branchMessage, token, [], 0, false, -1n, input);
+    run(0n, branchMessage, token, [], 0, false, -1n, input);
+    run(2n, branchMessage, token, [1, 1], 1, false, -1n, input);
+    run(2n, branchMessage, token, [1, 1], 0, false, -1n, { ...input, parallel: true });
+  }
+  run(depth, branchMessage, 0n, mixed, 1, false, -1n, miss);
+  run(8n, branchMessage, 0n, alternating, sequence, true, -1n, miss);
+  const top = 1n << 62n;
+  // Look up a different full 64-bit value with the same low word.
+  for (const labels of [[9n], [1n, -1n, 9n, top], Array(17).fill(9n)]) {
+    const input = { ...miss, label: top + 9n, labels };
+    run(0n, branchMessage, 0n, [], 0, false, -1n, input);
+    run(depth, branchMessage, 0n, mixed, 1, false, -1n, input);
+    run(8n, branchMessage, 0n, alternating, sequence, true, -1n, input);
+    run(2n, branchMessage, 0n, [1, 1], 0, false, -1n, { ...input, parallel: true });
+  }
+  for (const [labels, hit] of [[[top], 0], [[top, 1n, 9n], 2], [[top, 1n, top, -1n], 1]]) {
+    run(0n, branchMessage, 0n, [], 0, false, -1n, { ...miss, label: top, labels, hit });
+  }
+}
+assert.equal(runs - beforeBranch, 224);
+const beforeBreak = runs;
+const breakMessage = Buffer.from("wasm: loop or block exit has no active target");
+for (const wasFailed of [false, true]) for (const continuing of [0, 1]) {
+  const miss = { fn: exit, node: 0n, wasFailed, continuing, exits: [], symbol: 9 };
+  // The read of the break node precedes even the empty-table test.
+  for (const node of [3n, -1n, -(1n << 63n), (1n << 63n) - 1n])
+    run(0n, breakMessage, 0n, [], 0, false, -1n, { ...miss, node, trap: true });
+  for (const [node, token] of [[0n, 0n], [1n, 2n], [2n, -1n]])
+    run(-1n, breakMessage, token, [], 0, false, -1n, { ...miss, node, last: -1 });
+  // Each pair is exit.node and exit.again, in table order. Exercise
+  // both backedges, including a target differing only in its high word.
+  const cases = [[9, []], [9, [[(1n << 56n) + 9n, 1n]]], [0, Array(17).fill([1n, 2n])]];
+  if (continuing) cases.push([-2147483648, [[9n, -1n]]], [-1, [[-1n, -1n], [42n, -2n]]],
+                            [2147483647, [[2147483647n, -(1n << 63n)]]],
+                            [9, [[9n, -1n], [5n, 1n], [9n, -3n], [10n, 2n]]]);
+  for (const [symbol, exits] of cases) {
+    const input = { ...miss, exits, symbol };
+    run(0n, breakMessage, 0n, [], 0, false, -1n, input);
+    run(depth, breakMessage, 0n, mixed, 1, false, -1n, input);
+    run(8n, breakMessage, 0n, alternating, sequence, true, -1n, input);
+    run(2n, breakMessage, 0n, [1, 1], 0, false, -1n, { ...input, parallel: true });
+  }
+}
+assert.equal(runs - beforeBreak, 164);
+assert.equal(badBreaks, 16);
+console.log("cg_break traps outside the node table", badBreaks);
 assert.equal(badTargets, 32);
 console.log("validation_thread_call_target traps outside the selected tables", badTargets);
 assert.equal(currentTraps, 32);
