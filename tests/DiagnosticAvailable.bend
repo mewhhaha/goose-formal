@@ -8,7 +8,7 @@ import ./DiagnosticSites.bend as N
 import ./Visit.bend as V
 import ./Target.bend as T
 
-# Node rows are 64 bytes. Kind and token are signed i32 fields at 16 and 20.
+# Node rows are 64 bytes. Kind, token and symbol are signed i32 fields.
 type Nodes is Data:
   Table{header: Nat,data: Nat,rows: List<&2,List<&2,Nat>>}
 
@@ -18,7 +18,7 @@ def rows(ns: Nodes) -> List<&2,List<&2,Nat>>:
 
 def data(ns: Nodes) -> W.Slot:
   match ns:
-    case Table{_,d,xs}: W.Rows{d,64n,W.Column{16n,2n,W.Dword{},W.Column{20n,3n,W.Dword{},W.Unknown{}}},xs}
+    case Table{_,d,xs}: W.Rows{d,64n,W.Column{16n,2n,W.Dword{},W.Column{20n,3n,W.Dword{},W.Column{52n,11n,W.Dword{},W.Unknown{}}}},xs}
 
 def table(+ns: Nodes) -> W.Slot:
   match ns:
