@@ -1565,7 +1565,7 @@ def compiler_runtime(name, folder):
     elif name == "format_token_location":
         import location_text
         location_text.check(folder)
-    elif name in ("cache_parse_uint", "driver_number", "driver_size"):
+    elif name in ("cc_parse_helper_id", "cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"):
@@ -1849,7 +1849,7 @@ def compiler_runtime(name, folder):
             node_origins.declared_receiver(folder)
         elif name in ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cg_named_result",
                       "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration",
-                      "ws_fn_is_eligible"):
+                      "ws_fn_is_eligible", "cg_index_simple_local"):
             import node_origins
             node_origins.check(folder)
         elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):

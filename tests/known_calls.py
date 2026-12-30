@@ -27,6 +27,7 @@ ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_
 COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name",
                      "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
                      "cc_indirect", "cc_helper_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays",
+                     "cg_index_simple_local",
                      "cg_inline_argument", "cg_callback_expression", "cg_named_result", "cc_has_capture",
                      "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration", "ws_fn_is_eligible",
                      "operation_return", "operation_reject_if", "operation_variant_arm",

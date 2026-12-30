@@ -164,6 +164,22 @@ local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
 and the model then carries on from the word that the callee left there.
 Both extractors accept this only in a `let` with two results.
 
+[`cc_parse_helper_id`](../examples/loops/helper-id/conditions.json)
+reads a decimal helper number from `buf[at..to]`. An empty or reversed
+range returns −1 before reading any byte. Otherwise the proof requires
+`0 ≤ at < to ≤ buf.len` and a signed limit below 2⁵⁹. A nonpositive
+limit is allowed. The loop consumes every digit but updates the number
+only while it is below the limit. Each update therefore fits in a
+signed 64-bit word, even if the decimal run is arbitrarily long.
+
+The result must be strictly below the limit. A following ASCII letter
+or underscore inside the range also makes the reader return −1.
+The [proof](../examples/loops/helper-id/PROOF.bend) keeps the cursor
+within the slice. The accumulator is a number and can exceed the
+length of the slice, as it does on the one-byte input `9`.
+The machine proof uses both bounds on the digit before replacing
+its masked 32-bit subtraction with the source byte subtraction.
+
 `cache_parse_uint` walks the position across the text in a loop. The
 loop must be bounded by `pos < text.len`. The model gives it one trip
 per byte plus one, and running out of trips is a fault, so the proof has
@@ -3150,6 +3166,34 @@ allows different initial lengths. Each table grows only if necessary.
 It fills gaps with `-1` for bases and zero for counts before writing
 both fields at the selected index. The
 [tests](../tests/record_entries.py) check every row of the resulting tables.
+
+### Looking up a local for an index expression
+
+[`cg_index_simple_local`](../examples/known/cg_index_simple_local.json)
+first reads the expression node. Its index must be in bounds. Only a
+name with a nonnegative symbol needs the [slot lookup
+condition](../examples/loops/cg_slot_at.json). The slot table must then
+have a positive signed length, with room to subtract one.
+
+For a nonnegative `slot_base`, subtracting the base from the symbol
+must also fit. The last slot is the default for symbols outside the
+dense interval. The entry condition checks the chosen index in either
+case.
+
+For a negative base, the search starts at the symbol masked by one less
+than the table length. Each step increments the position and reapplies
+the mask. The bounded search must reach a match or a negative key,
+with each read in bounds and each increment safe. An unused slot
+elsewhere in the table need not be reachable.
+
+The first lookup checks the slot's `value` flag. If it is set and the
+type is an integer with Wasm code `0x7e`, a second lookup reads the
+local. All other paths return `-1`. The two inlined probes each start
+with their own full visit bound. The proof uses
+[`cg_wasm_type`](../examples/codegen/type/LAWS.bend) with the type
+table, the node's type ID and the module's `cg_wide` flag. The
+[tests](../tests/node_origins.py) include a function type, which also
+uses the Wasm i64 code but fails the integer-kind test.
 
 ### Reading a type after a memo update
 

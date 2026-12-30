@@ -98,8 +98,9 @@ class Unfolding:
         if tree.name == ".Goose_3a_Binary" and same:
             (op, *parts), values = tree.args, to.args[1:]
             return self.law("combined", (op, *parts, env, *values), *(self.lemma(a, env, b)() for a, b in zip(parts, values)))
-        if tree.name == ".Goose_3a_Pair" and same:
-            return self.law("paired", (*tree.args, env, *to.args), *(self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)))
+        if tree.name in (".Goose_3a_Pair", ".Goose_3a_Column") and same:
+            law = "paired" if tree.name == ".Goose_3a_Pair" else "column"
+            return self.law(law, (*tree.args, env, *to.args), *(self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)))
         if tree.name in WRAPPERS and same:
             return self.law(WRAPPERS[tree.name], (*tree.args, env, *to.args), self.lemma(tree.args[0], env, to.args[0])())
         if tree.name == ".Goose_3a_Update" and same:

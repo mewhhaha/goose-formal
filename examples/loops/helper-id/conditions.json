@@ -1,0 +1,4 @@
+[{"function": "cc_parse_helper_id", "requires":
+  ["if", ["signed>=", "at", "to"], true,
+   ["&&", ["signed>=", "at", 0],
+    ["&&", ["<=", "to", ["len", "buf"]], ["signed<", "limit", 576460752303423488]]]]}]
