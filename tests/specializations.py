@@ -68,6 +68,8 @@ def receiver(link, module, archive, ir, binary, indices):
         slot, field = leaf["walk"]
         assert not receiver_walk({**leaf, "walk": [slot + 1, field]})
         assert not receiver_walk({**leaf, "walk": [slot, -1]})
+        assert not receiver_walk({**leaf, "inner_walk": leaf["walk"]})
+        assert not receiver_walk({**leaf, "walks": [leaf["walk"], [slot, field + 1]]})
     with patch("trusted.syntax.collect", side_effect=AssertionError("used checkout during transfer")):
         assert compare_variant(ir, binary, indices, archive, members, module.parent, root) == origin
 

@@ -626,7 +626,8 @@ def receiver_walk(entry):
     record = entry.get("projected")
     if (not record or record.get("others") or record.get("variables") or not record["name"].startswith("const ")
             or entry["params"] != [record["id"], 5] or entry["results"] != [5]
-            or entry.get("traversal") is not True or "writer" in entry or "same" in entry or "span" in entry):
+            or entry.get("traversal") is not True
+            or any(key in entry for key in ("writer", "same", "span", "inner_walk", "walks"))):
         return False
     # The ordinary reader records the table directly. The general
     # loop reader records its row budget on the one loop.
