@@ -79,3 +79,38 @@ class Operands:
                and node["symbol"] == col["id"] and node["type_id"] == col["type_id"],
                f"wrong {self.subject} field")
         self.edits.extend([(col, "integer", offset + 1), (node, "symbol", -1)])
+
+    def constant(self, expr, name, value):
+        expect(expr["symbol"] >= 0, f"missing {self.subject} constant")
+        symbol = self.symbols[expr["symbol"]]
+        decl = self.n[symbol["node"]]
+        expect(symbol["owner"] == -1 and symbol["scope"] == 0 and decl["kind"] == 10
+               and decl["flags"] == 256 and decl["type_id"] == 5
+               and self.printer.text(expr) == self.printer.text(decl) == name,
+               f"wrong {self.subject} constant")
+        self.ref(expr, decl)
+        literal = self.n[decl["right"]]
+        self.op(literal, 12, value, 5)
+        self.edits.extend([(decl, "kind", 4), (expr, "type_id", 4), (literal, "kind", 14)])
+
+    def type_table(self, array, program):
+        column = self.n[array["left"]]
+        self.field(column, program, 5, "types", 374, 20)
+        self.op(array, 18, 23, self.types[column["type_id"]]["element"])
+        expect(self.printer.type(array["type_id"]) == "[..]Type#180",
+               f"wrong {self.subject} type table")
+
+    def type_field(self, expr, program, index, ordinal, name, offset):
+        item = self.n[expr["left"]]
+        array = self.n[item["left"]]
+        self.type_table(array, program)
+        expect(item["kind"] == 22 and item["type_id"] == self.types[array["type_id"]]["element"],
+               f"wrong {self.subject} type row")
+        self.ref(self.n[item["right"]], index)
+        row = self.types[item["type_id"]]
+        field = self.chain(row["first"])[ordinal]
+        expect(row["kind"] == 8 and row["size"] == 180 and field["kind"] == 6 and field["integer"] == offset
+               and self.printer.text(field) == name and expr["kind"] == 21 and expr["symbol"] == field["id"]
+               and expr["type_id"] == field["type_id"] == 5, f"wrong {self.subject} type field")
+        self.edits.extend([(item, "kind", 21), (item, "type_id", 5),
+                           (field, "integer", offset + 8), (expr, "symbol", -1)])

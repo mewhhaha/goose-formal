@@ -8,17 +8,11 @@ from trusted import capture, kernel, wasm
 MESSAGE = "writable reference may invalidate a comparison that relies on a non-negative binding"
 
 
-def source(printer, root, diagnose, lookup_root, watch_root):
-    """Match the variable lookup, inactive watcher guards and first report."""
-    n, types, symbols, chain = printer.nodes, printer.types, printer.symbols, printer.chain
-    edits = []
-
-    shape = Operands(printer, "writable", edits)
+def lookup_guard(shape, root, lookup_root, c, symbol, index, guard):
+    """Match the common signed lookup and its early exit."""
+    printer, edits = shape.printer, shape.edits
+    n, symbols, chain = shape.n, shape.symbols, shape.chain
     fn = n[root]
-    expect(fn["kind"] == 3 and symbols[fn["symbol"]]["node"] == root
-           and printer.text(fn) == "check_named_writable" and fn["left"] == -1, "wrong named writer")
-    p, c, symbol, token = shape.params(fn, ["&Program", "&Checker", "i64", "i64"])
-    index, guard, note, report, _, _ = shape.statements(n[fn["right"]])
     expect(index["kind"] == 10 and index["type_id"] == 5 and symbols[index["symbol"]]["owner"] == root,
            "wrong index binding")
     lookup, (owner, key) = shape.call(n[index["right"]], "check_variable_index", 5)
@@ -58,11 +52,17 @@ def source(printer, root, diagnose, lookup_root, watch_root):
     signed(test, index, 39)
     expect(stop["kind"] == 33 and stop["symbol"] == fn["symbol"] and stop["first"] < 0, "missing early return")
     edits.append((stop, "symbol", -1))
+
+
+def watcher_guards(shape, watch_root, p, c, index, symbol, token, note, kind):
+    """Check all six arguments and the disabled-watcher reads."""
+    printer, edits = shape.printer, shape.edits
+    n, symbols, chain = shape.n, shape.symbols, shape.chain
     watcher, (prog, owner, slot, key, mode, where) = shape.call(note, "wchk_note_glob_use", 0)
     expect(watcher["id"] == watch_root, "wrong global watch helper")
     for arg, decl in ((prog, p), (owner, c), (slot, index), (key, symbol), (where, token)):
         shape.ref(arg, decl)
-    shape.op(mode, 12, 3, 6)
+    shape.op(mode, 12, kind, 6)
     watch = shape.params(watcher, ["&Program", "&Checker", "i64", "i64", "u8", "i64"])[1]
     track, tail = shape.statements(n[watcher["right"]])
     expect(tail["kind"] == 33 and tail["symbol"] == watcher["symbol"], "missing final watch")
@@ -82,6 +82,20 @@ def source(printer, root, diagnose, lookup_root, watch_root):
     expect(flag["kind"] == 10 and flag["type_id"] == 1 and printer.text(flag) == "watch_chk_rec_active"
            and symbols[rec["symbol"]]["owner"] == -1, "wrong recording flag")
 
+
+def source(printer, root, diagnose, lookup_root, watch_root):
+    """Match the variable lookup, inactive watcher guards and first report."""
+    n, types, symbols, chain = printer.nodes, printer.types, printer.symbols, printer.chain
+    edits = []
+
+    shape = Operands(printer, "writable", edits)
+    fn = n[root]
+    expect(fn["kind"] == 3 and symbols[fn["symbol"]]["node"] == root
+           and printer.text(fn) == "check_named_writable" and fn["left"] == -1, "wrong named writer")
+    p, c, symbol, token = shape.params(fn, ["&Program", "&Checker", "i64", "i64"])
+    index, guard, note, report, _, _ = shape.statements(n[fn["right"]])
+    lookup_guard(shape, root, lookup_root, c, symbol, index, guard)
+    watcher_guards(shape, watch_root, p, c, index, symbol, token, note, 3)
     test, action = shape.branch(report)
     use, zero = shape.pair(test, 42)
     shape.op(zero, 12, 0, 5)
@@ -171,7 +185,7 @@ def writable_text() -> List<&2,Nat>:
     for part, ops in parts.items():
         term = pm.body(ops, "W.End{}").replace("Target.", "")
         extra += f"\ndef writable_{part}() -> W.Code:\n  {term}\n"
-    return watch.declaration(571) + "\n\n" + body.declaration(i) + extra, dict(entry, image=image, watch=child)
+    return watch.declaration(571) + "\n\n" + body.declaration(i) + extra, dict(entry, image=image, watch=child), watch
 
 
 def audit(proof, book, raw, entry):
