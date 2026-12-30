@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation, dispatch, jump] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation, dispatch, jump, pendingCheck, typeIndex, separatorIndex] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
@@ -15,16 +15,23 @@ body = expose(body, Number(expectation), 0, "j");
 body = expose(body, Number(validation), 0, "t");
 body = expose(body, Number(dispatch), 0, "b");
 body = expose(body, Number(jump), 0, "h");
+body = expose(body, Number(pendingCheck), 0, "q");
+body = expose(body, Number(typeIndex), 0, "i");
+body = expose(body, Number(separatorIndex), 0, "z");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
+let abortLine;
 const aborted = new Error("compiler abort");
 for (const { module: host, name } of WebAssembly.Module.imports(module)) {
-  (imports[host] ??= {})[name] = () => {
-    if (name === "abort") throw aborted;
+  (imports[host] ??= {})[name] = (_ptr, _len, line) => {
+    if (name === "abort") {
+      abortLine = Number(line);
+      throw aborted;
+    }
     throw Error("unexpected import " + name);
   };
 }
-const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit, q: pending, i: reindex, z: separator, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
@@ -45,12 +52,12 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let badTargets = 0, badBreaks = 0;
+let badTargets = 0, badBreaks = 0, badPending = 0;
 let runs = 0, traps = 0, expectTraps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 let expectAdvance = 0, expectCurrent = 0, expectReload = 0;
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
   bytes.fill(0x56, base);
-  setup(0, 0, text, text.length);
+  const source = setup(0, 0, text, text.length);
   const buffer = setup(1, 4, initial, initial.length, 6144);
   const files = Buffer.alloc(located ? 130 : 65);
   if (located) {
@@ -109,6 +116,14 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     }
     setup(6, 16, nodes, 3);
   }
+  if (failure?.fn === pending) {
+    // Use a nonzero row. The neighboring kind, element and count
+    // must not masquerade as either of the two tested fields.
+    const types = Buffer.alloc(360, 0x5b);
+    types.writeBigInt64LE(failure.kind, 180);
+    types.writeBigInt64LE(failure.member, 188);
+    setup(7, 20, types, 2);
+  }
   const dest = setup(4, 52, Buffer.alloc(0), 0, 64);
   const stack = Buffer.alloc(frames.length * 16);
   frames.forEach((value, i) => {
@@ -122,7 +137,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (failure?.ns) {
     failure.ns.prefix.copy(bytes, argument);
     failure.ns.suffix.copy(bytes, argument + 1024);
-  } else if (failure?.fn !== target && failure?.fn !== branch && failure?.fn !== exit) message.copy(bytes, argument);
+  } else if (failure?.fn !== target && failure?.fn !== branch && failure?.fn !== exit && failure?.fn !== pending && failure?.fn !== separator) message.copy(bytes, argument);
   const known = failure?.ident !== undefined && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
@@ -138,6 +153,13 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     : token === 2n ? [65535n, -2147483648n, -7n, 1n, 1n] : [0n, 0n, 0n, 1n, 1n];
   const row = [...position, BigInt(initial.length), BigInt(full.length), 1n];
   const receiver = base + 61000;
+  if (failure?.fn === separator) {
+    // The following byte is valid hex. Only the lexer's end removes it.
+    bytes[source.data + 4] = failure.digit.charCodeAt(0);
+    bytes[source.data + 5] = 95;
+    bytes.writeBigInt64LE(failure.at ?? 5n, receiver + 8);
+    bytes.writeBigInt64LE(failure.limit ?? 6n, receiver + 16);
+  }
   if (failure?.fn === branch) {
     // The branch labels belong to CgBody, independently of p.nodes.
     const header = receiver + 400, data = header + 24;
@@ -336,6 +358,36 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     badBreaks++;
     return;
   }
+  if (failure?.fn === separator) {
+    if (failure.at !== undefined) {
+      abortLine = undefined;
+      assert.throws(() => separator(p, receiver, token, failure.radix), error => error === aborted);
+      assert.equal(abortLine, 145);
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      assert(bytes.equals(expected), "separator trap wrote memory");
+      badSeparators++;
+      return;
+    }
+    expected.writeBigInt64LE(6n, receiver + 8);
+    if (failure.valid) {
+      separator(p, receiver, token, failure.radix);
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      assert(bytes.equals(expected), "valid separator changed more than the cursor");
+      runs++;
+      return;
+    }
+  }
+  if (failure?.fn === pending && failure.line) {
+    // A bad element traps at the first kind read. When the guard
+    // passes, a bad destination traps on the later assignment.
+    abortLine = undefined;
+    assert.throws(() => pending(p, receiver, 6n, failure.destination ?? 2n, failure.element, token), error => error === aborted);
+    assert.equal(abortLine, failure.line);
+    assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+    assert(bytes.equals(expected), "pending check changed memory before trap");
+    badPending++;
+    return;
+  }
   if (failure?.fn === target && failure.outcome) {
     const invoke = () => target(p, failure.node, failure.symbol);
     if (failure.outcome === "trap") {
@@ -391,6 +443,11 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     else if (failure?.fn === target) target(p, failure.node, failure.symbol);
     else if (failure?.fn === branch) branch(p, receiver, failure.label, failure.conditional);
     else if (failure?.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
+    else if (failure?.fn === separator) {
+      // Revisit the same token without resetting the diagnostic table.
+      bytes.writeBigInt64LE(5n, receiver + 8);
+      separator(p, receiver, token, failure.radix);
+    } else if (failure?.fn === pending) pending(p, receiver, 6n, 2n, failure.element, token);
     else if (failure) failure.fn(p, failure.node, view);
     else if (token === undefined) x(p, 0n, 5n, 7n, view);
     else y(p, token, view);
@@ -873,6 +930,112 @@ for (const wasFailed of [false, true]) for (const continuing of [0, 1]) {
 assert.equal(runs - beforeBreak, 164);
 assert.equal(badBreaks, 16);
 console.log("cg_break traps outside the node table", badBreaks);
+// All calls deliberately use a destination just beyond the table.
+// A reporting return must neither index it nor reach the other report.
+const pendingMessage = Buffer.from("cannot infer the element type of this array from this value");
+const beforePending = runs;
+for (const [element, kind, member] of [
+  [-1n, 9n, 1n], [-(1n << 63n), 9n, 1n], [1n, 1n, 5n], [1n, 10n, 1n],
+  [1n, 5n, -1n], [1n, 5n, -(1n << 63n)], [1n, 7n, 0n],
+]) {
+  const input = { fn: pending, element, kind, member };
+  for (const token of [0n, 2n, 3n, -1n]) {
+    run(-1n, pendingMessage, token, [], 0, false, -1n, input);
+    run(0n, pendingMessage, token, [], 0, false, -1n, input);
+    run(1n, pendingMessage, token, [1], 1, true, -1n, input);
+  }
+  run(depth, pendingMessage, 0n, mixed, 1, false, -1n, input);
+  run(8n, pendingMessage, 0n, alternating, sequence, true, -1n, input);
+}
+for (const [element, kind, member, line] of [
+  [2n, 1n, 0n, 5118], [1n << 32n, 10n, 0n, 5118], [(1n << 63n) - 1n, 5n, -1n, 5118],
+  [1n, 5n, 0n, 5123], [1n, 7n, 1n, 5123], [1n, 7n, 1n << 32n, 5123],
+  [1n, 9n, -1n, 5123], [1n, (1n << 32n) + 1n, 0n, 5123],
+]) run(0n, pendingMessage, 0n, [], 0, false, -1n, { fn: pending, element, kind, member, line });
+assert.equal(runs - beforePending, 196);
+for (const destination of [-1n, 1n << 32n]) {
+  run(0n, pendingMessage, 0n, [], 0, false, -1n,
+      { fn: pending, element: 1n, kind: 2n, member: 0n, line: 5123, destination });
+}
+assert.equal(badPending, 10);
+console.log("check_complete_pending traps on the element and destination reads", badPending);
+// Keep the type slice empty. Every signed early return must skip
+// the otherwise invalid first type read. The complementary inputs
+// exercise that read as a check on the boundary and the high bits.
+const big = 1n << 32n, top = 1n << 63n;
+const beforeReindex = runs;
+let shortIndex = 0;
+for (const [id, indexed] of [
+  [-1n, -top], [-top, 1n], [-1n, 1n], [0n, -1n], [0n, 0n],
+  [1n, 0n], [1n, 1n], [big, 1n], [big, big], [top - 1n, top - 1n],
+  [0n, 1n], [0n, big], [big, big + 1n], [top - 2n, top - 1n],
+]) {
+  bytes.fill(0x56, base);
+  bytes.writeBigInt64LE(indexed, p + 76);
+  setup(7, 20, Buffer.alloc(0), 0);
+  const expected = Buffer.from(bytes);
+  if (id < 0n || id >= indexed) {
+    reindex(p, id);
+    runs++;
+  } else {
+    abortLine = undefined;
+    assert.throws(() => reindex(p, id), error => error === aborted);
+    assert.equal(abortLine, 1286);
+    shortIndex++;
+  }
+  assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+  assert(bytes.equals(expected), "type_reindex changed memory before indexing");
+}
+assert.equal(runs - beforeReindex, 10);
+assert.equal(shortIndex, 4);
+console.log("type_reindex traps on the first read inside the indexed range", shortIndex);
+// A valid pending destination reaches the real store. Keep the
+// id out of the index and use a scalar element and a non-pool receiver
+// so that the later checks return without touching other host data.
+for (const [array, element, indexed] of [[0, 1, 0n], [1, 2, 0n], [1, 2, 1n], [0, 1, -1n]]) {
+  bytes.fill(0x56, base);
+  bytes.writeBigInt64LE(indexed, p + 76); // type_indexed
+  const nodes = Buffer.alloc(3 * 64);
+  nodes.writeInt32LE(12, 2 * 64 + 16); // N_INTEGER
+  nodes.writeInt32LE(-1, 2 * 64 + 44);
+  setup(6, 16, nodes, 3);
+  const types = Buffer.alloc(3 * 180, 0x5b);
+  types.writeBigInt64LE(5n, array * 180); // TY_ARRAY
+  types.writeBigInt64LE(-1n, array * 180 + 8);
+  types.writeBigInt64LE(3n, array * 180 + 72); // A_GROW
+  types.writeBigInt64LE(2n, element * 180); // TY_BOOL
+  types.writeBigInt64LE(1n, element * 180 + 56);
+  const { data } = setup(7, 20, types, 3);
+  const expected = Buffer.from(bytes.subarray(base));
+  expected.writeBigInt64LE(BigInt(element), data - base + array * 180 + 8);
+  pending(p, base + 61000, 2n, BigInt(array), BigInt(element), 0n);
+  assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+  assert(bytes.subarray(base).equals(expected), "wrong pending destination or value");
+  runs++;
+}
+const separatorMessage = Buffer.from("invalid numeric separator");
+const beforeSeparator = runs;
+let badSeparators = 0;
+for (const digit of "0123456789ABCDEFabcdef") {
+  const input = { fn: separator, digit, radix: 16n };
+  run(0n, separatorMessage, 0n, [], 0, false, -1n, input);
+  run(0n, separatorMessage, 0n, [], 0, false, -1n, { ...input, limit: 7n, valid: true });
+}
+for (const [digit, radix] of [["0", 2n], ["1", 2n], ["7", 8n], ["9", 10n],
+                              ["A", 10n], ["f", -1n], ["0", 0n], ["F", (1n << 63n) - 1n]]) {
+  const input = { fn: separator, digit, radix };
+  run(-1n, separatorMessage, -1n, [], 0, false, -1n, input);
+  run(1n, separatorMessage, 2n, [2], 0, false, -1n, input);
+  run(1n, separatorMessage, 0n, [1], 1, true, -1n, input);
+  run(depth, separatorMessage, 0n, mixed, 1, false, -1n, input);
+  run(8n, separatorMessage, 0n, alternating, sequence, true, -1n, input);
+}
+for (const at of [0n, 9n]) {
+  run(0n, separatorMessage, 0n, [], 0, false, -1n, { fn: separator, digit: "2", radix: 8n, at });
+}
+assert.equal(badSeparators, 2);
+assert.equal(runs - beforeSeparator, 146);
+console.log("lex_separator traps outside the preceding byte range", badSeparators);
 assert.equal(badTargets, 32);
 console.log("validation_thread_call_target traps outside the selected tables", badTargets);
 assert.equal(currentTraps, 32);

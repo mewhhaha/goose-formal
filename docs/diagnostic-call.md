@@ -126,10 +126,12 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from ten of the original 66 roots under
-the stated assumptions, namely `diagnose`, `cg_fail`, `cc_fail`,
-`cg_body_fail`, `cg_branch`, `cg_break`, `parse_error`,
-`validation_thread_call_target`, `parse_ns_error` and `parse_angle_end`.
+standalone tests here start from twelve of the original 66 roots under
+the stated assumptions, namely `diagnose`, `check_complete_pending`,
+`lex_separator`,
+`cg_fail`, `cc_fail`, `cg_body_fail`, `cg_branch`, `cg_break`,
+`parse_error`, `validation_thread_call_target`, `parse_ns_error` and
+`parse_angle_end`.
 The last two are among four roots with a shortest path through
 `parse_error`. The other two surrounding callers remain open.
 The additional caller `parse_expect` is outside that historical cohort.
@@ -141,6 +143,91 @@ lists `cg_branch`, `parse_angle_end`, `parse_error` and
 also lists that last function and adds `cg_fail` and `cc_fail`.
 These proofs stop at a reporting call. None of the 66 is included as
 a complete proof in the compiler plan.
+
+## Missing digits after a numeric separator
+
+The [separator proof](../tests/DiagnosticSeparator.bend) starts at
+`lex_separator` with a program, lexer cursor, token and signed radix.
+It checks both calls to `lex_hex` against the same function body.
+The first byte comes from `p.text[l.at - 1]` with the actual 64-bit
+subtraction and unsigned slice bound. If the read is out of range,
+`trapped` covers the complete caller, before any report.
+
+For the report, require a preceding byte in `0`–`9`, `a`–`f` or
+`A`–`F` and a signed `l.at + 1 >= l.end`. The exhausted inline
+`lex_peek` returns zero without loading another byte. The second
+`lex_hex` returns −1. The guard therefore reports either because
+the preceding digit is outside the radix or because the next digit
+is missing. In particular a valid preceding digit with radix 2, 8,
+10 or 16 still reaches the call. The proof does not need to assume
+anything about the separator byte itself.
+
+The [link](../tests/DiagnosticSeparatorLink.bend) hands the original
+program, token and static message `invalid numeric separator` to
+`diagnose`. Recording retains the same conditions on tokens, sites,
+storage and spelling as the other callers. The guard and operand
+checks on the captured source are structural. The positive proof
+stops on the call, leaving the following `lex_take`, a successful
+lookahead and other preceding bytes outside its scope. The Wasm tests
+also check the cursor advance, a repeated report, and a valid digit
+following the same separator when the cursor limit moves one byte.
+
+## Pending array elements
+
+The first guard in `check_complete_pending` has five reasons to
+report. An element index can be negative, or its row can describe
+a void type, a function, an array with a negative element or a
+reference to void. The [path](../tests/DiagnosticPending.bend)
+computes that choice from the signed index and the two 64-bit
+fields of the actual 180-byte type row. The [execution
+proof](../tests/DiagnosticPendingPath.bend) preserves each
+short circuit and records the local updates on both secondary
+loads. A negative index skips the table completely. For every
+nonnegative index a missing row traps on the first read, before
+the destination array is examined.
+
+For an index that is negative or names a readable row, the
+[handoff](../tests/DiagnosticPendingLink.bend) requires the guard
+to evaluate to true. It carries the same program, token and
+59-byte message into `diagnose` and the five conditional recording
+proofs. The caller proof stops at the first call and leaves its
+return open. For a false guard on a readable row, the
+whole body reduces to the quoted continuation starting with the
+locals left by the guard. The [destination
+proof](../tests/DiagnosticDestination.bend) checks the unsigned
+array bound on that path. An invalid destination traps in the
+whole caller before the assignment. If it is valid, the proof
+obtains the exact stack for `Store64`, with the original element
+index and the address at offset 8 of the selected destination row.
+The read-only row view stops before this store.
+
+For the [assignment proof](../tests/DiagnosticPendingStore.bend)
+the same guard runs from the beginning with a writable type table.
+If the guard is false and the destination is in bounds, the
+`Store64` changes the destination row's element column to the
+supplied index. This update agrees with `Semantics.set_row` and
+keeps the original array index and program on the stack for
+`type_reindex`.
+
+The [reindex proof](../tests/DiagnosticReindex.bend) runs that
+call when the signed index is negative or at least
+`p.type_indexed`. The negative arm skips the limit load. The other
+arm reads the signed 64-bit limit at offset 76. Both return with
+the changed type table intact. For a valid destination satisfying
+this guard, `continued` reduces the whole pending check to the
+instructions after `type_reindex`, with the caller's locals restored
+and its stack empty. Hashing and relinking for an in-range index,
+the later checker calls and the pool diagnostic remain open.
+
+The two messages occupy adjacent data ranges. The tests bind
+both ranges and calls to their live bytes, check the first guard,
+report and assignment operands and the reindex guard in the
+checked IR, and use an invalid destination to distinguish the
+later store from a first-read trap at runtime. The source checks
+cover the inspected operands only. Four Wasm controls run through
+the write and return on scalar element rows, comparing the entire
+data page. A separate empty slice distinguishes a signed early
+return from a trap on the first type read for an in-range index.
 
 ## Missing exit targets
 
