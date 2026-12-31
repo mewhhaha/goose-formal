@@ -1565,6 +1565,10 @@ def compiler_runtime(name, folder):
     elif name == "format_token_location":
         import location_text
         location_text.check(folder)
+    elif name == "life_isl_can_decode_set":
+        import decode_sets
+        decode_sets.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "cc_compiler_parallel_used":
         import parallel_marker
         parallel_marker.check(folder)
@@ -1700,6 +1704,10 @@ def compiler_runtime(name, folder):
     elif name in known_calls.ENGINE:
         # tests/wasm_functions.py compares these with the engine, with the callees' real code.
         pass
+    elif name in ("life_alt_hash_step", "life_atom_hash"):
+        import lifetime_words
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        lifetime_words.check(folder)
     elif name in word_ops.CASES:
         word_ops.check(folder)
     elif name in events.CASES:
@@ -1836,6 +1844,9 @@ def compiler_runtime(name, folder):
         elif name == "life_watch_can_decode_lsyms":
             import decode_symbols
             decode_symbols.check(folder)
+        elif name == "life_isl_cmp_fn":
+            import island_compare
+            island_compare.check(folder)
         elif name == "life_root_relation":
             import root_relations
             root_relations.check(folder)

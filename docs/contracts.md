@@ -807,6 +807,27 @@ bits unchanged. The proof checks the identity on the source tree, the
 condition and the Wasm instructions. It then checks that the two literal
 magnitudes add to `2^64` and that the subtraction yields the Wasm word.
 
+[Ordering functions in a lifetime island](../examples/lifetimes/compare-functions.json)
+starts by comparing unsigned hashes. The last two arguments to
+`life_isl_cmp_fn` select positions in the input slices. A difference in
+`local_h0` decides the order before the first read of `local_h1`. Unequal
+hashes in either slice avoid all reads of `isl_fns` and the program tables.
+The proof that the precondition can hold uses `local_h0 = [0, 1]`, positions
+1 and 0, and empty slices and tables for all remaining inputs.
+
+On a tie, both node indices must be valid. Each nonnegative node symbol
+needs a row in `p.symbols`, even when the other symbol is negative. A
+negative symbol or name token denotes a missing name. Missing names sort
+first, and a comparison with one skips both token rows.
+
+With two names, both token rows must exist and both signed i32 differences
+`end - start` must fit before widening to i64. The comparator scans up to
+the smaller length, skipping the scan when that length is nonpositive.
+Only reached text offsets need to be valid. The first different byte decides
+the result, so the [cases](../tests/island_compare.py) include a read past
+the end that is avoided on unequal bytes but faults on equal bytes.
+On equal prefixes the signed lengths decide the order.
+
 A table cell can supply the index of a later lookup. For instance, the
 [C code generator](../examples/tables/pool-mode) reads a symbol to get
 a node number. Either negative sentinel means no pool. Otherwise a
@@ -3473,6 +3494,20 @@ stopping frame and leaves that frame untouched. The
 keeps the epoch, row count and every column except `chain_epoch` and
 `chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
 answer and all returned rows.
+
+### Decoding a set of lifetime alternatives
+
+[`life_isl_can_decode_set`](../examples/loops/life_isl_can_decode_set.json)
+treats set zero as empty. A negative or missing set index returns false.
+For a stored set, the first row and count select alternatives in a second
+module table. Each visited row needs a valid index. The row checks its
+root, then its source, then the type and component maps. A failed check
+returns false without reading the remaining fields.
+
+The [tests](../tests/decode_sets.py) include a negative count, roots in
+the globals table, a failure before a missing map entry and a count that
+extends past the end of the alternatives. The entry guard can exclude
+a later bad row even if an earlier row already returns false.
 
 ### Following an assignment to its destination
 
