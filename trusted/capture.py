@@ -13,7 +13,7 @@ import re
 from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
-from .known import ANSWERS, KnownCalls, before
+from .known import ANSWERS, KnownCalls, before, const_predicate
 from .loops import guarded_call, loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .names import dropped_records, stored_records, with_fields
@@ -413,6 +413,23 @@ SCALAR_CELLS = {1: 1, 4: 4, 5: 8, 8: 4, 9: 8}
 def only_reads(functions):
     # A store through a cursor reference is a plain binding in the terms.
     return all(set(f) <= READS and f["reference"] is None for f in functions)
+
+
+def read_through(functions):
+    """Permit a const predicate beside reads of a table inside an embedded record."""
+    for f in functions:
+        if "known" not in f:
+            if not only_reads([f]):
+                return False
+            continue
+        claim = f["known"]
+        fields = {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                  "projected", "known"}
+        if (f.keys() - fields or not const_predicate(f)
+                or set(claim) != {"answers", "keys", "flags", "shape"} or claim["flags"]
+                or claim["shape"] != "S.Truth{}"):
+            return False
+    return True
 
 
 def by_value(record):
@@ -14193,7 +14210,11 @@ class Projection(KnownCalls, GeneralLoops):
             low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+"
+            # When a record query returns a byte slice, the compiled result
+            # carries an offset and a length. It tests the wrapped endpoint.
+            fn = self.functions[self.active[-1]]
+            returns_view = fn["results"] == [12] and 0 in record_positions(fn)
+            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+" and not returns_view
                     and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1
@@ -14337,7 +14358,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
-    require(not project.inner_reads or only_reads(project.functions.values()),
+    require(not project.inner_reads or read_through(project.functions.values()),
             "expected no writes beside a table of an embedded record")
     require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:

@@ -301,6 +301,37 @@ export const loopFunctions = {
       return false;
     },
   },
+  cg_capture_pair_slot: {
+    columns: {"capture_pair_slots.value": [-1, 0, 0, 1, 2, 3, 4, 5, 6, 8]},
+    signed: true,
+    // Hit, wraparound, mismatch in the first component, negative sentinel and large products.
+    examples: [
+      [[[1, 0]], [1, 1, 1, 1], [1, 0], 3],
+      [[[1, 1], [1, 0]], [2, 0, 0, 1], [1, 0], 0],
+      [[[0, 2], [1, 2]], [2, 1, 2, 2], [1, 2], 2],
+      [[], [8, -1, 8, 8], [-1, 0], 1],
+      [[], [0, 0, 0, 0, 0, 0], [9223344366821, 549742608701], 0],
+    ].map(([items, slots, args, result]) => ({
+      tables: {
+        captures: items.map(([fn, symbol]) => ({function: fn, symbol})),
+        capture_pair_slots: slots.map(value => ({value})),
+      },
+      args, result,
+    })),
+    answer({captures, capture_pair_slots: slots}, fn, symbol) {
+      const mask = BigInt(slots.length - 1);
+      const seen = new Set();
+      let slot = Number(((BigInt(fn) * 1000003n) ^ (BigInt(symbol) * 16777619n)) & mask);
+      while (at(slots, slot).value > 0) {
+        if (seen.has(slot)) throw new Cycle();
+        seen.add(slot);
+        const item = at(captures, slots[slot].value - 1);
+        if (item.function === fn && item.symbol === symbol) break;
+        slot = Number(BigInt(slot + 1) & mask);
+      }
+      return slot;
+    },
+  },
   life_class_frame: {
     columns: {key_hash: [-1, 0, 0, 1, 2, 3, 5], key_len: [0, 1, 2, 3, 4], value: [-1, 0, 0, 1, 2, 4]},
     answer({frames, class_heads: heads, class_keys: keys, key_scratch: scratch}, {hash, key_len: length}) {
@@ -511,6 +542,15 @@ export const loopFunctions = {
     answer: ({types}, {"ro.type_flags": flags}, type) =>
       +(type < 0 || at(types, type).kind === VOID || type < flags.length && (flags[type].value & 64) !== 0),
     columns: {value: [0, 64, 191, 255], kind: [VOID, 5]},
+  },
+  life_tf_holds: {
+    list: true,
+    columns: {...heldAnswers, "ro.type_flags.value": [0, 1, 2, 4, 253, 255]},
+    answer(program, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
+      if (type < 0) return false;
+      if (ready && type < flags.length) return (flags[type].value & 2) !== 0;
+      return loopFunctions.life_holds.answer(program, type);
+    },
   },
   life_tf_is_ref: {
     answer({types}, {nodes_prepared: ready, "ro.type_flags": flags}, type) {

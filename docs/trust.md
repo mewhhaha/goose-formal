@@ -996,6 +996,17 @@ A loop over `0..n`, with n a constant from 1 to 16, is captured trip by
 trip if its body only assigns to locals. [`float_bits`](../examples/floats/bits)
 uses both to return the bits of an f64 as an i64.
 
+### Large multipliers in signed products
+
+A large immediate on the right of a signed 64-bit product can arrive as
+a list of bits. The [source interpreter](../src/Semantics.bend) keeps
+that list compact until the other operand is known. A zero multiplicand
+always fits. For every other input, the same signed overflow test runs
+on the value of the bits. The [product law](../src/Product.bend)
+proves equality with an ordinary word operand for the overflow test,
+the checked product and the wrapping product. The refinement proof
+relates successful source results to their wrapping counterparts.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result
@@ -2903,10 +2914,20 @@ the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
 number that the call returned.
 
-Records by value, module variables read as a record, work lists, intrinsics
-and functions with several results have no such form yet. The function must
-also keep a compiled call: one that the compiler copied into its caller is
-refused. [known_calls.py](../tests/known_calls.py) proves small examples and
+The [type flag query](../examples/lists/flags) can use a separate proof
+whose helper has a private work list. All functions in that proof must
+be read-only Boolean loops over the same const record reference and an
+`i64`. Only one helper may hold a list of `i64`, and none of these
+functions may depend on further replies or module variables. The list
+never crosses the call boundary. The caller's receipt retains the free
+channel and push-space assumption, even through further calls. The
+module check rejects a missing requirement. Reading an embedded table
+beside a reply is allowed only for a const predicate with no effects
+or module flags.
+
+Records by value, module variables read as a record, intrinsics and
+functions with several results have no such form yet. The compiler
+must keep the call. A body copied into its caller is refused. [known_calls.py](../tests/known_calls.py) proves small examples and
 tries forged receipts, and [wasm_functions.py](../tests/wasm_functions.py)
 runs callers in an engine together with the real code of these functions.
 

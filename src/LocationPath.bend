@@ -1,6 +1,6 @@
 import Base
 import ./Bits.bend as B
-import ./Bounds.bend as A
+import ./ReturnedSlice.bend as Sl
 import ./CodeJoin.bend as J
 import ./CodeSplit.bend as C
 import ./Grid.bend as G
@@ -66,43 +66,6 @@ def copies(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+q: Nat,+d: Nat,+h: Na
     {F.path(L.part(J.emit(J.prefix(L.piece(121n,93n)),W.End{}),W.add64(a,b,_,held(l5,d,h,text,a,ptr,xs,cap),W.EmptyStack{},fresh(xs,cap,mem)),m,limit)) == want : W.Flow}
   {==}
 
-# The tests agree with the source's tests of the slice.
-def flips(c: Cmp) -> {Cmp.is_gt(c) == Bool.not(Cmp.is_le(c)) : Bool}:
-  match c:
-    case LT{}: {==}
-    case EQ{}: {==}
-    case GT{}: {==}
-
-def over(+a: Nat,+b: Nat) -> {W.greater(a,b) == Bool.not(Nat.is_le(a,b)) : Bool}:
-  match a b:
-    case 0n 0n: {==}
-    case 0n 1n+_: {==}
-    case 1n+ +i _: flips(Nat.cmp(1n+i,b))
-
-def refused(+a: Nat,+s: Nat,+n: Nat,+u: Bool,+v: Bool,eu: {Nat.is_le(a,s) == u : Bool},ev: {Nat.is_le(s,n) == v : Bool}) ->
-  {Bool.or(W.greater(a,s),W.greater(s,n)) == Bool.or(Bool.not(u),Bool.not(v)) : Bool}:
-  %eu : {Bool.or(W.greater(a,s),W.greater(s,n)) == Bool.or(Bool.not(_),Bool.not(v)) : Bool}
-  %ev : {Bool.or(W.greater(a,s),W.greater(s,n)) == Bool.or(Bool.not(Nat.is_le(a,s)),Bool.not(_)) : Bool}
-  %over(a,s) : {Bool.or(W.greater(a,s),W.greater(s,n)) == Bool.or(_,Bool.not(Nat.is_le(s,n))) : Bool}
-  %over(s,n) : {Bool.or(W.greater(a,s),W.greater(s,n)) == Bool.or(W.greater(a,s),_) : Bool}
-  {==}
-
-# An ordered difference is exact, and leads back to the end.
-def exact(a: Nat,s: Nat,p: A.Truth(Nat.is_le(a,s))) -> {S.difference(64n,s,a) == Nat.sub(s,a) : Nat}:
-  match a s:
-    case 0n 0n: {==}
-    case 0n 1n+n: {==}
-    case 1n+i 0n: match p:
-    case 1n+i 1n+j: exact(i,j,p)
-
-def back(a: Nat,s: Nat,p: A.Truth(Nat.is_le(a,s))) -> {Nat.add(a,S.difference(64n,s,a)) == s : Nat}:
-  match a s:
-    case 0n 0n: {==}
-    case 0n 1n+n: {==}
-    case 1n+i 0n: match p:
-    case 1n+ +i 1n+ +j: %back(i,j,p) : {1n+Nat.add(i,S.difference(64n,j,i)) == 1n+_ : Nat}
-      {==}
-
 # The path has exactly the length of the slice.
 def cut(a: Nat,+n: Nat,xs: List<&2,Nat>,p: G.Le(Nat.add(a,n),S.count(xs))) -> {S.count(S.take_bytes(n,S.drop_bytes(a,xs))) == n : Nat}:
   match a xs:
@@ -110,18 +73,14 @@ def cut(a: Nat,+n: Nat,xs: List<&2,Nat>,p: G.Le(Nat.add(a,n),S.count(xs))) -> {S
     case 1n+ +i Nil{}: Empty.absurd({S.count(S.take_bytes(n,S.drop_bytes(1n+i,[]))) == n : Nat},Fu.none(Nat.add(i,n),p))
     case 1n+i x <> t: cut(i,n,t,p)
 
-def truth(+b: Bool,eq: {b == True{} : Bool}) -> A.Truth(b):
-  %Equal.sym(Bool,b,True{},eq) : A.Truth(_)
-  Unit{}
-
 def least(+a: Nat,+b: Nat,+eq: {Nat.is_le(a,b) == True{} : Bool}) -> G.Le(a,b):
-  Sm.at_most(a,b,truth(Nat.is_le(a,b),eq))
+  Sm.at_most(a,b,Sl.truth(Nat.is_le(a,b),eq))
 
 # The bounds of a path that lies inside the text.
 def ends(+text: List<&2,Nat>,+a: Nat,+b: Nat,u: {Nat.is_le(a,S.sum(64n,a,b)) == True{} : Bool},v: {Nat.is_le(S.sum(64n,a,b),S.count(text)) == True{} : Bool}) ->
   {Nat.is_le(Nat.add(a,size(a,b)),S.count(text)) == True{} : Bool}:
   +s = S.sum(64n,a,b)
-  %Equal.sym(Nat,Nat.add(a,size(a,b)),s,back(a,s,truth(Nat.is_le(a,s),u))) : {Nat.is_le(_,S.count(text)) == True{} : Bool}
+  %Equal.sym(Nat,Nat.add(a,size(a,b)),s,Sl.back(a,s,Sl.truth(Nat.is_le(a,s),u))) : {Nat.is_le(_,S.count(text)) == True{} : Bool}
   v
 
 def inner(+a: Nat,+n: Nat,+c: Nat,+eq: {Nat.is_le(Nat.add(a,n),c) == True{} : Bool}) -> G.Le(n,c):

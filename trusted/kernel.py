@@ -10,7 +10,7 @@ import subprocess
 
 from . import reference, slots
 from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, by_value, called_queries, element_bytes, holds_variables, leaves,
-                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
+                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places, read_through,
                       projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged, vector_caller, vector_probe,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
@@ -294,8 +294,9 @@ def audit_known_code(kernel, capture, entry):
     """Rebuild the term that stands for the body of such a function in the compiled code."""
     matches = [fn for fn in capture["functions"][1:] if describe(fn) == {k: entry[k] for k in ("name", "parameters", "results")}]
     needs = entry["known"]
-    if (len(matches) != 1 or "known" not in matches[0] or set(needs) - {"views", "restocked"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
-            or needs.get("restocked", True) is not True
+    if (len(matches) != 1 or "known" not in matches[0]
+            or set(needs) - {"views", "restocked", "work_list"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
+            or needs.get("restocked", True) is not True or needs.get("work_list", True) is not True
             or not len(needs["offsets"]) == len(needs["keys"]) == len(needs["rows"])):
         raise ValueError("invalid binding of a function with its own proof")
     fn, = matches
@@ -2612,7 +2613,7 @@ def projected_fields(capture, record, stored=None):
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
-    reading = only_reads(capture["functions"])
+    reading = read_through(capture["functions"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0] and not reading:
         raise ValueError("unsupported tables of embedded records")
     referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])

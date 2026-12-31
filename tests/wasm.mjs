@@ -437,6 +437,50 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     }
     console.log(name, inputs.length, "returned byte views passed");
   }
+} else if (name === "cc_split_source_path") {
+  const mem = Buffer.from(instance.exports.memory.buffer);
+  const p = 131, headers = 1027, sources = 1539, tokens = 2053;
+  const text = Buffer.from([255, 0, 97, 98, 99, 0, 100, 101, 102, 47, 42]);
+  const files = [[0n, 2n], [2n, 4n], [6n, 5n], [11n, 0n], [9n, 3n],
+    [-1n, 1n], [1n, -1n], [1n << 62n, 1n << 62n], [1n, 1n << 32n]];
+  const rows = [1, 0, 2, 3, 65535, files.length, 4, 5, 6, 7, 8];
+  for (const data of [4099, mem.length - text.length]) {
+    mem.fill(0x5b, p, p + 374);
+    text.copy(mem, data);
+    [[0, data, text.length], [8, sources, files.length], [12, tokens, rows.length]]
+      .forEach(([field, addr, size], i) => {
+        mem.writeUInt32LE(headers + 24 * i, p + field);
+        tableHeader(mem, headers + 24 * i, addr, size);
+      });
+    mem.fill(0x5b, sources, sources + 65 * files.length);
+    mem.fill(0xa5, tokens, tokens + 32 * rows.length);
+    files.forEach(([at, len], i) => {
+      mem.writeBigInt64LE(at, sources + 65 * i);
+      mem.writeBigInt64LE(len, sources + 65 * i + 8);
+    });
+    rows.forEach((source, i) => mem.writeUInt16LE(source, tokens + 32 * i + 28));
+    const before = Buffer.from(mem);
+    const cases = [-(1n << 63n), -1n, ...rows.map((_, i) => BigInt(i)), BigInt(rows.length),
+      (1n << 32n) + 1n, (1n << 63n) - 1n];
+    for (const i of cases) {
+      const file = files[rows[i]];
+      if (file === undefined) {
+        // The empty string has a static address in this module.
+        assert.equal(call(p, i) >> 32n, 0n);
+      } else {
+        const [at, len] = file;
+        if (at < 0n || len < 0n || at + len > text.length) {
+          assert.throws(() => call(p, i), /unreachable|unexpected import call abort/);
+        } else {
+          const view = call(p, i);
+          assert.equal(view, (len << 32n) | (BigInt(data) + at));
+          const ptr = Number(view & 0xffffffffn);
+          assert.deepEqual(mem.subarray(ptr, ptr + Number(len)), text.subarray(Number(at), Number(at + len)));
+        }
+      }
+      assert(mem.equals(before), "source path query changed memory");
+    }
+  }
 } else if (name === "parse_ahead" || name === "lex_peek") {
   const {p, c, bytes} = programTables([], [], []);
   const parse = name === "parse_ahead";

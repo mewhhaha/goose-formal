@@ -29,7 +29,7 @@ from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, before, by_value, capture_callee, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
-from trusted.known import restocked
+from trusted.known import needs_work_list, restocked
 from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
 from trusted.obligations import conditional_run, require_total
@@ -318,7 +318,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
                      "ArrayRefCode.bend", "ArrayRefQuery.bend", "ArrayRefRun.bend", "ArrayRefMachine.bend",
-                     "DecimalCounter.bend", "CounterCall.bend",
+                     "DecimalCounter.bend", "CounterCall.bend", "ReturnedSlice.bend",
                      "LocationAppend.bend", "LocationCases.bend", "LocationCode.bend", "LocationDigits.bend", "LocationEntry.bend", "LocationExact.bend", "LocationFuel.bend",
                      "LocationKnown.bend", "LocationLine.bend", "LocationLoop.bend", "LocationNumber.bend", "LocationPath.bend", "LocationRest.bend", "LocationSign.bend",
                      "LocationSource.bend", "LocationText.bend", "LocationTotal.bend", "LocationTree.bend", "LocationTrip.bend", "LocationWrite.bend",
@@ -1181,7 +1181,7 @@ def state_scope(receipt, captured):
             "A free channel of the data stack holds a complete copy of the input table. Its control block and "
             "the space for all copied rows are live, writable and disjoint from each other, the inputs, the "
             "array pool and the frame. The channel bounds and the end of the copy fit u32 within current memory.")
-    if any("work_list" in fn for fn in captured.evidence["functions"]):
+    if needs_work_list(captured.evidence["functions"], target):
         receipt["assumptions"].append(
             "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
             "overlap the inputs or each other, and every push finds room in the channel and in memory. "

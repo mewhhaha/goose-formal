@@ -2868,11 +2868,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append("S.widen32("); expr(c, n.right, work, out); out.push(')');
         } else { expr(c, n.right, work, out); }
         out.append(", ");
+        // A byte slice returned from a projected record uses the i64
+        // sum before the caller sees an offset and a length.
+        let f = c.function;
+        let returns_view = f.left >= 0 && ir.nodes[f.left].ty == BYTES && ir.nodes[f.left].next < 0 &&
+                           f.first >= 0 && projected(ir, ir.nodes[f.first].ty);
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
            ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) &&
-           !(work.general && general_loop(ir, c.function)) {
+           !returns_view && !(work.general && general_loop(ir, c.function)) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {
