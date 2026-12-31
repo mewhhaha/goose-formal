@@ -1736,6 +1736,12 @@ The caller returns that query's answer and replaces only the type table
 with the one it returns. The flat scan is inlined, with its five layout
 queries and the self-relative query checked against their own proofs.
 
+The [flat reference entry](../examples/known/cc_flat_image_reference.json)
+accepts a negative index without reading the table. Otherwise the row
+must exist. Only a non-optional reference with negative length storage
+needs the bounded entry, applied to its element. Other rows return
+false with the input tables unchanged.
+
 The [tuple channel test](../examples/known/cc_tuple_channels.json)
 asks for a frame only for a tuple. A signed size above 4096 ends the
 query. For smaller answers, the first link and every component kind

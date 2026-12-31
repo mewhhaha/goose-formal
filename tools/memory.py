@@ -74,6 +74,7 @@ LARGE = {
     "ws_fn_is_eligible": 5,
     "cc_flat_relative_image": 8,
     "cc_bounded_relative_image": 8,
+    "cc_flat_image_reference": 8,
     "life_class_frame": 4,
     "life_cycle_destination": 5,
     "cc_compiler_parallel_used": 4,

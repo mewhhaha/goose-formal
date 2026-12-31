@@ -1373,6 +1373,13 @@ class Loop(Search):
             if test in self.outside:
                 fact, case = self.outside[test]
                 return self.rewrite(left, right, test, Term(case), call("Equal.sym", "Cmp", self.text.show(test), f"{case[1:]}{{}}", fact))
+            if "Semantics_3a_image" in self.book.opaque and test.name == "Signed_3a_compare":
+                # A nested call's stored sign comparison must be reused
+                # before splitting a later interval across all its outcomes.
+                for part in self.chain(side):
+                    if part in self.seen:
+                        fact, case, _ = self.seen[part]
+                        return self.rewrite(left, right, part, Term("." + case), fact)
             if tests := self.interval(left, right, test):
                 if test == tests[1] and test.args[0] not in self.settled and self.apart(left, right, *tests):
                     return self.signed(left, right, test)
@@ -1623,7 +1630,7 @@ class Loop(Search):
                 return inner
         if term.name == "Semantics_3a_chain":
             inner = term.args[0]
-            while inner.name == "Semantics_3a_seq":
+            while inner.name in {"Semantics_3a_seq", "Semantics_3a_chain"}:
                 inner = inner.args[0]
             if next_round(inner):
                 return inner
