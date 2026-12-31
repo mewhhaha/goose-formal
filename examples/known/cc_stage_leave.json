@@ -1,0 +1,21 @@
+[
+  {"function": "cc_stage_leave", "requires":
+    ["while", "index", ["field", "f", "stages"],
+      ["len", ["field", "f", "stages"]],
+      ["signed>", "index", 0],
+      ["i64.sub", "index", 5],
+      ["&&",
+        ["sub-safe", "index", 5],
+        ["&&",
+          ["&&",
+            ["add-safe", ["i64.sub", "index", 5], 4],
+            ["<", ["i64.add", ["i64.sub", "index", 5], 4], ["len", ["field", "f", "stages"]]]],
+          ["if",
+            ["signed>",
+              ["cell", ["field", "f", "stages"], ["i64.add", ["i64.sub", "index", 5], 4], "value"],
+              "depth"],
+            ["&&",
+              ["add-safe", ["i64.sub", "index", 5], 3],
+              ["<", ["i64.add", ["i64.sub", "index", 5], 3], ["len", ["field", "f", "stages"]]]],
+            true]]]]}
+]

@@ -604,7 +604,7 @@ class Checked:
         require(start >= 0, "missing declaration keyword")
         return Parser(self.sources[self.module], start)
 
-    def check_function(self, f, wasm=False):
+    def check_function(self, f, wasm=False, *, specialization=False):
         decl = self.nodes[f["root"]]
         parser = self.parser(decl)
         # parse_function permits modifiers between export and fn. Walk
@@ -630,6 +630,14 @@ class Checked:
         params = tuple((self.at(p), parameter_name(f, p["type_id"])) +
                        ((self.shape(p["right"]),) if p["right"] >= 0 else ())
                        for p in self.children(decl["first"]))
+        if "frozen_receiver" in f:
+            # Only the declaration uses the original spelling. The body and
+            # Wasm linkage keep the checked instance's read-only parameter.
+            spelling = f["frozen_receiver"]
+            require((f["index"] or specialization) and decl["origin"] >= 0 and params
+                    and params[0][1:] == ("const " + spelling,),
+                    "wrong read-only receiver")
+            params = ((params[0][0], spelling), *params[1:])
         rows = dict([f["row_result"]]) if "row_result" in f else {}
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES else rows[k] if k in rows
                         else (f.get("product") or f["built"])["name"] for k in f["results"])
@@ -710,11 +718,11 @@ class Checked:
         require(parsed == self.shape(decl["id"]), f"{c['name']} differs from checked syntax")
 
 
-def check_syntax(evidence, rows, data, target=None):
+def check_syntax(evidence, rows, data, target=None, *, specialization=False):
     sources = {i: source_file(raw) for i, raw in data.items()}
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
-    exports = [checked.check_function(f, target is not None) for f in functions]
+    exports = [checked.check_function(f, target is not None, specialization=specialization) for f in functions]
     if "helper" in functions[0].get("extension", {}):
         checked.check_slot_helper(functions[0]["extension"]["helper"])
     # An inlined array helper has no function of its own in the capture.

@@ -2256,6 +2256,11 @@ def returned_cells(data: Slot, +i: Nat) -> Slot:
     case Cell{at,value,rest}: Entry{at,i,value,returned_cells(rest,1n+i)}
     case _: Unknown{}
 
+def copy_view(dst: Slot, view: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match dst view:
+    case Frame{at} Packed{ptr,size,xs}: write_frame(st,xs,at,ls,s)
+    case _ _: Trap{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case RowArgument{size,values} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{0n,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
@@ -2326,6 +2331,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       source = Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
       fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),source)
       Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),table_copy(prefix,suffix,copy_to_frontier(dst,pos,flow)),Trap{}}
+    # The code can initialize its private frame from an immutable data
+    # segment. The input must supply exactly this address and byte count.
+    case Static{a,b,c} Writing{sp,prefix,suffix,len,cursor,cap,Area{top,mem,Unknown{}}} width:
+      +ls = ls
+      st : State = Writing{sp,prefix,suffix,len,cursor,cap,Area{top,mem,Unknown{}}}
+      copy_view(dst,read_view(ls,a,b,c,width),ls,s,st)
     case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 
@@ -2805,10 +2816,20 @@ def largest_order(k: Nat, answer: Slot) -> Slot:
 
 # Every comparison that needs no other rule. Matching the two operands
 # here keeps their cases out of the branch of each instruction below.
+# The low word of a missing node link is signed -1. It is below
+# either i32 constant represented by a flag, without expanding it.
+def compare_missing(op: Instr) -> Slot:
+  match op:
+    case LtS32{}: Flag{True{}}
+    case GeS32{}: Flag{False{}}
+    case _: Unknown{}
+
 def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
   match right left:
     case Small{b} Small{a}:
       compare32(op, a, b)
+    case Flag{_} AllOnes32{}:
+      compare_missing(op)
     # i32.const 0 and 1 use Flag even when compared to a byte.
     case Flag{b} Small{a}:
       compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
@@ -7585,15 +7606,32 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
 # The frame holds every column of the row, in the order of the layout.
 # Only the first write may take this path, so no row is added and no cell
 # has changed. The staging area is empty again afterwards.
+def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
+  match cells:
+    case Nil{}: xs
+    case S.Scalar{x} <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
+    # Large numbers wait for the table, as in a store of one column.
+    case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
+    case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
+
+# Placing immediately uses the updated rows. Keep a maximum in its
+# compressed form until the selected row is known. A regular writer
+# still passes the decoded row to the record update.
+def row_change(placing: Bool, +width: Nat, +i: Nat, cells: List<&2,S.Cell>, xs: List<&2,List<&2,Nat>>) -> Slot:
+  match placing:
+    case True{}: Rows{0n,width,Unknown{},placed_row(cells,i,xs,0n)}
+    case False{}: RowArgument{width,S.materialize(cells)}
+
 def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fields: Slot,
-                xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
+                +xs: List<&2,List<&2,Nat>>, edit: Slot, placing: Bool) -> Flow:
   match st edit:
     case Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{+top,+mem,Building{+stride,1n,+layout,Unknown{},rows,cells,False{},Nil{}}}} Unknown{}:
+      +i = i
       +size = size
       +at = at
       area : Workspace = Area{top,mem,Building{stride,1n,layout,layout,rows,Nil{},False{},Nil{}}}
       ok = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,1n,0n)),Nat.is_le(Nat.add(at,size),top)))
-      change : Slot = Existing{i,RowArgument{stride,S.materialize(ordered(cells,Nil{}))},0n}
+      change : Slot = Existing{i,row_change(placing,stride,i,ordered(cells,Nil{}),xs),0n}
       Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
     case _ _: Trap{}
 
@@ -7635,7 +7673,7 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
     # A complete staged row replaces the row at a checked index.
     case Copy{} Push{Small{size},Push{Frame{at},Push{Existing{i,Reserved{cols},0n},s}}}:
-      replace_row(st,size,at,i,ls,s,fields,xs,edit)
+      replace_row(st,size,at,i,ls,s,fields,xs,edit,False{})
     case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
@@ -8077,8 +8115,17 @@ def observe_enlarged(f: Flow) -> S.Value:
     case Fork{b,y,n}: S.choose(S.bit(b),observe_enlarged(y),observe_enlarged(n))
     case _: S.Fault{}
 
+# A module's writable record lives behind the parameters. No local holds it.
+def module_record(ls: Locals) -> Slot:
+  match ls:
+    case SetAt{i,v,old}: module_record(old)
+    case VariablesAt{places,record,old}: record
+    case _: Unknown{}
+
+# A mutable parameter still takes precedence in prepare. For a module
+# resize, local zero may instead be the array index.
 def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
-  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(module_record(ls)))}
   observe_enlarged(drive(~enlarge_advance,~enlarge_loop,code,start,m,10n,10n,allowance(code)))
 
 # A function can also search a list threaded through one of the arrays,
@@ -10017,6 +10064,10 @@ def live_top(st: State) -> Nat:
   match st:
     case Copying{Saved{},top,data}: top
     case Writing{Saved{},xs,ys,n,pos,cap,Area{top,mem,image}}: top
+    # A row replacement can keep a frame opened by the preceding part.
+    # Its later field offsets still have to fit in that same frame.
+    case Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{top,mem,Building{stride,1n,layout,cols,old,cells,False{},Nil{}}}},
+                 Unknown{},rows,Unknown{}}: top
     case _: 0n
 
 def spent(st: State) -> Nat:
@@ -10937,14 +10988,6 @@ def whole_row(cols: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool:
     case Unknown{}: Nat.is_eq(at,stride)
     case _: False{}
 
-def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
-  match cells:
-    case Nil{}: xs
-    case S.Scalar{x} <> rest: placed_row(rest,i,S.replaced(xs,i,column,x),1n+column)
-    # Large numbers wait for the table, as in a store of one column.
-    case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
-    case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
-
 # The same for a row of plain numbers, which the frame held.
 def placed_numbers(values: List<&2,Nat>, +i: Nat, xs: List<&2,List<&2,Nat>>, +column: Nat) -> List<&2,List<&2,Nat>>:
   match values:
@@ -10953,7 +10996,7 @@ def placed_numbers(values: List<&2,Nat>, +i: Nat, xs: List<&2,List<&2,Nat>>, +co
 
 def place_frame(cols: Slot, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
   +size = size
-  Fork{whole_row(cols,0n,0n,size),replace_row(st,size,at,i,ls,s,Unknown{},xs,Unknown{}),Trap{}}
+  Fork{whole_row(cols,0n,0n,size),replace_row(st,size,at,i,ls,s,Unknown{},xs,Unknown{},True{}),Trap{}}
 
 def place_given(+cols: Slot, +size: Nat, +fields: Slot, +i: Nat, ls: Locals, s: Stack, st: State, +xs: List<&2,List<&2,Nat>>) -> Flow:
   Fork{given_fits(cols,fields,0n,0n,size),
@@ -12067,6 +12110,7 @@ def land_bytes(result: S.Value, +fields: Slot, stack: Stack) -> Landing:
 def land_whole(result: S.Value, fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>, stack: Stack) -> Landing:
   match result:
     case S.Good{S.Pair{S.Word{i},out}}: Landed{absorbed(fields,want,free,out),Push{Long{i},stack}}
+    case S.Good{S.Pair{S.Bit{b},out}}: Landed{absorbed(fields,want,free,out),Push{Flag{b},stack}}
     case S.Good{S.Pair{_,_}}: NoLanding{}
     case S.Good{out}: Landed{absorbed(fields,want,free,out),stack}
     case S.Fault{}: NoLanding{}
@@ -12539,18 +12583,26 @@ def round_locals(still: Bool, ls: Locals) -> Locals:
     case True{}: ls
     case False{}: without_held(ls)
 
-# Whether the plan of a round copies a row to the frame.
+# Whether the plan of a round can copy a row to this frame. All three
+# ways of opening a part can open Holding. A callee uses its own frame,
+# so follow the continuation of a call and leave its inner plan alone.
 def holds_again(plan: Plan) -> Bool:
   match plan:
     case Switch{Holding{},rest}: True{}
     case Switch{part,rest}: holds_again(rest)
+    case Retain{Holding{},rest}: True{}
     case Retain{part,rest}: holds_again(rest)
+    case Rebind{Holding{},i,at,rest}: True{}
     case Rebind{part,i,at,rest}: holds_again(rest)
     case Keep{n,rest}: holds_again(rest)
     case Within{inside,rest}: Bool.or(holds_again(inside),holds_again(rest))
     case Between{yes,no,rest}: Bool.or(holds_again(yes),Bool.or(holds_again(no),holds_again(rest)))
     case LendWhole{want,keys,free,k,own,rest}: holds_again(rest)
     case LendSlices{slices,LendWhole{want,keys,free,k,own,rest}}: holds_again(rest)
+    case LendEvents{want,k,rest}: holds_again(rest)
+    case LendSaved{want,k,rest}: holds_again(rest)
+    case LendLocal{locals,rest}: holds_again(rest)
+    case LendChoice{rest}: holds_again(rest)
     case LendAnswer{k,rest}: holds_again(rest)
     case LendBytes{k,rest}: holds_again(rest)
     case LendConstant{k,rest}: holds_again(rest)
@@ -12683,12 +12735,6 @@ def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +
   procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
 
 # The same for the record of all module variables. No local holds it.
-def module_record(ls: Locals) -> Slot:
-  match ls:
-    case SetAt{i,v,old}: module_record(old)
-    case VariablesAt{places,record,old}: record
-    case _: Unknown{}
-
 def run_module(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,module_record(ls),m,plan,keys,room,limit)
 

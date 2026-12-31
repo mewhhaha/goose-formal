@@ -21,24 +21,25 @@ USUAL = 3
 # Gigabytes for whichever phases overlap. The job log reports the
 # largest process as `peak-kb`. Large scripts run BendTT separately.
 LARGE = {
-    "cg_sroa_has_padding": 11,
     "cg_branch": 10,
+    "check_has_format_hooks": 9,
     "check_effect_remove": 6,
     "operation_reject_if": 10,
     "cg_mark_regions": 10,
     "check_flow_set_full": 8,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
-        opt_kill_sym_only record_diagnostic warn_at cg_sp_call_fix
+        opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix parse_rewind
     """.split(), 8),
     **dict.fromkeys("""
-        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_same_path life_set_contents life_set_live node_extra_index
+        cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_contents life_set_live node_extra_index
     """.split(), 6),
     **dict.fromkeys("""
-        cc_has_capture cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
+        cc_has_capture cc_inline_argument cc_scratch_reset cc_variable_prefix_frame cg_float_wrap_body cg_header_publish_body
+        cc_tuple_channels cg_region_value
         cg_heap_expr_has_call_or_mut cg_prefix_mapping_body cg_resolver_body
         cg_sp_call_newnode cg_sp_dropnode cg_sp_slot_addr cg_ws_clear_pending life_body_or_globals life_depth_note
-        check_flow_set life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_next ws_pack
+        check_flow_set life_isl_key_hash_i32 life_isl_key_hash_i64 life_list_rehash opt_kill_eq_mutable_only parse_next thread_queue_declaration ws_pack
     """.split(), 5),
     "lex_float_integer": 5,
     "source_spmd_find_file": 4,
@@ -52,7 +53,41 @@ LARGE = {
     "lin_real_fn": 5,
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
+    "life_root_relation": 4,
+    "life_same_path": 7,
     "opt_add_bits": 4,
+    "cc_channel_target": 4,
+    "cc_stage_leave": 4,
+    "cc_helper_indirect": 5,
+    "location_token": 4,
+    "life_nearest_recursive_slow": 4,
+    "ws_life_clear": 4,
+    "watch_chk_end_build": 4,
+    "watch_chk_save_replay_marks": 4,
+    "life_isl_watch_clear": 4,
+    "life_isl_can_decode_set": 8,
+    "cg_ws_push_ext_line": 4,
+    "life_set_refs": 5,
+    "life_watch_can_decode_lsyms": 5,
+    "life_isl_cmp_fn": 5,
+    "ws_fn_is_eligible": 5,
+    "cc_flat_relative_image": 8,
+    "cc_bounded_relative_image": 8,
+    "life_class_frame": 4,
+    "life_cycle_destination": 5,
+    "cc_compiler_parallel_used": 4,
+    "life_holds": 6,
+    "format_token_location": 6,
+    "cg_index_simple_local": 4,
+    "cg_hoist_find": 4,
+    "operation_variant_arm": 4,
+    "cg_image_owner": 4,
+    "check_names_storage": 4,
+    "cg_sroa_has_padding": 4,
+    "cg_message_bytes": 6,
+    "cg_record_prefix": 5,
+    "cg_byte_record_bound": 6,
+    "cg_named_result": 4,
     "parse_accept": 7,
     "validation_c_nested_ref": 5,
     "wchk_add_mdep": 4,

@@ -149,21 +149,39 @@ def symbols():
             yield args, True, record((29, data(a)), (30, data(b)))
 
 
+def replay_keys():
+    sentinel = (1 << 32) - 1
+    for initial in ([], [17], [9, sentinel, 0, 3]):
+        for node in (-1 - HIGH, -1, 0, 1, 2, 4, 6, sentinel, HIGH, MOD + 2):
+            for key in (0, sentinel - 1):
+                rows = [(x,) for x in initial]
+                args = table(*rows), node % MOD, key
+                i = node - MOD if node >= MOD else node
+                if i >= sentinel:
+                    yield args, False, atom("Fault")
+                    continue
+                if i >= 0:
+                    rows.extend([(sentinel,)] * (i + 1 - len(rows)))
+                    rows[i] = (key,)
+                yield args, True, record((28, data(rows)))
+
+
 def examples(book, name):
     tests = {
         "cg_push_parameter_use": parameter_uses, "cg_region_call": region_calls,
         "life_summary_seen": seen, "life_summary_base_hash": base_hash,
-        "wchk_commit_guses": undo, "wchk_set_fn_syms": symbols,
+        "wchk_commit_guses": undo, "wchk_set_fn_syms": symbols, "wchk_set_replay_key": replay_keys,
     }[name]
     fuel, size, limit = book.fuel, book.nodes, sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(limit, 20000))
-        if name == "wchk_set_fn_syms":
+        if name in ("wchk_set_fn_syms", "wchk_set_replay_key"):
             # Check the last length that fits a u32 without materializing
             # billions of rows. The next node would need one row too many.
             for node, fits in [((1 << 32) - 2, True), ((1 << 32) - 1, False), (1 << 32, False)]:
                 book.fuel, book.nodes = fuel, size
-                allowed = outcome(book, (table(), table(), node, 42, 17), "Requires_3a_entry")
+                args = (table(), table(), node, 42, 17) if name == "wchk_set_fn_syms" else (table(), node, 42)
+                allowed = outcome(book, args, "Requires_3a_entry")
                 assert allowed == book.quote(atom("Good", bit(fits)))
         for i, (args, permit, answer) in enumerate(tests(), 1):
             allowed = atom("Good", bit(permit))
@@ -197,7 +215,7 @@ def check_source(folder, name):
         changes = [edit for edit in changes if edit not in valid]
     assert len(changes) == {
         "cg_push_parameter_use": 4, "cg_region_call": 6, "life_summary_seen": 4,
-        "life_summary_base_hash": 22, "wchk_set_fn_syms": 12,
+        "life_summary_base_hash": 22, "wchk_set_fn_syms": 12, "wchk_set_replay_key": 7,
     }[name]
     reject_ir(ir, root, changes)
 
@@ -236,6 +254,15 @@ CHANGES = {
         ("truncate the non-null table twice", "41eca401411810", "41d4a401411810"),
         ("refuse equality for the first table", "4b04404183", "4f04404183"),
     ],
+    "wchk_set_replay_key": [
+        ("skip function zero", "590d000c01", "550d000c01"),
+        ("leave the first missing row unallocated", "57450d00", "53450d00"),
+        ("grow past the requested entry", "20004201", "20004202"),
+        ("fill missing keys with zero", "427fa72103", "4200a72103"),
+        ("refuse the last legal length", "42ffffffff0f56", "42ffffffff0f5a"),
+        ("halve the row stride", "a7410274", "a7410174"),
+        ("store a zero key", "20012103", "41002103"),
+    ],
     "wchk_set_fn_syms": [
         ("skip function zero", "590d000c", "550d000c"),
         ("fill missing bases with zero", "427fa72104", "4200a72104"),
@@ -256,6 +283,8 @@ def check(folder):
         # The proof splits this writer into pieces. Its execution lemma
         # first identifies their concatenation with the emitted body.
         goal = "BACKEND.same"
+    elif name == "wchk_set_replay_key":
+        goal = "BACKEND.machine"
     else:
         goal = "BACKEND.ran" if receipt["wasm"].get("procedure") else "Target.execution"
     reject_wasm(folder, receipt, CHANGES[name], goal=goal)

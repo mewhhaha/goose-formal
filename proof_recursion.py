@@ -46,7 +46,7 @@ COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32", "Semantics_3a_
 TESTS = (
     "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Signed_3a_fits", "Semantics_3a_safe", "Semantics_3a_product__fits",
     "Semantics_3a_negative__equal", "Semantics_3a_bound__safe", "Semantics_3a_walked",
-    "Semantics_3a_toured",
+    "Semantics_3a_toured", "Semantics_3a_literal__fits",
 )
 RUN = "Wasm_3a_dispatch__by."
 # The types of terms that several goals may share as a definition.
@@ -684,13 +684,16 @@ class Search:
     def named_as(self, goal, old, new):
         """Called when a goal gets `new` in the place of the variable `old`."""
 
-    def split(self, left, right, test, kind, cases):
+    def split(self, left, right, test, kind, cases, *, right_case=None):
+        """Decide a test, optionally keeping later uses in the right program open."""
         if test.name.startswith("$"):
             self.named_as(left, test, var("test"))
         self.text.count(left)
         self.text.count(right)
         open_ = var("test")
-        goal = self.goal(replace(left, test, open_), replace(right, test, open_), test=kind)
+        if right_case is None:
+            right_case = lambda value: replace(right, test, value)
+        goal = self.goal(replace(left, test, open_), right_case(open_), test=kind)
         body = "  match test:\n"
         key = f"seen{self.tests.setdefault(test, len(self.tests))}"
         used = False
@@ -704,7 +707,7 @@ class Search:
             self.seen = {**before, test: (name, case[1:], kind)}
             self.named_as(replace(left, test, open_), open_, value)
             try:
-                proof = self.decided_case(*(replace(x, test, value) for x in (left, right)))
+                proof = self.decided_case(replace(left, test, value), right_case(value))
             finally:
                 self.seen = before
                 self.path.pop()

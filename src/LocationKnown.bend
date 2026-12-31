@@ -11,6 +11,7 @@ import ./LocationFuel.bend as Fu
 import ./LocationLine.bend as Li
 import ./LocationLoop.bend as Lo
 import ./LocationPath.bend as P
+import ./ReturnedSlice.bend as Sl
 import ./LocationRest.bend as K
 import ./LocationSign.bend as N
 import ./LocationTrip.bend as Q
@@ -115,7 +116,7 @@ def refused(+u: Bool,+v: Bool,+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+p:
     L.forward(J.prefix(L.piece(74n,140n)),tail,f,W.Trap{},m,1n+visits(text),
       Equal.trans(W.Flow,F.path(L.part(J.emit(J.prefix(L.piece(74n,140n)),W.End{}),f,m,1n+visits(text))),P.copied(x,y,z,w,done),W.Trap{},
         P.copies(ls,at,a,b,s,q,d,hd,text,r,ptr,xs,cap,mem,m,1n+visits(text),hp,out),
-        stopped(x,y,z,w,done,Equal.trans(Bool,x,Bool.or(Bool.not(u),Bool.not(v)),True{},P.refused(a,t,c,u,v,eu,ev),no)))),
+        stopped(x,y,z,w,done,Equal.trans(Bool,x,Bool.or(Bool.not(u),Bool.not(v)),True{},Sl.refused(a,t,c,u,v,eu,ev),no)))),
     dead(u,v,value,no))
 
 # A path inside the text is appended, and the loop follows.
@@ -147,9 +148,9 @@ def inside(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+to: Nat,+p: Nat,+k: N
     L.forward(J.prefix(L.piece(74n,140n)),tail,f,done,m,limit,
       Equal.trans(W.Flow,F.path(L.part(J.emit(J.prefix(L.piece(74n,140n)),W.End{}),f,m,limit)),P.copied(x,y,z,w,done),done,
         P.copies(ls,at,a,b,s,q,d,hd,text,r,ptr,xs,cap,mem,m,limit,hp,out),
-        passed(x,y,z,w,done,P.refused(a,t,c,True{},True{},eu,ev),fy,P.fitting(a,n,c,fy),
+        passed(x,y,z,w,done,Sl.refused(a,t,c,True{},True{},eu,ev),fy,P.fitting(a,n,c,fy),
           %Equal.sym(Nat,S.count(ys),n,len) : {Nat.is_le(_,cap) == True{} : Bool} P.fitting(a,n,c,fy)))),
-    %P.exact(a,t,P.truth(Nat.is_le(a,t),eu)) :
+    %Sl.exact(a,t,Sl.truth(Nat.is_le(a,t),eu)) :
       {L.from(tail,done,m,limit) == spelled(text,xs,P.path(text,a,_),s,p) : S.Value}
     %len : {L.from(tail,O.running(l6,O.writing(xs,ys,_,cap,mem)),m,limit) == spelled(text,xs,ys,s,p) : S.Value}
     after(l6,at,a,b,s,to,p,k,q,d,hd,text,r,ptr,xs,ys,cap,mem,m,hp,out,frame,token,{==},

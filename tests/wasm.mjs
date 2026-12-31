@@ -23,6 +23,7 @@ import { daemonSock } from "./daemon_sock.mjs";
 import { readRehash } from "./read_rehash.mjs";
 import { listRehash } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
+import { formatHooks } from "./format_hooks.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -32,7 +33,8 @@ import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { rowSlices } from "./row_slices.mjs";
 import { classOrdinal } from "./record_slices.mjs";
-import { decodeRoot } from "./stored_records.mjs";
+import { compareIsland } from "./island_compare.mjs";
+import { decodeRoot, decodeSet } from "./stored_records.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
@@ -52,12 +54,13 @@ import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { byValue, recordValues } from "./record_values.mjs";
 import { readyFunctions, readyFunction } from "./ready_functions.mjs";
+import { diagnosticDistance } from "./diagnostic_distance.mjs";
 import { buildsRecord, builtRecords } from "./built_records.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, fieldOrd, typeHash } from "./cache_round.mjs";
-import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive } from "./pair_writes.mjs";
-import { decimal } from "./decimal_text.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive, setRefs } from "./pair_writes.mjs";
+import { decimal, helperId } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { frameOwner } from "./frame_owner.mjs";
@@ -435,6 +438,50 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
       checkText(arg, wanted(arg));
     }
     console.log(name, inputs.length, "returned byte views passed");
+  }
+} else if (name === "cc_split_source_path") {
+  const mem = Buffer.from(instance.exports.memory.buffer);
+  const p = 131, headers = 1027, sources = 1539, tokens = 2053;
+  const text = Buffer.from([255, 0, 97, 98, 99, 0, 100, 101, 102, 47, 42]);
+  const files = [[0n, 2n], [2n, 4n], [6n, 5n], [11n, 0n], [9n, 3n],
+    [-1n, 1n], [1n, -1n], [1n << 62n, 1n << 62n], [1n, 1n << 32n]];
+  const rows = [1, 0, 2, 3, 65535, files.length, 4, 5, 6, 7, 8];
+  for (const data of [4099, mem.length - text.length]) {
+    mem.fill(0x5b, p, p + 374);
+    text.copy(mem, data);
+    [[0, data, text.length], [8, sources, files.length], [12, tokens, rows.length]]
+      .forEach(([field, addr, size], i) => {
+        mem.writeUInt32LE(headers + 24 * i, p + field);
+        tableHeader(mem, headers + 24 * i, addr, size);
+      });
+    mem.fill(0x5b, sources, sources + 65 * files.length);
+    mem.fill(0xa5, tokens, tokens + 32 * rows.length);
+    files.forEach(([at, len], i) => {
+      mem.writeBigInt64LE(at, sources + 65 * i);
+      mem.writeBigInt64LE(len, sources + 65 * i + 8);
+    });
+    rows.forEach((source, i) => mem.writeUInt16LE(source, tokens + 32 * i + 28));
+    const before = Buffer.from(mem);
+    const cases = [-(1n << 63n), -1n, ...rows.map((_, i) => BigInt(i)), BigInt(rows.length),
+      (1n << 32n) + 1n, (1n << 63n) - 1n];
+    for (const i of cases) {
+      const file = files[rows[i]];
+      if (file === undefined) {
+        // The empty string has a static address in this module.
+        assert.equal(call(p, i) >> 32n, 0n);
+      } else {
+        const [at, len] = file;
+        if (at < 0n || len < 0n || at + len > text.length) {
+          assert.throws(() => call(p, i), /unreachable|unexpected import call abort/);
+        } else {
+          const view = call(p, i);
+          assert.equal(view, (len << 32n) | (BigInt(data) + at));
+          const ptr = Number(view & 0xffffffffn);
+          assert.deepEqual(mem.subarray(ptr, ptr + Number(len)), text.subarray(Number(at), Number(at + len)));
+        }
+      }
+      assert(mem.equals(before), "source path query changed memory");
+    }
   }
 } else if (name === "parse_ahead" || name === "lex_peek") {
   const {p, c, bytes} = programTables([], [], []);
@@ -1009,6 +1056,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     }
     assert(bytes.equals(before));
   }
+} else if (name === "diag_edit_distance") {
+  diagnosticDistance(original, wasm);
 } else if (readyFunctions.includes(name)) {
   readyFunction(name, call, instance.exports.memory, signature);
 } else if (buildsRecord(name, signature)) {
@@ -1227,8 +1276,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_isl_cmp_fn") {
+  compareIsland(name, call, programTables);
 } else if (name === "life_isl_enc_cls_ord") {
   classOrdinal(name, call, programTables);
+} else if (name === "life_isl_can_decode_set") {
+  decodeSet(name, call, programTables, signature.projected);
 } else if (name === "life_isl_can_decode_root") {
   decodeRoot(name, call, programTables);
 } else if (name === "life_field_killed") {
@@ -1815,6 +1868,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   recordWriter(name, call, instance, signature, wasm);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
+} else if (name === "check_has_format_hooks") {
+  formatHooks(call, instance.exports, wasm);
 } else if (name === "driver_daemon_sock") {
   daemonSock(call, instance.exports.memory, {signature, wasm});
 } else if (name === "life_prep_ev") {
@@ -4026,6 +4081,42 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
       assert(actual >= 0n && actual < count);
     }
   }
+} else if (name === "life_alt_hash_step" || name === "life_atom_hash") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const step = name === "life_alt_hash_step";
+  const edges = [0, -1, 1, -2147483648, 2147483647, -2, 0x12345678, -987654321];
+  let seed = 0x817cc1b7, checks = 0;
+  function next() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed | 0;
+  }
+  for (let i = 0; i < 256; i++) {
+    const p = bytes.length - (i % 2 ? 27 : 32);
+    const alt = bytes.subarray(p, p + 27);
+    alt.fill(0xa5);
+    for (const [j, offset] of [0, 4, 8, 12, 20].entries()) {
+      alt.writeInt32LE(i < 8 ? edges[(i + 3 * j) % 8] : next(), offset);
+    }
+    const h = step ? (i < 4 ? [0n, -1n, 1n << 63n, (1n << 63n) - 1n][i]
+      : BigInt(next()) << 32n | BigInt(next() >>> 0)) : 1469598103934665603n;
+    const x = BigInt.asUintN(64, (h ^ alt.readBigUInt64LE(0)) * 11400714819323198485n);
+    const y = BigInt.asUintN(64, (x ^ alt.readBigUInt64LE(8)) * 14029467366897019727n);
+    for (let mask = 0; mask < 8; mask++) {
+      for (let j = 0; j < 3; j++) alt[24 + j] = mask >> j & 1;
+      const z = y ^ BigInt(alt.readUInt32LE(20)) ^ (BigInt(mask) << 32n);
+      const mixed = BigInt.asUintN(64, (z ^ (z >> 29n)) * 1099511628211n);
+      const expected = step ? BigInt.asIntN(64, z) : (mixed ^ (mixed >> 31n)) >> 1n;
+      // Changing the unprojected field must leave both results alone.
+      for (const unused of [0, -1]) {
+        alt.writeInt32LE(unused, 16);
+        const before = Buffer.from(alt);
+        assert.equal(step ? call(h, p) : call(p), expected);
+        assert.deepEqual(alt, before);
+        checks++;
+      }
+    }
+  }
+  console.log(name, "matched", checks, "packed records");
 } else if (name === "life_alt_flags") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const p = bytes.length - 27;
@@ -4250,6 +4341,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
   assert(yes > 0 && no > 0);
   console.log(name, {yes, no});
+} else if (name === "cc_parse_helper_id") {
+  helperId(call, instance.exports.memory);
 } else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
@@ -4257,6 +4350,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
 } else if (signature.keyed) {
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
     mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList, life_set_live: setLive,
+    life_set_refs: setRefs,
   }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_field_ord") {
   fieldOrd(name, call, instance.exports.memory, signature);
@@ -4713,6 +4807,53 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   tableHeader(bytes, 1213, bytes.length, 0);
   readOnly(() => assert.equal(call(p, 0n), 0));
   console.log(name, "passed", cases.length + outside.length + 1, "calls and", tokens.length - cases.length, "invalid spans");
+} else if (name === "cc_compiler_parallel_used") {
+  const marker = Buffer.from("GP_COMPILER_PARALLEL_MARKER");
+  assert.equal(marker.length, 27);
+  const {s} = instance.exports;
+  const frame = s.value;
+  let checked = 0, traps = 0;
+  function check(text, tokens, symbols, answer) {
+    const {p, rows, readOnly} = programTables([], [], symbols.map(([token, flags]) => ({token, flags})));
+    rows(0, 1201, 1, Array.from(text, value => ({value})), [["value", 0, 8]]);
+    rows(12, 1241, 32, tokens.map(([start, end]) => ({start, end})), [["start", 8, 32], ["end", 12, 32]]);
+    if (answer === null) {
+      assert.throws(() => call(p), /unreachable|unexpected import call/);
+      s.value = frame;
+      traps++;
+    } else {
+      readOnly(() => assert.equal(call(p), Number(answer)));
+      assert.equal(s.value, frame);
+      checked++;
+    }
+  }
+  check([], [], [], false);
+  const global = [0, 2n];
+  for (const token of [-1n, -(1n << 63n), 1n, 1n << 32n, (1n << 63n) - 1n]) {
+    check(marker, [[0, 27]], [[token, 2n]], false);
+  }
+  for (const flags of [0n, 1n, 2n, 3n, 4n, -1n, 1n << 61n]) {
+    check(marker, [[0, 27]], [[0, flags]], (flags & 2n) !== 0n);
+  }
+  // The skipped row must not decide how many bytes the next row compares.
+  for (const end of [0, 1, 26, 27, 28]) {
+    check(marker, [[0, end], [0, 27]], [[0, 0], [1, 2]], true);
+  }
+  const both = [[0, 27], [28, 55]];
+  for (let i = 0; i < marker.length; i++) {
+    const changed = Buffer.from(marker);
+    changed[i] ^= 0x80;
+    check(changed, [[0, 27]], [global], false);
+    check(Buffer.concat([changed, Buffer.from([0]), marker]), both, [global, [1, 2]], true);
+  }
+  check(marker, [[0, 26]], [global], false);
+  check(marker, [[0, 28]], [global], false);
+  check(marker, [[-1, 26]], [[0, 0]], false);
+  check(marker, both, [global, [1, 2]], true);
+  check(marker, [[1, 28]], [global], null);
+  check(marker, [[-1, 26]], [global], null);
+  assert.equal(checked, 76);
+  assert.equal(traps, 2);
 } else if (name === "source_shader_stage" || name === "cc_parallel_range_name") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

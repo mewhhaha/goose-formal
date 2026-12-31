@@ -57,6 +57,36 @@ BINDINGS = {"body_offset", "callees", "calls", "cursor", "cursors", "descent", "
             "spare_bytes", "variable_step", "wrappers"}
 
 
+def const_predicate(f):
+    """A Boolean query on a single const record reference and an i64."""
+    records = records_of(f)
+    if len(records) != 1:
+        return False
+    r, = records
+    return (r["id"] != r["element"] and r["name"].startswith("const ") and not r.get("variables")
+            and f["params"] == [r["id"], 5] and f["results"] == [1] and f["reference"] is None)
+
+
+def supports_work_list(own):
+    """Only a private list in a read-only helper can be hidden behind a scalar reply."""
+    functions = own["functions"]
+    listed = [f for f in functions if "work_list" in f]
+    if not listed:
+        return True
+    allowed = {"root", "function", "source", "index", "params", "slots", "results", "reference",
+               "projected", "traversal", "loops", "work_list"}
+    return (len(listed) == 1 and listed[0] is not functions[0] and listed[0]["work_list"].get("element") == 5
+            and not own.keys() & {"known", "globals", "stops", "intrinsics", "output_globals"}
+            and all(f.keys() <= allowed and f.get("loops") and const_predicate(f)
+                    and f["params"] == functions[0]["params"] for f in functions))
+
+
+def needs_work_list(functions, target):
+    """A private list takes a free channel with room for each push, including in a called proof."""
+    return (any("work_list" in f for f in functions)
+            or any(c.get("known", {}).get("work_list") for c in (target or {}).get("callees", ())))
+
+
 def restocked(target):
     """Whether a proof takes its free bytes and rows to be there again in every round of a loop.
 
@@ -72,8 +102,8 @@ def known_needs(entry, own, target):
 
     These are the fields of its written record with their free rows, the
     free bytes, the stack, whether the runtime may forward addresses,
-    whether every round of a loop finds that space again and the bytes that
-    the module sets at its start.
+    whether every round of a loop finds that space again, the channel
+    for a private work list and the bytes that the module sets at its start.
     `own` and `target` are the evidence and the compiled facts of that proof.
     """
     # A push to the array of local types needs one free row there, like any other table.
@@ -89,6 +119,8 @@ def known_needs(entry, own, target):
         # The texts of its error reports, which no write reaches. The caller's proof has to assume them too.
         require("procedure" in target, f"the proof of {entry['function']} reads fixed bytes that a call can't state")
         needs["views"] = target["static_views"]
+    if needs_work_list(own["functions"], target):
+        needs["work_list"] = True
     if restocked(target):
         needs["restocked"] = True
     if "writer" in entry:
@@ -138,6 +170,7 @@ def compare_known(caller, entry, own, target, needs):
                 match(all(a[k] == b[k] for k in ("mode", "row", "stride", "fields"))
                       and all(c in a["columns"] for c in b["columns"])
                       and all(a.get(k) for k in ("append", "revise", "clear") if b.get(k)), "a table")
+    match(supports_work_list(own), "the use of a local work list")
     match(needs == known_needs(entry, own, target), "the space that it needs")
     match(all(f["address"] == next(g["address"] for g in caller["globals"] if g["symbol"] == f["symbol"])
               for f in own.get("globals", [])), "the address of a module flag")
@@ -179,7 +212,7 @@ class KnownCalls:
         require(key not in self.active, "recursive call graph")
         own = self.own_readings.get(key) or self.own_readings.setdefault(key, read(key, self.known[key]))
         root = own.evidence["functions"][0]
-        require(not own.evidence.keys() & {"intrinsics", "output_globals"} and not any("work_list" in f for f in own.evidence["functions"])
+        require(not own.evidence.keys() & {"intrinsics", "output_globals"} and supports_work_list(own.evidence)
                 and not any(r.get("variables") or r["id"] == r["element"] for r in records_of(root)),
                 "a called function has a form without an answer")
         writer = root.get("writer")

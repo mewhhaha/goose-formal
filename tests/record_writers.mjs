@@ -130,8 +130,10 @@ const UPDATES = {
     const chain = [];
     let answer = 0n, end = frame;
     for (; end > 0n; end = at(l.frames, end).parent) {
-      if (chain.length > 9) throw new Outside(); // The chain never ends.
       const f = at(l.frames, end);
+      // A repeated frame has already failed both stopping tests. No
+      // cache write can change the result during this first walk.
+      if (chain.includes(f)) throw new Outside();
       if (f.recursive_call) { answer = end; break; }
       if (f.chain_epoch === l.recursion_epoch) { answer = f.chain_recursive; break; }
       chain.push(f);
@@ -333,6 +335,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
   let shared = 0, validPrefixes = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
+    const longChain = name === "life_nearest_recursive_slow" && run < 5;
     let next = tables;
     memory.fill(0xa7, records[0] - 64, tables + 9000);
     const models = layouts.map(() => ({})), places = [];
@@ -343,7 +346,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
         places.push([field.type, pos, () => model[field.name], field.name]);
         continue;
       }
-      const {mode, stride, columns} = field.table, rows = pick(5);
+      const {mode, stride, columns} = field.table, rows = longChain ? 12 : pick(5);
       let header = pos;
       if (mode === "dynamic") {
         memory.writeUInt32LE(next, pos);
@@ -365,6 +368,21 @@ export function recordWriter(name, call, instance, signature, wasm) {
       });
       next += rows * stride + 13;
     }
+    if (longChain) {
+      // Draw a chain longer than the small random tables. Check the
+      // sentinel, recursive priority, a cache hit, an immediate stop and
+      // an unstopped cycle. A stop may have an invalid parent.
+      const [l] = models;
+      l.recursion_epoch = 9n;
+      l.frames.forEach((f, j) => Object.assign(f, {
+        parent: BigInt(j - 1), recursive_call: 0n, chain_epoch: 7n, chain_recursive: 71n,
+      }));
+      if (run === 1 || run === 2) Object.assign(l.frames[1], {
+        parent: 12n, recursive_call: BigInt(run === 1), chain_epoch: 9n, chain_recursive: -17n,
+      });
+      if (run === 3) Object.assign(l.frames[11], {parent: 12n, recursive_call: 1n});
+      if (run === 4) l.frames[1].parent = 11n;
+    }
     if (name === "opt_kill_mutable_arrays" && run % 2 === 0) {
       // Draw a valid prefix in each table together. Keep the independent
       // draws for invalid counts and signed overflow on any generation.
@@ -380,7 +398,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
       shared += refuseShared({signature, wasm}, instance.exports.memory, checked);
     }
     const before = Buffer.from(memory), old = places.map(([, , read]) => read());
-    const args = params.map(value);
+    const args = longChain ? [11n] : params.map(value);
     let answer, fault = false;
     try {
       answer = UPDATES[name](...models, ...args);
@@ -416,6 +434,10 @@ export function recordWriter(name, call, instance, signature, wasm) {
   if (name === "ws_restore_pre_cg_flags" || name === "ws_apply_post_cg_flags") {
     assert(counts.returns >= 5000 && counts.faults && !counts.outside);
     assert.deepEqual(changed, new Set(["nodes.flags", "symbols.flags"]));
+  }
+  if (name === "life_nearest_recursive_slow") {
+    assert(counts.outside && counts.faults && counts.returns >= 5000);
+    assert.deepEqual(changed, new Set(["frames.chain_epoch", "frames.chain_recursive"]));
   }
   if (name === "check_mark_literal_binding") {
     assert(counts.outside && counts.faults && counts.returns >= 5000);

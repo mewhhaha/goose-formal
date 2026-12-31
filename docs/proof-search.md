@@ -61,6 +61,36 @@ Both cases return the original groups. The generated proofs check that
 the source tree, condition and emitted instructions are unchanged in
 both cases before applying loop induction.
 
+## Clearing module tables
+
+The [compiler plan](../examples/compiler.json) includes `ws_life_clear`,
+`watch_chk_end_build`, `watch_chk_save_replay_marks` and
+`life_isl_watch_clear` with no entry conditions. The first two procedures
+clear 32 and 37 tables respectively. Saving replay marks clears three
+slot lists and records 22 table lengths before the next build.
+
+The [search](../proof_paths.py) proves the source record one statement
+at a time. It uses [Refine.returned](../src/Refine.bend) to carry that
+successful result to every modulus. The Wasm proof follows the execution
+plan between clears and names the record shared by addresses into its
+fields. The kernel checks the initial state, each section, and their
+composition against the original instructions.
+
+The lifetime watcher and its two helpers clear 31 tables and reset
+eight scalars. The proof follows each source call in its own local
+environment. Wasm inlines the fingerprint reset and still calls
+`life_isl_clear_dec_tables` with no stack arguments. The module record
+represents variables in memory. The [audit](../trusted/kernel.py)
+checks each call's argument count against its Wasm signature.
+The proof splits that callee into sections too, checks its borrowed
+fields and returns the updated tables to the caller.
+
+The [controls](../tests/record_writers.py) redirect a scalar and a table
+to other variables of the same type. They also change the pending-function
+sentinel and two replay marks, and remove the decision table call. Each
+changed body must disagree with the [memory checks](../tests/step_writers.mjs)
+and fail the proof that connects the sections to the quoted code.
+
 ## Run the search
 
 Use the [pinned tools](../GUIDE.md#prove-a-standard-library-function)

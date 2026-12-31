@@ -80,6 +80,7 @@ const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(i
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
 const S_FUNCTION = 1n, S_GLOBAL = 2n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISPATCH = 1n << 33n;
 const N_MEMBER = 21n, N_INDEX = 22n, N_SLICE = 23n, N_CALL = 20n, N_WHILE = 28n, N_LOOP = 30n, N_MATCH = 31n, N_GUARD = 44n;
+const TYPE_U8 = 6n, TF_OPTIONAL = 2n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_FIELD = 6n, N_VARIABLE = 10n, N_ARRAY = 24n, N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
@@ -220,7 +221,11 @@ function append(p, parent, child) {
   const owner = at(p.nodes, parent);
   if (owner.last < 0n) owner.first = word(child); else at(p.nodes, owner.last).next = word(child);
   let last = child;
-  for (let turns = 0; at(p.nodes, last).next >= 0n; last = at(p.nodes, last).next) if (++turns > 20) throw new Fault(); // It never ends.
+  // Check the link before counting a visit. A dangling child traps, but
+  // a repeated node would leave the Wasm loop running indefinitely.
+  for (let turns = 0; at(p.nodes, last).next >= 0n; last = at(p.nodes, last).next) {
+    if (++turns > p.nodes.length) throw new ProbeCycle();
+  }
   owner.last = word(last);
 }
 // The width of a region. A struct or an enum needs the layout of all its fields and is left out.
@@ -295,7 +300,7 @@ function byteRecord(p, frozen, id) {
 }
 const enumImage = (p, id) => kind(p, id) === TY_ENUM && (at(p.types, id).flags & F_VARIABLE_MODE) !== 0n;
 function recordImage(p, frozen, id, depth = 0) {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (id < 13n || kind(p, id) !== TY_STRUCT || byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
   return remembered(p, frozen, id, 2n, type => {
     const tail = at(p.nodes, type.tail).type_id;
@@ -307,7 +312,7 @@ function recordImage(p, frozen, id, depth = 0) {
 function frameOwner(p, frozen, id) {
   if (kind(p, id) !== TY_STRUCT) return false;
   for (let turns = 0; kind(p, id) === TY_STRUCT; id = at(p.nodes, at(p.types, id).tail).type_id) {
-    if (++turns > 20) throw new Fault(); // It never ends.
+    if (++turns > 20) throw new FrameLimit(); // It never ends.
     if (byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
   }
   return owner(p, id) && [A_GROW, A_GROWSHRINK].includes(at(p.types, id).array_kind);
@@ -406,7 +411,7 @@ function frameSize(p, id, depth = 0) {
 }
 // Whether a value holds a reference that is relative to a place, or only one that is relative to its own.
 const relative = (p, id, own = false, depth = 0) => recalled(p, id, own ? 10n : 8n, type => {
-  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (depth > 20) throw new FrameLimit(); // The type contains itself.
   if (type.kind === TY_REF) return type.length_storage >= 0n && (!own || type.pool < 0n);
   if (type.kind === TY_ARRAY)
     return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && relative(p, type.element, own, depth + 1);
@@ -432,9 +437,29 @@ const fixed = (p, id, depth = 0) => id < 0n || id >= BigInt(p.types.length) || r
   for (const {flags, type_id} of parts(p, type)) if (!(flags & F_PAD) && !fixed(p, type_id, depth + 1)) return false;
   return true;
 });
+// With no fields, a struct size miss stores class zero without making a recursive call.
+const emptyFields = (p, type) => type.declaration < 0n || p.nodes[Number(type.declaration)]?.first < 0n;
+
+// A self link and a trailing byte array can form a self-relative image.
+const selfRelative = (p, id) => recalled(p, id, 4n, type => {
+  if (type.kind !== TY_STRUCT) return false;
+  if (!(own(p, id) & 3n) && emptyFields(p, type)) mark(p, id, ~3n, 1n);
+  if (!oneImage(p, id)) return false;
+  let link = false, text = false;
+  for (const {flags, type_id, next} of linked(p, at(p.nodes, type.declaration).first)) {
+    if (flags & F_PAD) continue;
+    const t = at(p.types, type_id);
+    if (t.kind === TY_REF && t.element === id && t.length_storage > 0n && t.pool < 0n && !(t.flags & TF_OPTIONAL)) link = true;
+    else if (t.kind === TY_ARRAY && t.array_kind === A_VAR && t.element === TYPE_U8 && next < 0n) text = true;
+    else if ((t.kind !== TY_INT && t.kind !== TY_BOOL) || t.storage !== 0n) return false;
+  }
+  return link && text;
+});
 // Whether a struct holds only numbers and relative references to parts whose image has a fixed size.
 const flat = (p, id) => recalled(p, id, 6n, type => {
-  if (type.kind !== TY_STRUCT || !oneImage(p, id)) return false;
+  if (type.kind !== TY_STRUCT) return false;
+  if (!(own(p, id) & 3n) && emptyFields(p, type)) mark(p, id, ~3n, 1n);
+  if (!oneImage(p, id)) return false;
   let found = false;
   for (const {flags, type_id} of linked(p, at(p.nodes, type.declaration).first)) {
     if (flags & F_PAD) continue;
@@ -524,7 +549,7 @@ function placeRoot(p, node) {
     node = left;
   }
   // A cycle has no answer.
-  if (node >= 0n && [N_MEMBER, N_INDEX, N_SLICE, N_UNARY].includes(at(p.nodes, node).kind)) throw new Fault();
+  if (node >= 0n && [N_MEMBER, N_INDEX, N_SLICE, N_UNARY].includes(at(p.nodes, node).kind)) throw new ProbeCycle();
   return -2n;
 }
 function tokenText(p, token) {
@@ -552,7 +577,7 @@ function resolveComponent(p, id) {
   if (struct.kind !== N_STRUCT || !(struct.flags & F_ROOT) || size < 0n) return false;
   let field = struct.first;
   for (let steps = 0; field >= 0n; steps++) {
-    if (steps > p.nodes.length) throw new Fault();
+    if (steps > p.nodes.length) throw new ProbeCycle();
     const {flags, token, next} = at(p.nodes, field);
     if (!(flags & F_PAD) && sameName(p, token, symbol.name_token)) break;
     field = next;
@@ -648,6 +673,7 @@ const UPDATES = {
     return Number(kind === N_CALL || regionValue(p, frozen, resultAt(p, type_id, ordinal)));
   },
   cc_flat_relative_image([p], id) { return Number(flat(p, id)); },
+  cc_bounded_relative_image([p], id) { return Number(flat(p, id) || selfRelative(p, id)); },
   // The name of a field in a record inside another one has both names.
   cg_push_parameter_use([m, use]) {
     const at = m["batch.parameter_uses_len"];
@@ -716,12 +742,27 @@ const UPDATES = {
       rows.length = Number(base);
     }
   },
+  wchk_set_replay_key([{watch_fn_replay_key: keys}], node, key) {
+    if (node < 0n) return;
+    if (BigInt(keys.length) <= node) resize(keys, next(node), -1n);
+    keys[Number(node)] = key;
+  },
   wchk_set_fn_syms([{watch_fn_sym_base: bases, watch_fn_sym_count: counts}], node, base, count) {
     if (node < 0n) return;
     if (BigInt(bases.length) <= node) resize(bases, next(node), -1n);
     if (BigInt(counts.length) <= node) resize(counts, next(node), 0n);
     bases[Number(node)] = base;
     counts[Number(node)] = count;
+  },
+  cg_message_bytes([f, text, {cg_wide: wide}], cursor) {
+    get(f, cursor);
+    get(f, text.data);
+    get(f, text.length);
+    f.code.push(0xfcn, 10n, 0n, 0n);
+    get(f, cursor);
+    get(f, text.length);
+    f.code.push(wide ? 0x7cn : 0x6an);
+    set(f, cursor);
   },
   cg_index_add_scaled([f, {cg_wide: wide}], index, size) {
     get(f, index);
@@ -748,7 +789,8 @@ const UPDATES = {
   cc_indirect([p], id) { return Number(indirect(p, id)); },
   cc_helper_indirect([p], id) {
     if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
-    return Number(indirect(p, id) || composite(p, id) && relative(p, id, true));
+    const aggregate = composite(p, id);
+    return Number(indirect(p, id) || aggregate && relative(p, id, true));
   },
   // The place where a library node was inlined, found by a binary search.
   location_token([p], node) {
@@ -765,6 +807,14 @@ const UPDATES = {
   },
   parse_refresh([c]) { refresh(c); },
   parse_next([c]) { return advance(c); },
+  parse_rewind([p], count) {
+    for (let i = count; i < BigInt(p.nodes.length); i++) {
+      Object.assign(at(p.nodes, i), {
+        integer: 0n, flags: 0n, kind: 47n, token: -1n, first: -1n, last: -1n, next: -1n,
+        left: -1n, right: -1n, third: -1n, type_id: -1n, symbol: -1n, scope: -1n, aux: -1n,
+      });
+    }
+  },
   parse_accept([c], kind) {
     if ((c.half_angle ? T_GT : c.kind) !== kind) return 0;
     advance(c);
@@ -1284,10 +1334,32 @@ const UPDATES = {
   coro_reset([c]) { reset(c); },
   cc_scratch_reset([s]) { reset(s); },
   life_isl_clear_dec_tables([module]) { reset(module); },
+  life_isl_watch_clear([module]) {
+    reset(module, {watch_isl_dec_delta_count: 0n, watch_isl_dec_delta_bytes: 0n,
+                   watch_lfp_gen: -1n, watch_lfp_env0: 0n, watch_lfp_env1: 0n,
+                   watch_lisl_fp_gen: -1n, watch_lisl_fp_env0: 0n, watch_lisl_fp_env1: 0n});
+  },
   cg_ws_clear_pending([module]) {
     reset(module, {cg_ws_pend_active: 0n, cg_ws_pend_is_aot: 0n, cg_ws_pend_same_layout: 0n, cg_ws_pend_sid: -1n, cg_ws_pend_payload_len: 0n});
   },
   watch_chk_clear_syn_cache([module]) { reset(module); },
+  watch_chk_end_build([module]) {
+    reset(module, {watch_chk_rec_active: 0n, watch_chk_replay_active: 0n, watch_chk_dmem_cnt: 0n,
+                   watch_chk_dmem_built: 0n, watch_chk_op_ht_synced: 0n});
+  },
+  watch_chk_save_replay_marks([module]) {
+    for (const kind of ["fn", "scc", "cg"]) module[`watch_chk_added_${kind}_slots`] = [];
+    const source = {tuples: "tuple_elems", strs: "str_pool", mdeps: "mod_deps", scc_mems: "scc_members"};
+    for (const mark of ["types", "tuples", "fns", "scopes", "syms", "nodes", "extras", "binds", "calls", "effs",
+                        "rrs", "dtoks", "strs", "params", "specs", "mdeps", "guses", "sccs", "scc_mems", "cgs",
+                        "cg_edges", "req_tys"]) {
+      module[`watch_chk_mark_${mark}`] = BigInt(module[`watch_chk_${source[mark] ?? mark}`].length);
+    }
+  },
+  ws_life_clear([module]) {
+    reset(module, {ws_life_want_capture: 0n, ws_life_valid: 0n, ws_life_pend_valid: 0n, ws_life_pend_fn: -1n,
+                   ws_life_last_fast_hit: 0n, ws_life_last_used_extra: 0n, ws_life_dirty_base_prov: 0n});
+  },
   driver_stats_clear([module]) { reset(module, {ws_stats_valid: 0n, ws_stats_functions: 0n}); },
   cg_watch_wasm_clear([module]) {
     reset(module, {watch_wasm_valid: 0n, watch_wasm_mod_h0: 0n, watch_wasm_mod_h1: 0n, watch_wasm_live_bytes: 0n});
@@ -1323,11 +1395,31 @@ const UPDATES = {
   check_note_literal_use([c], symbol, type_id) {
     if (!c.literal_uses.some(x => x.symbol === symbol && x.type_id === type_id)) c.literal_uses.push({symbol, type_id});
   },
+  cg_ws_push_ext_line([module], tok, orig_line, sid) {
+    const table = module.cg_ws_ext_lines;
+    if (!table.some(row => row.tok === tok)) table.push({tok, orig_line, sid});
+  },
   watch_set_last_probe_sid([module], source_id) {
     if (module.watch_probes.length) module.watch_probes.at(-1).source_id = word(source_id);
   },
   wchk_mapped_type([module], store_tid) {
     return store_tid < 0n ? -1n : at(module.watch_chk_type_map, store_tid);
+  },
+  life_watch_can_decode_lsyms([{watch_fn_sym_base: bases, watch_fn_sym_count: counts}, p], fn, enc, first, count, expected) {
+    if (fn < 0n || fn >= BigInt(bases.length)) return 0;
+    const base = at(bases, fn), locals = at(counts, fn);
+    if (base < 0n || locals !== expected) return 0;
+    let formals = 0n, i = at(p.nodes, fn).first;
+    while (i >= 0n) {
+      i = at(p.nodes, i).next;
+      if (++formals > BigInt(p.nodes.length)) throw new ProbeCycle();
+    }
+    for (let i = 0n; i < count; i++) {
+      const code = at(enc, first + i);
+      if (code >= 0n ? code >= BigInt(p.symbols.length) :
+          code <= -1000000n ? -1000000n - code >= formals : -1n - code >= locals) return 0;
+    }
+    return 1;
   },
   watch_syntax_slot([module, p], id) {
     if (id < 0n) return -1n;
@@ -1616,6 +1708,7 @@ const COMMON = {
   life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
   parse_refresh: TOKENS,
   parse_next: TOKENS,
+  parse_rewind: {rows: 7, arguments: [-1n, 0n, 0n, 1n, 2n, 3n, 7n, 8n, (1n << 63n) - 1n]},
   parse_accept: TOKENS,
   parse_error: {...TOKENS, tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
   parse_angle_end: {...TOKENS, kind: [0n, 40n, 44n, 44n, 255n], tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
@@ -1629,6 +1722,7 @@ const COMMON = {
   cc_result_indirect: RESULTS,
   cc_tuple_channels: RESULTS,
   cg_publish_header: {arguments: [0n, 1n, 4n, 4n, 64n], header_helper: [0n, 5n, 127n, 128n, 20000n]},
+  cg_message_bytes: {arguments: [-1n, 0n, 127n, 128n, 16384n], data: [1n, 5n, 127n, 128n, 300n], length: [0n, 2n, 64n, 8191n, 8192n]},
   cg_index_add_scaled: {arguments: [0n, 1n, 2n, 4n, 8n, 16n, 32n, 64n, 65n, 128n, 256n, 300n, 20000n]},
   check_names_storage: {
     arguments: [0n, 0n, 1n, 2n, 3n], kind: [N_NAME, N_MEMBER, N_MEMBER, N_INDEX, N_SLICE, N_UNARY, N_STRUCT, TY_STRUCT, TY_STRUCT, T_IDENT],
@@ -1637,6 +1731,7 @@ const COMMON = {
     token: [0n, 1n, 2n], name_token: [0n, 1n, 2n], start: [0n], end: [0n, 0n, 1n], text_start: [0n, 1n, 2n], size: [0n, 8n, -1n],
   },
   wchk_commit_guses: {arguments: [0n, 0n, 1n, 2n, 3n]},
+  wchk_set_replay_key: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   wchk_set_fn_syms: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   inner_mark: {arguments: [0n, 1n, 2n, 3n, 4n, 5n]},
   inner_place: {arguments: [0n, 1n, 2n, 3n, 4n]},
@@ -1647,6 +1742,11 @@ const COMMON = {
   life_summary_base_hash: {arguments: [-3n, -2n, -1n, 0n, 9n], kind: [0n, 4n, 4n, 5n]},
   cc_field_index: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
   cc_is_packed: {arguments: [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, -(1n << 63n)]},
+  cc_bounded_relative_image: {
+    ...RESULTS, kind: [TY_INT, TY_BOOL, TY_STRUCT, TY_STRUCT, TY_REF, TY_ARRAY], declaration: [0n, 1n], pool: [-1n, 0n],
+    size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
+    cc_memo_flags: [2n, 1n, 3n, 64n, 128n, 192n, 96n, 112n, 160n, 224n, 240n],
+  },
   cc_flat_relative_image: {
     ...RESULTS, kind: [TY_STRUCT, TY_STRUCT, TY_REF, TY_REF, TY_REF, TY_INT, TY_BOOL, TY_ARRAY], pool: [-1n, 0n, 0n, 1n], declaration: [0n, 1n],
     size: [8n, 24n, 4096n], cc_frame_size_cache: [8n, 24n], cc_region_width_cache: [0n, 0n, 1n],
@@ -1700,7 +1800,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {cg_frame_tail_destination: 6000, cc_empty_global_owner_init: 18000, record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_frame_tail_destination: 6000, cc_empty_global_owner_init: 18000, record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1788,7 +1888,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
-  const resized = signature.emission?.fits ?? [];
+  const resized = signature.emission?.fits ?? signature.resized ?? [];
   const branches = new Set();
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
@@ -1797,18 +1897,42 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
+  const lines = name === "cg_ws_push_ext_line";
+  const scanning = abort || lines || name === "check_note_literal_use";
   const span = name === "cg_emit_in_span";
-  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding";
+  const channelTarget = name === "cc_channel_target";
+  const serialWriter = name === "cc_run_writer" || name === "cc_image_padding" || channelTarget;
   const epochs = name === "life_bump_gval_cell";
   const widthCaller = !partial && (name === "cc_transfer_width" || name === "cc_map_value");
-  const frameCaller = !partial && name === "cc_indirect";
+  const helper = !partial && name === "cc_helper_indirect";
+  const frameCaller = !partial && (name === "cc_indirect" || helper);
+  const imageCaller = !partial && (name === "cg_image_owner" || name === "cg_region_value");
+  const tupleCaller = !partial && name === "cc_tuple_channels";
+  const flatCaller = !partial && name === "cc_flat_relative_image";
+  const boundedCaller = !partial && name === "cc_bounded_relative_image";
+  const flatPaths = new Set();
+  const layoutCaller = frameCaller || imageCaller || tupleCaller || flatCaller || boundedCaller;
   const summary = name === "life_summary_insert";
+  const attaches = name === "operation_return" || name === "operation_reject_if";
+  const storage = name === "check_names_storage";
+  const decodeSymbols = name === "life_watch_can_decode_lsyms";
+  // Two globals, two locals and two formals. Exercise the last valid
+  // and first missing indices before generating arbitrary links.
+  const encodings = decodeSymbols ? [
+    [[1n, -2n, -1000001n], 1], [[2n], 0], [[-3n], 0],
+    [[-999999n], 0], [[-1000000n], 1], [[-1000002n], 0],
+    [[2n], 0, (1n << 63n) - 1n],
+  ] : [];
+  if (attaches || storage || decodeSymbols) counts.cycles = 0;
   if (summary) counts.cycles = counts.outside = 0;
   const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
-  const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
+  const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms" || name === "wchk_set_replay_key";
   if (parameterUse || baseHash) counts.outside = 0;
-  const sizes = [4096n, 4097n, -1n];
-  if (frameCaller || widthCaller) counts.unmodeled = 0;
+  const frames = [[4096n, 0], [4097n, 1], [-1n, 0]];
+  // The first three queries can each stop a large frame from being passed
+  // indirectly. The last query can require it even at exactly 4096.
+  if (helper) frames.push([4097n, 0, "image"], [4097n, 0, "self"], [4097n, 0, "tail"], [4096n, 1, "relative"]);
+  if (layoutCaller || widthCaller) counts.unmodeled = 0;
   if (slots || saves || abort || span || serialWriter || epochs || widthCaller) counts.outside = 0;
   let secondOnly = 0;
   const pathCases = new Set();
@@ -1821,6 +1945,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
   const first = Math.max(8203 + (records.find(r => r.variables)?.bytes ?? 0), ...switches.map(x => x.address + 72));
   for (let run = 0; run < 20000; run++) {
+    const encoding = encodings[run];
     memory.fill(0xa7, first - 64, first + page);
     let next = first;
     const take = size => { const pos = next; next += size + 1 + pick(17); return pos; };
@@ -1839,7 +1964,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
           continue;
         }
         const {mode, stride, columns, fields, row: element} = field.table;
-        const length = common.rows && fields.length ? common.rows : pick(5);
+        const length = encoding ? 2 : common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
         const spare = (numbered.get(i) ?? 0) + field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
           stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
@@ -1881,7 +2006,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         return text;
       }
       if (type !== integers) return value(type, "arguments");
-      const numbers = Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
+      const numbers = encoding?.[0] ?? Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
       places.push(() => numbers.map((x, i) => [4, pos + 4 * i, x]));
       lists.set(numbers, BigInt(numbers.length) << 32n | BigInt(pos));
       return numbers;
@@ -1897,6 +2022,22 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     let args = (integers || params.includes(12) || ALIKE[name]) ? draw() : undefined;
     if (name === "opt_collect_name" && pick(4)) args[0] = BigInt(pick(model[1].nodes.length));
     ALIKE[name]?.(model, ...args, pick);
+    if (decodeSymbols && (encoding || pick(4))) {
+      // Draw valid frames and boundary codes as well as arbitrary links.
+      const [{watch_fn_sym_base: bases, watch_fn_sym_count: counts}, p] = model;
+      const enc = args[1], end = BigInt(p.symbols.length);
+      const codes = [0n, end - 1n, end, -1n, -2n, -3n, -999999n, -1000000n, -1000001n, -1000002n];
+      if (bases.length) bases[0] = 0n;
+      if (counts.length) counts[0] = 2n;
+      if (p.nodes.length && (encoding || pick(4))) {
+        p.nodes[0].first = 0n;
+        p.nodes.forEach((node, i) => { node.next = i + 1 < p.nodes.length ? BigInt(i + 1) : -1n; });
+      }
+      if (!encoding) for (let i = 0; i < enc.length; i++) enc[i] = codes[pick(codes.length)];
+      const start = encoding ? 0n : BigInt(pick(2));
+      const count = encoding?.[2] ?? BigInt(enc.length) - start + BigInt(!encoding && !pick(8));
+      args = [0n, enc, start, count, 2n];
+    }
     if (parameterUse && run < 3) {
       // Both sides of the signed increment and the first missing row.
       model[0]["batch.parameter_uses_len"] = [(1n << 63n) - 2n, (1n << 63n) - 1n, -1n][run];
@@ -1908,14 +2049,17 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       f.record_events = flags.cg_dynamic_heap = 1n;
     }
     // Choose the size of a cached frame independently of the size of its type.
-    // The other cache entries rule out a special calling convention.
-    const size = frameCaller && model[0].types.length ? sizes.shift() : undefined;
-    if (size !== undefined) {
+    const example = frameCaller && model[0].types.length && frames.shift();
+    if (example) {
+      const [size, , positive] = example;
+      const memo = (query, bit) => (positive === query ? 2n : 1n) << bit;
       args ??= draw();
       args[0] = 0n;
       Object.assign(model[0].types[0], {
         kind: TY_TUPLE, first: -1n, size: 8n, length_storage: 0n,
-        cc_memo_id: 0n, cc_memo_flags: 4n | 1n << 10n | 1n << 21n | 1n << 24n,
+        ...(positive === "self" ? {kind: TY_ARRAY, array_kind: A_GROW, element: 0n} : {}),
+        cc_memo_id: 0n, cc_memo_flags: memo("image", 2n) | memo("relative", 10n) | 1n << 21n | memo("tail", 24n)
+          | (positive === "self" ? 2n << 4n : 0n),
         cc_frame_size_cache: size,
       });
     }
@@ -1980,8 +2124,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       if (!outside) outcomes.add(diff === 0n ? "equal" : "range");
     }
     if (serialWriter) {
-      const increments = name === "cc_run_writer" ? 2n : args[1] > 0n ? 1n : 0n;
-      outside ||= model[0].serial + increments >= 1n << 63n;
+      const increments = name === "cc_run_writer" ? 2n : channelTarget || args[1] > 0n ? 1n : 0n;
+      outside ||= model[channelTarget ? 1 : 0].serial + increments >= 1n << 63n;
     }
     if (epochs) {
       const [{discovery, gcell_val_epoch, gcell_any_val_epoch}] = model;
@@ -1998,10 +2142,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         }
       }
     }
-    if (!outside && (abort || name === "check_note_literal_use")) {
-      const match = abort
-        ? model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1])
-        : model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
+    if (!outside && scanning) {
+      let match;
+      if (lines) match = model[0].cg_ws_ext_lines.findIndex(row => row.tok === args[0]);
+      else if (abort) match = model[0].abort_helpers.findIndex(row => row.address === args[0] && row.length === args[1]);
+      else match = model[0].literal_uses.findIndex(row => row.symbol === args[0] && row.type_id === args[1]);
       search[match < 0 ? "appended" : match === 0 ? "first" : "later"]++;
     }
     if (name === "coro_path_pop") {
@@ -2028,19 +2173,43 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
     }
     const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
+    // Check the full-proof entry separately from the other modeled paths.
+    let flatEntry;
+    if (boundedCaller && args[0] >= 0n && args[0] < 2147483648n) {
+      const row = model[0].types[Number(args[0])];
+      if (row && row.cc_memo_id === args[0]) {
+        const pair = row.cc_memo_flags >> 6n & 3n, self = row.cc_memo_flags >> 4n & 3n;
+        if (pair === 2n) flatEntry = "short circuit";
+        else if (pair && [TY_INT, TY_BOOL].includes(row.kind)) {
+          flatEntry = self === 2n ? "self yes" : self ? "self no" : "self miss";
+        }
+      }
+    }
+    if (flatCaller) {
+      const row = model[0].types[Number(args[0])];
+      if (row && args[0] >= 0n && args[0] < 2147483648n) {
+        const flags = row.cc_memo_id === args[0] ? row.cc_memo_flags : 0n;
+        const bits = flags >> 6n & 3n;
+        if (bits) flatEntry = bits === 2n ? "cached true" : "cached false";
+        else if (row.kind !== TY_STRUCT) flatEntry = "nonstruct miss";
+        else if (emptyFields(model[0], row) && (flags & 3n) !== 2n) flatEntry = "terminal size";
+      }
+    }
     let answer, fault = false;
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
+      if (example || flatEntry) throw error; // Each selected case must run through the oracle.
       // Omitted layouts and the width model's traversal limits say
       // nothing about Wasm. A dangling tuple link must still trap.
       if (widthCaller && error instanceof WidthLimit) { counts.unmodeled++; continue; }
-      if (frameCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
-      if (summary && error instanceof ProbeCycle) { counts.cycles++; continue; }
+      if (layoutCaller && error instanceof FrameLimit) { counts.unmodeled++; continue; }
+      if ((summary || attaches || storage || decodeSymbols) && error instanceof ProbeCycle) { counts.cycles++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
-    if (size !== undefined) assert.equal(answer, Number(size > 4096n));
+    if (example) assert.equal(answer, example[1]);
+    if (encoding) assert.equal(answer, encoding[1]);
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(params[i] === 2 ? BigInt.asIntN(8, v) : v))), given = bases.filter((_, i) => own[i] === null);
     // A record can stand behind other arguments.
     const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
@@ -2055,6 +2224,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       continue;
     }
     assert.equal(invoke(), answer, `${name}(${args})`);
+    if (flatEntry) flatPaths.add(flatEntry);
     answers.add(answer);
     write(expected);
     expected.set(memory.subarray(frame, frame + stack), frame);
@@ -2098,12 +2268,22 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   }
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
-  if (symbols) assert.equal(counts.returns, 20000);
+  if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);
+  if (attaches || storage || decodeSymbols) assert(counts.cycles > 0 && counts.faults > 0);
+  if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
-  const indexed = linked || summary || undo || parameterUse || name === "life_depth_note" ||
+  const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
+  if (boundedCaller) {
+    assert.deepEqual(flatPaths, new Set(["short circuit", "self yes", "self no", "self miss"]));
+  }
+  if (flatCaller) {
+    assert.deepEqual(flatPaths, new Set(["cached true", "cached false", "nonstruct miss", "terminal size"]));
+  }
+  const indexed = linked || imageCaller || tupleCaller || flatCaller || boundedCaller || storage || flowWriter || name === "cc_stage_leave" ||
+    attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
-                             "parse_refresh", "parse_next", "parse_accept"].includes(name);
+                             "parse_refresh", "parse_next", "parse_accept", "parse_rewind"].includes(name);
   if (span) {
     assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
     assert(!counts.faults && counts.returns >= 18000);
@@ -2117,11 +2297,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);
     assert.equal(counts.faults, 0);
   }
-  if (abort || name === "check_note_literal_use") {
+  if (scanning) {
     assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
   }
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
-  const total = ["check_note_literal_use", "check_push_type_chain", "cg_value_array_adaptation",
+  const total = ["check_note_literal_use", "cg_ws_push_ext_line", "check_push_type_chain", "cg_value_array_adaptation",
                  "cg_canonical_address", "cg_vector_memory", "cc_field_index", "cc_is_packed"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   if (widthCaller) {
@@ -2129,7 +2309,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(counts.unmodeled > 0 && counts.faults > 0);
   }
   if (frameCaller) {
-    assert(!sizes.length && counts.unmodeled > 0 && counts.faults > 0);
+    assert(!frames.length && counts.unmodeled > 0 && counts.faults > 0);
   }
   const least = partial || indexed || total || baseHash || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
   if (name === "coro_path_pop") {

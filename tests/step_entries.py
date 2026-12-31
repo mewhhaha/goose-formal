@@ -26,6 +26,29 @@ def cases(name):
         for symbol, ty in ((3, 5), (3, 7), (MINUS_ONE, MAX_COUNT), (3, MAX_COUNT),
                            (MINUS_ONE, 7), (MAX_COUNT, MINUS_ONE)):
             yield (table, symbol, ty), True, True
+    elif name == "warn":
+        def args(index, start, *warnings, source=0, origin=0):
+            token = rows(0, start, 2, 0, 0, 0, source)
+            return rows(10), rows(65), rows(rows(0, 0, origin)), rows(token), rows(*warnings), index, rows(65)
+
+        # A two-byte range runs past the only message byte. The location
+        # switches from (0,1) to (0,0) on either side of the token table.
+        bad = rows(0, 1, 0, 0, 0, 0, 2, 0)
+        zero = rows(0, 0, 0, 0, 0, 0, 2, 0)
+        match = rows(0, 1, 0, 0, 0, 0, 1, 0)
+        yield args(0, 1, bad), False, False
+        yield args(0, 1, zero), True, True
+        yield args(0, 1, match), True, True
+        # The sufficient condition checks rows beyond an early match.
+        yield args(0, 1, match, bad), False, True
+        for index in (MINUS_ONE, 1):
+            yield args(index, 1, bad), True, True
+            yield args(index, 1, zero), False, False
+        # Only an in-range source reads the text. A negative start skips it.
+        yield args(0, 2), False, False
+        yield args(0, 1, origin=MINUS_ONE), False, False
+        yield args(0, 2, source=1), True, True
+        yield args(0, 1 << 31), True, True
     elif name == "life_fp_map_clear":
         keys = rows(rows(17), rows(23))
         bad = (1 << 32) - 1
@@ -296,9 +319,104 @@ def frame_cases(book, folder):
     ], goal="BACKEND.compiled")
 
 
-def outcome(book, args, function):
+def helper_trials(book, order):
+    calls = ("cc_image_type", "cc_self_run", "cc_relative_tail_struct", "cc_frame_size", "cc_relative_fields")
+    assert sorted(order) == sorted(calls)
+
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    blank, nodes = atom("EmptyRecord"), rows()
+    fuel, limit = book.fuel, book.nodes
+
+    def program(types):
+        return atom("Field", 4, atom("Table", nodes), atom("Field", 5, atom("Table", types), blank))
+
+    def trial(types, replies, allowed, answer, index=0):
+        book.fuel, book.nodes = fuel, limit
+        given, state = {}, program(types)
+        for call, (value, changed) in zip(calls, replies):
+            extra = atom("Pair", atom("Bit", wrap("True")), blank) if call == "cc_relative_fields" else blank
+            query = atom("Pair", state, atom("Pair", atom("Word", index), extra))
+            result = atom("Word", value) if call == "cc_frame_size" else atom("Bit", wrap(str(value)))
+            state = program(changed)
+            given[call] = atom("Pair", atom("Pair", query, atom("Pair", result, state)), blank)
+        args = nodes, types, index, *(given.get(name, blank) for name in order)
+        gate = outcome(book, args, "Requires_3a_entry")
+        assert gate.pretty() == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", (replies, gate.pretty())
+        got = outcome(book, args, "Capture_3a_tree")
+        want = atom("Good", atom("Pair", atom("Bit", wrap(str(answer))), state))
+        assert got == book.quote(want), (replies, got.pretty())
+        # Replay the guarded tree independently. A later rank may fail
+        # after an earlier answer replaces a well-formed table.
+        book.fuel, book.nodes = fuel, limit
+        checked = outcome(book, args, "Capture_3a_tree", guard=True)
+        assert checked == book.quote(want if allowed else atom("Fault")), (replies, checked.pretty())
+
+    scalar, ref = rows(rows(3)), rows(rows(7))
+    array = rows(rows(5, 0, 0, 0, 0, 0, 0, 8, 0, 1))
+    bad = rows(rows(8, 0, 0, 0))  # There is no node for declaration zero.
+    grow = rows(rows(5, 1, 0, 0, 0, 0, 0, 8, 0, 3), rows(8, 0, 0, 0))
+    trial(bad, [(True, ref)], False, False)
+    # An empty returned table is fine for an image hit. On a miss
+    # the self-run query must be able to read a nonnegative key.
+    trial(scalar, [(True, rows())], True, False)
+    trial(rows(), [(False, rows()), (True, ref)], False, False)
+    trial(scalar, [(False, rows()), (True, ref)], False, False)
+    trial(scalar, [(False, rows()), (True, ref)], True, False, MINUS_ONE)
+    trial(scalar, [(False, grow), (True, ref)], False, False)
+    trial(scalar, [(False, array), (True, bad)], True, False)
+    trial(scalar, [(False, array), (False, bad), (True, ref)], False, False)
+    trial(scalar, [(False, array), (False, ref), (True, bad)], True, False)
+    prefix = [(False, array), (False, ref)]
+    trial(scalar, [*prefix, (False, scalar)], True, False)
+    trial(scalar, [*prefix, (False, bad), (4097, ref)], False, True)
+    # The frame sees an array. A small frame reaches the last call
+    # even if its answer replaced that array by a scalar.
+    prefix.append((False, array))
+    trial(scalar, [*prefix, (4097, bad)], True, True)
+    trial(scalar, [*prefix, (4096, bad), (True, ref)], False, True)
+    trial(scalar, [*prefix, (4096, scalar), (True, ref)], True, True)
+    trial(scalar, [*prefix, (MINUS_ONE, scalar), (False, ref)], True, False)
+
+
+def helper_cases(book, folder):
+    """Each known answer can change the input of the next reached call."""
+    from pathlib import Path
+    from changes import reject_wasm
+    from tools.check_calls import canonical
+
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert "partial" not in receipt and {"total", "satisfiable", "calls", "execution"} <= receipt["checks"].keys()
+    capture = json.loads((folder / "capture.json").read_bytes())
+    roots = {f["root"]: f["function"] for f in capture["functions"] if "known" in f}
+    order = [roots[root] for root, _, _ in capture["known"]]
+    # The frame query is known, but cc_indirect itself is inlined.
+    # Its own entry still has to hold at the intermediate call site.
+    rules = {rule["function"]: rule["requires"] for rule in receipt["contracts"]["calls"]}
+    assert set(rules) == {*order, "cc_indirect"}
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for name, condition in rules.items():
+        path = "known/cc_indirect.json" if name == "cc_indirect" else f"memo/{name[3:]}/conditions.json"
+        entry = json.loads((examples / path).read_bytes())[0]
+        assert entry["function"] == name and canonical(entry["requires"]) == canonical(condition)
+    helper_trials(book, order)
+
+    reject_wasm(folder, receipt, [
+        ("ignore an image hit", "10ee150d00", "10ee150d01"),
+        ("ignore a self run", "10f1150d00", "10f1150d01"),
+        ("stop on a tail miss", "109716450d01", "109716450d00"),
+        ("include a frame of exactly 4096", "42802055", "42802059"),
+        ("skip the tuple on the last call", "2009420d51", "2009420c51"),
+        ("clear the self-only flag", "4101109116", "4100109116"),
+    ], goal="BACKEND.compiled")
+
+
+def outcome(book, args, function, *, guard=False):
     env = book.invoke("Capture_3a_inputs", args)
     expr = book.invoke(function, ())
+    if guard:
+        expr = book.invoke("Contracts_3a_enforce", (expr, book.invoke("Requires_3a_rules", ())))
     return book.quote(book.invoke("Goose_3a_eval", (expr, env, wrap("Semantics_3a_Exact"))))
 
 
@@ -447,6 +565,83 @@ def vector_memory(book, folder, fuel, nodes):
     ], goal="BACKEND.ran")
 
 
+def extension_lines(book, fuel, nodes):
+    """Only the low word of the token decides whether to append."""
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    top = 1 << 32
+    table = [rows(4, 2, 1), rows(top - 1, 0, 0), rows(4, 5, 6)]
+    for data, tok, final in (
+        ([], top + 4, [rows(4, 7, top - 1)]),
+        (table, top + 4, table),
+        (table, MINUS_ONE, table),
+        (table, 2, [*table, rows(2, 7, top - 1)]),
+    ):
+        args = rows(*data), tok, top + 7, MINUS_ONE
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        assert entry == book.quote(atom("Good", atom("Bit", wrap("True")))), args
+        book.fuel, book.nodes = fuel, nodes
+        got = outcome(book, args, "Capture_3a_tree")
+        want = atom("Field", 280, atom("Table", rows(*final)), atom("EmptyRecord"))
+        assert got == book.quote(atom("Good", want)), args
+
+
+def set_refs(book, fuel, nodes):
+    """Compare every field before and after the dirty-list call, including at the signed limits."""
+    def atom(key, *args):
+        return wrap("Semantics_3a_" + key, *args)
+
+    def trial(*, changed=True, discovery=False, global_key=True, parameter=True, invalid=None):
+        top = MAX_COUNT - 1
+        negative = (1 << 32) - 1
+        old = 4 if changed else negative
+        frame = negative if invalid == "frame" else 0
+        refs = 1 << 31 if invalid == "cast" else MINUS_ONE
+        index = 1 if invalid == "cell" else 0
+        keys = rows(rows(0, 0, 0, 0, 0, int(global_key))) if changed and invalid != "key" else rows()
+        flag = wrap(str(discovery))
+        epochs = [top if changed and global_key and invalid != key else MAX_COUNT for key in ("global", "refs")]
+        version = top if changed and parameter and invalid != "version" else MAX_COUNT
+        clock = top if changed and invalid != "clock" else MAX_COUNT
+
+        def fields(after):
+            wrote = changed and after
+            mark = wrote and not discovery
+            cell = rows(0, frame, 0, int(parameter), negative if wrote else old, 4, *([0] * 8), int(mark))
+            frames = rows(rows(*([0] * 37), version + int(wrote and parameter))) if changed else rows()
+            counts = [n + int(wrote and global_key) for n in epochs]
+            dirty = rows(rows(3), rows(0)) if mark else rows(rows(3))
+            return (rows(cell), frames, keys, clock + int(wrote), *counts, flag, dirty, rows(rows(9)), 9,
+                    wrap(str(wrote and discovery)))
+
+        args = *fields(False), index, refs
+        book.fuel, book.nodes = fuel, nodes
+        entry = outcome(book, args, "Requires_3a_entry")
+        allowed = invalid is None
+        assert entry == book.quote(atom("Good", atom("Bit", wrap(str(allowed))))), invalid
+        expected = atom("Fault")
+        if allowed:
+            data = atom("EmptyRecord")
+            ordinals = (7, 9, 60, 72, 81, 120, 143, 248, 256, 257, 258)
+            for key, value in reversed(list(zip(ordinals, fields(True), strict=True))):
+                kind = "Bit" if key in (143, 258) else "Table" if key in (7, 9, 60, 248, 256) else "Word"
+                data = atom("Field", key, atom(kind, value), data)
+            expected = atom("Good", data)
+        for guard in (False, True):
+            book.fuel, book.nodes = fuel, nodes
+            got = outcome(book, args, "Capture_3a_tree", guard=guard)
+            assert got == book.quote(expected), (guard, invalid, got.pretty())
+
+    trial()
+    trial(discovery=True)
+    trial(changed=False)
+    trial(parameter=False, global_key=False)
+    for invalid in ("cast", "cell", "key", "frame", "global", "refs", "version", "clock"):
+        trial(invalid=invalid)
+
+
 def bump_cells(book, fuel, nodes):
     """Check both fields of the update and the unsigned resize boundary."""
     def atom(key, *args):
@@ -528,17 +723,23 @@ def check(name, folder):
     fuel, nodes = book.fuel, book.nodes
     try:
         width = name in ("cc_transfer_width", "cc_map_value")
-        sys.setrecursionlimit(max(limit, 40_000 if width or name == "cc_indirect" else 20_000))
+        sys.setrecursionlimit(max(limit, 40_000 if width or name in ("cc_indirect", "cc_helper_indirect") else 20_000))
         if name == "cg_resolve_pointer":
             return pointer(book)
         if name == "cc_indirect":
             return frame_cases(book, folder)
+        if name == "cc_helper_indirect":
+            return helper_cases(book, folder)
         if name == "opt_kill_mutable_arrays":
             return mutable_arrays(book, folder, fuel, nodes)
         if name == "cg_vector_memory":
             return vector_memory(book, folder, fuel, nodes)
         if name == "life_bump_gval_cell":
             return bump_cells(book, fuel, nodes)
+        if name == "life_set_refs":
+            return set_refs(book, fuel, nodes)
+        if name == "cg_ws_push_ext_line":
+            return extension_lines(book, fuel, nodes)
         trials = width_cases(name, folder) if width else cases(name)
         for args, allowed, answers in trials:
             book.fuel, book.nodes = fuel, nodes
@@ -547,5 +748,11 @@ def check(name, folder):
             assert condition.pretty() == expected, (name, args, condition)
             value = outcome(book, args, "Capture_3a_tree")
             assert value.name == (".Semantics_3a_Good" if answers else ".Semantics_3a_Fault"), (name, args, value)
+            if name == "warn":
+                # The inlined warn_at must check the selected location on
+                # both paths, even when a match would end the scan early.
+                book.fuel, book.nodes = fuel, nodes
+                actual = outcome(book, args, "Capture_3a_tree", guard=True)
+                assert actual == (value if allowed else book.quote(wrap("Semantics_3a_Fault"))), (name, args, actual)
     finally:
         sys.setrecursionlimit(limit)

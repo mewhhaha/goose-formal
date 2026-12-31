@@ -550,6 +550,27 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_distance(work, folder):
+    import diagnostic_sweep
+    import diagnostic_total
+    import diagnostic_trip_backend
+    import diagnostic_trip_columns
+    record = json.loads((folder / "receipt.json").read_text())
+    assert record["verdict"] == "ALL PROOFS CHECK"
+    assert set(record["claims"]) == {"answer"} and "contracts" in record
+    assert "partial" not in record and "assumes" not in record
+    assert {"translation", "preservation", "total", "satisfiable",
+            "execution", "compiled", "certified"} <= record["checks"].keys()
+    case = work / "changed_distance"
+    case.mkdir()
+    book = (folder / "Proof.bendtt").read_text()
+    diagnostic_trip_backend.audit_receipt(book, (folder / "Module.wasm").read_bytes())
+    diagnostic_trip_backend.reject_initial(case, book)
+    diagnostic_total.reject_changes(case, book)
+    diagnostic_sweep.reject_steps(case, book, bindings=True)
+    diagnostic_trip_columns.reject_changes(case, book, diagnostic_trip_backend.symbol)
+
+
 def changed_live(work, folder):
     import pair_writes
     pair_writes.check_live(folder)
@@ -1544,7 +1565,15 @@ def compiler_runtime(name, folder):
     elif name == "format_token_location":
         import location_text
         location_text.check(folder)
-    elif name in ("cache_parse_uint", "driver_number", "driver_size"):
+    elif name == "life_isl_can_decode_set":
+        import decode_sets
+        decode_sets.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "cc_compiler_parallel_used":
+        import parallel_marker
+        parallel_marker.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name in ("cc_parse_helper_id", "cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"):
@@ -1675,6 +1704,10 @@ def compiler_runtime(name, folder):
     elif name in known_calls.ENGINE:
         # tests/wasm_functions.py compares these with the engine, with the callees' real code.
         pass
+    elif name in ("life_alt_hash_step", "life_atom_hash"):
+        import lifetime_words
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        lifetime_words.check(folder)
     elif name in word_ops.CASES:
         word_ops.check(folder)
     elif name in events.CASES:
@@ -1682,7 +1715,7 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
-    elif name in ("record_diagnostic", "warn_at"):
+    elif name in ("record_diagnostic", "warn_at", "warn"):
         import record_diagnostic
         record_diagnostic.runtime(folder)
     elif name == "cg_frame_address":
@@ -1696,7 +1729,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_mark_publications":
         import procedures
         procedures.beside(folder)
-    elif name in ("cache_append_int_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type", "ci_array_args"):
+    elif name in ("cache_append_int_field", "cache_append_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type", "ci_array_args"):
         import inline_digits
         inline_digits.check_writer(folder)
     elif name in decimal_compiled.CASES:
@@ -1756,6 +1789,22 @@ def compiler_runtime(name, folder):
         import queue_type
         queue_type.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_par_enc_root":
+        import encoded_roots
+        encoded_roots.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_cycle_destination":
+        import cycle_destination
+        cycle_destination.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "cg_capture_pair_slot":
+        import pair_slots
+        pair_slots.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "life_class_frame":
+        import class_frames
+        class_frames.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name in ("life_class_slot", "life_target_activation"):
         import lifetime_scan
         lifetime_scan.check(folder)
@@ -1768,6 +1817,9 @@ def compiler_runtime(name, folder):
         if name in ("check_binding_at", "check_interval_at"):
             import counting_rows
             counting_rows.check(folder)
+        elif name == "check_has_format_hooks":
+            import format_hooks
+            format_hooks.check(folder)
         elif name in ("ws_restore_pre_cg_flags", "ws_apply_post_cg_flags"):
             import watch_flags
             watch_flags.check(folder)
@@ -1775,18 +1827,94 @@ def compiler_runtime(name, folder):
             import layout_queries
             layout_queries.check(folder)
         elif name in ("cg_push_parameter_use", "cg_region_call", "life_summary_seen",
-                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms"):
+                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms", "wchk_set_replay_key"):
             import record_entries
             record_entries.check(folder)
+        elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
+                      "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
+                      "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes"):
+            import writer_entries
+            writer_entries.check(folder)
+        elif name in ("cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding"):
+            import record_layouts
+            record_layouts.check(folder)
+        elif name == "check_names_storage":
+            import storage_names
+            storage_names.check(folder)
+        elif name == "life_watch_can_decode_lsyms":
+            import decode_symbols
+            decode_symbols.check(folder)
+        elif name == "life_isl_cmp_fn":
+            import island_compare
+            island_compare.check(folder)
+        elif name == "life_root_relation":
+            import root_relations
+            root_relations.check(folder)
+        elif name == "life_same_path":
+            import paired_paths
+            paired_paths.check(folder)
+        elif name == "life_par_vis_mark":
+            import page_marks
+            page_marks.check(folder)
         elif name == "lin_fresh_remove":
             import fresh_remove
             fresh_remove.check(folder)
+        elif name == "life_holds":
+            import held_types
+            held_types.check(folder)
+        elif name == "life_tf_holds":
+            import held_types
+            held_types.check_flags(folder)
+        elif name == "parse_rewind":
+            import rewind
+            rewind.check(folder)
         elif name in ("parse_refresh", "parse_next", "parse_accept"):
             import parse_entries
             parse_entries.check(folder)
+        elif name == "life_reads_rehash":
+            import read_rehash
+            read_rehash.check(folder)
+        elif name == "life_list_rehash":
+            import list_rehash
+            list_rehash.check(folder)
+        elif name == "life_nearest_recursive_slow":
+            import nearest_frames
+            nearest_frames.check(folder)
+        elif name == "cc_split_source_path":
+            import source_path
+            source_path.check(folder)
+        elif name == "location_token":
+            import location_lookup
+            location_lookup.check(folder)
         elif name in ("life_summary_insert", "life_depth_note"):
             import lifetime_entries
             lifetime_entries.check(folder)
+        elif name == "library_node":
+            import node_origins
+            node_origins.declared_receiver(folder)
+        elif name in ("node_layout_aux", "cg_inline_argument", "cg_callback_expression", "cg_named_result",
+                      "cc_has_capture", "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration",
+                      "ws_fn_is_eligible", "cg_index_simple_local", "cg_hoist_find"):
+            import node_origins
+            node_origins.check(folder)
+        elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):
+            import operation_entries
+            operation_entries.check(folder)
+        elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed"):
+            import flow_entries
+            flow_entries.check(folder)
+        elif name == "cc_flat_relative_image":
+            import flat_entries
+            flat_entries.check(folder)
+        elif name == "cc_bounded_relative_image":
+            import bounded_entries
+            bounded_entries.check(folder)
+        elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target"):
+            import channel_entries
+            channel_entries.check(folder)
+        elif name in ("cg_image_owner", "cg_region_value"):
+            import image_owner
+            image_owner.check(folder)
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
@@ -1799,7 +1927,7 @@ def compiler_runtime(name, folder):
                     "cg_canonical_address", "cg_sp_slot_addr", "cg_sp_load64", "cg_resolve_pointer", "cg_vector_memory",
                     "ws_pack", "cg_mark_regions",
                     "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
-                    "cc_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
+                    "cc_indirect", "cc_helper_indirect", "life_bump_gval_cell", "cc_transfer_width", "cc_map_value",
                     "opt_kill_mutable_arrays"):
             import step_entries
             step_entries.check(name, folder)
@@ -1868,6 +1996,7 @@ COMPILER_CASES = (
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
     ("life_set_live", changed_live),
+    ("diag_edit_distance", changed_distance),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -4739,12 +4868,6 @@ def agreed(work, index):
             raise AssertionError(f"{name}: the receipt doesn't say that the static bytes keep their values")
         if name in own:
             run("node", ROOT / "tests/wasm.mjs", folder)
-            if name == "life_reads_rehash":
-                import read_rehash
-                read_rehash.check(folder)
-            elif name == "life_list_rehash":
-                import list_rehash
-                list_rehash.check(folder)
     for request in reported:
         if json.loads((folders[request["function"]] / "receipt.json").read_text())["assumes"] != request["assumes"].split(","):
             raise AssertionError(f"{request['function']}: the receipt doesn't name its error reports")

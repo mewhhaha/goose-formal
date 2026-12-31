@@ -2314,12 +2314,32 @@ def by_power(mul: Bool,op: Op,policy: Policy,x: Nat,bits: Nat) -> Value:
       arithmetic(op,policy,x,factor(x,bits))
     case False{}: threshold(op,False{},bits,x)
 
+# Keep the immediate compact until the multiplicand is known. The zero
+# case follows the first branch of product_fits_at for every multiplier.
+def literal_fits(x: Nat, bits: List<&2,Bool>) -> Bool:
+  match x:
+    case 0n: True{}
+    case 1n+i: product_fits(1n+i,B.value(bits))
+
+def checked_product(op: Op) -> Maybe<&2,Bool>:
+  match op:
+    case SignedMul{check}: Some{check}
+    case _: None{}
+
+def by_bits(test: Maybe<&2,Bool>, op: Op, policy: Policy, +x: Nat, +bits: List<&2,Bool>) -> Value:
+  match test:
+    case Some{check}:
+      decide(check,policy,literal_fits(x,bits),by_literal(64n,x,bits))
+    case None{}:
+      with_flags(op,x,bits)
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
       arithmetic(op, policy, a, y)
     case Good{Flags{bits}}:
-      with_flags(op,a,bits)
+      +op = op
+      by_bits(checked_product(op),op,policy,a,bits)
     case Good{Power{bits}}:
       +op = op
       by_power(product(op),op,policy,a,bits)
@@ -2334,6 +2354,13 @@ def below64(top: Nat, width: Nat, bound: Nat, bits: List<&2,Bool>) -> Value:
   match bound:
     case 64n: bit(B.fits_below(top,6n,B.truncate(width,bits)))
     case _: Fault{}
+
+# A call such as node_origin can return a compact i32 -1.
+# Testing that result against zero only needs its sign bit.
+def below32(bound: Nat, bits: List<&2,Bool>) -> Value:
+  match bound:
+    case 0n: bit(B.at(31n,bits))
+    case k: below64(31n,32n,k,bits)
 
 # Preserve a union of named flags in bit form. Converting intermediate
 # masks to unary naturals can exhaust the kernel before the next OR.
@@ -2365,8 +2392,9 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.union(xs,B.unit64(n))}}
     case Good{Flags{ys}} BitOr{64n}:
       Good{Flags{B.union(xs,ys)}}
+    case Good{Word{n}} SignedGe32{}: within(Nat.is_eq(n,0n),bit(Bool.not(B.at(31n,xs))))
     case Good{Word{n}} SignedLt{}: below64(63n,64n,n,xs)
-    case Good{Word{n}} SignedLt32{}: below64(31n,32n,n,xs)
+    case Good{Word{n}} SignedLt32{}: below32(n,xs)
     case _ _:
       Fault{}
 

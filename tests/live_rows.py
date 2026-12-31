@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from changes import checked_rows, reject_wasm
+from tools import extractor
 from trusted import capture, kernel
 
 FOLDER = ROOT / "examples/live_rows"
@@ -41,8 +42,8 @@ WASM = {
         ("turn the second row on", "2000200220044100100d", "2000200220044101100d"),
         ("store the last index as the count", "20042005370308", "20042005370300")],
 }
-# A kept address leads to a row again only in a part that borrows or that adds rows to another table,
-# and only while the table has that row.
+# A part can borrow a row, read it or add rows to another table. A kept
+# address leads to the row again only while the table still has that row.
 MACHINE = """import Base
 import ./Semantics.bend as S
 import ./Wasm.bend as W
@@ -99,6 +100,30 @@ def round1() -> {rounds(reads()) == W.SetAt{2n,copy(),W.SetAt{1n,W.Unknown{},W.S
   {==}
 def round2() -> {below(copies()) == [W.Route{W.End{},W.Arrived{},W.Push{W.Unknown{},W.EmptyStack{}}}] : List<&2,W.Route>}:
   {==}
+
+# A retained row address and a rebound header change how a part opens,
+# but neither saves a frame copy from a later write at the same address.
+def retained() -> W.Plan:
+  W.Retain{W.Holding{},W.Arrived{}}
+def rebound() -> W.Plan:
+  W.Rebind{W.Holding{},1n,8n,W.Arrived{}}
+def round3() -> {rounds(retained()) == rounds(copies()) : W.Locals}: {==}
+def round4() -> {rounds(rebound()) == rounds(copies()) : W.Locals}: {==}
+def under(+v: W.Slot) -> List<&2,W.Route>:
+  [W.Answer{W.End{},W.Arrived{},W.Push{W.Long{7n},W.Push{v,W.EmptyStack{}}}},
+   W.Route{W.End{},W.Arrived{},W.Push{v,W.EmptyStack{}}}]
+def operands(plan: W.Plan) -> List<&2,W.Route>:
+  W.copies_gone(W.holds_again(plan),under(copy()))
+def round5() -> {operands(retained()) == under(W.Unknown{}) : List<&2,W.Route>}: {==}
+def round6() -> {operands(rebound()) == under(W.Unknown{}) : List<&2,W.Route>}: {==}
+def round7() -> {operands(reads()) == under(copy()) : List<&2,W.Route>}: {==}
+# A call can precede a write by the caller. A copy made only by the
+# callee belongs to a different frame.
+def calls(rest: W.Plan) -> W.Plan:
+  W.LendEvents{Nil{},0n,W.LendSaved{Nil{},0n,W.LendLocal{0n,W.LendChoice{rest}}}}
+def round8() -> {W.holds_again(calls(retained())) == True{} : Bool}: {==}
+def round9() -> {W.holds_again(W.LendWhole{Nil{},Nil{},Nil{},0n,copies(),reads()}) == False{} : Bool}: {==}
+
 def loaded(+ls: W.Locals, there: Bool, address: Nat, key: Nat) -> W.Flow:
   W.Fork{there,W.Run{ls,W.Push{W.Record{address,0n,W.RowData{16n,W.Cell{0n,W.Long{key},W.Unknown{}}}},W.EmptyStack{}},W.Plain{W.Saved{}}},W.Trap{}}
 def path8() -> {pushed(held(1n,[[5n],[6n]])) == loaded(held(1n,[[5n],[6n]]),True{},116n,6n) : W.Flow}:
@@ -128,6 +153,9 @@ def beside4() -> {W.whole_slot(beside(),W.Unknown{}) == W.Unknown{} : W.Slot}:
   {==}
 def beside5() -> {W.transfer(beside(),W.Copying{W.Saved{},16n,W.Unknown{}},16n,W.Frame{0n},W.BaseLocals{},W.EmptyStack{}) == W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},W.Copying{W.Saved{},16n,W.Cell{0n,W.Long{6n},W.Unknown{}}}},W.Trap{}} : W.Flow}:
   {==}
+def beside6() -> {W.given_record(beside(),[0n],[0n]) == S.Fault{} : S.Value}: {==}
+def beside7() -> {W.stacked_slot(beside()) == beside() : W.Slot}: {==}
+def beside8() -> {W.stacked_slot(copy()) == W.Unknown{} : W.Slot}: {==}
 """
 # A flag is read as zero or one, so no store puts another byte into a new row's column of flags.
 BYTES = """import Base
@@ -168,6 +196,9 @@ def path9() -> {change(W.Byte{},8n) == W.Changed{3n,1n,200n} : W.Slot}: {==}
 def path10() -> {change(W.Boolean{},8n) == W.Unknown{} : W.Slot}: {==}
 def path11() -> {change(W.Byte{},0n) == W.Unknown{} : W.Slot}: {==}
 def path12() -> {change(W.Byte{},9n) == W.Unknown{} : W.Slot}: {==}
+def path13() -> {W.taken_slot(W.AsByte{},W.Small{127n}) == S.i8(127n) : S.Value}: {==}
+def path14() -> {W.taken_slot(W.AsByte{},W.Small{128n}) == S.Fault{} : S.Value}: {==}
+def path15() -> {W.taken_slot(W.AsByte{},W.Signed8{128n}) == S.i8(128n) : S.Value}: {==}
 """
 READ = """
 struct Row { key: i64, next: i64 }
@@ -256,6 +287,39 @@ def check_readers(work, compiler):
         if name == "each":
             check_scan(work, tree, second.stdout)
     print("Read", sum(x is not None for x in READS.values()), "functions with a live row and refused", list(READS.values()).count(None))
+    check_signed_bytes(work, compiler)
+
+
+def check_signed_bytes(work, compiler):
+    """A signed byte can be named at module scope or given to a call as a literal."""
+    path = work / "limits.goose"
+    path.write_text("""let LIMIT: i8 = 127;
+root struct Frame { n: i64 }
+fn compare(r: Frame&, x: i8) { if x == LIMIT { r.n = 1; } }
+fn literal(r: Frame&) { compare(r, 127); }
+""")
+    data = subprocess.check_output([compiler, "--library", "--check", "--dump-ir", path])
+    ir = json.loads(data)
+    roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    literals = [n for n in ir["nodes"] if n["kind"] == 12 and n["type_id"] == 2 and n["integer"] == 127]
+    cases = (("compare", "G.Constant{0n, 127n}"), ("literal", "G.Integer{127n}"))
+    for (name, value), node in zip(cases, literals, strict=True):
+        root = roots[name]
+        tree = capture.project_root(ir, root, steps=True)
+        assert "G.WrapI8{" + value + "}" in "\n".join(tree.definitions)
+        args = [name, "=" + str(root)]
+        model = subprocess.check_output([*extractor.command(len(data)), *args], input=data)
+        # The caller includes the callee's constant as well as the literal it passes.
+        assert model.count(b"S.wrap_i8(S.word(127n))") == (2 if name == "literal" else 1)
+
+        # Keep the token and the checked value in agreement while exceeding the signed limit.
+        bad = copy.deepcopy(ir)
+        bad["nodes"][node["id"]]["integer"] = 128
+        bad["tokens"][node["token"]]["text"] = "128"
+        refuse(f"128 as an i8 in {name}", lambda: capture.project_root(bad, root, steps=True))
+        changed = json.dumps(bad, separators=(",", ":")).encode()
+        run = subprocess.run([*extractor.command(len(changed)), *args], input=changed, capture_output=True)
+        assert run.returncode and b"unsupported expression" in run.stderr, (name, run.stderr)
 
 
 def check_scan(work, tree, model):
@@ -290,19 +354,24 @@ def machine(work):
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copy(path, folder)
     source = folder / "Live.bend"
-    changed = [(old, new) for old, new in (("path0() -> {take(1n,[[5n]]) == W.Fork{False{}", "path0() -> {take(1n,[[5n]]) == W.Fork{True{}"),
-                                           ("W.settled_round(0n,3n,False{},locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,False{},locals(1n)) == locals(1n)"),
-                                           ("shown(1n,8n) == locals(1n)", "shown(1n,8n) == held(1n,[[5n],[6n]])"),
-                                           ("held(2n,[[5n],[6n]]),False{}", "held(2n,[[5n],[6n]]),True{}"),
-                                           ("rounds(copies()) == W.SetAt{2n,W.Frame{0n}", "rounds(copies()) == W.SetAt{2n,copy()"),
-                                           ("W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == locals(1n)", "W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == held(1n,[[5n],[6n]])"),
-                                           ("beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Trap{}", "beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Run{W.BaseLocals{},W.EmptyStack{},W.Editing{W.Saved{},W.Unknown{}}}"),
-                                           ("W.Push{W.Unknown{},W.EmptyStack{}}}] : List", "W.Push{copy(),W.EmptyStack{}}}] : List"))]
-    for old, new in [("", ""), *changed]:
-        assert old in MACHINE
+    changed = [
+        ("path0", "path0() -> {take(1n,[[5n]]) == W.Fork{False{}", "path0() -> {take(1n,[[5n]]) == W.Fork{True{}"),
+        ("path3", "W.settled_round(0n,3n,False{},locals(1n)) == W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Unknown{},W.SetAt{0n,W.Unknown{},W.BaseLocals{}}}}", "W.settled_round(0n,3n,False{},locals(1n)) == locals(1n)"),
+        ("path6", "shown(1n,8n) == locals(1n)", "shown(1n,8n) == held(1n,[[5n],[6n]])"),
+        ("path9", "held(2n,[[5n],[6n]]),False{}", "held(2n,[[5n],[6n]]),True{}"),
+        ("round0", "rounds(copies()) == W.SetAt{2n,W.Frame{0n}", "rounds(copies()) == W.SetAt{2n,copy()"),
+        ("round4", "rounds(rebound()) == rounds(copies())", "rounds(rebound()) == rounds(reads())"),
+        ("round5", "operands(retained()) == under(W.Unknown{})", "operands(retained()) == under(copy())"),
+        ("round6", "operands(rebound()) == under(W.Unknown{})", "operands(rebound()) == under(copy())"),
+        ("path11", "W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == locals(1n)", "W.shown_locals(W.Holding{},locals(1n),W.Unknown{}) == held(1n,[[5n],[6n]])"),
+        ("beside3", "beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Trap{}", "beside(),W.EmptyStack{}}},W.BaseLocals{},W.Editing{W.Saved{},W.Unknown{}},0n,0n) == W.Run{W.BaseLocals{},W.EmptyStack{},W.Editing{W.Saved{},W.Unknown{}}}"),
+        ("round2", "W.Push{W.Unknown{},W.EmptyStack{}}}] : List", "W.Push{copy(),W.EmptyStack{}}}] : List"),
+    ]
+    for law, old, new in [("", "", ""), *changed]:
+        assert not old or MACHINE.count(old) == 1, old
         source.write_text(MACHINE.replace(old, new, 1) if old else MACHINE)
         run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
-        if bool(old) == (run.returncode == 0) or old and not any(f"Location: {name}" in run.stdout + run.stderr for name in ("path", "round", "beside")):
+        if bool(old) == (run.returncode == 0) or old and f"Location: {law}\n" not in run.stdout + run.stderr:
             raise AssertionError((run.stdout + run.stderr)[-900:])
     source.write_text(BYTES)
     subprocess.run(["bend", source.name, "--verdict"], check=True, cwd=folder)

@@ -29,7 +29,7 @@ from tools import ci_timing, extractor, memory, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, before, by_value, capture_callee, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
-from trusted.known import restocked
+from trusted.known import needs_work_list, restocked
 from trusted.kernel import CRASHED, VERDICT, KernelCrash, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
 from trusted.obligations import conditional_run, require_total
@@ -309,6 +309,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMagnitude.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "InlineDigits.bend", "InlineRun.bend", "InlineTail.bend", "InlineStart.bend", "InlineBytes.bend",
                      "InlineAppend.bend", "InlineSlice.bend", "InlineFormat.bend", "InlinePush.bend", "InlineTag.bend",
+                     "InlineLength.bend",
                      "InlineLiteral.bend", "InlineView.bend", "InlineText.bend", "InlineLoad.bend",
                      "StorageTypeText.bend", "StorageRoute.bend", "StorageTypeFlow.bend", "StorageTypeFinish.bend",
                      "ArrayArgsText.bend", "ArrayArgsFrame.bend", "ArrayArgsPrefix.bend",
@@ -317,7 +318,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
                      "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
                      "ArrayRefCode.bend", "ArrayRefQuery.bend", "ArrayRefRun.bend", "ArrayRefMachine.bend",
-                     "DecimalCounter.bend", "CounterCall.bend",
+                     "DecimalCounter.bend", "CounterCall.bend", "ReturnedSlice.bend",
                      "LocationAppend.bend", "LocationCases.bend", "LocationCode.bend", "LocationDigits.bend", "LocationEntry.bend", "LocationExact.bend", "LocationFuel.bend",
                      "LocationKnown.bend", "LocationLine.bend", "LocationLoop.bend", "LocationNumber.bend", "LocationPath.bend", "LocationRest.bend", "LocationSign.bend",
                      "LocationSource.bend", "LocationText.bend", "LocationTotal.bend", "LocationTree.bend", "LocationTrip.bend", "LocationWrite.bend",
@@ -326,6 +327,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
                      "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
+                     "LifetimeWords.bend", "LifetimeBranches.bend",
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
@@ -336,6 +338,10 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",
+                     "RehashBounds.bend", "ReadCapacity.bend", "ReadBuckets.bend", "ReadCalls.bend",
+                     "ListWindow.bend", "ListVacancy.bend", "ListSpare.bend", "ListProbe.bend",
+                     "ListWrites.bend", "ListCopy.bend", "ListCapacity.bend", "ListGuard.bend",
+                     "ListResult.bend",
                      "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend",
                      "MemoStable.bend", "NestedModel.bend", "RegionGraphLater.bend", "RegionRoot.bend", "Rename.bend",
                      "RenameQuery.bend", "RenameRun.bend", "RenameSlots.bend", "SelfCall.bend", "TailAgree.bend",
@@ -871,13 +877,24 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     source = proof.read_text() if proof and proof.is_file() else ""
     manual = re.search(r"^def\s+translation\s*\(", source, re.M)
     agreement = bool(manual) and proof_loops.requests_agreement(captured, source)
+    supplied_laws = proofs is not None and proofs.is_file()
+    generate = proofs is None or supplied_laws
     # A recursive query has a generated proof by induction on its calls.
-    recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
+    recursive = generate and proof_recursion.eligible(captured)
     # A loop over the rows of a table has one by induction on its rounds.
-    looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
+    looping = generate and proof_loops.eligible(captured)
     # Many statements in one record have one with a step for each statement.
-    stepwise = (proofs is None or proofs.is_file()) and proof_paths.clears_many(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive or looping or stepwise)
+    stepwise = generate and proof_paths.clears_many(captured)
+    contracts = None
+    if conditions:
+        shutil.copyfile(conditions, folder / "contracts.json")
+        contracts = read_contracts(folder / "contracts.json", captured.evidence)
+        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
+        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+    # A wrapper can require induction for its entry walk while its
+    # instruction sequence remains straight-line.
+    walk = generate and not looping and proof_loops.entry_walk(captured, contracts)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping or stepwise or walk)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -887,23 +904,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if needed:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
-    supplied_laws = proofs is not None and proofs.is_file()
     law_source = None
-    generate = proofs is None or supplied_laws
-    contracts = None
     manual_calls = False
-    if conditions:
-        shutil.copyfile(conditions, folder / "contracts.json")
-        contracts = read_contracts(folder / "contracts.json", captured.evidence)
-        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
-        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+    if contracts:
         modules["Requires.bend"] = contracts.program()
         if contracts.calls and not generate and (proofs / "CALLS.bend").is_file():
             manual_calls = True
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or walk or "partial" in receipt or proof_paths.eligible(captured, contracts))
     formatted = None
     supplied_backend = not generate and (proofs / "BACKEND.bend").is_file()
     if target is not None:
@@ -976,10 +986,13 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 if calls is not None:
                     modules["CALLS.bend"] = calls
                     manual_calls = True
-            elif looping:
+            elif looping or walk:
+                machine = target and target[0].metadata
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                     contracts, expected, supplied_laws, target and target[0].metadata,
+                                                     contracts, expected, supplied_laws, None if walk else machine,
                                                      "partial" in receipt)
+                if walk and target:
+                    backend = proof_paths.backend(bend, run, ROOT / "src", modules, captured, machine)
             elif captured.built and "local" in captured.built:
                 total = not (contracts and contracts.calls) and post is None and not supplied_laws
                 proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)
@@ -1169,7 +1182,7 @@ def state_scope(receipt, captured):
             "A free channel of the data stack holds a complete copy of the input table. Its control block and "
             "the space for all copied rows are live, writable and disjoint from each other, the inputs, the "
             "array pool and the frame. The channel bounds and the end of the copy fit u32 within current memory.")
-    if any("work_list" in fn for fn in captured.evidence["functions"]):
+    if needs_work_list(captured.evidence["functions"], target):
         receipt["assumptions"].append(
             "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
             "overlap the inputs or each other, and every push finds room in the channel and in memory. "

@@ -14,7 +14,11 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
   const record = base + 13, header = record + 1264, rows = record + 8193, pool = rows + 85003;
   let runs = 0, collisions = 0;
   for (const old of [0, 1, 2, 31, 510, 511, 512, 1022, 1023, 1024, 1025]) {
-    for (const count of new Set([0, old >> 1, old])) {
+    const cases = Array.from(new Set([0, old >> 1, old]), count => [count, count]);
+    // The guard allows a stale count when every live row still fits.
+    // These runs fill the final slot, with and without a vacant input.
+    if (old >= 1024) cases.push([0, 1024]);
+    for (const [count, live] of cases) {
       bytes.fill(0xa7, base);
       bytes.fill(0, header, header + 24);
       bytes.writeUInt32LE(rows, header);
@@ -29,7 +33,7 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
         const p = rows + i * 16;
         const key = i === 1 ? -(1n << 63n) : BigInt(i * 8192 - (i % 7) - 1);
         bytes.writeBigInt64LE(key, p);
-        bytes.writeInt32LE(i >= old - count ? i : -2147483648, p + 8);
+        bytes.writeInt32LE(i >= old - live ? i : -2147483648, p + 8);
         bytes.writeInt32LE(2147483647 - i, p + 12);
       }
       const snapshot = Buffer.from(bytes.subarray(rows, rows + 16 * old));
@@ -60,7 +64,7 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
       assert.equal(bytes.readUInt32LE(high - 16), low + snapshot.length);
       assert(bytes.subarray(low, low + snapshot.length).equals(snapshot));
       for (const [start, end] of [[0, frame], [frame + 56, low], [high, bytes.length]]) {
-        assert(bytes.subarray(start, end).equals(expected.subarray(start, end)), `rehash ${count} / ${old}`);
+        assert(bytes.subarray(start, end).equals(expected.subarray(start, end)), `rehash ${live} live, count ${count} / ${old}`);
       }
       runs++;
     }

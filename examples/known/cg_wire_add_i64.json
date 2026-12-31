@@ -1,0 +1,25 @@
+[
+  {"function": "cg_wire_add_i64", "requires":
+    ["&&",
+      ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "acc"]],
+      ["after", ["cg_get", "f", "acc"],
+        ["if",
+          ["&&", ["signed>=", "amount", -64], ["signed<", "amount", 64]],
+          ["after-push",
+            ["field", "f", "code"],
+            66,
+            ["mask", 64, "amount", 127],
+            ["after-push",
+              ["field", "f", "code"],
+              124,
+              ["fits-i32", ["len", ["field", "f", "code"]]]]],
+          ["after", ["wb_signed_op", ["field", "f", "code"], 66, "amount"],
+            ["after-push",
+              ["field", "f", "code"],
+              124,
+              ["fits-i32", ["len", ["field", "f", "code"]]]]]]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]},
+  {"function": "cg_set", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]}
+]

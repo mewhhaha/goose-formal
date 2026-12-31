@@ -497,6 +497,23 @@ class Book:
             slot = self.local_slot(*args)
             if slot is not None:
                 return slot
+        if fn == "Bits_3a_at":
+            # Inspect a compact literal in seven-bit groups, even when
+            # its unsigned value is too large to expand as a natural.
+            index, bits = map(self.quote, args)
+            if (index.name == "#" and bits.name == "Bits_3a_expand"
+                    and bits.args[1].name == "#"):
+                groups, width = bits.args
+                i = index.args[0]
+                if i >= width.args[0]:
+                    return wrap("False")
+                while i >= 7 and groups.name == ".Con":
+                    groups, i = groups.args[1], i - 7
+                if groups.name == ".Nil":
+                    return wrap("False")
+                if groups.name == ".Con" and groups.args[0].name == "#":
+                    return wrap("True" if groups.args[0].args[0] >> i & 1 else "False")
+            return Term(fn, (index, bits))
         # Constant row strides often compile to shifts. Only normalize
         # small exponents, never an arbitrary machine word in unary.
         if fn == "Signed_3a_weight":

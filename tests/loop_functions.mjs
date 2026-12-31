@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, CALL = 20, FUNCTION_VALUE = 43;
+const PARAM = 4, READ = 10, BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31, ASSIGN = 36, CALL = 20, FUNCTION_VALUE = 43;
 const S_FUNCTION = 1, S_BUILTIN = 64;
 const VOID = 1, I32 = 4, I64 = 5, TIMES = 23, INT = 3, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const FUNCTION = 10, OWNING = [1, 3, 4], MUTABLE = 8;
@@ -33,6 +33,36 @@ function slot(slots, symbol) {
   let i = symbol & mask;
   for (; at(slots, i).symbol >= 0 && slots[i].symbol !== symbol; i = i + 1 & mask) step();
   return i;
+}
+
+function slotAt({slot_base, slots}, symbol) {
+  if (slot_base < 0) return slot(slots, symbol);
+  const index = symbol - slot_base;
+  return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+}
+
+function localIndex(symbol, slot_base, slots, result, kind = INT, count = 64) {
+  return {
+    args: [null, 0], result,
+    tables: {
+      nodes: [{kind: NAME, type_id: 0, symbol}], types: [{kind, count}], slot_base,
+      slots: slots.map(([symbol, local, value]) => ({symbol, local, value})),
+    },
+  };
+}
+
+function hoistCase(nodes, rows, result, expr = 0) {
+  return {args: [null, expr], result, tables: {nodes, hoists: rows.map(([sym, field]) => ({sym, field}))}};
+}
+
+function unwrap(nodes, expr) {
+  const step = limited();
+  while (expr >= 0) {
+    const node = at(nodes, expr);
+    if (node.kind !== UNARY || node.integer !== TIMES) return node;
+    step();
+    expr = node.left;
+  }
 }
 
 const SLOTS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
@@ -84,6 +114,9 @@ const queueDeclaration = {
 
 const fromLibrary = (tokens, sources, token) =>
   token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
+
+// Generic, default, property, format-raw, thread, extern, checkfree, synthetic.
+const excludedWatchFlags = [128, 2 ** 24, 2 ** 39, 2 ** 38, 2 ** 16, 8, CHECKFREE, 2 ** 34];
 
 const kind = (types, i) => i < 0 || i >= types.length ? 0 : types[i].kind;
 function* parts(nodes, types, id) {
@@ -227,6 +260,100 @@ function findRoot(sets, alts, set, root) {
 export const loopFunctions = {
   life_holds_scan: {list: true, columns: heldKinds, answer: holdsScan},
   life_holds_walk: {list: true, columns: heldAnswers, answer: holdsWalk},
+  life_cycle_destination: {
+    columns: {
+      "nodes.kind": [ASSIGN, ASSIGN, ASSIGN, NAME, MEMBER, INDEX, SLICE, UNARY, BLOCK],
+      "types.kind": [TYPE_ARRAY, TYPE_SLICE, REF, REF, STRUCT],
+      class_parent: [-1, -1, -1, 1], class_base: [1, 2, 5, 6],
+    },
+    examples: [STRUCT, TYPE_ARRAY, TYPE_SLICE].flatMap(element => [[], [MEMBER, INDEX, SLICE, UNARY]].map(chain => ({
+      args: [null, 0, null, 0], result: element === STRUCT,
+      tables: {
+        root: 0, from: -1, exact: 1, slotread: 1,
+        roots: [{class_root: 0, class_frame: 0}], class_roots: [{class_index: 0, class_parent: -1}],
+        frames: [{class_base: 1}], symbols: [{type_id: 0}],
+        types: [{kind: REF, element: 1}, {kind: element, element: -1}],
+        nodes: [ASSIGN, ...chain, NAME].map((kind, i) => ({kind, left: i + 1, symbol: 0})),
+      },
+    }))),
+    answer({nodes, types, symbols}, {roots, class_roots, frames}, node, dest, path) {
+      if (node < 0 || at(nodes, node).kind !== ASSIGN || path < 0 || at(types, path).kind === TYPE_ARRAY) return false;
+      const root = at(roots, dest.root);
+      if (!dest.exact || dest.from >= 0) return true;
+      const owner = at(class_roots, root.class_root);
+      if (owner.class_parent >= 0) return true;
+      if (root.class_frame < 0) return false;
+      if (owner.class_index >= at(frames, root.class_frame).class_base) return true;
+      if (!dest.slotread) return false;
+      const seen = new Set();
+      for (let i = nodes[node].left; i >= 0; i = nodes[i].left) {
+        if (seen.has(i)) throw new Cycle();
+        seen.add(i);
+        const n = at(nodes, i);
+        if (n.kind === NAME) {
+          if (n.symbol < 0) return false;
+          const ty = at(symbols, n.symbol).type_id;
+          return ty >= 0 && at(types, ty).kind === REF &&
+            ![TYPE_ARRAY, TYPE_SLICE].includes(at(types, types[ty].element).kind);
+        }
+        if (![MEMBER, INDEX, SLICE, UNARY].includes(n.kind)) return false;
+      }
+      return false;
+    },
+  },
+  cg_capture_pair_slot: {
+    columns: {"capture_pair_slots.value": [-1, 0, 0, 1, 2, 3, 4, 5, 6, 8]},
+    signed: true,
+    // Hit, wraparound, mismatch in the first component, negative sentinel and large products.
+    examples: [
+      [[[1, 0]], [1, 1, 1, 1], [1, 0], 3],
+      [[[1, 1], [1, 0]], [2, 0, 0, 1], [1, 0], 0],
+      [[[0, 2], [1, 2]], [2, 1, 2, 2], [1, 2], 2],
+      [[], [8, -1, 8, 8], [-1, 0], 1],
+      [[], [0, 0, 0, 0, 0, 0], [9223344366821, 549742608701], 0],
+    ].map(([items, slots, args, result]) => ({
+      tables: {
+        captures: items.map(([fn, symbol]) => ({function: fn, symbol})),
+        capture_pair_slots: slots.map(value => ({value})),
+      },
+      args, result,
+    })),
+    answer({captures, capture_pair_slots: slots}, fn, symbol) {
+      const mask = BigInt(slots.length - 1);
+      const seen = new Set();
+      let slot = Number(((BigInt(fn) * 1000003n) ^ (BigInt(symbol) * 16777619n)) & mask);
+      while (at(slots, slot).value > 0) {
+        if (seen.has(slot)) throw new Cycle();
+        seen.add(slot);
+        const item = at(captures, slots[slot].value - 1);
+        if (item.function === fn && item.symbol === symbol) break;
+        slot = Number(BigInt(slot + 1) & mask);
+      }
+      return slot;
+    },
+  },
+  life_class_frame: {
+    columns: {key_hash: [-1, 0, 0, 1, 2, 3, 5], key_len: [0, 1, 2, 3, 4], value: [-1, 0, 0, 1, 2, 4]},
+    answer({frames, class_heads: heads, class_keys: keys, key_scratch: scratch}, {hash, key_len: length}) {
+      if (!heads.length) return -1;
+      const seen = new Set();
+      let index = heads[Number(BigInt(hash) & BigInt(heads.length - 1))].value;
+      while (index >= 0) {
+        if (seen.has(index)) throw new Cycle();
+        seen.add(index);
+        const frame = at(frames, index);
+        if (frame.key_hash === hash && frame.key_len === length) {
+          let same = true;
+          for (let item = 0; item < length; item++) {
+            if (at(keys, frame.key + item).value !== at(scratch, item).value) { same = false; break; }
+          }
+          if (same) return index;
+        }
+        index = frame.next_class;
+      }
+      return -1;
+    },
+  },
   life_holds: {
     list: true,
     columns: heldAnswers,
@@ -416,6 +543,15 @@ export const loopFunctions = {
       +(type < 0 || at(types, type).kind === VOID || type < flags.length && (flags[type].value & 64) !== 0),
     columns: {value: [0, 64, 191, 255], kind: [VOID, 5]},
   },
+  life_tf_holds: {
+    list: true,
+    columns: {...heldAnswers, "ro.type_flags.value": [0, 1, 2, 4, 253, 255]},
+    answer(program, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
+      if (type < 0) return false;
+      if (ready && type < flags.length) return (flags[type].value & 2) !== 0;
+      return loopFunctions.life_holds.answer(program, type);
+    },
+  },
   life_tf_is_ref: {
     answer({types}, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
       if (type < 0) return 0;
@@ -562,6 +698,33 @@ export const loopFunctions = {
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
   thread_queue_declaration: queueDeclaration,
+  ws_fn_is_eligible: {
+    // Two eligible functions, one with an origin and one with a specialization.
+    // The checker reference (the first argument after the program) owns the scan.
+    examples: [true, false, false, true].map((result, id) => ({
+      args: [null, id], result,
+      tables: {
+        sources: [], tokens: [], symbols: [{owner: -1}],
+        nodes: [0, EXTRA, 0, EXTRA].map(flags => ({kind: 3, right: 0, symbol: 0, token: -1, flags})),
+        node_extra_slots: [], node_extra_direct: [0, 1, 0, 2].map(value => ({value})),
+        node_extras: [{node: 1, origin: 0}, {node: 3, origin: -1}],
+        specializations: [{original: 2}],
+      },
+    })),
+    columns: {...extraColumns, flags: [0, 0, 0, 0, EXTRA, EXTRA, EXTRA + 1, ...excludedWatchFlags],
+      kind: [3, 3, 3, 3, 4], right: [-1, 0, 1, 2], symbol: [-1, 0, 1, 2, 4, 7],
+      owner: [-1, -1, -1, 0, 1], library: [0, 0, 1], source: [0, 1, 2, 7],
+      origin: [-1, -1, 0, 2], original: [0, 1, 2, 3, 6]},
+    answer(tables, checker, id) {
+      if (id < 0 || id >= tables.nodes.length) return false;
+      const {kind, right, symbol, flags, token} = at(tables.nodes, id);
+      if (kind !== 3 || right < 0 || symbol < 0) return false;
+      if (excludedWatchFlags.some(flag => (BigInt(flag) & BigInt(flags)) !== 0n)) return false;
+      if (at(tables.symbols, symbol).owner >= 0 || fromLibrary(tables.tokens, tables.sources, token)) return false;
+      if (extra(tables, id, "origin") >= 0) return false;
+      return !checker.specializations.some(row => row.original === id);
+    },
+  },
   node_layout_aux: {columns: {...extraColumns, wide_aux: [-1, 5, 2 ** 40]}, narrow: [WIDE_AUX, WIDE_AUX, WIDE_AUX, WIDE_AUX + 1, -1, 0, 12], answer: layoutAux},
   cg_record_prefix: {
     rows: 16, columns: layoutColumns,
@@ -640,6 +803,16 @@ export const loopFunctions = {
     },
   },
   life_same_path: {
+    // Following two wrappers from each side takes five tests. The
+    // unbounded code also answers when the fourth, unused row is absent.
+    examples: [3, 4].map(count => ({
+      args: [2, 2], result: true,
+      tables: {
+        nodes: [{kind: NAME, symbol: 0}, {kind: UNARY, integer: TIMES, left: 0},
+                {kind: UNARY, integer: 49, left: 1}, {kind: 0}].slice(0, count),
+        symbols: [{type_id: 0, flags: 0}], types: [{kind: 0}],
+      },
+    })),
     columns: {kind: [NAME, NAME, UNARY, MEMBER, MEMBER, TYPE_SLICE, STRUCT], integer: [TIMES, 49, 0], symbol: [0, 0, 1, 2, -1],
       flags: [0, MUTABLE, MUTABLE + 1], type_id: [-1, 0, 1, 2, 3], left: [0, 1, 2, 3, 4, 5, 6]},
     answer({nodes, symbols, types}, a, b) {
@@ -687,6 +860,17 @@ export const loopFunctions = {
     },
   },
   life_root_relation: {
+    // Eight alternatives switch life_find from linear to binary search.
+    // The final case stops before reading set 7. The shared count is zero
+    // and set 3 declares a count of one.
+    examples: [[0, 0, 2], [1, 0, 1], [2, 0, 0], [3, 7, 0]].map(([a, b, result]) => ({
+      args: [a, b], result,
+      tables: {
+        sets: [{first: 0, count: 8}, {first: 8, count: 2}, {first: 9, count: 1}, {first: -1, count: 1}],
+        alts: [-(2 ** 31), -2, -1, 0, 1, 7, 9, 2 ** 31 - 1, 1, 8]
+          .map((root, i) => ({root, next: i === 7 || i === 9 ? -1 : i + 1})),
+      },
+    })),
     columns: {first: [0, 0, 1, 2, 3], count: [0, 1, 1, 2, 2, 3], next: [-1, 1, 2, 3, 4], root: [0, 1, 2, 3, 4]},
     answer({sets, alts}, a, b) {
       const step = limited();
@@ -750,6 +934,18 @@ export const loopFunctions = {
       return function_node >= 0 && at(nodes, function_node).kind === 3 ? function_node : -1;
     },
   },
+  life_par_enc_root: {
+    columns: {value: [-1, -7, 0, 3, 5, 2147483647]},
+    answer({wl_root_to_src: roots}, root, ids) {
+      if (root === 0) return 0;
+      if (root < roots.length) {
+        const source = at(roots, root).value;
+        if (source >= 0) return source;
+      }
+      const index = ids.indexOf(root);
+      return index < 0 ? -1000000000 : -2 - index;
+    },
+  },
   life_class_slot: {
     columns: {class_frame: [0, 0, 1, 2, 3, 4, 5], class_base: [1, 2, 3, 5]},
     answer({roots, frames, class_roots}, root) {
@@ -799,12 +995,57 @@ export const loopFunctions = {
       return at(types, types[from].pool).declaration === types[target].declaration ? types[from].declaration : -1;
     },
   },
-  cg_slot_at: {
-    columns: {symbol: SYMBOLS},
-    answer({slot_base, slots}, symbol) {
-      if (slot_base < 0) return slot(slots, symbol);
-      const index = symbol - slot_base;
-      return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+  cg_slot_at: {columns: {symbol: SYMBOLS}, answer: slotAt},
+  cg_hoist_find: {
+    examples: [
+      hoistCase([], [], -1, 17), // The empty table bypasses the first unwrap.
+      hoistCase([{kind: NAME, symbol: 4}], [[4, -1], [4, 2], [4, -1], [2, -1]], 2),
+      hoistCase([{kind: NAME, symbol: -1}], [[-1, -1]], 0),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: NAME, symbol: 9}], [[9, 0], [9, -1]], 0),
+      hoistCase([{kind: UNARY, integer: TIMES, left: 1}, {kind: MEMBER, symbol: 2, left: 2},
+                 {kind: UNARY, integer: TIMES, left: 3}, {kind: NAME, symbol: -2}],
+                [[-2, -1], [-2, 2], [4, 2]], 1),
+      hoistCase([{kind: MEMBER, symbol: -1, left: 123}], [[9, -1]], -1),
+      hoistCase([{kind: UNARY, integer: TIMES, left: -(2 ** 31)}], [[9, -1]], -1),
+      hoistCase([{kind: MEMBER, symbol: 0, left: 1}, {kind: INDEX}], [[9, 0]], -1),
+    ],
+    columns: {
+      kind: [NAME, NAME, NAME, MEMBER, MEMBER, UNARY, UNARY, INDEX], integer: [TIMES, TIMES, 0],
+      symbol: SYMBOLS, sym: SYMBOLS, field: [-1, -1, -1, 0, 1, 2, 3],
+    },
+    answer({nodes}, {hoists}, expr) {
+      if (!hoists.length) return -1;
+      let n = unwrap(nodes, expr), field = -1;
+      if (n?.kind === MEMBER && n.symbol >= 0) {
+        field = n.symbol;
+        n = unwrap(nodes, n.left);
+      }
+      if (n?.kind !== NAME) return -1;
+      return hoists.findLastIndex(row => row.sym === n.symbol && row.field === field);
+    },
+  },
+  cg_index_simple_local: {
+    examples: [
+      // The collision at the end of the sparse table wraps to slot zero.
+      localIndex(3, -1, [[3, 37, 1], [-1, 0, 0], [-1, 0, 0], [7, 71, 0]], 37),
+      localIndex(0, 0, [[0, 2 ** 40, 1], [-1, 0, 0]], 2 ** 40),
+      localIndex(3, 3, [[3, 19, 1], [-1, 0, 0]], 19),
+      localIndex(2, 3, [[3, 19, 1], [-1, 12, 1]], 12),
+      localIndex(1, 0, [[0, 1, 1], [1, 8, 0], [-1, 0, 0]], -1),
+      localIndex(0, 0, [[0, 5, 1]], -1, INT, 32),
+      localIndex(0, 0, [[0, 5, 1]], -1, FUNCTION),
+    ],
+    columns: {
+      "nodes.kind": [NAME, NAME, NAME, NAME, UNARY], symbol: SYMBOLS, type_id: [-1, 0, 1, 2, 3, 7],
+      "types.kind": [INT, INT, INT, FUNCTION, REF, TYPE_SLICE], count: [32, 64, 64],
+      local: [-1, 0, 1, 2, 3, 7, 2 ** 40], value: [0, 1, 1],
+    },
+    answer({nodes, types}, body, expr) {
+      const {kind, symbol, type_id} = at(nodes, expr);
+      if (kind !== NAME || symbol < 0) return -1;
+      const item = at(body.slots, slotAt(body, symbol));
+      const type = types[type_id];
+      return item.value && type?.kind === INT && type.count === 64 ? item.local : -1;
     },
   },
   cg_has_yield: {
@@ -847,8 +1088,8 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
   const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed, narrow, rows: most = 6} = loopFunctions[name];
-  const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
-    JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
+  const capture = JSON.parse(readFileSync(join(folder, "capture.json"), "utf8"));
+  const {projected, params, integer_slices: slices = [], row_slices: rowed = []} = capture.functions[0];
   let seed = 11, faults = 0, cycles = 0;
   const seen = new Map();
   const alone = list && channelOnly(exports, scratch);
@@ -872,7 +1113,9 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     seen.set(expected, 1 + (seen.get(expected) ?? 0));
   }
 
-  for (let round = 0; round < 1500; round++) {
+  const {examples = []} = loopFunctions[name];
+  const randomRounds = 1500;
+  for (let round = 0; round < randomRounds + examples.length; round++) {
     if (text) {
       const bytes = Buffer.from(memory.buffer), start = bytes.length - text.lengths[below(text.lengths.length)];
       for (let i = start; i < bytes.length; i++) {
@@ -910,7 +1153,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       assert(bytes.equals(before));
       continue;
     }
-    if (slices.length) {
+    if (slices.length && !projected) {
       const bytes = Buffer.from(memory.buffer);
       const lists = params.map(type => type === I64 ? below(5) - 1 : Array.from({length: below(5)}, () => below(4) - 1));
       let start = bytes.length;
@@ -926,15 +1169,23 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
     let headers = 0;
-    // Write a random record and give its fields by name.
+    const example = examples[round];
+    if (name === "cg_index_simple_local") {
+      const [{name: flag, address}] = capture.globals;
+      assert.equal(flag, "cg_wide");
+      bytes[address] = round & 1;
+    }
+    // Write a record and give its fields by name.
     const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
-        const value = type === 1 ? below(2) : below(9) - 1;
-        type === 1 ? bytes.writeUInt8(value, at + offset) : bytes.writeBigInt64LE(BigInt(value), at + offset);
+        const value = example?.tables[field] ?? (type === 1 ? below(2) : below(9) - 1);
+        if (type === 1) bytes.writeUInt8(value, at + offset);
+        else if (type === I32) bytes.writeInt32LE(value, at + offset);
+        else bytes.writeBigInt64LE(BigInt(value), at + offset);
         return [field, value];
       }
       const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
-      const values = Array.from({length: below(12) ? most : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
+      const values = example ? example.tables[field] : Array.from({length: below(12) ? most : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
       })));
@@ -943,11 +1194,25 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
            shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8, 7: 32}[type]]), reference ? inner : at);
       return [field, values];
     }));
-    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
-      const at = 7001 + 1000 * k;
+    let nextRecord = 7001;
+    const lent = new Map((projected.others ?? []).map(({id, observed, bytes: size}) => {
+      const at = nextRecord;
+      nextRecord += Math.max(1000, size);
       return [id, {at, record: fill(at, observed)}];
     }));
     const tables = fill(p, projected.observed);
+    if (name === "life_par_enc_root") {
+      // The record holds an inline table, followed in the ABI by a word and a packed i32 slice.
+      const ids = Array.from({length: below(7)}, link);
+      const addr = 7001;
+      ids.forEach((value, i) => bytes.writeInt32LE(value, addr + 4 * i));
+      const slice = BigInt(ids.length) << 32n | BigInt(addr);
+      readOnly(() => {
+        for (const id of [-1, 0, 1, below(9), 2147483647, 2 ** 32 + 1])
+          compare(tables, [id, ids], [p, BigInt(id), slice]);
+      });
+      continue;
+    }
     const lists = [], packed = [];
     if (rowed.length) { // a slice of rows and a text
       const [{table: {stride, columns: shape}}] = rowed, count = below(4), size = below(4);
@@ -962,6 +1227,14 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const short = Buffer.from(params.includes(TEXT) && !rowed.length ? Array.from({length: below(4)}, () => 97 + below(2)) : []);
     bytes.set(short, SHORT_TEXT);
     (alone || readOnly)(() => {
+      if (example) {
+        const {args, result} = example;
+        const values = args.map((x, k) => lent.get(params[k + 1])?.record ?? x);
+        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? BigInt(x));
+        assert.equal(answer(tables, ...values), result);
+        assert.equal(text64(call(p, ...words)), text64(result), `${name}(${args})`);
+        return;
+      }
       for (let i = 0; i < 6; i++) {
         if (rowed.length) {
           compare(tables, lists, [p, ...packed]);

@@ -450,6 +450,18 @@ def by_power(mul: Bool,+op: S.Op,+m: Nat,+x: Nat,+bits: Nat) ->
     case True{}: arithmetic(op,m,x,S.factor(x,bits))
     case False{}: refl(S.threshold(op,False{},bits,x))
 
+def by_bits(+test: Maybe<&2,Bool>, +op: S.Op, +policy: S.Policy, +x: Nat, +bits: List<&2,Bool>) ->
+  Refines(S.by_bits(test,op,S.Exact{},x,bits), S.by_bits(test,op,policy,x,bits)):
+  match test:
+    case Some{check}:
+      match policy:
+        case S.Exact{}:
+          refl(S.decide(check,S.Exact{},S.literal_fits(x,bits),S.by_literal(64n,x,bits)))
+        case S.Modulo{m}:
+          decide(m,check,S.literal_fits(x,bits),S.by_literal(64n,x,bits))
+    case None{}:
+      refl(S.with_flags(op,x,bits))
+
 def right(
   op: S.Op, m: Nat, x: Nat, a: S.Value, b: S.Value, p: Refines(a, b)
 ) -> Refines(S.right(op, S.Exact{}, x, a), S.right(op, S.effective(S.Modulo{m},op), x, b)):
@@ -469,8 +481,9 @@ def right(
       %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.threshold(op, True{}, bits, x))
     case S.Good{S.Flags{bits}}:
-      %p : Refines(S.with_flags(op,x,bits), S.right(op, S.effective(S.Modulo{m},op), x, _))
-      refl(S.with_flags(op,x,bits))
+      +op = op
+      %p : Refines(S.by_bits(S.checked_product(op),op,S.Exact{},x,bits), S.right(op,S.effective(S.Modulo{m},op),x,_))
+      by_bits(S.checked_product(op),op,S.effective(S.Modulo{m},op),x,bits)
     case S.Good{S.Power{bits}}:
       +op = op
       %p : Refines(S.by_power(S.product(op),op,S.Exact{},x,bits), S.right(op,S.effective(S.Modulo{m},op),x,_))

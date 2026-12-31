@@ -158,6 +158,17 @@ def paired(+x: G.Expr, +y: G.Expr, +env: G.Env, +a: G.Expr, +b: G.Expr,
     {G.Pair{a,_} == G.Pair{a,b} : G.Expr}
   {==}
 
+# Computing the address can call a function that probes another table.
+def column(+x: G.Expr, +y: G.Expr, +env: G.Env, +a: G.Expr, +b: G.Expr,
+           table: {unfold(x,env) == a : G.Expr},
+           address: {unfold(y,env) == b : G.Expr}) ->
+  {unfold(G.Column{x,y},env) == G.Column{a,b} : G.Expr}:
+  %Equal.sym(G.Expr,unfold(x,env),a,table) :
+    {G.Column{_,unfold(y,env)} == G.Column{a,b} : G.Expr}
+  %Equal.sym(G.Expr,unfold(y,env),b,address) :
+    {G.Column{a,_} == G.Column{a,b} : G.Expr}
+  {==}
+
 def inverted(+body: G.Expr, +env: G.Env, +to: G.Expr, inside: {unfold(body,env) == to : G.Expr}) ->
   {unfold(G.Not{body},env) == G.Not{to} : G.Expr}:
   %Equal.sym(G.Expr,unfold(body,env),to,inside) :
@@ -531,6 +542,12 @@ def stack(+a: W.Code, +b: W.Code, +to: W.Frames, same: {a == b : W.Code}, need: 
   need
 
 # Evaluate the sides of an equality one at a time. The kernel has a limit for each proof.
+def predicate_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a == c : S.Value}, right: {b == d : S.Value}, rest: {S.predicate(c) == S.predicate(d) : Maybe<&2,Bool>}) ->
+  {S.predicate(a) == S.predicate(b) : Maybe<&2,Bool>}:
+  %Equal.sym(S.Value,a,c,left) : {S.predicate(_) == S.predicate(b) : Maybe<&2,Bool>}
+  %Equal.sym(S.Value,b,d,right) : {S.predicate(c) == S.predicate(_) : Maybe<&2,Bool>}
+  rest
+
 def evaluated_sides(+a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, left: {a == c : S.Value}, right: {b == d : S.Value}, rest: {c == d : S.Value}) ->
   {a == b : S.Value}:
   %Equal.sym(S.Value,a,c,left) : {_ == b : S.Value}

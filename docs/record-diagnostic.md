@@ -47,17 +47,52 @@ changes the source and the instructions under it.
 The plan also lists its caller `warn_at`, which passes `p.warnings` as the
 table. Its [condition](../examples/loops/warn_at.json) is about that table.
 
-The two differ in how they place memory. Above, `dest` is a table apart from
-the fields of `p` that the body reads, and the message append and the row push
-each open their own output buffer. In the plan, `dest` is `p.diagnostics`.
+The standalone recording proof keeps `dest` apart from the fields of
+`p` that the body reads. Each append opens its own output buffer. The
+compiler plan places `dest` at `p.diagnostics` for `record_diagnostic`
+or at `p.warnings` for its two warning callers.
 
-The usual assumptions of the interpreter apply to both: tables are contiguous,
-the resolver's alias list is empty, a new row fits, and the frame fits below
-the stack limit. The segmented lookup and the abort calls trap.
+For [`warn`](../examples/loops/warn.json), the optimized caller inlines
+`warn_at`. The call proof checks the entry condition of `warn_at` on
+both paths. An in-range token selects the source, start and end from a
+32-byte snapshot. A negative token index or one at or beyond the table
+length selects three zeros. The entry condition checks the message ranges
+of earlier warnings at that location and the text bounds of the line
+count. It is sufficient for a normal return and can reject a bad range
+after an early match. The plan reserves spare capacity for twice the
+message length because both branches contain an append. Only one can run.
+
+The proof checks the bounds cases before starting the warning scan.
+Every reachable case applies a loop lemma with the same number of
+rounds. The case split is proved for any number of rounds, then applied
+with one more than the length of the warnings table. The line count
+uses a separate loop bound of one more than the length of the text.
+The source proof keeps that bound as a parameter while it checks
+the reads before the loop. It leaves the text length used as data
+unchanged.
+
+The [tests](../tests/record_diagnostic.py) change each guard, both call
+sites and the copied row. They also [compare the condition and the source
+on small inputs](../tests/step_entries.py) and check that shorter programs
+missing a guard or a call cannot reuse the original source evidence.
+
+The interpreter assumes that tables are contiguous, the resolver's alias
+list is empty, a new row fits, and the frame fits below the stack limit.
+The segmented lookup and the abort calls trap.
 
 ## Check it
 
-The full test suite runs this after it has built the compiler module.
+To check the optimized token caller on its own, set `SELFHOST` to the
+pinned compiler's `selfhost` directory and `RECEIPT` to the resulting
+`receipt.json` path for replay.
+
+```sh
+./gooxedo verify "$SELFHOST/main.goose" warn --module "$SELFHOST/model.goose" \
+  --auto --contracts examples/loops/warn.json --wasm -O2
+./gooxedo replay "$RECEIPT" --kernel-only --require-current
+```
+
+The standalone recording test runs after the suite builds the compiler module.
 `FOLDER` is a directory with `Module.wasm`, `Checked.json` and `Stats.json`
 of an `-O2` library build.
 

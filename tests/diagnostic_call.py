@@ -125,8 +125,9 @@ class Source:
         expect(len(args) == 3, "expected three positions")
         return node["symbol"], args
 
-    def program(self, offset):
-        columns = "W.Unknown{}"
+    def program(self, offset, *, with_kind=False):
+        # The linked instantiation-note proof checks token.kind as well.
+        columns = "W.Column{30n,7n,W.Byte{},W.Unknown{}}" if with_kind else "W.Unknown{}"
         for ordinal, at, ty in sorted(self.fields, reverse=True):
             width = {I32: "Dword", U16: "Unsigned16"}[ty]
             columns = f"W.Column{{{at}n,{ordinal}n,W.{width}{{}},{columns}}}"

@@ -11,7 +11,7 @@ Nothing here is trusted. A wrong state only makes a lemma fail.
 
 from functools import reduce
 
-from proof_terms import Term, Unsupported, wrap
+from proof_terms import Term, Unsupported, natural, wrap
 
 RUN = "Wasm_3a_procedure__run"
 STARTING = ".Wasm_3a_Starting"
@@ -113,6 +113,10 @@ class Stages:
         """The fuel before some turns that leave the given fuel."""
         return more(left, turns)
 
+    def turn_proof(self, at, walk, frame, following):
+        """Most turns reduce to the following walk by conversion."""
+        return "{==}"
+
     def run(self, fuel, walk, frame):
         depth, record, fields, keys, m, limit = frame
         return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
@@ -177,8 +181,9 @@ class Stages:
             given += f", fits{at}()"
             closed = replaced(fits, {name: code for name, code in real.items()})
             self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
-        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n"
-                            f"  {self.stated(goal, (at, walk, frame, stride), value, zip(runs, places), kept)}:\n  {proof}{{==}}")
+        claim = self.stated(goal, (at, walk, frame, stride), value, zip(runs, places), kept)
+        proof += self.turn_proof(at, walk, frame, zip(runs, places))
+        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {claim}:\n  {proof}")
         left = self.fuel(fuel - stride)
         following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in zip(runs, places)}
         middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
@@ -325,6 +330,9 @@ class Named(Stages):
         super().__init__(book, types)
         self.places, self.results = {}, {}
 
+    def walk_body(self, shape):
+        return shape.pretty()
+
     def place(self, at, fuel, walk, frame, code):
         """The run from this turn on. The function `code` spells each piece of code that is still ahead."""
         depth, record, fields, *rest = frame
@@ -337,7 +345,7 @@ class Named(Stages):
             shape = Term(walk.name, (called(state, lambda c: names.get(c, c)), names.get(start, start), plan,
                                      self.routes(routes, lambda c: names.get(c, c))))
             binders = self.binders + "".join(f", +{x.name[1:]}: W.Code" for x in names.values())
-            self.helpers.append(f"def walk{at}({binders}) -> W.Walk:\n  {shape.pretty()}")
+            self.helpers.append(f"def walk{at}({binders}) -> W.Walk:\n  {self.walk_body(shape)}")
             self.helpers.append(f"def fields{at}({self.binders}) -> W.Slot:\n  {fields.pretty()}")
             run = self.run(Term("$fuel"), Term(f"walk{at}", (*here, *names.values())), (depth, record, Term(f"fields{at}", here), *rest))
             self.helpers.append(f"def at{at}({binders}, +fuel: Nat) -> S.Value:\n  {run.pretty()}")
@@ -378,9 +386,10 @@ class Sections(Named):
     per turn can take hundreds of lemmas just to discharge the forks.
     """
 
-    def __init__(self, book, types, sharing=None):
+    def __init__(self, book, types, sharing=None, *, share_leaves=False):
         super().__init__(book, types)
         self.sharing = sharing
+        self.leaves = {} if sharing and share_leaves else None
 
     def place(self, at, fuel, walk, frame, code):
         if self.sharing and at not in self.places:
@@ -392,22 +401,25 @@ class Sections(Named):
             frame = (*frame[:2], short(frame[2]), *frame[3:])
         return super().place(at, fuel, walk, frame, code)
 
+    def boundary(self, state, plan):
+        if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
+                or plan.name != ".Wasm_3a_Keep"):
+            return False
+        if self.sharing:
+            # With a push and a resize, each earlier branch reaches
+            # its own final stores. Group them into the preceding
+            # lemma unless the next instruction starts a new resize.
+            return (plan.args[1] != Term(".Wasm_3a_Arrived")
+                    or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
+        # A single instruction often just closes a block.
+        return plan.args[0] != Term("#", (1,))
+
     def leap(self, fuel, walk, frame):
         def starts(run):
             if run.args[2].name != ".Wasm_3a_Walk":
                 raise Unsupported("a procedure section waits for a walk")
             state, _, plan, _ = run.args[2].args
-            if (state.name != ".Wasm_3a_Active" or state.args[0].name != ".Wasm_3a_Run"
-                    or plan.name != ".Wasm_3a_Keep"):
-                return False
-            if self.sharing:
-                # With a push and a resize, each earlier branch reaches
-                # its own final stores. Group them into the preceding
-                # lemma unless the next instruction starts a new resize.
-                return (plan.args[1] != Term(".Wasm_3a_Arrived")
-                        or state.args[1].name in (".Wasm_3a_Growing", ".Wasm_3a_Fitting"))
-            # A single instruction often just closes a block.
-            return plan.args[0] != Term("#", (1,))
+            return self.boundary(state, plan)
 
         value = self.turn(walk, frame)
         for stride in range(1, fuel + 1):
@@ -415,6 +427,16 @@ class Sections(Named):
             if not runs or any(map(starts, runs)) or stride == fuel:
                 # All arms stop with the same remaining fuel. The turn
                 # lemma leaves it variable and keeps the code concrete.
+                if not runs and self.leaves is not None:
+                    # Each final answer can mention every previous call
+                    # many times. Keep the abbreviated answer in the
+                    # turn and its joins. The path search needs the
+                    # original value, including any branch tests.
+                    self.sharing.count(value)
+                    short = self.sharing.abbreviate(value)
+                    if self.leaves.setdefault(short, value) != value:
+                        raise Unsupported("two different answers shared a name")
+                    value = short
                 return stride, value, runs, ({}, [], None)
             value = replaced(value, {r: self.turn(r.args[2], (r.args[0], *r.args[3:])) for r in runs})
 
@@ -440,7 +462,7 @@ class Sections(Named):
         values = {}
         for value, name in self.results.items():
             values[name] = replaced(value, values)
-        return values[result]
+        return replaced(values[result], self.leaves) if self.leaves else values[result]
 
     def fuel(self, count):
         # The initial fuel also occurs in the final, unabbreviated join.
@@ -449,3 +471,176 @@ class Sections(Named):
 
     def sooner(self, fuel, left, turns):
         return self.fuel(fuel)
+
+
+# W.run on a single outer block. Keep the actual allowance and the
+# handling of a jump to that block's exit, including the final End.
+BLOCK_RUN = """def begin(+ls: W.Locals) -> W.Flow:
+  W.Run{ls, W.EmptyStack{}, W.prepare(ls,W.initial(W.get(ls,0n)))}
+
+def follow(code: W.Code, f: W.Flow, m: Nat, k: Nat) -> S.Value:
+  W.observe(W.leave(W.limited_in(code,f,m,10n,k)))
+
+def opened(+c: W.Code, +inner: W.Code, +ls: W.Locals, +m: Nat,
+           same: {W.Block{inner,W.End{}} == c : W.Code}) ->
+  {W.run(c,ls,m) == follow(inner,begin(ls),m,W.allowance(c)) : S.Value}:
+  %same : {W.run(_,ls,m) == follow(inner,begin(ls),m,W.allowance(_)) : S.Value}
+  +k = W.allowance(W.Block{inner,W.End{}})
+  +f = W.leave(W.limited_in(inner,begin(ls),m,10n,k))
+  %F.end_limit(f,m,k,10n) : {W.observe(W.limited_in(W.End{},f,m,10n,k)) == W.observe(_) : S.Value}
+  {==}
+
+def selecting(+test: S.Value, +a: S.Value, +b: S.Value, +x: S.Value, +y: S.Value,
+              left: {a == x : S.Value}, right: {b == y : S.Value}) ->
+  {S.choose(test,a,b) == S.choose(test,x,y) : S.Value}:
+  %left : {S.choose(test,a,b) == S.choose(test,_,y) : S.Value}
+  %right : {S.choose(test,a,b) == S.choose(test,a,_) : S.Value}
+  {==}"""
+
+
+class BlockRuns:
+    """Split an ordinary W.run at the end of each conditional update.
+
+    The kernel would otherwise execute the whole remaining program
+    on every arm, even the ones the source proof proves unreachable.
+    Record a distinct next step for each distinct machine state. The
+    guesses here are checked against projections of Target.code().
+    """
+
+    @classmethod
+    def split(cls, book, code, initial, modulus):
+        """Leave other code shapes to the ordinary run proof."""
+        top = book.quote(code)
+        if top.name == ".Wasm_3a_Block" and top.args[1] == Term(".Wasm_3a_End"):
+            return cls(book, code, initial, modulus, top.args[0])
+
+    def __init__(self, book, code, initial, modulus, tail):
+        self.book = book
+        end, items, cuts = Term(".Wasm_3a_End"), [], []
+        while tail.name in CODES:
+            items.append(tail)
+            if tail.name == ".Wasm_3a_Block":
+                cuts.append(len(items))
+            tail = tail.args[-1]
+        if tail != end:
+            raise Unsupported("expected a complete block")
+
+        budget = book.invoke("Wasm_3a_allowance", (code,))
+        receiver = book.invoke("Wasm_3a_get", (initial, natural(0)))
+        state = book.invoke("Wasm_3a_prepare", (initial, book.invoke("Wasm_3a_initial", (receiver,))))
+        first = wrap("Wasm_3a_Run", initial, wrap("Wasm_3a_EmptyStack"), state)
+        incoming, start, self.sections = [book.quote(first)], 0, []
+        # Keep the last update with the return that observes its effects.
+        for stop in [*cuts[:-1], len(items)]:
+            fragment = end
+            for op in reversed(items[start:stop]):
+                fragment = Term(op.name, (*op.args[:-1], fragment))
+            body = book.unquote(fragment)
+            outgoing, branches = {}, []
+            for flow in incoming:
+                work = body, book.unquote(flow), modulus, natural(10), budget
+                reached = book.invoke("Wasm_3a_limited__in", work)
+                tree = self.observe(reached, outgoing if stop < len(items) else None)
+                branches.append((flow, tree))
+            self.sections.append((start, stop, branches))
+            incoming, start = outgoing, stop
+
+        self.results = [{}]
+        for _, _, branches in reversed(self.sections):
+            self.results.insert(0, {Term(f"resume{i}"): replaced(tree, self.results[0])
+                                    for i, (_, tree) in enumerate(branches)})
+        self.value = self.results[0][Term("resume0")]
+
+    def observe(self, flow, outgoing):
+        """Only a live Run can reach a later section. Never force a dead arm."""
+        book = self.book
+        flow = book.data(flow)
+        tag = book.force(flow.first)
+        if tag == ".Wasm_3a_Fork":
+            guard = book.data(flow.rest)
+            test = book.quote(guard.first)
+            left = book.data(guard.rest)
+            right = book.data(left.rest)
+            if test.name in (".True", ".False"):
+                return self.observe(left.first if test.name == ".True" else right.first, outgoing)
+            bit = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (test,)),))
+            return Term("Semantics_3a_choose", (bit, self.observe(left.first, outgoing),
+                                               self.observe(right.first, outgoing)))
+        if tag == ".Wasm_3a_Run" and outgoing is not None:
+            place = outgoing.setdefault(book.quote(flow), len(outgoing))
+            return Term(f"resume{place}")
+        return book.quote(book.invoke("Wasm_3a_observe", (book.invoke("Wasm_3a_leave", (flow,)),)))
+
+    def join(self, machine, vs, names, normalize, agreement):
+        """Instantiate every symbolic tail with the actual rest of the code."""
+        args = ", ".join(machine.params)
+        binders = ", ".join(f"+{n}: {t}" for n, t in machine.params.items())
+        inputs = f"Target.inputs({', '.join(vs)})"
+        initial = f"begin({inputs})"
+        steps, joins = [], []
+        machine.helpers.append(BLOCK_RUN)
+
+        def follow(code, flow):
+            return f"follow({code}, {flow}, m, W.allowance(Target.code()))"
+
+        def value(t):
+            return machine.render(normalize(t))
+
+        def routes(t, later):
+            """The observations at a cut, their final values, and the proof relating them."""
+            result = value(replaced(t, later))
+            if t in later:
+                flow, proof = resumes[t]
+                return follow("NEXTCODE", flow), result, proof
+            if t.name == "Semantics_3a_choose":
+                test, yes, no = t.args
+                guard = value(test)
+                a, x, left = routes(yes, later)
+                b, y, right = routes(no, later)
+                term = f"selecting({guard},{a},{b},{x},{y},{left},{right})"
+                return f"S.choose({guard},{a},{b})", result, term
+            return result, result, "{==}"
+
+        for i, (start, stop, branches) in enumerate(self.sections):
+            machine.helpers.append(f"def suffix{i}() -> W.Code:\n  A.after({start}n,A.body(Target.code()))")
+            current, following = f"suffix{i}()", f"suffix{i+1}()"
+            later = self.results[i+1]
+            if later:
+                resumes = {Term(f"resume{j}"): (machine.render(flow), f"runsPart{i+1}_{j}({args})")
+                           for j, (flow, _) in enumerate(self.sections[i+1][2])}
+            for j, (flow, tree) in enumerate(branches):
+                origin = machine.render(flow) if i else initial
+                left = follow(current, origin)
+                right = value(self.results[i][Term(f"resume{j}")])
+                title = f"def runsPart{i}_{j}({binders}) ->\n  {{{left} == {right} : S.Value}}:"
+                if not later:
+                    steps.append(title + "\n  {==}")
+                    continue
+                # Expose one instruction of the next suffix so dispatch
+                # distributes over forks. Its tail stays a variable,
+                # stopping the interpreter exactly at the next state.
+                prefix = f"A.take({stop-start+1}n,{current},tail)"
+                cut = f"A.take(1n,{following},tail)"
+                choice, _, proof = routes(tree, later)
+                middle = choice.replace("NEXTCODE", following)
+                name = f"runsStage{i}_{j}"
+                steps.append(f"""def {name}({binders}, +tail: W.Code,
+                 before: {{{prefix} == {current} : W.Code}},
+                 after: {{{cut} == {following} : W.Code}}) ->
+  {{{left} == {middle} : S.Value}}:
+  %after : {{{left} == {choice.replace('NEXTCODE', '_')} : S.Value}}
+  %before : {{{follow('_', origin)} == {choice.replace('NEXTCODE', cut)} : S.Value}}
+  {{==}}""")
+                joins.append(title + f"""
+  Equal.trans(S.Value,{left},{middle},{right},
+    {name}({args},A.after(1n,{following}),{{==}},{{==}}),
+    {proof.replace('NEXTCODE', following)})""")
+        machine.helpers.extend(steps)
+        machine.helpers.extend(reversed(joins))
+        body = f"W.run(Target.code(), {inputs}, m)"
+        source = f"G.eval(C.tree(), C.inputs({', '.join(names)}), S.Modulo{{m}})"
+        middle = follow("suffix0()", initial)
+        return f"""Equal.trans(S.Value,{body},{middle},{source},
+    opened(Target.code(),suffix0(),{inputs},m,{{==}}),
+    Equal.trans(S.Value,{middle},{value(self.value)},{source},
+      runsPart0_0({args}),{agreement}))"""

@@ -30,7 +30,9 @@ def checked_rows(folder):
         ir["module_record"] = rows["module_record"]
     evidence = json.loads((folder / "capture.json").read_bytes())
     root = evidence["root"]
-    original = capture.capture_root(ir, root, general=evidence.get("general", False))
+    # Reconstruct the reading of a caller with its transitive dependencies.
+    known = dict(evidence.get("order", [(callee, general) for callee, general, _ in evidence.get("known", ())]))
+    original = capture.capture_root(ir, root, general=evidence.get("general", False), known=known)
     return ir, root, original
 
 
@@ -113,13 +115,13 @@ def reached(proof, names):
     return seen
 
 
-def reject_ir(ir, root, changes, *, general=False):
+def reject_ir(ir, root, changes, *, general=False, known=()):
     for node, key, wrong in changes:
         prior = node[key]
         assert prior != wrong
         node[key] = wrong
         try:
-            capture.capture_root(ir, root, general=general)
+            capture.capture_root(ir, root, general=general, known=known)
         except ValueError:
             pass
         else:
@@ -127,6 +129,29 @@ def reject_ir(ir, root, changes, *, general=False):
         finally:
             node[key] = prior
     print("Rejected", len(changes), "changes to checked IR")
+
+
+def reject_body_uses(folder, count):
+    """Break each binding, field access or call in this body, including row initializers."""
+    ir, root, original = checked_rows(folder)
+    assert original.modules()["Capture.bend"] == (folder / "Capture.bend").read_text()
+    # Follow the expression and statement links from just this declaration.
+    # This includes the else arm and leaves the separately proved bodies alone.
+    by_id = {node["id"]: node for node in original.evidence["nodes"]}
+    pending, seen, edits = [by_id[root]["right"]], set(), []
+    while pending:
+        ident = pending.pop()
+        if ident in seen or ident not in by_id:
+            continue
+        seen.add(ident)
+        node = by_id[ident]
+        if node["kind"] in (17, 20, 21, 48):
+            edits.append((ir["nodes"][ident], "symbol", -1))
+        # Follow every syntax link, including loop bodies, ranges and
+        # expressions under a cast. The symbol is a separate reference.
+        pending.extend((node["first"], node["left"], node["right"], node["third"], node["next"]))
+    assert len(edits) == count
+    reject_ir(ir, root, edits, general=original.evidence.get("general", False), known=dict(original.order))
 
 
 def callee_prefix(text):
@@ -199,6 +224,27 @@ def elaborate_bodies(case, sources):
     return book, dict(zip(sources, found, strict=True))
 
 
+def users_of_code(proof, code):
+    """Find every declaration that uses the body, directly or through a helper."""
+    # A large loop proof can contain thousands of execution lemmas. Walk
+    # their shared dependencies once, starting at the quoted instructions.
+    users = {}
+    pending = []
+    for name, declaration in proof.items():
+        if name == code or name.startswith(code + "__"):
+            pending.append(name)
+        for dep in set(reference.TOKEN.findall(declaration)):
+            if dep in proof:
+                users.setdefault(dep, []).append(name)
+    seen = set(pending)
+    for dep in pending:
+        for name in users.get(dep, ()):
+            if name not in seen:
+                pending.append(name)
+                seen.add(name)
+    return seen
+
+
 def execution_probe(folder, case, goal, *, group=None):
     """Check a linked execution theorem or one of its lemmas with a new body.
 
@@ -221,7 +267,8 @@ def execution_probe(folder, case, goal, *, group=None):
     if goal.endswith("*"):
         # The proof of a body with loops has a lemma for each part of it.
         start = "BACKEND_3a_" + targets[0].removesuffix("*")
-        targets = [name for name in proof if name.startswith(start) and executes(name)]
+        users = users_of_code(proof, code)
+        targets = [name for name in proof if name.startswith(start) and name in users]
         assert targets, f"no lemma {goal} about this body"
     elif targets[0] not in proof:
         targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]
@@ -275,10 +322,13 @@ def execution_probe(folder, case, goal, *, group=None):
         rows = list(changes)
         common = callee_prefix(original[0])
         extra = len(common) if all(text.startswith(common) for text, _ in rows) else 0
+        # A split root carries its prefix and suffix encoding proofs in
+        # every variant. Leave room for their expanded byte lists.
+        limit = BODIES // 2 if "\ndef code_prefix_ok(" in original[0] else BODIES
         while rows:
             size = len(original[0]) + len(rows[0][0]) - extra
             count = 1
-            while count < len(rows) and size + len(rows[count][0]) - extra <= BODIES:
+            while count < len(rows) and size + len(rows[count][0]) - extra <= limit:
                 size += len(rows[count][0]) - extra
                 count += 1
             batch, rows = [original, *rows[:count]], rows[count:]
@@ -322,6 +372,8 @@ def quoting(folder, record, target, callee=None):
                                  local_text=callee is None and "local_text" in evidence["functions"][0])
         if any("loops" in fn for fn in evidence["functions"]):
             changed.loop_products()
+            if callee is None and record["signature"]["results"] == [4]:
+                changed.integer_exit()
         code = changed.declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
@@ -343,7 +395,14 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         source = path.read_text()
         # The probe requotes only the body itself, so a changed callee needs
         # a whole run of Bend.
-        probe = execution_probe(folder, case, goal, group=group) if callee is None else None
+        # A writer can have separate execution lemmas for several parts of
+        # its body. Quote once and check each edit against its own lemma.
+        goals = {}
+        if isinstance(cases, dict):
+            assert callee is None and goal == "Target.execution" and group is None and cases
+            goals = {label: name for name, edits in cases.items() for label, _, _ in edits}
+            cases = [edit for edits in cases.values() for edit in edits]
+            assert goals and len(goals) == len(cases)
         original = quote(body)
         assert source.count(original) == 1
         changed = []
@@ -354,7 +413,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
             subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                            input=data[:start] + altered + data[end:], check=True)
             modified = source.replace(original, quote(altered))
-            if probe is not None:
+            if callee is None:
                 changed.append((modified, label))
                 continue
             path.write_text(modified)
@@ -362,6 +421,46 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
             diagnostic = run.stdout + run.stderr
             if run.returncode == 0 or f"Location: {goal}\n" not in diagnostic:
                 raise AssertionError(f"unexpected {label} verdict: {diagnostic[-470:]}")
-        if probe is not None:
-            probe(changed)
+        if goals:
+            group = elaborate_bodies(case, [source, *(text for text, _ in changed)])
+            for name in dict.fromkeys(goals.values()):
+                execution_probe(folder, case, name, group=group)(
+                    [(text, label) for text, label in changed if goals[label] == name])
+        elif callee is None:
+            execution_probe(folder, case, goal, group=group)(changed)
     print(record["function"], "rejected", len(cases), "type-correct changes during Bend execution")
+
+
+def changed_steps(folder, receipt, edits, *, allow_abort=False, oracle="step_writers.mjs"):
+    """Run each changed body against the same table and return-value oracle."""
+    name = receipt["function"]
+    runner = Path(__file__).with_name("wasm.mjs")
+    target = receipt["wasm"]
+    start, end = target["instruction_offset"], target["end_offset"]
+    with tempfile.TemporaryDirectory() as work:
+        scratch = Path(work)
+        # Give the harness just its layout and signature. The proof and
+        # its hashes describe the original code only.
+        metadata = {k: receipt[k] for k in ("function", "signature", "wasm")}
+        (scratch / "receipt.json").write_text(json.dumps({"scratch": True, **metadata}))
+        if oracle == "loop_functions.mjs":
+            shutil.copyfile(folder / "capture.json", scratch / "capture.json")
+        module = scratch / "Module.wasm"
+        shutil.copyfile(folder / "Module.wasm", module)
+        with module.open("r+b") as data:
+            data.seek(start)
+            body = data.read(end - start)
+            for label, old, new in edits:
+                before, after = bytes.fromhex(old), bytes.fromhex(new)
+                assert len(before) == len(after) and body.count(before) == 1, label
+                offset = start + body.index(before)
+                data.seek(offset)
+                data.write(after)
+                data.flush()
+                run = subprocess.run(["node", runner, scratch], text=True, capture_output=True)
+                data.seek(offset)
+                data.write(before)
+                mismatch = (f"[ERR_ASSERTION]: {name}(" in run.stderr
+                            or allow_abort and "Error: unexpected import call abort" in run.stderr)
+                assert run.returncode == 1 and oracle in run.stderr and mismatch, (label, run.stderr[-500:])
+    print("Detected", len(edits), "changes to", name, "in Wasm")

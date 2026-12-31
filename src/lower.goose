@@ -58,7 +58,8 @@ root struct Work {
     first_version: i64 = -1,
     copied: i64 = -1, copied_item: i64 = -1,
     // The checked function, and the arguments of its first call of this one.
-    root: i64 = -1, given_first: i64 = -1, initial_groups: bool = false,
+    root: i64 = -1, loop_caller: i64 = -1, given_first: i64 = -1, initial_groups: bool = false, initial_power: bool = false,
+    initial_magnitude: bool = false,
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -1128,6 +1129,23 @@ fn row_value(ir: IR, value: Node) -> i64 {
     return -1;
 }
 
+// A row borrowed from another record stays as it was if the procedure
+// never writes that parameter. Only accept a direct field of the owner.
+fn read_only_row(ir: IR, f: Node, n: Node, written: i64) -> bool {
+    if !const_row(ir, n.ty) || n.right < 0 { return false; }
+    let index = row_value(ir, ir.nodes[n.right]);
+    if index < 0 || ir.nodes[index].left < 0 { return false; }
+    var field = ir.nodes[ir.nodes[index].left];
+    if field.kind == N_UNARY && field.integer == 23 && field.left >= 0 { field = ir.nodes[field.left]; }
+    if field.kind != N_MEMBER || field.left < 0 { return false; }
+    let base = ir.nodes[field.left];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 { return false; }
+    let name = ir.nodes[base.left];
+    let slot = named_parameter(ir, f, name.symbol);
+    return name.kind == N_NAME && projected(ir, name.ty) && slot >= 0 && slot != written &&
+           !writes_parameter(ir, f, name.symbol) && !live_borrow(ir, f, n.ty);
+}
+
 // Whether a function, or one that it calls, assigns to a record of this
 // type or to a part of one.
 fn stores_record(ir: IR, f: Node, record: i64) -> bool {
@@ -2191,8 +2209,32 @@ recursive fn format_parts(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     for i in closes { out.push(')'); }
 }
 
+// A negative literal can expand into a unary natural before the proof
+// knows whether the turn is taken. Keep the exponent or first payload
+// symbolic until the length of the single read-only integer slice is known.
+// Both cases of the emitted helper return their argument unchanged.
+fn literal_table(c: Context, work: const Work&, result_type: i64) -> i64 {
+    let result = c.function.left;
+    if !work.general || work.root >= 0 || result < 0 || c.ir.nodes[result].ty != result_type ||
+       c.ir.nodes[result].next >= 0 || !general_loop(c.ir, c.function) { return -1; }
+    var table: i64 = -1;
+    var at = c.function.first;
+    var slot: i64 = 0;
+    while at >= 0 {
+        let arg = c.ir.nodes[at];
+        if arg.ty >= 0 && integer_slice(c.ir.types[arg.ty]) {
+            if table >= 0 || slot >= c.bindings.len || c.bindings[slot].ty != arg.ty { return -1; }
+            table = slot;
+        }
+        at = arg.next;
+        slot++;
+    }
+    return table;
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
-                  shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false) {
+                  shift_count: bool = false, updating: i64 = -1, compact: bool = false, text_slice: bool = false,
+                  negated: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -2315,8 +2357,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         // A live borrow holds the original index. Its bounds check must
         // happen here even if no later statement uses the reference.
         let named = n.kind != N_INDEX && live_borrow(ir, c.function, n.ty);
-        // Without its row, a name has no value in the model, and a proof would say nothing about what follows.
-        if named && drops_record(ir, c.function, ir.types[n.ty].element) { reject(ir, n, "a row is borrowed from a table that can lose it"); }
+        // A live index needs its row. A snapshot of a borrow must also
+        // stay valid if the owner is written. Another parameter can
+        // lose a row of this type without changing a read-only owner.
+        if ir.steps && n.kind != N_INDEX && drops_record(ir, c.function, ir.types[n.ty].element) &&
+           (named || slot < 0 || slot >= c.bindings.len || writes_parameter(ir, c.function, c.bindings[slot].symbol)) {
+            reject(ir, n, "a row is borrowed from a table that can lose it");
+        }
         let live = n.kind != N_INDEX && work.revising && !ir.steps || named;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
@@ -2429,11 +2476,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "expected built-in i64 negation");
         }
         if v.kind == N_INTEGER && v.integer > 0 && (v.integer & (v.integer - 1)) == 0 {
-            out.append(str("S.boundary(True{}, ", exponent(v.integer), "n)"));
+            let table = literal_table(c, work, I32);
+            if table >= 0 {
+                work.initial_power = true;
+                out.append(str("S.boundary(True{}, initial_power(Nat.sub(S.visits(v", table, "),1n),", exponent(v.integer), "n))"));
+            } else {
+                out.append(str("S.boundary(True{}, ", exponent(v.integer), "n)"));
+            }
         } else {
             work.arithmetic = true;
             out.append("S.calculate(S.Minus{}, False{}, S.Exact{}, S.word(0n), ");
-            expr(c, n.left, work, out);
+            expr(c, n.left, work, out, false, false, -1, false, false, true);
             out.push(')');
         }
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
@@ -2491,7 +2544,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 out.append("S.magnitude(groups)");
             } else {
                 out.append("S.magnitude(");
-                magnitude_groups(n.integer, out);
+                let table = if negated { literal_table(c, work, BOOL) } else { -1 };
+                if table >= 0 {
+                    work.initial_magnitude = true;
+                    out.append(str("initial_magnitude(Nat.sub(S.visits(v", table, "),1n),", n.integer & 127, "n) <> "));
+                    magnitude_groups(n.integer >> 7, out);
+                } else {
+                    magnitude_groups(n.integer, out);
+                }
                 out.push(')');
             }
         }
@@ -2517,8 +2577,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
               ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
-              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES && !signed_range(ir, c.function) {
-        // A successful offset addition must fit the leading slice.
+              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES && !signed_range(ir, c.function) &&
+              !(work.general && general_loop(ir, c.function)) {
+        // In the offset rule a successful addition must fit the leading slice.
+        // A general loop can instead build an integer greater than the slice length.
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');
@@ -2830,11 +2892,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append("S.widen32("); expr(c, n.right, work, out); out.push(')');
         } else { expr(c, n.right, work, out); }
         out.append(", ");
+        // A byte slice returned from a projected record uses the i64
+        // sum before the caller sees an offset and a length.
+        let f = c.function;
+        let returns_view = f.left >= 0 && ir.nodes[f.left].ty == BYTES && ir.nodes[f.left].next < 0 &&
+                           f.first >= 0 && projected(ir, ir.nodes[f.first].ty);
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
            ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) &&
-           !(work.general && general_loop(ir, c.function)) {
+           !returns_view && !(work.general && general_loop(ir, c.function)) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {
@@ -10962,14 +11029,14 @@ fn is_parameter(ir: IR, f: Node, n: Node) -> bool {
 // round of the caller. Any choice is safe.
 fn bounding_slice(c: Context, base: Node, work: const Work&) -> Node {
     if work.given_first < 0 || base.kind != N_NAME || base.ty < 0 || !byte_slice(c.ir.types[base.ty]) { return base; }
-    let root = c.ir.nodes[work.root];
+    let caller = c.ir.nodes[work.loop_caller];
     var fixed = base;
     var found = false;
     var arg = work.given_first;
     var param = c.function.first;
     while arg >= 0 && param >= 0 {
         let p = c.ir.nodes[param];
-        if p.ty >= 0 && byte_slice(c.ir.types[p.ty]) && is_parameter(c.ir, root, c.ir.nodes[arg]) {
+        if p.ty >= 0 && byte_slice(c.ir.types[p.ty]) && is_parameter(c.ir, caller, c.ir.nodes[arg]) {
             if p.symbol == base.symbol { return base; }
             if !found { fixed = Node { kind: N_NAME, symbol: p.symbol, ty: p.ty, .. }; found = true; }
         }
@@ -11582,6 +11649,7 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
             var later = n.next;
             while later >= 0 {
                 if (loop_targets(ir, later, bs, work.written) & (1 << work.written)) != 0 {
+                    if read_only_row(ir, f, n, work.written) { break; }
                     let first = ir.nodes[n.next];
                     if later == n.next || first.kind != N_VARIABLE || first.ty < BOOL || first.ty > U64 ||
                        (first.flags & F_VAR) != 0 || has_effects(ir, n.next) || mentions(ir, first.next, n.symbol) {
@@ -15708,6 +15776,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     var trace = -1;
     var imports_rows = false;
     var initial_groups = false;
+    var initial_power = false;
+    var initial_magnitude = false;
     var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -15752,8 +15822,21 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         if ir.steps { for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } } }
         for s in given { if s.function == index { work.same_field = s.field; } }
         if work.general && index != root {
-            let call = call_of(ir, f.right, ir.nodes[index].symbol);
             work.root = root;
+            work.loop_caller = root;
+            var call = call_of(ir, f.right, ir.nodes[index].symbol);
+            if call < 0 {
+                // A helper can pass its own slice to a comparison. The
+                // nearest closing marker on the stack names that helper.
+                var at = stack.len;
+                while at > 0 {
+                    at -= 1;
+                    if stack[at] >= 0 { continue; }
+                    work.loop_caller = -1 - stack[at];
+                    call = call_of(ir, ir.nodes[work.loop_caller].right, ir.nodes[index].symbol);
+                    break;
+                }
+            }
             work.given_first = if call >= 0 { ir.nodes[call].first } else { -1 };
         }
         ordinal++;
@@ -15779,6 +15862,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
         passes.append(work.passes);
         if work.row_push { imports_rows = true; }
         if work.initial_groups { initial_groups = true; }
+        if work.initial_power { initial_power = true; }
+        if work.initial_magnitude { initial_magnitude = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
@@ -15806,6 +15891,12 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
     facts.stored_bytes = stored_bytes;
     facts.cleared_bytes.append(cleared_bytes);
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
+    if initial_power {
+        out.append("def initial_power(n: Nat, power: Nat) -> Nat:\n  match n:\n    case 0n: power\n    case 1n+k: power\n\n");
+    }
+    if initial_magnitude {
+        out.append("def initial_magnitude(n: Nat, group: Nat) -> Nat:\n  match n:\n    case 0n: group\n    case 1n+k: group\n\n");
+    }
     if initial_groups {
         out.append("def initial_groups(n: Nat, groups: List<&2,Nat>) -> List<&2,Nat>:\n  match n:\n    case 0n: groups\n    case 1n+k: groups\n\n");
     }
@@ -15915,7 +16006,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: cons
             if memory { "view" } else { "extent" }
         } else if (cell || ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
             "word64"
-        } else if (ty == I32 || ty == U32) && (mixed_record(ir, f) || general && (f.left < 0 && contains_loop(ir, f.right) || writes_in_loops(ir, f))) {
+        } else if (ty == I32 || ty == U32) && (mixed_record(ir, f) ||
+                   (general || ir.steps) && f.left < 0 && contains_loop(ir, f.right) || general && writes_in_loops(ir, f)) {
             // A stored 32-bit argument has to be the word that reaches memory.
             "word32"
         } else { "word" };

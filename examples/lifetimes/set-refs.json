@@ -1,0 +1,21 @@
+[
+  {"function": "life_set_refs", "requires":
+    ["&&", ["fits-i32", "refs"],
+      ["&&", ["<", "cell", ["len", ["field", "l", "cells"]]],
+        ["||", ["==", ["cell", ["field", "l", "cells"], "cell", "refs"], ["i32.cast", "refs"]],
+          ["&&", ["fits-i32", "cell"],
+            ["&&", ["signed>=", "cell", 0],
+              ["&&", ["<", "cell", ["len", ["field", "l", "cell_keys"]]],
+                ["&&", ["if", ["cell", ["field", "l", "cell_keys"], "cell", "global"],
+                        ["&&", ["add-safe", ["field", "l", "global_epoch"], 1],
+                          ["add-safe", ["field", "l", "global_refs_epoch"], 1]],
+                        true],
+                  ["&&", ["if", ["cell", ["field", "l", "cells"], "cell", "parameter"],
+                          ["&&", ["<", ["widen", ["cell", ["field", "l", "cells"], "cell", "frame"]], ["len", ["field", "l", "frames"]]],
+                            ["add-safe",
+                              ["cell", ["field", "l", "frames"], ["widen", ["cell", ["field", "l", "cells"], "cell", "frame"]], "parameter_version"], 1]],
+                          true],
+                    ["add-safe", ["field", "l", "cell_clock"], 1]]]]]]]]]},
+  {"function": "life_mark_dirty_gcell", "requires":
+    ["&&", ["<", "cell", ["len", ["field", "l", "cells"]]], ["fits-i32", "cell"]]}
+]

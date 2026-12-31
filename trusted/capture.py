@@ -13,7 +13,7 @@ import re
 from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
-from .known import ANSWERS, KnownCalls, before
+from .known import ANSWERS, KnownCalls, before, const_predicate
 from .loops import guarded_call, loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .names import dropped_records, stored_records, with_fields
@@ -415,6 +415,23 @@ def only_reads(functions):
     return all(set(f) <= READS and f["reference"] is None for f in functions)
 
 
+def read_through(functions):
+    """Permit a const predicate beside reads of a table inside an embedded record."""
+    for f in functions:
+        if "known" not in f:
+            if not only_reads([f]):
+                return False
+            continue
+        claim = f["known"]
+        fields = {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                  "projected", "known"}
+        if (f.keys() - fields or not const_predicate(f)
+                or set(claim) != {"answers", "keys", "flags", "shape"} or claim["flags"]
+                or claim["shape"] != "S.Truth{}"):
+            return False
+    return True
+
+
 def by_value(record):
     """A record parameter without a reference. The machine still passes its address."""
     return record["id"] == record["element"]
@@ -619,6 +636,31 @@ def offset_base(function, index):
     """Where the fields of a later written record start in the machine's list. No offset of an earlier one reaches it."""
     records = projected_records(function)
     return sum(records[i]["bytes"] for i in joined_records(function) if i < index)
+
+
+def receiver_walk(entry):
+    """One signed cursor and one non-nested walk over a table of the receiver."""
+    record = entry.get("projected")
+    if (not record or record.get("others") or record.get("variables") or not record["name"].startswith("const ")
+            or entry["params"] != [record["id"], 5] or entry["results"] != [5]
+            or entry.get("traversal") is not True
+            or any(key in entry for key in ("writer", "same", "span", "inner_walk", "walks"))):
+        return False
+    # The ordinary reader records the table directly. The general
+    # loop reader records its row budget on the one loop.
+    if "walk" in entry:
+        if "loops" in entry:
+            return False
+        bound = entry["walk"]
+    else:
+        loops = entry.get("loops", ())
+        if len(loops) != 1 or loops[0].get("loops") != []:
+            return False
+        limit = loops[0].get("limit")
+        if not isinstance(limit, list) or limit[:1] != ["rows"]:
+            return False
+        bound = limit[1:]
+    return any(bound == [entry["slots"][0], f["ordinal"]] and "table" in f for f in record["observed"])
 
 
 def walk_parameter(function):
@@ -1135,12 +1177,20 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
-    def procedure_run(self, target, prefix, args, limits=()):
+    def procedure_run(self, target, prefix, vals, limits=()):
         """The run of a procedure along its plan, with the limits of its loops if it has any."""
         how = target["procedure"]
         keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
         variables = self.records[self.written].get("variables")
-        require(not variables or not limits, "loops beside module variables")
+        code, slots = f"{prefix}code()", f"{prefix}inputs({vals})"
+        if variables and limits:
+            require(len(self.records) == 1 and self.emission.get("steps") and "joined" not in self.emission,
+                    "expected one written module record beside a loop")
+            # Use the same copies as run_looped, but the record comes from
+            # the module environment and not from any numbered local.
+            return (f"W.procedure_looped({how['depth']}n, {code}, {slots}, W.module_record({slots}), m, "
+                    f"{prefix}plan(), {keys}, {spare_room(target)}, {how['stack']}n, "
+                    f"W.with_trips({code}, {', '.join(limits)}))")
         # The record of module variables is no parameter of the code.
         place = f"{self.record_positions[self.written] - holds_variables(self.evidence['functions'][0])}n, "
         run = ("run_module(" if variables else f"run_looped({place}" if limits else
@@ -1148,7 +1198,7 @@ class Capture:
         if joined := joined_records(self.evidence["functions"][0]):
             sizes = ", ".join(f"{n}n" for n in joined_sizes(self.evidence["functions"][0]))
             run = f"run_joined{'_looped' if limits else ''}([{sizes}], {place}"
-        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+        return (f"W.{run}{how['depth']}n, {code}, {slots}, m, {prefix}plan(), {keys}, "
                 f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
 
     def loop_arguments(self, target):
@@ -1204,7 +1254,7 @@ class Capture:
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if (limits := self.loop_arguments(target)) is not None:
             if self.emission:
-                return self.procedure_run(target, prefix, args, limits)
+                return self.procedure_run(target, prefix, vals, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             if self.results and self.receiver is not None:
                 require(runner == "looped", "a local array beside a written record and a result")
@@ -1318,7 +1368,7 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            return self.procedure_run(target, prefix, args)
+            return self.procedure_run(target, prefix, vals)
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
@@ -3075,6 +3125,58 @@ class Projection(KnownCalls, GeneralLoops):
                                     "node": n["id"]}
         return slot
 
+    def frozen_receiver(self, fn, params, entry):
+        """A read-only instance can retain the declaration's exclusive reference annotation."""
+        annotation = row(self.nodes, params[0]["left"])
+        if annotation["type_id"] == params[0]["type_id"]:
+            return
+
+        def bound(node, owner, flags):
+            symbol = row(self.symbols, node["symbol"])
+            return (symbol["node"] == node["id"] and symbol["owner"] == owner and symbol["flags"] == flags
+                    and symbol["name_token"] == node["token"] and symbol["type_id"] == node["type_id"])
+
+        origin = row(self.nodes, fn["origin"])
+        signature = row(self.types, fn["type_id"])
+        require(origin["kind"] == 3 and origin["origin"] == origin["third"] == origin["captures"] == -1
+                and origin["token"] == fn["token"] and origin["flags"] == fn["flags"]
+                and bound(origin, -1, 1) and bound(fn, -1, 1)
+                and row(self.nodes, origin["right"])["token"] == row(self.nodes, fn["right"])["token"]
+                and row(self.types, origin["type_id"]) == dict(signature, id=origin["type_id"],
+                                                              declaration=origin["id"], first=origin["first"]),
+                "wrong read-only specialization origin")
+        form = list(chain(self.nodes, origin["first"]))
+        require(len(form) == len(params)
+                and all(a["kind"] == 4 and a["token"] == b["token"] and a["right"] == b["right"] == -1
+                        and bound(a, origin["id"], 4) and bound(b, fn["id"], 4)
+                        for a, b in zip(form, params))
+                and [p["type_id"] for p in form[1:]] == entry["params"][1:],
+                "wrong read-only specialization parameters")
+        declared = row(self.types, form[0]["type_id"])
+        receiver = row(self.types, params[0]["type_id"])
+        require(declared["kind"] == 7 and declared["flags"] == declared["storage"] == 0
+                and declared["size"] == self.pointer_bytes and receiver["flags"] == 4
+                and receiver == dict(declared, id=receiver["id"], flags=4),
+                "wrong read-only specialization receiver")
+        old = row(self.nodes, form[0]["left"])
+        name = row(self.nodes, annotation["left"])
+        base = row(self.nodes, old["left"])
+        record = row(self.nodes, entry["projected"]["declaration"])
+        spelling = self.record(name)["text"] + "&"
+        # The cloned annotation can omit its symbol. Its checked type must
+        # still name exactly the record bound by the original annotation.
+        require(old["kind"] == annotation["kind"] == 40 and old["flags"] == annotation["flags"] == 0
+                and old["symbol"] == annotation["symbol"] == -1
+                and old["type_id"] == annotation["type_id"] == declared["id"]
+                and old["token"] == annotation["token"] and self.record(annotation)["text"] == "&"
+                and base["kind"] == name["kind"] == 38 and base["flags"] == name["flags"] == 0
+                and base["token"] == name["token"] and bound(record, -1, 16)
+                and base["symbol"] == record["symbol"] and name["symbol"] in (-1, base["symbol"])
+                and base["type_id"] == name["type_id"] == receiver["element"]
+                and entry["projected"]["name"] == "const " + spelling,
+                "wrong read-only specialization annotation")
+        entry["frozen_receiver"] = spelling
+
     def scalar_template(self, fn, params, entry):
         """Recover an inferred scalar instantiation from its checked template."""
         origin = row(self.nodes, fn["origin"])
@@ -3810,6 +3912,12 @@ class Projection(KnownCalls, GeneralLoops):
             entry["projected"] = projected
             if same:
                 entry["same"] = [same[0], projected["fields"].index(same[2]), self.array_label(params[same[0]]["type_id"])]
+            # For a non-inline cursor walk, check the loop shape after reading its body.
+            if ((entry["index"] or self.specialization) and not self.steps and fn["origin"] >= 0
+                    and fn["flags"] & (4 | 1 << 21) == 1 << 21
+                    and positions == [0] and projected["name"].startswith("const ") and not projected.get("variables")
+                    and len(results) == 1 and all(t in TYPES and t != 12 for t in entry["params"][1:] + results)):
+                self.frozen_receiver(fn, params, entry)
         if argument:
             entry["row_argument"] = argument
         self.functions[key] = entry
@@ -4313,6 +4421,9 @@ class Projection(KnownCalls, GeneralLoops):
         # writers whose frames are live together. Short ones fold away.
         if writer and len(params) == 1 and len(self.active) == 1 and len(statements) > 16:
             writer["fixed"] = True
+        if (projected and (entry["index"] or self.specialization) and not self.steps and fn["origin"] >= 0
+                and fn["flags"] & (4 | 1 << 21) == 0 and positions == [0] and receiver_walk(entry)):
+            self.frozen_receiver(fn, params, entry)
         self.active.pop()
         return entry
 
@@ -11094,6 +11205,10 @@ class Projection(KnownCalls, GeneralLoops):
     def is_scalar(self, ty):
         return ty in TYPES and ty != 12
 
+    def literal_length(self, n):
+        """Length in bytes after decoding a string passed to a loop."""
+        return len(output_bytes(self.record(n)["text"]))
+
     def is_bytes(self, ty):
         return ty in TYPES and ty == 12 or byte_view(row(self.types, ty))
 
@@ -14102,7 +14217,11 @@ class Projection(KnownCalls, GeneralLoops):
             low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+"
+            # When a record query returns a byte slice, the compiled result
+            # carries an offset and a length. It tests the wrapped endpoint.
+            fn = self.functions[self.active[-1]]
+            returns_view = fn["results"] == [12] and 0 in record_positions(fn)
+            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+" and not returns_view
                     and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1
@@ -14246,7 +14365,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
-    require(not project.inner_reads or only_reads(project.functions.values()),
+    require(not project.inner_reads or read_through(project.functions.values()),
             "expected no writes beside a table of an embedded record")
     require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:

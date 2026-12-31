@@ -474,6 +474,103 @@ export function dirtyList(name, call, memory, signature, wasm) {
   console.log(`${name} passed ${listed} pushes, ${kept} unchanged records and ${faults} bound faults.`);
 }
 
+// The helper sees the updated reference count. Exercise both directions of
+// the comparison with the live count, independently of the epoch updates.
+export function setRefs(name, call, memory, signature, wasm) {
+  const page = memory.grow(1) * 65536, owner = page + 256;
+  const body = Buffer.from(memory.buffer), expected = Buffer.from(body);
+  const fields = Object.fromEntries(signature.projected.observed.map(f => [f.name, f]));
+  const field = key => owner + fields[key].offset;
+  const addresses = {cells: page + 8192, frames: page + 8704, cell_keys: page + 11264,
+    cell_read_act: page + 11520, dirty_gcells: page + 11776};
+  const table = (key, length) => {
+    const base = field(key);
+    body.fill(0, base, base + 24);
+    body.writeUInt32LE(addresses[key], base);
+    body.writeUInt32LE(length, base + 4);
+  };
+  assert.equal(name, "life_set_refs");
+  assert.deepEqual(signature.keyed, [7, 9, 248]);
+  assert.equal(wasm.push_arena, true);
+  assert.deepEqual(Object.keys(addresses).map(k => fields[k].table.stride), [59, 704, 21, 4, 4]);
+  const max = (1n << 63n) - 1n, min32 = -(2 ** 31), max32 = 2 ** 31 - 1;
+  const counts = [[1, 0, 2, 0], [0, 7, 7, 8], [2, min32, min32, 0], [2, 0, 2, 2],
+    [0, -1, max32, 0], [2, 3, min32, 3]];
+  let marked = 0, observed = 0;
+  for (const [i, old, refs, live] of counts) for (let bits = 0; bits < 64; ++bits) {
+    const global = bits & 1, parameter = bits >> 1 & 1, frame = bits & 4 ? 2 : 0;
+    const dirty = bits >> 3 & 1, observerDirty = bits >> 4 & 1;
+    for (const [discovery, active, read, reads] of [[0, 3, 3, 3], [1, 3, 3, 3], [1, 3, 4, 3],
+      [1, 0, 0, 3], [1, -1, -1, 3], [1, 3, 3, i]]) {
+      body.fill(0xa5, page);
+      // The list position and the cell index stored there can differ.
+      const changed = old !== refs, length = bits & 32 ? i : (i + 1) % 3;
+      const end = addresses.dirty_gcells + 4 * length;
+      const block = end + (global ? 4 : 12);
+      table("cells", 3);
+      table("frames", changed && parameter ? 3 : 0);
+      table("cell_keys", changed ? 3 : 0);
+      table("cell_read_act", reads);
+      table("dirty_gcells", length);
+      body.writeUInt32LE(block, field("dirty_gcells") + 8);
+      body.writeUInt32LE(end, block);
+      body.writeUInt32LE(addresses.dirty_gcells, block + 8);
+      body.writeUInt8(discovery, field("discovery"));
+      body.writeInt32LE(active, field("cls_act"));
+      body.writeUInt8(observerDirty, field("cls_self_dirty"));
+      body.writeBigInt64LE(changed ? max - 1n : max, field("cell_clock"));
+      body.writeBigInt64LE(changed && global ? -1n : max, field("global_epoch"));
+      body.writeBigInt64LE(changed && global ? 4294967295n : max, field("global_refs_epoch"));
+      for (let j = 0; j < 3; ++j) {
+        const row = addresses.cells + 59 * j;
+        body.writeInt32LE(j === i ? frame : 1, row + 4);
+        body.writeUInt8(j === i ? parameter : 1, row + 12);
+        body.writeInt32LE(j === i ? old : 42, row + 13);
+        body.writeInt32LE(j === i ? live : 0, row + 17);
+        body.writeUInt8(j === i ? dirty : 0, row + 38);
+        body.writeBigInt64LE(j === frame ? -max - 1n : max, addresses.frames + 704 * j + 326);
+        body.writeUInt8(j === i ? global : 0, addresses.cell_keys + 21 * j + 20);
+        body.writeInt32LE(j === i ? read : -1, addresses.cell_read_act + 4 * j);
+      }
+      checkReceiver({signature, wasm}, memory, owner, {addresses});
+      body.copy(expected, page, page);
+      if (changed) {
+        const here = addresses.cells + 59 * i;
+        expected.writeBigInt64LE(max, field("cell_clock"));
+        expected.writeInt32LE(refs, here + 13);
+        if (global) {
+          expected.writeBigInt64LE(0n, field("global_epoch"));
+          expected.writeBigInt64LE(4294967296n, field("global_refs_epoch"));
+        }
+        if (parameter) expected.writeBigInt64LE(-max, addresses.frames + 704 * frame + 326);
+        if (discovery && active > 0 && i < reads && read === active) {
+          expected.writeUInt8(1, field("cls_self_dirty"));
+          ++observed;
+        }
+        if (!discovery && frame === 0 && !dirty && live !== refs) {
+          expected.writeUInt8(1, here + 38);
+          expected.writeInt32LE(i, end);
+          expected.writeUInt32LE(length + 1, field("dirty_gcells") + 4);
+          expected.writeUInt32LE(end + 4, block);
+          ++marked;
+        }
+      }
+      assert.equal(call(owner, BigInt(i), BigInt(refs)), undefined);
+      assert(body.equals(expected), `${name}(${[i, old, refs, live, bits, discovery, active, read, reads]}) changed memory`);
+    }
+  }
+  assert.deepEqual([marked, observed], [48, 256]);
+  const header = field("dirty_gcells"), control = body.readUInt32LE(header + 8);
+  body.writeUInt32LE(addresses.cells, field("cell_keys"));
+  assert.throws(() => checkReceiver({signature, wasm}, memory, owner), /overlap/);
+  body.writeUInt32LE(addresses.cell_keys, field("cell_keys"));
+  body.writeUInt32LE(control, control);
+  assert.throws(() => checkReceiver({signature, wasm}, memory, owner), /wrong arena cursor/);
+  body.writeUInt32LE((control - addresses.dirty_gcells) / 4, header + 4);
+  assert.throws(() => checkReceiver({signature, wasm}, memory, owner), /no free row in dirty_gcells/);
+  console.log(`${name} passed ${marked} dirty-list pushes and ${observed} observer updates.`);
+}
+
 // The compiler's life_set_live, run on random states against a model
 // written from the source. The model keeps sets of cells and derives every
 // bitmap and summary from them, so it has no masks to get wrong.

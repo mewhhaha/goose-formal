@@ -299,6 +299,16 @@ XOR on words of any positive width.
 The theorem concerns this one update, including the final logical
 shift. Neither proof makes a claim about collision resistance.
 
+[`life_alt_hash_step`](../examples/lifetimes/alternative/LAWS.bend)
+packs a lifetime alternative into three words. The first pairs the root
+and origin, the second pairs the target and bound, and the third puts
+the exact, slot-read and byte-view flags above the component. The proof
+covers all eight flag combinations and any incoming accumulator.
+[`life_atom_hash`](../examples/lifetimes/atom/LAWS.bend) starts with
+the fixed seed, applies this update and finishes the result. Its law
+also proves the final word lies below 2^63. Both backend proofs check
+the packed loads and branches against the optimized code.
+
 [Mix.from_seed](../src/Mix.bend) proves that a sequence of one or more
 hash steps followed by a single right shift fits the signed range.
 The [two-component hash](../examples/buckets/mix) starts with
@@ -698,6 +708,13 @@ decimal value and a newline. This includes zero and the most negative
 The compiled function needs 48 bytes of stack space, including its
 helpers. The prefix of the buffer and the input tag stay unchanged.
 
+`cache_append_field` writes `tag=length:value` followed by a newline.
+The decimal length counts bytes. The two slices can contain zeros,
+delimiters and arbitrary non-text bytes. The compiled writer reserves
+48 bytes of stack and the two slice lengths plus 67 output bytes.
+The proof keeps the value slice through formatting, copies it after
+the colon, and checks both buffer counters before adding the newline.
+
 `cc_thread_emit_image` writes five numbers between six literals.
 It prints the type twice, the packet once and the value twice.
 `cc_stage_caught` reads `stage_marks` from its record twice and writes
@@ -758,7 +775,8 @@ to the quotient, remainder, digit position, sign, input and frame slot.
 Each must fail at the link between the quoted code and the writer.
 
 Run `python3 tests/inline_digits.py` to check the individual fragments
-in `cache_append_int_field`, `cc_stage_caught`, `cc_storage_type`, `ci_array_args` and
+in `cache_append_int_field`, `cache_append_field`, `cc_stage_caught`, `cc_storage_type`,
+`ci_array_args` and
 `cc_thread_emit_image`. The 13 sites use the same proof with different
 local numbers and source lines. This test keeps the byte encodings in
 sync with deliberate changes to the quotient, remainder and position.
@@ -911,6 +929,14 @@ bits, exact in the source model and wrapping in the comparison with
 Wasm. A mathematical sum would make the comparison false for sums from
 2^64 on. The bounds count as signed if the function has a loop over a
 signed range, which may stand inside a branch or a block.
+
+For a query whose first argument is a projected record and whose sole
+result is a byte slice, a sum at the upper bound also uses signed i64
+arithmetic. The Wasm comparison checks the wrapped endpoint even for
+inputs outside the entry condition. [ReturnedSlice](../src/ReturnedSlice.bend)
+proves that the two bounds checks and the returned offset and length
+give the same answer as the slice operation. Its ordered difference
+lemmas also serve the location formatter.
 
 The proof runs the loop for a variable number of visits.
 [LocationLoop](../src/LocationLoop.bend) covers one visit,
@@ -1709,6 +1735,27 @@ stop because it is full, so it does not notice a mistake there.
 at the end of such an array: its elements are different rows of a table, so
 it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
 describes a loop that looks for a number in the array.
+
+The [lifetime query](../examples/lists/holds) returns false for a negative
+type index without consulting a table. For a nonnegative index the entry
+requires a type row. A slice, a reference or a scalar gives a direct
+answer. Only the array, struct, enum and tuple cases require the bounds
+for the [work-list traversal](../examples/lists/holds_walk). The proof
+covers the two inlined walks in the optimized caller. While a walk
+searches the list for an element, it keeps the current field in range
+for the subsequent read of the next field. A cached answer can end this
+search early. It does not relax the bounds in the entry condition.
+
+The [type flag query](../examples/lists/flags) reads bit 1 only when
+the flags are prepared and the index is in range. A negative index
+returns false. On a miss it calls `life_holds` with the original program
+and type. Its proof accepts any table of Boolean replies and proves the
+callee's entry condition on that path. The module check matches this
+call to the separate traversal proof. It also checks that the caller
+retains the callee's 48 bytes of stack, forwarding restrictions and
+requirement for a free channel with room for each push. The callee
+runs its own bounded loops. The caller does not run them under a new
+loop limit.
 
 The [nested reference query](../examples/lists/nested_ref) starts with
 an empty list of syntax nodes. Its outer loop follows aliases. Each round

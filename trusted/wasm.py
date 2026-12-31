@@ -104,6 +104,8 @@ class Static:
     longest: int = 48
     # A local append executes memory.copy even on an empty slice.
     empty_limit: int | None = None
+    # Direct static copies in a procedure need the same data check as packed views.
+    frame_copies: set | None = None
 
 
 def longest_text(evidence, messages):
@@ -224,7 +226,11 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         if images is not None and r.data[r.i:r.i+1] == b"\x41" and r.i + 2 <= len(r.data):
             # One byte holds the length of a copied text. The next group of a
             # longer number would be missed.
-            images.ranges.add((address, r.data[r.i+1]))
+            width = r.data[r.i+1]
+            images.ranges.add((address, width))
+            if (images.frame_copies is not None and 0 < width <= 48
+                    and r.data[r.i+2:r.i+6] == b"\xfc\x0a\x00\x00"):
+                images.frame_copies.add((address, width))
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         return f"Literal32{{[{n & 127}n, {second & 127}n, {third}n]}}"
     if op == 0x42:
@@ -750,6 +756,24 @@ class Body:
         # dynamic. Both views encode i64.mul, and Encode checks the bytes.
         if self.split is None:
             self.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", self.code)
+
+    def integer_exit(self):
+        """Keep zero and one as integers when the loop returns a signed i32."""
+        # The exit restores the stack pointer and reads the result local.
+        # Only rewrite an immediate stored to that local just before a
+        # branch. Comparisons in the same function still use False32.
+        # Both views must encode to exactly the original i32.const.
+        if self.split is not None:
+            return
+        exit_slot = re.search(r"W\.Step\{W\.WriteSP\{\},\s*W\.Step\{W\.Get\{(\d+n)\},\s*W\.End\{\}\}+$", self.code)
+        if not exit_slot:
+            return
+        slot = exit_slot[1]
+        if self.code.count(f"W.Get{{{slot}}}") != 1:
+            return
+        store = r"(?=,\s*W\.Step\{W\.Set\{" + slot + r"\},\s*W\.Step\{W\.Br\{)"
+        for flag, n in (("False", 0), ("True", 1)):
+            self.code = re.sub(flag + r"32\{\}" + store, f"Small32{{{n}n}}", self.code)
 
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
@@ -1856,6 +1880,8 @@ def decode(ir, captured, source, indices, module):
             t.get("append") and t["fields"] and t["stride"] == 8 for t in captured.tables.values()):
         images = images or Static(set(), set(), empty_views)
         images.copies = True
+    if images and "steps" in (captured.emission or {}):
+        images.frame_copies = set()
 
     if captured.output:
         meta["streams"] = output_imports(module)
@@ -1895,13 +1921,19 @@ def decode(ir, captured, source, indices, module):
     # The bodies of the functions with their own proof, and the bytes that each can append.
     known = {}
 
+    def call_arity(i):
+        # Descriptions include the synthetic record of module variables.
+        # Only the actual arguments (and any result pointer) are on the stack.
+        meta = located[i][1]
+        return arities.get(i, len(meta["parameters"])) + int(meta.get("result_abi") == "indirect")
+
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
         if i not in bodies:
             if i in known:
                 bodies[i] = known[i][0]
                 located[i][1]["known"] = known[i][1]
-                return len(located[i][1]["parameters"])
+                return call_arity(i)
             active.add(i)
             reader, entry = located[i]
             if not entry.get("runtime") and saves_page_mark(reader):
@@ -1914,7 +1946,11 @@ def decode(ir, captured, source, indices, module):
                     return None
                 if (i == j and ((recursive and i == main) or i in nested or i == query)
                         or i == helper and j == query and j in active or i == query and j == helper == main):
-                    arity = len(functions[0]["params"]) if i == main else arities[i]
+                    # The recursive query laws count the receiver as a stack
+                    # argument. A projected module record occupies no slot.
+                    callee = functions[0] if j == main else candidates[j]
+                    expect(not holds_variables(callee), "expected an explicit receiver for a recursive query")
+                    arity = call_arity(j)
                     calls.append([j, arity])
                     return arity
                 if j not in located and j in candidates:
@@ -1965,8 +2001,7 @@ def decode(ir, captured, source, indices, module):
             if query != main and (i == query or i == helper != main):
                 bodies[i].rename(f"callee{query}()", f"return{query}()")
             active.remove(i)
-        meta = located[i][1]
-        return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
+        return call_arity(i)
 
     visit(main)
     meta = located[main][1]
@@ -1984,6 +2019,8 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and (text_table or images and images.views)),
                "returned view needs one input buffer, a table of byte slices or static literals")
     views = set(images.views or ()) if images else set()
+    if images and images.frame_copies:
+        views.update(images.frame_copies)
     for _, needs in known.values():
         expect("views" not in needs or "steps" in (captured.emission or {}), "only a procedure can call a function that reads fixed bytes")
         views |= {(v["address"], len(v["bytes"])) for v in needs.get("views", [])}
@@ -2238,6 +2275,8 @@ def decode(ir, captured, source, indices, module):
         # loop's limit or none can only lose an answer.
         for body in bodies.values():
             body.loop_products()
+        if captured.results == [4]:
+            bodies[main].integer_exit()
         copied = {}
         for f in reversed(functions[1:]):
             i = indices.get(f["root"])

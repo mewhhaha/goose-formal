@@ -1,5 +1,6 @@
 """Check the comparison of call conditions with their callees' entries."""
 
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools import manifest
 from tools.check_calls import canonical, problems
 from tools.specializations import inspect_calls
 from trusted import modulecheck
@@ -52,6 +54,13 @@ class CallConditions(unittest.TestCase):
     def test_generated_instances_follow_their_origin(self):
         members = {1: member("load", entry=NEEDS), 2: member("caller", (1, 9, "load_copy"))}
         self.assertIn("load_copy has no call condition", errors(members, {9: 1})[0])
+        for condition in (canonical(True), NEEDS):
+            caller = member("caller", (1, 9, "load_copy"), rules={1: condition})
+            actual = errors({**members, 2: caller}, {9: 1})
+            if condition == NEEDS:
+                self.assertEqual(actual, [])
+            else:
+                self.assertIn("load_copy has a different call condition", actual[0])
         self.assertEqual(problems(members, {}), ([], {"load_copy"}))
 
     def test_return_summaries(self):
@@ -139,6 +148,21 @@ class CallConditions(unittest.TestCase):
                 inspect_calls(report, Path(folder) / "module.json", archive, None, None, {})
             with self.assertRaisesRegex(ValueError, "no statement of when there is an answer"):
                 summary(partial=True)
+
+    def test_conditional_specializations_in_manifest(self):
+        members = {1: dict(requires={"requires": True}), 2: dict(requires=None)}
+        # Two callers use the same guarded receiver. One ordinary transfer
+        # and a separately proved generic leaf are both unconditional.
+        calls = dict(pairs=7, conditional=3, unconditional=3, other_table=0, row_query=1,
+                     specialized_pairs=4, specializations=[
+                         dict(root=10, origin=1), dict(root=20, origin=2),
+                         dict(root=30, origin=3, proof_sha256="a" * 64)])
+        uses = Counter({10: 2, 20: 1, 30: 1})
+        pairs = Counter({"matches": 1, "unconditional": 1, "specialization": 4, "row query": 1})
+        manifest.check_call_totals(calls, members, uses, pairs)
+        for wrong in (dict(conditional=2, unconditional=4), dict(specialized_pairs=3), dict(pairs=6)):
+            with self.assertRaisesRegex(ValueError, "inconsistent compiler call totals"):
+                manifest.check_call_totals({**calls, **wrong}, members, uses, pairs)
 
     def test_selected_callers(self):
         members = {1: member("load", entry=NEEDS), 2: member("a", (1, 1, "load")), 3: member("b", (1, 1, "load"))}

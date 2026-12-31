@@ -385,8 +385,9 @@ def group_obligations(folder, functions, *, transfer=None):
     """
     summary, remaining = _match_calls(folder, functions, transfer, transfer_only=True)
     specialized = summary["specialized_pairs"]
+    transferred = "call to its proved origin" if specialized == 1 else "calls to their proved origins"
     return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
-            *([f"Matched {specialized} generated calls to identical unconditional functions over bytes."] if specialized else []),
+            *([f"Matched {specialized} generated {transferred}."] if specialized else []),
             *([f"{summary['other_table']} calls pass another table than the callee's own proof covers. "
                "Only the proofs of the callers cover them."] if summary["other_table"] else []),
             *([f"{summary['row_query']} calls are of queries that return a row, or inside them. "

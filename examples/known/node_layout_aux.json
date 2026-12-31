@@ -1,0 +1,23 @@
+[
+  {"function": "node_layout_aux", "requires":
+    ["if",
+      ["!=", ["widen", "aux"], -2147483648],
+      true,
+      ["&&",
+        ["signed>=", "id", 0],
+        ["&&",
+          ["signed<", "id", ["len", ["field", "p", "node_extra_direct"]]],
+          ["&&",
+            ["!=", ["cell", ["field", "p", "node_extra_direct"], "id", "value"], 0],
+            ["&&",
+              ["positive", ["cell", ["field", "p", "node_extra_direct"], "id", "value"]],
+              ["&&",
+                ["defined",
+                  ["i32.sub", ["cell", ["field", "p", "node_extra_direct"], "id", "value"], 1]],
+                ["<",
+                  ["widen",
+                    ["i32.sub", ["cell", ["field", "p", "node_extra_direct"], "id", "value"], 1]],
+                  ["len", ["field", "p", "node_extras"]]]]]]]]]},
+  {"function": "node_extra_slot", "requires":
+    ["linear-table", ["field", "p", "node_extra_slots"], ["field", "p", "node_extras"]]}
+]

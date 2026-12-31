@@ -384,6 +384,12 @@ function last(fields) {
   return at
 }
 
+// Both rebuilds allocate at least 1,024 rows, even for these empty inputs.
+const EMPTY_REHASH = new Map([
+  ['life_reads_rehash', { p0: list([]), p1: list([]) }],
+  ['life_list_rehash', { p0: list([]), p1: 0n }],
+])
+
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
 class Layout {
   constructor(f, env) {
@@ -461,7 +467,8 @@ class Layout {
 
   /** Room for an array, more elements and the control block behind them. */
   pool(stride, elements, spare) {
-    const more = spare !== undefined && below(2) ? spare : stride === 1 ? 700 : 60
+    const rows = EMPTY_REHASH.has(this.f.name) ? 1024 : 60
+    const more = spare !== undefined && below(2) ? spare : stride === 1 ? 700 : rows
     const size = stride * ((elements.$ ? items(elements).length : 0) + more), at = this.take(size + 16)
     this.ends.set(Number(at), Number(at) + size)
     return at
@@ -790,13 +797,18 @@ function compare(f, env, main, what, original) {
   layout.addresses = inputs
   if (f.name === 'life_fpw_field_ord') inputs['G.trips'] = fieldTrips(inputs)
   f.base = i => inputs[f.records[i].pointer]
-  let value
+  let value, testingChange = false
   try {
     // The engine has no limit of steps, so the function that it runs must end.
     if (original) { model.reset(steps); if (evaluate(f.run, { ...inputs, ...original }).$ === 'Fault') return false }
+    testingChange = Boolean(what)
     model.reset(steps); value = evaluate(f.run, inputs)
   } catch (error) {
-    if (error instanceof Unanswered) { counts.refused++; return false }
+    // A bad argument on the original code is a failure of this test.
+    if (error instanceof Unanswered || (testingChange && error instanceof WrongArgument)) {
+      counts.refused++
+      return false
+    }
     if (!/too many steps|call stack size/.test(error.message)) throw error
     counts.long++
     return false
@@ -873,21 +885,123 @@ function flat(given) {
   if (given.$ === 'Pair') return [...flat(given.first), ...flat(given.second)]
   if (given.$ === 'Field') return [...flat(given.value), ...flat(given.rest)]
   if (given.$ === 'EmptyRecord') return []
-  if (given.$ === 'Table') return [given.rows]
-  if (given.$ === 'View') return [given.buffer]
-  // A writer receives the bytes already in the output, including any
-  // emitted by its caller before this call, as one list argument.
-  if (given.$ === 'Buffer') return [list(items(given.prefix).concat(items(given.appended)))]
-  const scalar = given.$ === 'Bit' ? given.value : bitsOf(given)
-  assert.notStrictEqual(scalar, undefined, `missing argument for ${given.$}`)
-  return [scalar]
+  return [given]
+}
+
+class WrongArgument extends Error {}
+
+// Wasm gives a pointer and a Boolean the same i32 type. A mutation can
+// replace one with the other, even though their Bend values differ.
+function argument(type, given) {
+  switch (type) {
+    case 'List<&2, List<&2, Nat>>':
+      if (given.$ === 'Table') return given.rows
+      break
+    case 'List<&2, Nat>':
+      if (given.$ === 'View') return given.buffer
+      // Include bytes already emitted by the caller.
+      if (given.$ === 'Buffer') return list(items(given.prefix).concat(items(given.appended)))
+      break
+    case 'Bool':
+      if (given.$ === 'Bit') return given.value
+      break
+    case 'Nat': {
+      const n = bitsOf(given)
+      if (n !== undefined) return n
+      break
+    }
+    default: assert.fail(`unexpected callee parameter ${type}`)
+  }
+  throw new WrongArgument(`got ${given.$} for ${type}`)
+}
+
+function argumentsOf(callee, given) {
+  const values = flat(given), env = { ...callee.env, m: 1n << 64n }
+  for (const [name, type] of callee.params) {
+    if (type === 'S.Atom') env[name] = callee.known[name]
+    else if (/^p\d+$/.test(name)) {
+      assert(values.length, `missing ${name} of ${callee.name}`)
+      env[name] = argument(type, values.shift())
+    } else env[name] = 65536n // The answer is independent of the address.
+  }
+  assert.equal(values.length, 0, `arguments of ${callee.name}`)
+  return env
 }
 
 // The resolver writes the call opcode before handing the output to wb_u.
 for (const appended of [[], [0x10n]]) {
   const buffer = { $: 'Buffer', prefix: list([0n, 255n]), appended: list(appended) }
   const given = { $: 'Pair', first: buffer, second: { $: 'Word', value: 16384n } }
-  assert.deepStrictEqual(flat(given), [list([0n, 255n, ...appended]), 16384n])
+  const writer = { name: 'wb_u', params: [['p0', 'List<&2, Nat>'], ['p1', 'Nat'], ['ptr0', 'Nat']] }
+  const { p0, p1 } = argumentsOf(writer, given)
+  assert.deepStrictEqual([p0, p1], [list([0n, 255n, ...appended]), 16384n])
+  // A changed cg_vector_memory reuses the result of eqz as wb_u's output pointer.
+  for (const first of [build('S.Bit', true), build('S.Word', 0n)]) {
+    assert.throws(() => argumentsOf(writer, { ...given, first }), WrongArgument)
+  }
+}
+
+// W.emit returns (events, code), or ((slot, locals), (events, code))
+// when it allocates a local. A known call looks up updated fields by
+// their source ordinals and expects the slot beside that record.
+function emissionAnswer(value, fields) {
+  assert(fields.length === 2 || fields.length === 3)
+  const [events, code, locals] = fields.map(BigInt)
+  assert.equal(new Set(fields).size, fields.length)
+  assert.equal(value.$, 'Pair')
+  let tail = build('S.EmptyRecord'), slot
+  if (locals !== undefined) {
+    const local = value.first
+    assert.equal(local.$, 'Pair')
+    assert.equal(local.first.$, 'Word')
+    assert.equal(local.second.$, 'Table')
+    slot = local.first
+    tail = build('S.Field', locals, local.second, tail)
+    value = value.second
+  }
+  assert.equal(value.$, 'Pair')
+  assert.equal(value.first.$, 'Table')
+  assert.equal(value.second.$, 'Buffer')
+  const record = build('S.Field', events, value.first, build('S.Field', code, value.second, tail))
+  return slot ? build('S.Pair', slot, record) : record
+}
+
+// Use different tables and nonconsecutive source ordinals. Swapping the
+// two updated tables would otherwise be invisible on an empty body.
+{
+  const events = build('S.Table', list([list([33n, 7n, 0n])]))
+  const locals = build('S.Table', list([list([126n])]))
+  const code = build('S.Buffer', list([32n]), list([33n, 7n]))
+  const slot = build('S.Word', 7n), updates = build('S.Pair', events, code)
+  const record = tail => build('S.Field', 8n, events, build('S.Field', 2n, code, tail))
+  assert.deepStrictEqual(emissionAnswer(updates, [8, 2]), record(build('S.EmptyRecord')))
+  const allocated = build('S.Pair', build('S.Pair', slot, locals), updates)
+  assert.deepStrictEqual(emissionAnswer(allocated, [8, 2, 0]),
+    build('S.Pair', slot, record(build('S.Field', 0n, locals, build('S.EmptyRecord')))))
+}
+
+// A one-field writer can return its table or buffer directly. Known calls
+// read updates by source ordinal, even when there is only one. For an
+// append the new row index stays outside the record.
+function fieldAnswer(records, value) {
+  assert.equal(records.length, 1)
+  const { fields } = records[0]
+  assert.equal(fields.length, 1)
+  return build('S.Field', BigInt(fields[0].ordinal), value, build('S.EmptyRecord'))
+}
+
+function knownAnswer(callee, value) {
+  if (callee.eventFields) return emissionAnswer(value, callee.eventFields)
+  if (/^W\.field_pairs\(/.test(callee.call)) {
+    assert.equal(value.$, 'Buffer')
+    return fieldAnswer(callee.records, value)
+  }
+  if (value.$ === 'Table') return fieldAnswer(callee.records, value)
+  if (value.$ === 'Pair' && value.second.$ === 'Table') {
+    assert(['Word', 'Bit'].includes(value.first.$))
+    return build('S.Pair', value.first, fieldAnswer(callee.records, value.second))
+  }
+  return value
 }
 
 class Unanswered extends Error {}
@@ -896,26 +1010,11 @@ class Unanswered extends Error {}
  * The engine runs the callee's real code, so this compares the two together. */
 function answersOf(callee) {
   return { $: 'EmptyRecord', ask(given) {
-    const env = { ...callee.env, m: 1n << 64n }, values = flat(given)
-    // The code gets the address of a record, but its answer doesn't depend on that.
-    for (const [name, type] of callee.params) env[name] = type === 'S.Atom' ? callee.known[name] : /^p\d+$/.test(name) ? values.shift() : 65536n
-    assert.equal(values.length, 0, `arguments of ${callee.name}`)
+    const env = argumentsOf(callee, given)
     env.inputs = evaluate(callee.inputs, env)
     const answer = evaluate(callee.run, env)
     if (answer.$ === 'Fault') throw new Unanswered(callee.name)
-    // W.emit returns an event table and a byte buffer as a pair. A
-    // Known call selects the two updated fields by their source ordinals.
-    // Leaving the pair here would silently select two empty defaults.
-    if (/^W\.emit\(/.test(callee.call) && callee.eventFields) {
-      const [events, code] = callee.eventFields.map(BigInt)
-      const { first, second } = answer.value
-      assert.equal(answer.value.$, 'Pair')
-      assert.equal(first.$, 'Table')
-      assert.equal(second.$, 'Buffer')
-      assert.notEqual(events, code)
-      return build('S.Field', events, first, build('S.Field', code, second, build('S.EmptyRecord')))
-    }
-    return answer.value
+    return knownAnswer(callee, answer.value)
   } }
 }
 
@@ -1014,6 +1113,17 @@ const attempt = (f, action) => {
 let own = functions('functions.jsonl').filter(mine).flatMap(f => attempt(f, () => prepare(f)))
 for (let i = 0; i < 4 * same; i++) for (const f of own) if (!unknown[f.name]) attempt(f, () => record(compare(f, f.env, f.linked, '')))
 own = own.filter(f => !unknown[f.name])
+for (const f of own) if (EMPTY_REHASH.has(f.name)) {
+  const env = { ...f.env, ...EMPTY_REHASH.get(f.name) }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', `${f.name} must rebuild the empty table`)
+}
+// operation_return appends a node and then links it to a child and to
+// its parent. Both append_child calls must see the previous table update.
+for (const f of own) if (f.name === 'operation_return') {
+  const node = kind => list([kind, 0n, 0n, 0n, ...Array(10).fill(0xffffffffn)])
+  const env = { ...f.env, p0: list([node(38n), node(17n)]), p1: 0n, p2: 1n, p3: 33n }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', 'operation_return must link both nodes')
+}
 const silent = own.filter(f => !answered.has(f.name)).map(f => f.name)
 if (own.length > 50) {
   const seen = new Set()

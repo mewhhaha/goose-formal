@@ -10,7 +10,7 @@ import subprocess
 
 from . import reference, slots
 from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, array_pair, by_value, called_queries, element_bytes, holds_variables, leaves,
-                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
+                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places, read_through,
                       projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_and_vector, slice_tables, slices_unchanged, vector_caller, vector_probe,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
@@ -294,8 +294,9 @@ def audit_known_code(kernel, capture, entry):
     """Rebuild the term that stands for the body of such a function in the compiled code."""
     matches = [fn for fn in capture["functions"][1:] if describe(fn) == {k: entry[k] for k in ("name", "parameters", "results")}]
     needs = entry["known"]
-    if (len(matches) != 1 or "known" not in matches[0] or set(needs) - {"views", "restocked"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
-            or needs.get("restocked", True) is not True
+    if (len(matches) != 1 or "known" not in matches[0]
+            or set(needs) - {"views", "restocked", "work_list"} != {"offsets", "keys", "rows", "room", "stack", "channels"}
+            or needs.get("restocked", True) is not True or needs.get("work_list", True) is not True
             or not len(needs["offsets"]) == len(needs["keys"]) == len(needs["rows"])):
         raise ValueError("invalid binding of a function with its own proof")
     fn, = matches
@@ -724,6 +725,24 @@ def recursive_edge(code, index, arity, marks=False):
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
 
 
+def audit_call_arities(module, target, callees):
+    """Check how many stack arguments each linked call consumes."""
+    # A callee can read the caller's module variables without receiving a
+    # pointer to them. For these callers count physical parameters in the
+    # binary, independently of the source projection used by the decoder.
+    parsed = layout(module) if target.get("variable_step") and target["calls"] else None
+    main = target["function_index"]
+    for i, arity in target["calls"]:
+        own = target.get("recursive") or "entered" in target and i == target["helper"]
+        bound = target if own and i == main else callees.get(i)
+        if bound is None or type(arity) is not int:
+            raise ValueError("missing Wasm callee or wrong arity")
+        count = (len(parsed.body(i)[1][0]) if parsed else
+                 len(bound["parameters"]) + int(bound.get("result_abi") == "indirect"))
+        if arity != count:
+            raise ValueError("missing Wasm callee or wrong arity")
+
+
 def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None, empty_limit=None):
     callees = {}
     for entry in target["callees"]:
@@ -809,11 +828,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("Wasm back-reference differs from the original function")
+    audit_call_arities(module, target, callees)
     for i, arity in target["calls"]:
-        bound = target if (recursive or "entered" in target and i == target["helper"]) and i == main else callees.get(i)
-        if (bound is None or type(arity) is not int or len(bound["parameters"]) +
-                int(bound.get("result_abi") == "indirect") != arity):
-            raise ValueError("missing Wasm callee or wrong arity")
         # Older archives bound a single natural below 256. New ones
         # bind both digits directly, independently of the decoder.
         if target.get("index_encoding") == "uleb2":
@@ -2597,7 +2613,7 @@ def projected_fields(capture, record, stored=None):
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
-    reading = only_reads(capture["functions"])
+    reading = read_through(capture["functions"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0] and not reading:
         raise ValueError("unsupported tables of embedded records")
     referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])
@@ -3271,7 +3287,13 @@ def procedure_call(slots, m, signature, wasm, limits=None):
     run = "run__procedure"
     if limits is not None:
         if records[written].get("variables"):
-            raise ValueError("loops beside module variables")
+            if len(records) != 1 or not signature["emission"].get("steps") or "joined" in signature["emission"]:
+                raise ValueError("expected one written module record beside a loop")
+            # Reconstruct the receiver and the copied code separately.
+            copies = f"(Wasm_3a_with__trips Target_3a_code{''.join(' +' + term for term in limits)})"
+            return (f"(Wasm_3a_procedure__looped +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} "
+                    f"(Wasm_3a_module__record {slots}) +x{m} +Target_3a_plan +{keys} {free_bytes(wasm)} "
+                    f"+{nat(wasm['procedure']['stack'], 8191)} {copies})")
         run = f"run__looped +{nat(signature.get('written', 0))}"
     elif records[written].get("variables"):
         run = "run__module"

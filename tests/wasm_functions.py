@@ -155,8 +155,9 @@ def decoded_functions(cli, source, requests, folder, partial=False):
         answers = re.findall(r"(\w+): S\.Atom", found["inputs"][0])
         run = re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1]
         event_fields = None
-        if run.startswith("W.emit(") and not capture.emission["allocates"]:
-            event_fields = [capture.emission[k] for k in ("events", "code")]
+        if run.startswith("W.emit("):
+            keys = ("events", "code", "locals") if capture.emission["allocates"] else ("events", "code")
+            event_fields = [capture.emission[k] for k in keys]
         return dict(name=entry["function"], run=run, eventFields=event_fields,
                     params=found["inputs"][0], inputs=found["inputs"][1], records=records,
                     ownerBytes=(capture.writer or {}).get("growth_field", {}).get("bytes", 0),
@@ -309,9 +310,10 @@ def report(kind, results, silent_share):
     unknown = [entry for r in results for entry in r["unknown"].items()]
     for name, why in unknown:
         print(f"NOT COMPARED {name}: {why}")
-    # Keep the frame queries, token walk, whole-row returns and known event writer covered.
+    # Keep the frame queries, token walk, whole-row returns, known event writer and rehashes covered.
     covered = {"cc_root_component_size", "cc_frame_size", "life_fpw_field_ord",
-               "check_binding_at", "check_interval_at", "cg_emit_in_span"}
+               "check_binding_at", "check_interval_at", "cg_emit_in_span",
+               "life_reads_rehash", "life_list_rehash"}
     missing = {name for name, why in unknown} & covered
     assert not missing, f"lost interpreter input support for {sorted(missing)}"
     assert len(unknown) <= total["functions"] / 50, "teach tests/wasm_functions.mjs these new kinds of input"

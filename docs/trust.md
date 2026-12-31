@@ -153,6 +153,15 @@ quantified pointer to the machine inputs. This includes the actual
 address as one instance and avoids expanding a large unary numeral.
 A view can use only a binding with exactly the same address and length.
 
+The same check applies when a procedure initializes a private frame
+with `memory.copy`. For example, the inlined `wb_copy` in
+[`cg_message_bytes`](../examples/known/cg_message_bytes.json) copies four
+bytes from a data segment. The decoder records the three-group address
+and a positive length up to 48 immediately before the copy. The machine
+looks up both in the input views and checks the end of the destination
+against the frame size before writing. A missing view or a copy past the
+frame boundary traps.
+
 As with input tables, the bytes must still be present when the function
 runs. In particular these proofs assume that no earlier write changed the
 literal. They do not establish that invariant for the whole compiler.
@@ -653,6 +662,39 @@ compares the proof to the archive.
 Neither route adds top-level body credit. Unchecked callers still need to establish each callee's
 preconditions and storage assumptions.
 
+### Checking a read-only receiver
+
+The proof of [`ws_fn_is_eligible`](../examples/known/ws_fn_is_eligible.json)
+includes the checked body of an inline `library_node` instance. Its first
+parameter has type `const Program&` and its source declaration says
+`Program&`. [Capture](../trusted/capture.py) accepts this change for a
+non-exported inline callee with one leading record reference and scalar
+arguments and result. A non-inline query can use this spelling when it
+takes a signed 64-bit cursor in addition to the receiver, returns one
+signed 64-bit value and walks a single table of that receiver. The
+[`life_cycle_destination`](../examples/loops/life_cycle_destination.json)
+caller uses this rule for a specialization of `check_place_root`.
+
+In both cases the reader checks the origin's symbol and signature, the
+declaration and body tokens, the parameter list and both record
+annotations. The two reference types must agree except for their IDs
+and the read-only flag.
+
+The [source check](../trusted/syntax.py) uses the recorded spelling for
+that parameter in the declaration. It still compares the body with the
+checked instance. The input layout and Wasm call checks retain the
+read-only type. [Tests](../tests/node_origins.py) change the origin,
+receiver type, annotations and source declaration.
+
+At module replay, a generated predicate or cursor walk can use
+the conditional proof of its origin if it is a leaf. The checker
+rebuilds the entry from the archived contract with the instance's
+field and slot bindings. It compares the entry in the member and
+receipt, the generated guard, both quoted trees, the Wasm signature
+and the entire function body. It checks the source from the archive.
+The caller still has to prove the same entry condition. The transfer
+does not cover a return summary or add a new top-level proof.
+
 ### Reusing a scalar return
 
 [`cg_hoist_array_types_disjoint`](../examples/codegen/array-disjoint)
@@ -953,6 +995,17 @@ the source refuse one declared with `var`.
 A loop over `0..n`, with n a constant from 1 to 16, is captured trip by
 trip if its body only assigns to locals. [`float_bits`](../examples/floats/bits)
 uses both to return the bits of an f64 as an i64.
+
+### Large multipliers in signed products
+
+A large immediate on the right of a signed 64-bit product can arrive as
+a list of bits. The [source interpreter](../src/Semantics.bend) keeps
+that list compact until the other operand is known. A zero multiplicand
+always fits. For every other input, the same signed overflow test runs
+on the value of the bits. The [product law](../src/Product.bend)
+proves equality with an ordinary word operand for the overflow test,
+the checked product and the wrapping product. The refinement proof
+relates successful source results to their wrapping counterparts.
 
 ### Unsigned sums
 
@@ -1395,7 +1448,8 @@ A row can also belong to a record that the function only reads, next to the reco
 writes. The receipt already assumes that these records and the rows of their tables lie
 apart from everything that the function writes. So a loaded address of such a row keeps
 its values in all later parts, as the address of the record itself does, if it is
-the address where the row starts. Nothing can be stored through it.
+the address where the row starts. The code can copy the whole row into the frame.
+It cannot store through that address or pass it as the record itself.
 
 A store can also change an `i8` column of an old row, as in `retag` of the same
 example. The runner stores the value's low byte, and only into a column of
@@ -1510,14 +1564,32 @@ The theorem covers the projected fields of the rows. The runtime test compares
 the whole memory, including the answer byte of each row. This rebuild reads
 the original rows directly.
 
+The [read rehash proof](../examples/lifetimes/reads-rehash/PROOF.bend)
+assumes the input length is below `2^31`. It checks that the bucket
+count is a positive u32 and establishes the helper's positive-count
+condition at each call. The [result](../examples/lifetimes/reads-rehash/LAWS.bend)
+follows both tables from the initial fill. It preserves the previous
+bucket head in the current row before publishing its index.
+
+A loop can keep a borrow while it changes a different record. The row
+must come from a direct field of an unwritten parameter. Both readers
+also check for assignments to this row type in the function and its
+callees. For example, `check_has_format_hooks` scans `Program.symbols`
+while updating the checker. The [reader tests](../tests/read_rehash.py)
+cover both argument orders and reject a borrow from the written record.
+
 The [list table rebuild](../tests/list_rehash.mjs) doubles a size until it
 exceeds twice the next list count. It copies the old slots to an empty
 local array, clears the table, fills it and scans the copy. A collision
 starts a second loop that probes the new table. Each of the three source
 loops has a limit of one more than the number of input slots, independently
-of the count or the size of the new table. This is a partial agreement
-theorem. It gives no termination guarantee for arbitrary counts or full
-tables.
+of the count or the size of the new table. The
+[entry condition](../examples/lifetimes/list-rehash/conditions.json)
+bounds the count and the number of occupied rows separately. The
+[probe proof](../src/ListProbe.bend) checks at most one more slot than
+the number of rows already copied. It allows wraparound and a completely
+full result. The [result theorem](../examples/lifetimes/list-rehash/LAWS.bend)
+tracks the original count and the three fields of each copied row.
 
 Both readers require a single whole-table append into a fresh local and
 a single final scan of that local by value. The checked syntax includes
@@ -1550,11 +1622,14 @@ gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
 A row that was held in the frame before the loop stays readable in a round whose plan
-never opens the frame. In any other round it is unknown. A round whose plan copies a
-row to the frame may store it over the copy of the round before, so all addresses in
-that copy are ordinary addresses into the frame when the round starts, and no operand
-below the loop shows the copy. Too few copies, too few steps
-or a plan that doesn't fit the code fault.
+never opens the frame. In any other round the old contents are unknown. A round
+whose plan opens `Holding` through `Switch`, `Retain` or `Rebind` can overwrite
+the copy from the previous round. When that round starts, a local pointing inside
+the old copy becomes an ordinary frame address. No operand below the loop keeps
+the copy. In the [frame test](../tests/loop_turns.py), the same address reads
+one after the second write, even though the first write stored zero. A call
+can precede a write by the caller, but the callee uses its own frame.
+Too few copies, too few steps or a plan that doesn't fit the code fault.
 
 Each round of such a loop starts with the free bytes and the free rows that were there
 when the loop began. So the theorem assumes that room for every round, and it says
@@ -1575,8 +1650,10 @@ of a loop are copies of one body, so the stack that a callee needs is that of
 one round. This relies on the module being valid Wasm, which the proof run
 checks first. A limit that is too small faults. The limit of a loop over a slice
 in a callee is given by the checked function: the length of its own slice
-parameter, or of the text that the slice is part of. A wrong choice loses a
-proof and cannot make one, so the capture may take it from any call.
+parameter, or of the text that the slice is part of. A helper can also
+pass on a fixed text. In that case the limit counts the bytes of the
+decoded literal and one last test. A wrong choice loses a proof and
+cannot make one, so the capture may take it from any call.
 
 The part `Reading` holds the record while nothing in it is written. The
 frame can then keep a copy of one row, as `for d in rows` makes it. A store to
@@ -1790,6 +1867,13 @@ use of the frame row, and the length of the table stays. The
 independent page model, and change the source, the evidence and the
 compiled code.
 
+A loop can open the stack frame in one part of the execution plan
+and write the row in a later part. For [`parse_rewind`](contracts.md#rewinding-parser-nodes),
+`W.live_top` reads the existing 64-byte frame size from the row writer
+inside `Linking`. The usual frame bounds still apply to the individual
+stores and the copy. [Offset tests](../tests/rewind.py) exercise both
+48-byte and 64-byte allocations, including a pointer just beyond the end.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -1861,6 +1945,24 @@ variable by reference beside the record. A caller from outside has to keep its r
 memory, as for several records. The receipt names each variable with its address and lists this assumption when
 the function writes anything and also takes a record.
 
+A loop can scan a module table before appending to it. For a procedure
+with just the written module record, the run starts `W.procedure_looped`
+with `W.module_record` of the input locals and the same `W.with_trips`
+copies as for an explicit receiver. The kernel reconstructs both terms.
+In `cg_ws_push_ext_line`, local zero holds the token. All three arguments
+enter the source model as 32-bit words. Both runs allow one visit per
+input row plus the final test. Only a miss reaches the append.
+
+The optimized call requires the exclusive 24-byte header at address
+24444, the 12-byte rows, arena metadata and 48 bytes of writable scratch
+to be pairwise disjoint. The cursor starts at the end of the rows, with
+12 writable bytes before the control block, separate from all live data
+and scratch. The rows and the reservation must fit in current memory,
+so even the largest byte offset fits in u32. The length must have room
+to increase by one without u32 overflow, and global 11 must be zero.
+The receipt reserves the row even on a hit. It covers neither
+relocation nor failure to allocate space.
+
 `clear()` empties a growing array of the written record, also one whose header lies inside the record. The code
 stores the length zero and then moves the cursor of the arena back to the start of the array. The plan part
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
@@ -1931,6 +2033,25 @@ a positive activity and a clear dirty flag, a missing mark grows the table to
 the cell count. The update stores the activity at that cell and preserves
 every other existing mark. Both proofs use the same
 [growth and store lemmas](../src/ReadMarks.bend).
+
+[`life_par_vis_mark`](../examples/lifetimes/visit-page) accepts an empty
+directory and generation table. The [entry condition](../examples/lifetimes/visit-page/conditions.json)
+checks the signed additions and u32 lengths for each required enlargement.
+A missing key grows the directory to the chunk number plus 64 and fills
+the gap with signed i32 minus one. For a negative key, the old generation
+length must fit a signed i32. It becomes the base of a new page of 1,024 zeroes.
+An existing page needs only the requested slot to be in bounds.
+
+The [proof](../examples/lifetimes/visit-page/PROOF.bend) gives the Boolean
+answer and both tables in full. An equal generation returns false and keeps
+any allocations already made. A different generation stores the current
+value and returns true. The [tests](../tests/page_marks.py) include both ends
+of a page, a negative key and a first visit with generation zero.
+The [writer test](../tests/step_writers.mjs) covers growth by at least 64
+keys and by 1,024 generation slots. Both exceed the 60 spare rows in the
+[generic comparison](../tests/wasm_functions.mjs).
+Ten changes to the optimized code must fail both the proof check and
+the comparison of its return and tables with the source.
 
 [`life_bump_gval_cell`](../examples/lifetimes/bump-gval-cell) leaves the record
 unchanged during discovery and for a negative cell. Otherwise the global
@@ -2130,6 +2251,28 @@ store in this order. This form has no raw branches. The audit infers the
 form from the number of raw quotes and rejects another claim, and
 `checkReceiver` compares the cursor with the end of the rows.
 
+[`life_set_refs`](../examples/lifetimes/set-refs.json) combines this
+arena push with updates to two existing tables. The call can change the
+reference count and dirty flag in `cells`, the parameter version in
+`frames`, the dirty list, three counters and the current observer's
+dirty flag. The agreement theorem compares the complete projected
+record. The entry and call proofs establish definedness under the
+[source conditions](contracts.md#updating-a-cells-reference-count).
+The caller still supplies a disjoint arena with room for one i32.
+The [memory tests](../tests/pair_writes.mjs) compare all bytes, including
+the untouched rows, and reject a stale cursor, a full arena and overlapping
+cell and key storage.
+
+For this update, reducing the entire `W.run` at once exhausts the
+kernel's fuel. The [proof generator](../proof_stages.py) proposes
+machine states at the ends of blocks. The section lemmas use
+[`CodeSplit`](../src/CodeSplit.bend) to run parts of the quotation with
+a variable tail. Each join supplies the actual tail and checks both
+the reconstructed section and its continuation against the quotation.
+Branches keep their separate states, including the locals, stack and
+modified record.
+The final theorem still compares `W.run` with `G.eval` on all inputs.
+
 #### Tables of an embedded record
 
 [`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in
@@ -2296,6 +2439,14 @@ old binding before any later access. Early returns keep the receiver
 current at that point. A direct return of the call forwards both
 values. A scalar-only `returns` contract cannot stand in for this
 state change.
+
+For a nested Wasm call, `procedure_result` pairs the returned scalar with
+the borrowed fields. `land_whole` restores those fields at their original
+offsets and pushes the scalar above the caller's remaining operands.
+An i64 becomes a `Long`. A Boolean becomes a `Flag`, as in the short-circuit
+call from `cc_bounded_relative_image` to `cc_flat_relative_image`.
+Either Boolean can accompany updates to the type table. A fault or a
+pair containing an unsupported scalar still fails the call.
 
 The [table examples](../examples/table_roles) also cover a loop in a
 callee. For `visit_from`, the cursor follows `nodes` and a hit revises
@@ -2593,10 +2744,12 @@ bounds check. It closes both rejecting paths and identifies the state
 entering the memo read. The memo proof covers all three matching
 nonzero codes for in-range keys. It checks the tag, bits 6 and 7,
 and the complete unchanged record. A miss preserves the receiver
-and key through the start of the size guard.
-The source proofs follow a false guard to the final write, including
-the rows returned by the recursive size query. One complete linked
-Wasm miss proof covers a break before the reference queries.
+and key through the start of the size guard. The miss proof follows
+the actual kind and size tests. Size writes remain visible both at
+the declaration load and on a negative reply. The caller initializes
+the loop cursor and flags, preserves traps and runs the final setter
+on the revised rows after a successful exit. The proof checks that
+a rejecting break overrides any earlier true relative flag.
 
 The source proof compares the captured code with the lowered model
 under exact evaluation on all inputs. It also compares the captured
@@ -2606,8 +2759,24 @@ successful reply of the checked rule, which tests the frame graph
 before the call. The binding test regenerates
 the frame example's nested contracts for the flat capture and checks
 their compiled definitions. Each selected reference query uses the
-rows returned by its predecessor. The source proofs leave general
-linked Wasm execution on a miss open.
+rows returned by its predecessor. The caller proof discharges
+each reached visit with the linked queries. The execution theorem
+compares the complete Wasm with wrapping source evaluation for all
+inputs, including faults. The compiled law preserves every successful
+exact model result. A separate theorem constructs such a result from
+an input check for the reached queries and links. The kernel checks
+that condition against the independent rule. It has no generated
+contract in the compiler plan yet.
+
+The test elaborates the source, loop and caller separately. It
+rejects unequal declarations under a shared name before combining
+the three proofs. The final BendTT run checks all the declarations
+and applies the caller to the actual source, loop and miss proofs
+with both captured frame bodies. The test checks the generated law
+signatures, nested frame contracts and interpreter profiles. It
+compares executable terms against both byte proofs and checks that
+the result theorem uses the linked queries. The input guard never
+consults the caller result, as the test checks separately.
 
 ### Callers of a recursive query
 
@@ -2771,10 +2940,20 @@ the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
 number that the call returned.
 
-Records by value, module variables read as a record, work lists, intrinsics
-and functions with several results have no such form yet. The function must
-also keep a compiled call: one that the compiler copied into its caller is
-refused. [known_calls.py](../tests/known_calls.py) proves small examples and
+The [type flag query](../examples/lists/flags) can use a separate proof
+whose helper has a private work list. All functions in that proof must
+be read-only Boolean loops over the same const record reference and an
+`i64`. Only one helper may hold a list of `i64`, and none of these
+functions may depend on further replies or module variables. The list
+never crosses the call boundary. The caller's receipt retains the free
+channel and push-space assumption, even through further calls. The
+module check rejects a missing requirement. Reading an embedded table
+beside a reply is allowed only for a const predicate with no effects
+or module flags.
+
+Records by value, module variables read as a record, intrinsics and
+functions with several results have no such form yet. The compiler
+must keep the call. A body copied into its caller is refused. [known_calls.py](../tests/known_calls.py) proves small examples and
 tries forged receipts, and [wasm_functions.py](../tests/wasm_functions.py)
 runs callers in an engine together with the real code of these functions.
 
@@ -2806,14 +2985,13 @@ limit that is too small only loses the proof. Without it, nothing shows that
 the limit is large enough: `while xs[i & 0] > i { i += 1; }` can need more
 rounds than its limit allows, and then the theorem is empty for that input.
 So the claim is that the code gives every answer that the source reaches
-within its loop limits. For the listed functions the limits were read by
-hand. Each of their own loops counts through a slice or a table, or goes from one index
-of the table that sets the limit to a next one that only the current index
-decides, so a loop that passes its limit never ends.
-In `location_token` each round of a binary search leaves at least one row
-fewer between its two ends, so the number of rows is enough.
-In `life_nearest_recursive_slow` the second loop follows the same chain as the
-first and changes other columns of its rows, so the chain stays the same.
+within its loop limits. Exhaustion alone says nothing about whether an
+unbounded execution would terminate. For example, the
+[three-row path comparison](../tests/paired_paths.py) has two cursors
+that each advance twice through the same chain of wrappers. The four
+rounds available for three rows run out just before comparing the two
+names. The [full proof of that walk](contracts.md#comparing-two-node-paths)
+requires its guard to finish within the limit.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.
@@ -2928,8 +3106,7 @@ has one, [`proof_guards.py`](../proof_guards.py) proves that each call
 meets the condition. It writes a value that asks only those conditions, in
 the order of the evaluation, and shows that the caller's condition gives
 an answer to all of them. Then the checked program and the source program
-agree, with the result of each loop as a variable. A call with a condition
-inside a loop still needs a manual proof. The plan proves
+agree, with the result of each loop as a variable. The plan proves
 [`cg_slot_at`](../examples/loops/cg_slot_at.json) this way.
 
 The limits of a callee's loops are taken before the caller's first round. If
@@ -2937,6 +3114,24 @@ the callee loops over a part of a text, that part can be longer in a later
 round. So when the first call also passes a text parameter of the checked
 function, as in `same_bytes(part, name)`, the length of that parameter is the
 limit. After a test that both have the same length, it fits every round.
+
+A comparison such as `same_bytes(part, "GP_COMPILER_PARALLEL_MARKER")`
+can take its bound from the second argument when that argument is a
+plain ASCII literal. The reader checks the slice types, token and
+single-loop shape. It counts the literal's bytes plus one final test
+in the machine plan and uses the literal slot for the source loop.
+The extracted program still reads the actual slice. The proofs
+check that the two computations agree and that the entry condition
+suffices to finish the scan.
+
+In [the format hook search](../examples/loops/check_has_format_hooks.json),
+`token_is` receives `"format"` inside the loop and forwards it to
+`same_bytes`. The generator proves the call condition at each eligible row
+by induction on the symbol scan. It keeps the inner loop count variable
+when proving agreement, then instantiates it with seven rounds. For
+totality it uses the checked end of the token and the length comparison
+to prove that each of the six byte reads is in bounds. The kernel checks
+both the count substitution and the byte bounds.
 
 The position in an element loop is an ordinary `i64` sum. In a function with
 such loops the Wasm rules don't take a sum for a position in the text of the

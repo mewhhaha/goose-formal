@@ -122,6 +122,7 @@ class PartialProofs(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(check, "SELFHOST", Path(tmp), create=True),
               patch.object(check, "batch", batch), patch.object(check, "run") as node,
               patch("read_rehash.check") as rehash, patch("list_rehash.check") as rebuild,
+              patch("format_hooks.check") as hooks,
               patch("counting_rows.check") as counted, patch("fresh_remove.check") as fresh,
               patch("known_calls.writers") as forged, patch.object(check, "print", create=True)):
             work = Path(tmp)
@@ -137,13 +138,25 @@ class PartialProofs(unittest.TestCase):
                 pending.extend(new)
                 expected.update(new)
             self.assertCountEqual(dependencies, expected - own.keys())
-            rehash.assert_called_once_with(work / "life_reads_rehash")
-            rebuild.assert_called_once_with(work / "life_list_rehash")
+            rehash.assert_not_called()
+            rebuild.assert_not_called()
+            hooks.assert_not_called()
             counted.assert_not_called()
             fresh.assert_not_called()
             self.assertCountEqual([call.args for call in node.call_args_list],
                                   [("node", check.ROOT / "tests/wasm.mjs", work / name) for name in own])
             forged.assert_not_called()
+
+    def test_format_hooks_use_full_plan(self):
+        name = "check_has_format_hooks"
+        row = self.compiler[name]
+        self.assertTrue(row["auto"] and row["contracts"])
+        self.assertNotIn("partial", row)
+        folder = Path(name)
+        with patch("format_hooks.check") as hooks, patch.object(check, "run") as node:
+            check.compiler_runtime(name, folder)
+            hooks.assert_called_once_with(folder)
+            node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
 
     def test_counting_rows_use_full_plan(self):
         for name in ("check_binding_at", "check_interval_at"):
@@ -155,6 +168,19 @@ class PartialProofs(unittest.TestCase):
                 folder = Path(name)
                 check.compiler_runtime(name, folder)
                 counted.assert_called_once_with(folder)
+                node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
+
+    def test_rehash_uses_full_plan(self):
+        cases = [("life_reads_rehash", "read_rehash.check"),
+                 ("life_list_rehash", "list_rehash.check")]
+        for name, function in cases:
+            with self.subTest(name=name), patch(function) as rebuilt, patch.object(check, "run") as node:
+                row = self.compiler[name]
+                self.assertTrue(row["proofs"] and row["contracts"])
+                self.assertNotIn("partial", row)
+                folder = Path(name)
+                check.compiler_runtime(name, folder)
+                rebuilt.assert_called_once_with(folder)
                 node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
 
     def test_compaction_uses_full_plan(self):

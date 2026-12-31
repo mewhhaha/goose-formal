@@ -1,0 +1,17 @@
+[
+  {
+    "function": "life_list_rehash",
+    "requires": ["&&",
+      ["<", ["+", 1, ["field", "l", "list_count"]], 1073741824],
+      ["&&",
+        ["<", ["len", ["field", "l", "list_slots"]], 4294967296],
+        ["&&",
+          ["<=", ["field", "l", "list_count"], ["len", ["field", "l", "list_slots"]]],
+          ["||",
+            ["<=", ["len", ["field", "l", "list_slots"]],
+              ["+", ["negatives", ["field", "l", "list_slots"], "set"], 1024]],
+            ["<=", ["len", ["field", "l", "list_slots"]],
+              ["+", ["negatives", ["field", "l", "list_slots"], "set"],
+                ["+", ["+", 1, ["field", "l", "list_count"]], ["+", 1, ["field", "l", "list_count"]]]]]]]]]
+  }
+]

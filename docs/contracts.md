@@ -164,6 +164,31 @@ local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
 and the model then carries on from the word that the callee left there.
 Both extractors accept this only in a `let` with two results.
 
+[`cc_compiler_parallel_used`](../examples/loops/cc_compiler_parallel_used.json)
+looks for a global symbol named `GP_COMPILER_PARALLEL_MARKER`.
+It skips nonglobal symbols and missing token indices. The entry
+condition checks every eligible token, including those after an
+earlier match. Only a token whose 32-bit width is 27 needs a readable
+span of text. The comparison may stop on the first different byte.
+Its loop has room for all 27 bytes and a final test, even when the
+first symbol has a shorter name.
+
+[`cc_parse_helper_id`](../examples/loops/helper-id/conditions.json)
+reads a decimal helper number from `buf[at..to]`. An empty or reversed
+range returns −1 before reading any byte. Otherwise the proof requires
+`0 ≤ at < to ≤ buf.len` and a signed limit below 2⁵⁹. A nonpositive
+limit is allowed. The loop consumes every digit but updates the number
+only while it is below the limit. Each update therefore fits in a
+signed 64-bit word, even if the decimal run is arbitrarily long.
+
+The result must be strictly below the limit. A following ASCII letter
+or underscore inside the range also makes the reader return −1.
+The [proof](../examples/loops/helper-id/PROOF.bend) keeps the cursor
+within the slice. The accumulator is a number and can exceed the
+length of the slice, as it does on the one-byte input `9`.
+The machine proof uses both bounds on the digit before replacing
+its masked 32-bit subtraction with the source byte subtraction.
+
 `cache_parse_uint` walks the position across the text in a loop. The
 loop must be bounded by `pos < text.len`. The model gives it one trip
 per byte plus one, and running out of trips is a fault, so the proof has
@@ -321,6 +346,22 @@ that observes only an array length cannot mention its elements in a
 contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
 follows an integer lookup into a record array and allows a missing row.
 
+[Encoding a lifetime root](../examples/integer_slices/encode-root.json)
+looks in an integer table before searching a slice. Zero maps to itself.
+For another nonnegative root, a nonnegative source in the table takes
+precedence over every entry in the slice. Otherwise the first matching
+index `i` gives `-2 - i`, with `-1000000000` for no match. The condition
+only checks the slice on the search path. It requires the length to fit
+a signed word and the subtraction to fit a signed i32 at every index.
+This is sufficient even when the first match is at the end of the slice.
+
+The model keeps the exponent in `-2` symbolic until the slice length is
+known. Both branches of `initial_power` return the given exponent. Before
+evaluating the loop, the proof checks that inserting this identity leaves
+the source tree, the entry condition and the Wasm instructions unchanged.
+This avoids expanding a 64-bit negative constant into a unary number
+while checking the first iteration.
+
 ## Check ordered output
 
 [announce.goose](../examples/output/announce.goose) writes its argument
@@ -428,6 +469,134 @@ lengths and the id below 2³⁰, since an entry has 32 bits. For a direct entry
 it says that the entry names an existing row. For a negative id it says that
 the hash table is empty or satisfies the condition of `node_extra_slot`, and
 that a rebuild finds a free slot for every row with a negative node.
+
+### Read the extra row of a known node
+
+[`check_names_storage`](../examples/known/check_names_storage.json) can
+reject a negative pool or node before any lookup. For a pool without a
+component owner, its entry condition follows the same left links as
+`check_place_root`. Otherwise it checks the entry to
+`check_resolve_component`, including the token views that can be used
+in a name comparison. The resolver can replace the symbol table. The
+condition requires the pool to exist in that new table only when a
+successful resolution reaches a member. The member's left child must be
+readable only when its symbol matches the new component.
+
+[`cg_index_add_scaled`](../examples/known/cg_index_add_scaled.json) and
+[`cg_publish_header`](../examples/known/cg_publish_header.json) need a slot
+and a byte count that fit the signed 32-bit event fields only when they
+read a local. No header read occurs if publication is disabled or the
+helper is absent.
+
+[`cg_sp_resolve_params`](../examples/known/cg_sp_resolve_params.json)
+checks the byte count again before each get and set, on the function
+returned by the preceding call. An unchecked call or a missing resolver
+leaves both parameters untouched.
+[`cg_resolve_location`](../examples/known/cg_resolve_location.json)
+similarly checks the resolver's result before saving a local. A missing
+resolver returns the original slot without reading it.
+[`cg_temporary`](../examples/known/cg_temporary.json) checks the selected
+type and the space it occupies, then threads the current frame and byte
+buffer through the address and save calls. The saved slot includes the
+parameters and the existing locals.
+
+[`cg_wire_add_i64`](../examples/known/cg_wire_add_i64.json) checks the
+length used by `cg_set` after the get, the constant and the add opcode.
+Small constants append two bytes directly. Larger ones take the buffer
+returned by `wb_signed_op` before the add.
+[`wB_slice_repoint`](../examples/known/wB_slice_repoint.json) reads the
+pointer first in wide mode. In narrow mode it checks the byte count
+after the signed mask and the bitwise-and opcode.
+
+[`cg_message_bytes`](../examples/known/cg_message_bytes.json) reads the
+cursor, data and length slots. The inlined `wb_copy` appends the four
+bytes of the memory copy instruction. Two more reads use the buffer
+with that prefix. Finally `cg_set` checks the current length after the
+addition opcode, which depends on the address width.
+
+[`cg_sp_call_fix`](../examples/known/cg_sp_call_fix.json) checks each slot
+and the current code length just before each `cg_get`. A missing
+previous span (`was == -1`) emits zero. Other negative values of
+`was` emit the largest signed 64-bit integer. Any negative `now` emits
+zero. Only the checked call needs the location slot.
+
+[`cg_sroa_has_padding`](../examples/known/cg_sroa_has_padding.json),
+[`cg_record_prefix`](../examples/known/cg_record_prefix.json) and
+[`cg_byte_record_bound`](../examples/known/cg_byte_record_bound.json)
+follow links starting at the type's first field. Each guard checks the
+next addition against the running signed total before advancing the
+field cursor. The padding search can stop at the first padded field,
+even if the remaining links cycle. The prefix stops before the tail and
+does not read it. The byte bound uses ten bytes for an encoded scalar
+and returns at least one. Both size sums use the wide offset condition
+below only on padding fields with the sentinel. Ordinary fields use
+`cg_size` with the current width flag when a size is needed.
+
+[`node_layout_aux`](../examples/known/node_layout_aux.json) returns
+the signed offset directly unless it is −2³¹. Even a negative ID needs
+no table in that case. The sentinel selects a wide offset. For that
+case the condition uses the direct entry installed by
+`set_node_layout_aux`, with a nonnegative ID and a positive one-based
+index into the extra rows. The subtraction must be defined as an i32.
+The guarded call proof shows that this path needs no hash lookup.
+
+[`cg_inline_argument`](../examples/known/cg_inline_argument.json) and
+[`cg_callback_expression`](../examples/known/cg_callback_expression.json)
+inspect the origin only on the matching node kind. If the extra flag is
+absent the helper returns the i32 sentinel −1. A negative origin skips
+the second read. On a call, the callback test instead follows a symbol
+only when it is present, and looks up its node only for a non-builtin
+function.
+
+[`cg_named_result`](../examples/known/cg_named_result.json) and
+[`cc_has_capture`](../examples/known/cc_has_capture.json) start a chain
+at the corresponding field of the extra row. A negative link terminates
+the walk. Each visited binding must be a node. A matching ordinal or
+symbol stops the walk before the next link is read. A cycle with no
+match exhausts the bound and does not satisfy the condition.
+
+[`cc_inline_argument`](../examples/known/cc_inline_argument.json) can
+check the node itself or walk a list of bindings. Its condition checks
+each link and each required direct lookup along the list. The code can
+return false earlier if the origin of a binding is missing or is not a
+parameter. In that case the proof allows either outcome of the remaining
+entry checks, since neither can change the result.
+
+[`thread_queue_declaration`](../examples/known/thread_queue_declaration.json)
+walks origins while the two node kinds agree. A negative declaration
+needs no node. A missing flag, a negative origin or a change of kind
+ends the walk. In that last case the proof checks the origin's kind
+but needs no extra row for it. A cycle of matching kinds fails the
+bounded walk. The C wrapper
+[`cc_queue_declaration`](../examples/known/cc_queue_declaration.json)
+uses the same condition for its entry and the delegated call.
+
+[`ws_fn_is_eligible`](../examples/known/ws_fn_is_eligible.json) checks
+one node before scanning the checker's specializations. An out-of-range
+node number returns false. A node of another kind, a missing body or a
+negative symbol also needs no further checks. For a function with a body
+and a nonnegative symbol, the entry condition requires a valid symbol,
+the [library lookup condition](../examples/loops/library_node.json),
+the direct lookup below if the extra flag is set, and a specialization
+count that fits a nonnegative signed i64. This applies even when the
+flags, owner, library or origin would rule the function out before the
+scan. The scan rejects the function on the first specialization whose
+original node matches it.
+
+The [inlined instance](trust.md#checking-a-read-only-receiver) of
+`library_node` takes a read-only `const Program&` even though its
+declaration says `Program&`.
+
+When a lookup needs an extra row, these proofs require a positive
+one-based direct entry pointing inside `node_extras`. The compiler can
+also search `node_extra_slots` on a miss. The direct entry keeps that
+fallback unreachable, even if the slot table is empty.
+
+The call proof also checks the entry of each inlined accessor. For
+`node_origin`, `node_named_results` and `node_captures` this includes
+paths that can use the hash table. The caller proves the applicable
+branch on each visit. When the repeat test depends on an origin, its
+earlier comparison still applies after the accessor check.
 
 ### Beside a record update
 
@@ -609,6 +778,55 @@ of exactly that many sign-extended `next` links. The final cursor needs
 no successor. Repeats are allowed. This Boolean expression expands to
 ordinary guarded reads and a bounded `G.Walk`. The caller supplies no
 loop body, fuel or expected result.
+
+[Checking a cached slice of symbols](../examples/lifetimes/decode-symbols.json)
+takes two walks. `life_watch_can_decode_lsyms` returns false for a negative
+function index or one outside `watch_fn_sym_base`. Otherwise it also reads
+`watch_fn_sym_count`, even when the base is negative. A negative base or
+a count mismatch stops the check before either walk.
+
+The first walk counts formal parameters, starting at the function node's
+`first` and following `next` to a negative index. Each reached row must
+exist. A cycle exhausts the bound supplied by the nodes table. The second
+walk checks up to `count` cells from `first` in the encoded slice. A
+nonnegative code indexes `p.symbols`. A code from −999999 to −1 denotes
+local index `-1 - code`. Smaller codes denote formal index
+`-1000000 - code`. Each index must be below its corresponding count for
+the check to succeed.
+
+The condition guards each reached read and signed addition or subtraction.
+The first invalid code returns false immediately, so no later row in that
+slice needs to exist. The [examples](../tests/decode_symbols.py) include a
+one-cell slice with the maximum signed i64 count and an invalid first code.
+
+The checked source subtracts `1000000` from zero. The machine uses the
+negative constant directly. To avoid expanding a 64-bit word into unary
+during loop conversion, `initial_magnitude` keeps the low seven bits
+symbolic until the length of `enc` is known. Both branches return those
+bits unchanged. The proof checks the identity on the source tree, the
+condition and the Wasm instructions. It then checks that the two literal
+magnitudes add to `2^64` and that the subtraction yields the Wasm word.
+
+[Ordering functions in a lifetime island](../examples/lifetimes/compare-functions.json)
+starts by comparing unsigned hashes. The last two arguments to
+`life_isl_cmp_fn` select positions in the input slices. A difference in
+`local_h0` decides the order before the first read of `local_h1`. Unequal
+hashes in either slice avoid all reads of `isl_fns` and the program tables.
+The proof that the precondition can hold uses `local_h0 = [0, 1]`, positions
+1 and 0, and empty slices and tables for all remaining inputs.
+
+On a tie, both node indices must be valid. Each nonnegative node symbol
+needs a row in `p.symbols`, even when the other symbol is negative. A
+negative symbol or name token denotes a missing name. Missing names sort
+first, and a comparison with one skips both token rows.
+
+With two names, both token rows must exist and both signed i32 differences
+`end - start` must fit before widening to i64. The comparator scans up to
+the smaller length, skipping the scan when that length is nonpositive.
+Only reached text offsets need to be valid. The first different byte decides
+the result, so the [cases](../tests/island_compare.py) include a read past
+the end that is avoided on unequal bytes but faults on equal bytes.
+On equal prefixes the signed lengths decide the order.
 
 A table cell can supply the index of a later lookup. For instance, the
 [C code generator](../examples/tables/pool-mode) reads a symbol to get
@@ -1450,6 +1668,45 @@ the caller compares the signed answer with 4096 and keeps the returned
 type table on both sides of that threshold. The proof covers arbitrary
 answers for the requested program and type, including stale cache values.
 
+The [helper convention](../examples/known/cc_helper_indirect.json) first
+asks about image types, self runs and relative tails. A positive answer
+at any step returns false. Each later check uses the type table returned
+by the previous call. In particular a nonnegative ID must still be in
+range for the self-run query. The kind just before the frame query
+determines whether a further query about relative fields can run. When
+that frame is at most 4096 bytes, the storage rank is checked on the
+table returned with the frame size. The call proof checks the condition
+of the inlined `cc_indirect` as well as those of the five known queries.
+
+The [flat relative image entry](../examples/known/cc_flat_relative_image.json)
+requires a type index in range and below 2³¹. A matching memo key and
+a nonzero pair of bits at offset 6 admit any kind. The pair 2 returns
+true, while 1 and 3 return false. A hit preserves the full program.
+On a miss a non-struct records false. A struct first requires the
+size rank on the original tables. If the size query returns a class
+other than one, the key must still be in range on the returned table.
+The caller then records false on that table. A stale key clears the
+old flags before setting the new pair. Class one reaches the field
+scan and remains outside this entry. The caller keeps all five layout
+helpers as known functions and checks the four memo calls against
+their own entries.
+
+The [bounded relative image entry](../examples/known/cc_bounded_relative_image.json)
+requires the same index bounds and a flat memo hit. A true hit skips
+the self-relative query even when its own conditions would fail.
+A false hit requires the [self-relative entry](../examples/memo/self_relative_image/conditions.json).
+The caller returns that query's answer and replaces only the type table
+with the one it returns. The flat scan is inlined, with its five layout
+queries and the self-relative query checked against their own proofs.
+
+The [tuple channel test](../examples/known/cc_tuple_channels.json)
+asks for a frame only for a tuple. A signed size above 4096 ends the
+query. For smaller answers, the first link and every component kind
+come from the type table **after** the frame query. An invalid component
+type behaves like a scalar. An invalid field index fails the condition.
+Finding an array, struct, enum or tuple ends the walk without reading
+the next link. A cycle that finds no such field exhausts the row bound.
+
 | Step | Proof |
 | --- | --- |
 | Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
@@ -1697,6 +1954,19 @@ from `start` up to, but not including, `end`. The key is a new name that
 only `check` can use. [`life_only_static`](../examples/loops/life_only_static.json)
 uses it to ask that every alternative of a set is inside its table.
 
+[`check_has_format_hooks`](../examples/loops/check_has_format_hooks.json)
+needs no checks if the checker has already found a hook. Otherwise each
+remaining symbol index must be in bounds and safe to increment. A negative
+node or a nonnegative owner skips the name test. For other rows the
+[`token_is` condition](../examples/tokens/is/conditions.json) permits a
+negative or past-end token number, which counts as a miss, or a token whose
+byte range lies inside the text. Even a built-in symbol needs this check
+because the mask test follows the name test. The loop advances the cursor
+before it stops on a match. The [examples](../tests/format_hooks.py)
+include a match followed by a malformed token. The code stops in time to
+return an answer but the condition checks the whole suffix and rejects
+that input.
+
 `["while", keys, table, starts, test, steps, check]` follows a loop whose
 steps aren't a plain count. The keys get the values of `starts`. While
 `test` holds, `check` must hold too, and each key moves to its step. For
@@ -1724,6 +1994,21 @@ follows an owner needs a valid symbol index. The final condition
 distinguishes a node that ends the walk from a missing node. The
 [closed cases](../tests/checkfree.py) exercise the independent limit
 on visits imposed by the size of the node table.
+
+### A pair of capture keys
+
+The [capture lookup](../examples/loops/cg_capture_pair_slot.json) multiplies
+the function and symbol by 1,000,003 and 16,777,619. Both products must
+fit in a signed 64-bit word. Their bitwise XOR, masked by the number of
+slots minus one, supplies the first index. A nonpositive slot ends the
+search. A positive slot is a one-based index into the capture rows.
+
+The condition follows the same probes as the body. It checks each slot
+and each capture row that the search reads. The first matching pair
+ends the walk, even in a full table. On a mismatch, adding one must
+be safe and the mask applies again. An empty table is refused. A cycle
+without a match or a free slot exhausts the walk's budget. No condition
+is imposed on unvisited rows.
 
 ### A search of hash slots
 
@@ -2304,8 +2589,9 @@ relative flag stale in the lowered step.
 These reader examples cover concrete misses. The isolated `W.rounds`
 proof takes the selected child results as premises. The [linked loop
 proof](#two-guarded-loops-in-one-wasm-quote) establishes those results
-under `W.budgeted`. Joining that loop to the entry and final write on
-every miss remains open. This test adds no function receipt.
+under `W.budgeted`. The caller proof uses that result between the
+entry guard and the final write on a miss. The reader examples add
+no function receipt.
 
 ### Two guarded loops in one Wasm quote
 
@@ -2321,9 +2607,19 @@ of six more recursive queries.
 To limit memory use, the test checks byte laws and execution in
 separate BendTT runs. The first run covers all 14 original bodies,
 the call bindings and the loop and scratch bounds. The second covers
-the three edited callers. Four more runs check the concrete cases,
-the general entry proofs, the full source proof and the linked
-query proofs. Each verifies the interpreter profiles.
+the three edited callers. Five more runs check the concrete cases,
+the general entry proofs, the full source proof, the linked queries
+and the caller's use of the source and query results.
+
+An eighth run checks the complete caller proof. The test combines the
+last three BendTT books, retaining every declaration and requiring
+byte-for-byte agreement wherever a name occurs in more than one book.
+Two applications supply the miss handler and the linked loop proof
+at the same captured frame pair. Five more supply the source and
+execution proofs for each generated law and for the answer on admitted
+inputs. BendTT checks the whole book again, including each application
+at its stated type. The test checks the interpreter profiles on every
+run.
 
 The test compares the compiled declarations for every executable
 target definition, the capture, the model and all their dependencies.
@@ -2396,8 +2692,46 @@ It checks the receiver, key, cursor, relative and success flags, alias
 flag and shared base. There is no premise for a field after a break
 or fault. The [loop theorem](../tests/guarded_steps/FlatScanRawServed.bend)
 requires the field-entry locals and the original row count. The
-remaining caller proof must establish these at the first visit and
-join the loop result to the final write on every memo miss.
+[caller](../tests/guarded_steps/FlatScanTraverse.bend) initializes
+the cursor and flags from the declaration and proves that the
+size query preserves the row count. The
+[loop exit](../tests/guarded_steps/FlatScanStop.bend) reads the
+success flag before the relative flag. A rejecting break
+clears the answer even if an earlier field set the relative flag.
+
+The [caller theorem](../tests/guarded_steps/FlatScanTotal.bend) applies
+the linked loop proof at the installed frame pair for each reached visit.
+The [execution theorem](../tests/guarded_steps/FlatScanCorrespondence.bend)
+then compares the complete linked Wasm with the captured source under
+wrapping arithmetic for arbitrary tables, keys, ABI addresses and
+moduli. It includes faults and the revised record on every return.
+For each successful exact model result, the translation proof and
+`Refine.returned` transfer that result to wrapping source evaluation.
+The compiled law uses the execution theorem to show that the linked
+Wasm returns the same result. The test compares all four statements
+with the generated translation, preservation, execution and compiled
+laws. The test renders each generated binder as a function argument
+and qualifies the imported target in the two machine laws.
+
+The [input check](../tests/guarded_steps/FlatScanDomain.bend) tests
+the signed key and memo first. For a struct miss it checks the size
+graph. Class one requires a valid declaration and enough visits to
+reach a break or the end of the field chain. The check follows the
+rows from each selected query and requires room for the final write.
+It accepts exactly the inputs on which the checked rule gives an
+answer. From that condition alone, `succeeds` constructs the flag
+and updated rows and proves that the rule, exact model, exact source
+and linked Wasm all return them. The examples include a scalar miss
+and a cached false result on a struct without a declaration. Clearing
+that cache makes the same struct fail the check. In a separate
+two-visit example, a cached image sets the relative flag. A rejecting
+field then sets the answer to false and the setter records it. The
+same walk fails with just one visit available or with a malformed
+child graph. The kernel rejects four changes to the input check.
+These reject cache hits or accept malformed size graphs, failed
+visits or exhausted walks. The test also checks that the guard
+has no dependency on the result of the caller in the checked rule,
+the model, the captured source or the linked Wasm.
 
 The [entry proof](../tests/guarded_steps/FlatScanEntry.bend) splits the
 captured expression, lowered model and linked Wasm on the same signed
@@ -2428,8 +2762,24 @@ retains the original receiver and binds zero to the memo result.
 The [Wasm proof](../tests/guarded_steps/FlatScanMemo.bend) splits the
 actual caller after the two memo blocks and checks that the receiver
 and key remain in locals 0 and 1, the stack is empty and the saved
-state contains the original type rows. This establishes the inputs
-for the next guard.
+state contains the original type rows.
+
+The [miss proof](../tests/guarded_steps/FlatScanMiss.bend) resets
+the Boolean to false. A non-struct row bypasses the size query.
+For a struct, the [linked size guard](../tests/guarded_steps/FlatScanQuery.bend)
+selects the field scan only on class one. Other classes keep the false
+answer and all writes by the size query. A failed query or missing
+declaration [traps](../tests/guarded_steps/FlatScanTraps.bend) before
+the setter. On every successful path the
+[setter](../tests/guarded_steps/FlatScanStore.bend) publishes the
+selected bit on the last returned rows. The kernel
+rejects reversing either guard, forcing a true result on a rejecting
+break, and losing the final write. The lost-write body has its own
+encoding proof. The other three edits change one instruction in the
+kernel input. Two further checks swap the column used to fetch the
+declaration or the first field. The
+[dispatcher](../tests/guarded_steps/FlatScanClosed.bend) proof
+fails on either substitution.
 
 The [cached fixture](../tests/guarded_steps/FlatScanCached.bend) runs
 the full caller on one struct whose key matches and whose code is 2.
@@ -2571,10 +2921,26 @@ check. The flat tests exercise 60 calls and reject 14 edits.
 Rechecking the eight historical flat callers from the [survey](../tests/guarded_callers.py)
 on the raw `-O2` archive gave one Python projection, one Goose
 projection and one decoded target. All three are `cc_flat_relative_image`.
-Neither source reader projects any of the other seven. The quote ends
-before the general execution claim, so there are **zero new receipts**
-in this group. General linked Wasm correspondence on misses remains
-open, including the reference paths through the child queries.
+Neither source reader projects any of the other seven.
+
+The [compiler plan](../examples/compiler.json) checks this caller
+with five known layout helpers. The proof preserves every answer
+reached by the source across translation and compiled execution.
+It also proves that the caller gives an answer on every input admitted
+by its [entry](../examples/known/cc_flat_relative_image.json).
+The entry requires a valid key and admits memo hits and non-struct
+misses. A struct miss also requires the size rank on the original
+tables. The size query must leave the key in range on the updated
+table and return a class other than one.
+
+The [entry tests](../tests/flat_entries.py) compare the source and
+model on twelve class-one scans and check that the entry excludes
+each of them. The binding test covers the class-one scan too. It
+checks all 14 linked bodies on the raw archive and proves that
+the input check admits exactly the calls on which the checked rule
+gives an answer. A compiler receipt for the linked result still
+needs a generated contract and a proof connecting it to that input
+check.
 
 To repeat the projection count, use a raw directory with `Checked.json`,
 `Stats.json` and `Module.wasm` from the same optimized archive.
@@ -2887,6 +3253,173 @@ It fills gaps with `-1` for bases and zero for counts before writing
 both fields at the selected index. The
 [tests](../tests/record_entries.py) check every row of the resulting tables.
 
+[`wchk_set_replay_key`](../examples/step_writers/wchk_set_replay_key.json)
+also ignores negative function IDs. It grows just the replay-key array.
+The [proof](../examples/checker/replay-key/PROOF.bend) gives the complete
+result for any starting contents. It preserves existing entries outside
+the selected index and fills missing entries before it with the all-ones
+i32 sentinel. The guard checks the signed length and the increment,
+then requires the resulting length to fit a u32.
+
+### Looking up a local for an index expression
+
+[`cg_index_simple_local`](../examples/known/cg_index_simple_local.json)
+first reads the expression node. Its index must be in bounds. Only a
+name with a nonnegative symbol needs the [slot lookup
+condition](../examples/loops/cg_slot_at.json). The slot table must then
+have a positive signed length, with room to subtract one.
+
+For a nonnegative `slot_base`, subtracting the base from the symbol
+must also fit. The last slot is the default for symbols outside the
+dense interval. The entry condition checks the chosen index in either
+case.
+
+For a negative base, the search starts at the symbol masked by one less
+than the table length. Each step increments the position and reapplies
+the mask. The bounded search must reach a match or a negative key,
+with each read in bounds and each increment safe. An unused slot
+elsewhere in the table need not be reachable.
+
+The first lookup checks the slot's `value` flag. If it is set and the
+type is an integer with Wasm code `0x7e`, a second lookup reads the
+local. All other paths return `-1`. The two inlined probes each start
+with their own full visit bound. The proof uses
+[`cg_wasm_type`](../examples/codegen/type/LAWS.bend) with the type
+table, the node's type ID and the module's `cg_wide` flag. The
+[tests](../tests/node_origins.py) include a function type, which also
+uses the Wasm i64 code but fails the integer-kind test.
+
+### Finding the last matching hoist
+
+[`cg_hoist_find`](../examples/known/cg_hoist_find.json) returns `-1` for an
+empty hoist table without reading a node. Otherwise, the search starts
+at the table length and decrements the index before each read, including
+the read of row zero. The last matching row wins.
+
+The compiler calls
+[`cg_hoist_unwrap`](../examples/tables/unwrap/cg_hoist_unwrap.json)
+on the expression. A member with a nonnegative field number needs a
+second call on its left operand. Each call follows `left` only through
+unary dereferences. The visited nodes must exist and the walk must
+reach a negative sentinel or a terminal row without repeating a node.
+The terminal row's link can point back to itself.
+
+The entry condition checks that each nonnegative answer used as a
+node index is in bounds. A name selects its symbol and field `-1`.
+A member selects its base name's symbol and the member's field number.
+For each step of the reverse scan the condition checks that subtraction
+is exact, the resulting row exists and the widened keys fit signed i32
+when narrowed again. The last check matters because the model allows
+arbitrary naturals in a row.
+
+The [tests](../tests/node_origins.py) cover both calls, signed symbols,
+oversized cells, missing rows and cycles. The [Wasm checks](../tests/loop_functions.mjs)
+also compare duplicate matches with a search from the end of the table.
+
+### Reading a type after a memo update
+
+[`cg_image_owner`](../examples/known/cg_image_owner.json) first asks
+[`cg_byte_record`](../examples/memo/byte_record/conditions.json) about a type.
+A true answer returns immediately. On a miss, the caller keeps the node
+table and uses the type table from that answer to check
+[`cg_record_image`](../examples/memo/record_image/conditions.json). The latter
+walks the tails of records, checking the field lists and declarations it
+needs. A cycle that prevents the walk from terminating fails this check.
+
+The entry and callee use different local slots for the same record and
+cursor. Induction on the remaining visits preserves agreement at those
+slots. The [examples](../tests/image_owner.py) also change just the table
+between the calls. A bad tail in the returned table is irrelevant when the
+first answer is true.
+
+### Determining whether a value uses a region
+
+[`cg_region_value`](../examples/known/cg_region_value.json) can return
+immediately for an owning array. The condition also covers the longer
+path. It checks [the frame walk](../examples/memo/frame_owner/conditions.json)
+on the original type table, then checks the image query on the table
+returned by a negative frame answer. A positive byte record answer
+skips the record walk. If the record test also fails, the enum query
+reads the most recent table.
+
+The first walk is used twice. Preparing the next loop bound evaluates
+it under wrapping arithmetic, while checking the actual call evaluates
+it with exact arithmetic. The checked increment in this walk asks
+whether adding one is safe. The same Boolean is returned under both
+policies. Induction on the remaining visits gives the same answer for
+the two walks despite their different local slots. The
+[tests](../tests/image_owner.py) check all four answers and every
+resulting table, including cases with a bad link behind a successful
+test.
+
+### Writing a channel target and leaving stages
+
+The [target writer](../examples/known/cc_channel_target.json) needs one
+more serial number. Its bounded channel scan increments the index
+safely. Only a matching address with a negative run capability selects
+the channel expression. All other paths emit a field offset.
+
+The [stage writer](../examples/known/cc_stage_leave.json) walks backward
+in steps of five. Each step reads its depth first. It needs the previous
+word only if that depth exceeds the exit depth. A negative mark leaves
+the output alone. A partial leading group is safe when all the words
+actually read are present.
+
+The [tests](../tests/channel_entries.py) supply a different byte buffer
+for each exact prefix and number sent to the decimal writer. The next
+call must use that answer, including its embedded zero. Separate engine
+tests compare the compiled writers with ordinary decimal formatting.
+
+### Attaching a return statement
+
+[`operation_return`](../examples/known/operation_return.json) first checks
+that the token fits a signed 32-bit field. It calls
+[`new_node`](../examples/row_push/node/new_node.json) with kind 33, then
+checks [`append_child`](../examples/links/child/conditions.json) on the
+returned node table. A negative value adds no child. Otherwise the child
+chain must terminate after updating the first child or the previous tail.
+
+The second attachment uses the table returned by the first one. It
+attaches the return node to the block and checks that chain on the
+updated links. The proof covers arbitrary answers of the callees'
+declared shapes whenever these checks succeed. A separate witness builds
+a block, a Boolean value and a return node. The
+[tests](../tests/operation_entries.py) also change just the intermediate
+links to distinguish the two versions of the table.
+
+### Building a conditional rejection and a variant arm
+
+[`operation_reject_if`](../examples/known/operation_reject_if.json)
+builds an if node, a rejection block and the return of a Boolean literal.
+The two child stores on the if node and the two links inside its block
+all precede the final check on the supplied body. Each check uses the
+node table returned by the preceding call, with the intervening field
+writes applied. A bad link first introduced in that table still matters.
+
+[`operation_variant_arm`](../examples/known/operation_variant_arm.json)
+constructs the arm and its pattern, then attaches the identifier. A
+nonnegative binding name adds a binding and checks that its index fits
+the left field. Only a reference binding reads and updates its flags.
+Both branches check the final write to the arm's right field.
+
+To witness these conditions, the generator supplies explicit answer
+maps for the helpers. The kernel checks each local binding and then
+their composition against the original entry. This avoids evaluating
+all the earlier table updates anew at every step. The general proofs
+still take arbitrary answer maps.
+
+### Rewinding parser nodes
+
+[`parse_rewind`](../examples/loops/parse_rewind.json) takes a nonnegative
+signed count. The number of nodes must also fit in a nonnegative signed
+64-bit word. Every index visited lies between the count and the last
+node. Incrementing that index can reach the table length without overflowing.
+
+The loop leaves the table length and the prefix before the count intact.
+It overwrites each remaining row with an empty node, clearing the integer
+and flags, setting the kind to `N_EMPTY` and resetting the eleven 32-bit
+references to `-1`. A count at or beyond the end leaves every row intact.
+
 ### Advancing a token cursor
 
 [`parse_refresh`](../examples/loops/parse_refresh.json) reads the current
@@ -2911,6 +3444,178 @@ on the cursor it actually passes. `parse_accept` checks both that nested
 call and the call to `parse_next` on a match. The
 [cursor tests](../tests/parse_entries.py) check the guard, the result
 and the entire projected cursor.
+
+### Reading a source path
+
+[`cc_split_source_path`](../examples/known/cc_split_source_path.json)
+returns the empty string for a negative or past-end token or a past-end
+source ID. These branches need no valid path. On the other branch the
+token and its source must be in bounds. The signed i64 addition of
+`path_start` and `path_len` must succeed, and the interval must lie
+inside the program text. An empty path can start at the end of the text.
+
+The compiled result carries an offset and a length. The
+[tests](../tests/source_path.py) check the offset, the length and the
+backing text, including a zero-length slice of a nonempty buffer.
+
+### Locating a library token
+
+[`location_token`](../examples/loops/location_token.json) returns the literal
+`-1` for a missing node. An empty inline table or a node before its first
+row uses the node's signed token directly. The proof enforces the
+[`library_token` condition](../examples/loops/library_token.json) at the
+inlined call. Only an in-range token that reaches the library check
+needs a valid source index.
+
+For a library node the condition follows the binary search, bounded by
+the number of inline rows plus a final test. It checks the signed sum,
+division, midpoint index and increment. It saves the midpoint before
+updating either endpoint so both decisions use the old interval. On
+exit, a positive lower bound requires a valid row at `low - 1`. Its
+exclusive end decides whether the result is that row's call site or
+the original token. The [lookup tests](../tests/location_lookup.py)
+cover duplicate starts, gaps, unsorted rows and changes to both
+branches of the optimized search.
+
+### Finding the nearest recursive frame
+
+[`life_nearest_recursive_slow`](../examples/loops/life_nearest_recursive_slow.json)
+starts at the supplied frame. Each positive index it reaches must name a
+row. The walk stops at a recursive call, at a cached answer for the current
+epoch, or at a nonpositive parent. The recursive flag takes priority over
+the cache. A stop needs no valid parent link. A cycle without a stop runs
+out of rounds and fails the guard.
+
+The [proof](../examples/lifetimes/nearest-recursive/PROOF.bend) carries
+the path found by the search into the second walk. Both cache writes
+preserve every remaining parent link, so the fill reaches the same
+stopping frame and leaves that frame untouched. The
+[preservation theorem](../examples/lifetimes/nearest-recursive/LAWS.bend)
+keeps the epoch, row count and every column except `chain_epoch` and
+`chain_recursive`. The [tests](../tests/nearest_frames.py) compare the
+answer and all returned rows.
+
+### Decoding a set of lifetime alternatives
+
+[`life_isl_can_decode_set`](../examples/loops/life_isl_can_decode_set.json)
+treats set zero as empty. A negative or missing set index returns false.
+For a stored set, the first row and count select alternatives in a second
+module table. Each visited row needs a valid index. The row checks its
+root, then its source, then the type and component maps. A failed check
+returns false without reading the remaining fields.
+
+The [tests](../tests/decode_sets.py) include a negative count, roots in
+the globals table, a failure before a missing map entry and a count that
+extends past the end of the alternatives. The entry guard can exclude
+a later bad row even if an earlier row already returns false.
+
+### Following an assignment to its destination
+
+[`life_cycle_destination`](../examples/loops/life_cycle_destination.json)
+can return before reading any root. A negative node, a statement other
+than an assignment, a negative path or an array type ends the search.
+On the remaining paths it needs a root. Only an exact root with a
+negative source needs a class row. The frame read also depends on the
+parent and on the sign of the frame index.
+
+When the destination reads a slot, the guard follows member, index,
+slice and unary expressions from the assignment's left operand.
+It checks the symbol and type rows only when a name resolves to a
+nonnegative symbol. Only a reference reads the element type. A second
+test at that same call site supplies the exact acyclicity condition
+of [`check_place_root`](../examples/tables/place/conditions.json).
+The [tests](../tests/cycle_destination.py) include cycles, missing rows
+and a name whose outgoing link would loop if followed.
+
+### Finding the first equal class key
+
+[`life_class_frame`](../examples/loops/life_class_frame.json) returns
+−1 for an empty bucket table. Otherwise it selects a bucket with
+`hash & (class_heads.len - 1)` and follows its frame links. Each
+nonnegative index reached must name a frame. A different hash or key
+length skips the key comparison.
+
+When both match, the guard compares the stored key with the scratch
+key one cell at a time. Only an equal prefix requires another cell.
+For a nonpositive length the comparison reads no cells. A match ends
+the walk immediately, even when its successor is invalid or cyclic.
+A chain that cycles without matching exhausts the frame bound and fails
+the guard. The [tests](../tests/class_frames.py) cover both cases.
+
+### Rebuilding lifetime read buckets
+
+[`life_reads_rehash`](../examples/lifetimes/reads-rehash/conditions.json)
+requires fewer than `2^31` reads. This keeps the scan indices within
+signed 32-bit links. The original heads and links may be stale.
+The sizing loop starts at 1,024 and doubles while twice its value
+fits in the number of reads. The [proof](../src/ReadCapacity.bend)
+keeps the result positive and within a u32.
+
+Every call to [`life_read_bucket`](../examples/buckets/read_index/conditions.json)
+has a positive count. The [trace](../src/ReadBuckets.bend) records
+the bucket for each row, the old head stored in its link and the new
+head. Reads sharing a bucket are linked newest first.
+The [theorem](../examples/lifetimes/reads-rehash/LAWS.bend) determines
+both resulting tables, including the empty heads.
+
+### Rebuilding lifetime list slots
+
+For [`life_list_rehash`](../examples/lifetimes/list-rehash/conditions.json),
+let `N` be the original number of slots and `c` the saved list count.
+The guard requires `N < 2^32`, `c ≤ N` and `c + 1 < 2^30`. The
+[sizing loop](../src/ListCapacity.bend) doubles from 1,024 until the
+size exceeds `2 * (c + 1)`. The guard also bounds the number of rows
+with a nonnegative `set` by `max(1024, 2 * (c + 1))`. This is a
+sufficient bound and can exclude some tables that would fit after
+rounding the size up to a power of two.
+
+The count need not match the number of live rows. For example, 1,025
+old slots with a zero count fit if at least one slot is vacant. The
+[copy proof](../src/ListCopy.bend) counts visits and writes separately.
+Each write increases the number of occupied slots in any
+[circular interval](../src/ListWindow.bend) of at most one revolution
+by at most one. After `j` writes, the next live row finds room in its
+first `j + 1` probes. This also fits the original scan's loop budget.
+The [result](../examples/lifetimes/list-rehash/LAWS.bend) gives the
+entire table and preserves the saved count.
+
+### Comparing two node paths
+
+[`life_same_path`](../examples/loops/life_same_path.json) follows unary
+wrappers on the left before reading the right node. When it sees a
+matching pair of plain members it advances both sides. The guard saves
+the old left cursor because the right update depends on which step the
+left side took. A matching pair of names with a nonnegative symbol
+needs a symbol row. The [life_is_ref condition](../examples/tables/refs/life_is_ref.json)
+requires a type row only for a nonnegative type ID.
+
+The source and guard allow one round per node plus the final test.
+With a name and two unary wrappers, both cursors starting at the outer
+wrapper need four advances and then a fifth round to compare names.
+This acyclic case exhausts the limit with three rows. Adding an unused
+fourth row admits it. The [examples](../tests/paired_paths.py) check
+both cases, short-circuit stops, bad links and cycles. The
+[Wasm comparisons](../tests/loop_functions.mjs) also check that the
+optimized function returns true on both lengths.
+
+### Comparing root sets
+
+[`life_root_relation`](../examples/known/life_root_relation.json) starts
+from the first alternative of set `a` and follows `next` while the link
+is nonnegative. Every visited alternative must exist. At each visit the
+walk checks the [entry condition](../examples/tables/interval/conditions.json)
+of `life_find` for set `b`. A nonnegative answer increments the shared
+count and requires the increment to fit. A cycle exhausts the walk.
+
+An empty walk still compares the shared count with `a.count`. Only a
+match there reads `b.count`, so a missing second set need not cause a
+fault. The [examples](../tests/root_relations.py) check all three results
+and show how enforcing the call condition rules out invalid intervals
+even when an answer is supplied. This is a proof about a caller with a
+table of answers. A missing numeric answer defaults to zero. The
+[Wasm comparisons](../tests/loop_functions.mjs) use the actual callee and
+also reach the binary search in `life_find` with eight sorted alternatives
+spanning the signed 32-bit range.
 
 ### Recording a summary and a depth
 
@@ -2971,6 +3676,43 @@ save can precede the last event, so the bound is
 `len(f.code) + 15 < 2^31`. These conditions suffice even when an event
 is skipped or the second mark is unused.
 
+### Updating a variable's flow facts
+
+[`check_flow_set`](../examples/known/check_flow_set.json) first needs a
+variable at the given index. Only a change from a negative narrowing to a
+nonnegative one calls [`check_narrowed_add`](../examples/ready/check-narrowed-add.json).
+On that path the count must not exceed the length of the narrowed list
+and adding one must fit a signed i64. Equality appends an index. A
+smaller count reuses the next free slot.
+
+[`check_set_narrowed`](../examples/known/check_set_narrowed.json) keeps
+the assignment flags and checks the same transition.
+[`check_set_assigned`](../examples/known/check_set_assigned.json) passes
+the old narrowing unchanged, so it only requires the variable index.
+
+The [tests](../tests/flow_entries.py) check the entire result, including
+the undo record for a changed variable born before the mark. The two
+Boolean fields are written as zero or one. The signed byte for the old
+linear state is copied unchanged. A condition cannot use that byte in a
+`cell` expression.
+
+### Updating a cell's reference count
+
+The [entry condition for `life_set_refs`](../examples/lifetimes/set-refs.json)
+requires `refs` to fit a signed i32 and `cell` to index the cells table.
+An unchanged count needs no key or frame, even when every counter is
+already at its signed limit.
+
+A change requires a nonnegative cell index that fits an i32, a key at
+that index and room to increment the cell clock. The read-activity
+lookup has its own bounds test. A global key also needs room for both
+epoch increments. Only a parameter needs a valid frame whose version
+can be incremented. The call proof establishes the
+[dirty-list helper's condition](../examples/lifetimes/dirty-cell/conditions.json)
+after the count has changed. Its comparison with the live count uses the
+new value. The [closed examples](../tests/step_entries.py) check all
+eleven fields on success and each of the four possible counter overflows.
+
 ### Appending a row
 
 [`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)
@@ -2979,6 +3721,16 @@ increment happens strictly below the length, so the length must be
 nonnegative as a signed i64. A match can stop the scan at any row.
 Only a miss needs space for one more row. No bound on either stored
 word is needed.
+
+[`cg_ws_push_ext_line`](../examples/step_writers/cg_ws_push_ext_line.json)
+scans the module variable `cg_ws_ext_lines`. A matching token returns
+immediately, even if its line or source ID differs. A miss appends all
+three i32 fields in order. The only source precondition is that the
+length is nonnegative as a signed i64. Each checked increment starts
+strictly below that length, so even the last increment fits. The u32
+length of a valid Wasm table satisfies this condition. Tokens need not
+be unique. The Wasm call also needs
+[space for a row and scratch](trust.md#reading-and-writing-module-variables).
 
 [`life_fp_map_clear`](../examples/step_writers/life_fp_map_clear.json)
 uses only the first `touched_len` entries of `touched`. Each must exist
@@ -3037,6 +3789,8 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
+| `["after", [writer, buffer, ...], test]` | Evaluate `test` with the byte field set to the returned buffer. The answer key includes the entire old buffer. A buffer writer takes no result name |
+| `["after-push", buffer, byte, ..., test]` | Append one or more unsigned bytes to the named byte field, then check `test` on the updated record. Each computed byte must fit eight bits. The other fields keep their values |
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |

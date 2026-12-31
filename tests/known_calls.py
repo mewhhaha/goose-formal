@@ -22,10 +22,23 @@ SOURCE, PLAN = ROOT / "examples/known/calls.goose", ROOT / "examples/known/plan.
 PARTIAL = ROOT / "examples/known/partial.goose"
 # tests/wasm_functions.py runs these callers with the callees' real code.
 ENGINE = {"cg_fill_each", "type_linear_tracked", "type_linear_emptyable", "type_linear_pointee"}
-# These callers have full-memory checks in step_writers.mjs or record_writers.mjs.
+# These callers have full-memory checks in step_writers, record_writers
+# or loop_functions, including lookups with missing and direct entries.
 COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name",
                      "cc_run_skip", "cc_run_writer", "cc_image_padding", "cg_emit_in_span",
-                     "cc_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays"}
+                     "cc_indirect", "cc_helper_indirect", "cc_transfer_width", "cc_map_value", "opt_kill_mutable_arrays",
+                     "cg_index_simple_local", "cg_hoist_find",
+                     "cg_inline_argument", "cg_callback_expression", "cg_named_result", "cc_has_capture",
+                     "cc_inline_argument", "thread_queue_declaration", "cc_queue_declaration", "ws_fn_is_eligible",
+                     "operation_return", "operation_reject_if", "operation_variant_arm",
+                     "cg_image_owner", "cg_region_value", "life_root_relation", "life_tf_holds", "node_layout_aux",
+                     "cc_tuple_channels", "cc_stage_leave", "cc_channel_target", "cc_flat_relative_image",
+                     "cc_bounded_relative_image",
+                     "check_set_assigned", "check_set_narrowed", "check_names_storage",
+                     "cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding",
+                     "cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
+                     "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
+                     "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes"}
 
 
 def command(*args):
@@ -90,6 +103,8 @@ def pairs(members):
         "more stack": (differs, put(needs, "stack", 40)),
         "another channel": (differs, put(needs, "channels", True)),
         "free space in every round": (differs, lambda p: code(p)["callees"].append({"known": {"restocked": True}})),
+        "unreported work list": (differs, lambda p: code(p)["callees"].append({"known": {"work_list": True}})),
+        "unneeded work list": (differs, put(needs, "work_list", True)),
         "a field less": (differs, put(needs, "keys", [0, 1, 2])),
         "another place": (differs, put(needs, "offsets", [0, 8, 16, 24])),
         "more rows": (differs, put(needs, "rows", [0, 0, 0, 1])),

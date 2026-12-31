@@ -1,0 +1,16 @@
+[
+  {"function": "cc_channel_target", "requires":
+    ["&&",
+      ["add-safe", ["field", "f", "serial"], 1],
+      ["&&",
+        ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807],
+        ["while", "index", ["field", "f", "channels"],
+          0,
+          ["<", "index", ["len", ["field", "f", "channels"]]],
+          ["i64.add", "index", 1],
+          ["add-safe", "index", 1]]]]},
+  {"function": "cc_ref_temp", "requires":
+    ["add-safe", ["field", "f", "serial"], 1]},
+  {"function": "cc_channels_place", "requires":
+    ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807]}
+]

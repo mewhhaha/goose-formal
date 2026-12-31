@@ -1,0 +1,12 @@
+[
+  {"function": "wB_slice_repoint", "requires":
+    ["if", "cg_wide",
+      ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "pointer"]],
+      ["after", ["wb_signed_op", ["field", "f", "code"], 66, -4294967296],
+        ["after-push",
+          ["field", "f", "code"],
+          131,
+          ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "pointer"]]]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]}
+]

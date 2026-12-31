@@ -1,0 +1,17 @@
+[
+  {"function": "check_flow_set", "requires":
+    ["&&",
+      ["<", "vi", ["len", ["field", "c", "variables"]]],
+      ["if",
+        ["&&",
+          ["signed>=", "narrowed", 0],
+          ["signed<", ["cell", ["field", "c", "variables"], "vi", "narrowed"], 0]],
+        ["&&",
+          ["<=", ["field", "c", "narrowed_count"], ["len", ["field", "c", "narrowed_variables"]]],
+          ["add-safe", ["field", "c", "narrowed_count"], 1]],
+        true]]},
+  {"function": "check_narrowed_add", "requires":
+    ["&&",
+      ["<=", ["field", "c", "narrowed_count"], ["len", ["field", "c", "narrowed_variables"]]],
+      ["add-safe", ["field", "c", "narrowed_count"], 1]]}
+]
