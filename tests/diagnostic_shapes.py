@@ -114,3 +114,29 @@ class Operands:
                and expr["type_id"] == field["type_id"] == 5, f"wrong {self.subject} type field")
         self.edits.extend([(item, "kind", 21), (item, "type_id", 5),
                            (field, "integer", offset + 8), (expr, "symbol", -1)])
+
+    def type_kind(self, query):
+        printer, n = self.printer, self.n
+        kinds, key = self.params(query, ["&Program", "i64"])
+
+        # Both dispatchers inline these signed checks before the type lookup.
+        guard, read = self.statements(n[query["right"]])
+        condition, exit_node = self.branch(guard)
+        lower, upper = self.pair(condition, 53)
+        signed, zero = self.pair(lower, 39)
+        self.ref(signed, key)
+        self.op(zero, 12, 0, 5)
+        high, length = self.pair(upper, 42)
+        self.ref(high, key)
+        label = n[length["left"]]
+        expect(label["symbol"] == length["symbol"] >= 0, "missing type count")
+        builtin = printer.symbols[label["symbol"]]
+        expect(length["kind"] == 20 and length["type_id"] == 5 and label["kind"] == 17
+               and printer.text(label) == printer.tokens[builtin["name_token"]]["text"] == "len"
+               and builtin["scope"] == -2 and builtin["node"] == -1, "wrong type count")
+        table, = printer.chain(length["first"])
+        self.type_table(table, kinds)
+        self.constant(self.returns(exit_node, query), "TY_UNKNOWN", 0)
+        self.type_field(self.returns(read, query), kinds, key, 0, "kind", 0)
+        self.edits.extend([(length, "type_id", 4), (label, "symbol", -1),
+                           (signed, "type_id", 4), (high, "type_id", 4), (zero, "type_id", 4)])

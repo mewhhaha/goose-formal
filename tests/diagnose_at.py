@@ -34,6 +34,7 @@ import diagnostic_rely as comparisons
 import diagnostic_yield as yields
 import diagnostic_signature as signatures
 import diagnostic_print as printing
+import diagnostic_values as values
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -590,6 +591,9 @@ def roots(folder, module):
     signatures.origin(printer, signature, outer)
     render = root("cg_print")
     printing.origin(printer, render, body)
+    control = root("cg_set_values")
+    arity = root("cg_result_count")
+    values.origin(printer, control, arity, body)
     infer = root("check_complete_pending")
     reindex = root("type_reindex")
     assert indices[reindex] == 184 and module.body(indices[reindex])[1] == (bytes([127, 126]), b"")
@@ -620,13 +624,14 @@ def roots(folder, module):
             location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind),
             indices[expect_root], (indices[validation], thread_source), (indices[dispatch], branch_source),
             indices[jump], indices[infer], indices[separator], indices[write], indices[reference], indices[slot],
-            indices[store], indices[rely], indices[suspended], indices[signature], indices[render])
+            indices[store], indices[rely], indices[suspended], indices[signature], indices[render],
+            indices[control], indices[arity])
 
 
 def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index,
            ns_index, angle_index, expect_index, validation_index, branch_index, exit_index, infer_index,
            separator_index, write_index, reference_index, slot_index, store_index, rely_index, yield_index,
-           signature_index, print_index):
+           signature_index, print_index, values_index, count_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -677,16 +682,19 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     yield_body, yield_entry = yields.quoted(module, yield_index, callers[0], bodies, linked)
     signature_body, signature_entry = signatures.quoted(module, signature_index, outer, bodies, linked)
     print_body, print_entry = printing.quoted(module, print_index, callers[0], bodies, linked)
+    values_body, values_entry = values.quoted(module, values_index, count_index, callers[0], bodies, linked)
     rely_body, rely_entry = comparisons.quoted(module, rely_index, outer, {**bodies, 571: (6, watch)}, linked)
     target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
                        note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
                        namespace=ns_entry, angle=angle_entry, expectation=expect_entry, thread=validation_entry,
                        branch=branch_entry, exit=exit_entry, pending=infer_entry, separator=separator_entry,
                        writable=write_entry, reference=ref_entry, slot=slot_entry, address=store_entry, rely=rely_entry,
-                       suspended=yield_entry, signature=signature_entry, print=print_entry)
+                       suspended=yield_entry, signature=signature_entry, print=print_entry,
+                       values=values_entry)
     return (code + extra + extra_body + parser_body + ns_body + angle_body + expect_body
             + validation_body + branch_body + exit_body + infer_body + separator_body + write_body
-            + ref_body + slot_body + store_body + rely_body + yield_body + signature_body + print_body), target_info
+            + ref_body + slot_body + store_body + rely_body + yield_body + signature_body + print_body
+            + values_body), target_info
 
 
 def image_slots(images, ls):
@@ -784,6 +792,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticYield.bend", ROOT / "tests/DiagnosticYieldLink.bend",
                  ROOT / "tests/DiagnosticSignature.bend", ROOT / "tests/DiagnosticSignatureLink.bend",
                  ROOT / "tests/DiagnosticPrint.bend", ROOT / "tests/DiagnosticPrintLink.bend",
+                 ROOT / "tests/DiagnosticValues.bend", ROOT / "tests/DiagnosticValuesLink.bend",
                  ROOT / "tests/DiagnosticWritable.bend", ROOT / "tests/DiagnosticWritableLink.bend",
                  ROOT / "tests/DiagnosticSeparator.bend", ROOT / "tests/DiagnosticSeparatorLink.bend",
                  ROOT / "tests/DiagnosticPendingLink.bend", ROOT / "tests/DiagnosticDestination.bend",
@@ -830,6 +839,7 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                                      "import ./DiagnosticYieldLink.bend as YieldReport\n"
                                      "import ./DiagnosticSignatureLink.bend as VoidReport\n"
                                      "import ./DiagnosticPrintLink.bend as PrintReport\n"
+                                     "import ./DiagnosticValuesLink.bend as MissingResult\n"
                                      "import ./DiagnosticWritableLink.bend as Named\n"
                                      "import ./DiagnosticSeparatorLink.bend as Separator\n"
                                      "import ./DiagnosticDestination.bend as Destination\n"
@@ -856,7 +866,7 @@ def prove(work):
 
 def diagnostic_images(entry):
     callers = ("angle", "thread", "branch", "exit", "pending", "separator",
-               "writable", "reference", "slot", "address", "rely", "suspended", "signature", "print")
+               "writable", "reference", "slot", "address", "rely", "suspended", "signature", "print", "values")
     images = [entry[key]["image"] for key in callers]
     return entry["static_views"] + entry["note_views"] + images + [entry["pending"]["later"]]
 
@@ -901,6 +911,7 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind, t
     yields.audit(terms, book, raw, entry)
     signatures.audit(terms, book, raw, entry)
     printing.audit(terms, book, raw, entry)
+    values.audit(terms, book, raw, entry)
     failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
@@ -1319,6 +1330,7 @@ def reject_changes(work, book, raw, root, index, callee):
     yields.reject_steps(proof, baseline, reject)
     signatures.reject_steps(proof, baseline, reject)
     printing.reject_steps(proof, baseline, reject)
+    values.reject_steps(proof, baseline, reject)
     expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
@@ -1370,21 +1382,22 @@ def check(folder):
      (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index,
      (validation_index, thread_source), (branch_index, branch_source),
      exit_index, infer_index, separator_index, write_index,
-     reference_index, slot_index, store_index, rely_index, yield_index, signature_index, print_index) = roots(folder, module)
+     reference_index, slot_index, store_index, rely_index, yield_index, signature_index, print_index,
+     values_index, count_index) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
                          caller_index, parse_index, ns_index, angle_index, expect_index, validation_index,
                          branch_index, exit_index, infer_index, separator_index, write_index,
                          reference_index, slot_index, store_index, rely_index, yield_index, signature_index,
-                         print_index)
+                         print_index, values_index, count_index)
     diagnostic_memory.check(module.checked, [expect_index, parse_index, outer, index, callee])
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
                     *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
                     str(expect_index), str(validation_index), str(branch_index), str(exit_index), str(infer_index),
                     str(entry["pending"]["indexer"]["function_index"]), str(separator_index), str(write_index),
                     str(reference_index), str(slot_index), str(store_index), str(rely_index), str(yield_index),
-                    str(signature_index), str(print_index)],
+                    str(signature_index), str(print_index), str(values_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
@@ -1410,6 +1423,7 @@ def check(folder):
     print("check_slot_value checked through its explicit-copy report for an indexed value")
     print("cg_address checked through its serial report for a missing assignment location")
     print("cg_coro_yield checked on invalid nodes and the serial negative instance report")
+    print("cg_set_values checked through cg_result_count and the serial report for a missing scalar result")
     print("coro_validate_header_type checked on negative, invalid and void type indices")
     print("check_nonnegative_rely checked through the first variable copy, inactive watch and report")
     print("check_named_writable checked through missing indices, disabled watchers and the first diagnostic")

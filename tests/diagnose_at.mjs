@@ -6,7 +6,7 @@ import { expose } from "./expose.mjs";
 
 const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation,
        validation, dispatch, jump, pendingCheck, typeIndex, separatorIndex,
-       writableIndex, referenceIndex, slotIndex, addressIndex, relyIndex, yieldIndex, signatureIndex, printIndex] = process.argv.slice(2);
+       writableIndex, referenceIndex, slotIndex, addressIndex, relyIndex, yieldIndex, signatureIndex, printIndex, valuesIndex] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
@@ -28,6 +28,7 @@ body = expose(body, Number(relyIndex), 0, "R");
 body = expose(body, Number(yieldIndex), 0, "Y");
 body = expose(body, Number(signatureIndex), 0, "H");
 body = expose(body, Number(printIndex), 0, "P");
+body = expose(body, Number(valuesIndex), 0, "V");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
 let abortLine;
@@ -43,16 +44,16 @@ for (const { module: host, name } of WebAssembly.Module.imports(module)) {
 }
 const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit,
         q: pending, i: reindex, z: separator, k: writable, o: reference, l: slotValue,
-        D: address, R: rely, Y: yieldOutside, H: signature, P: printValue, memory, s, n, e, a } =
+        D: address, R: rely, Y: yieldOutside, H: signature, P: printValue, V: setValues, memory, s, n, e, a } =
       new WebAssembly.Instance(module, imports).exports;
 // These callers read the message directly from active data.
 const staticMessages = new Set([target, branch, exit, pending, separator, writable, rely,
-                                reference, slotValue, address, yieldOutside, signature, printValue]);
+                                reference, slotValue, address, yieldOutside, signature, printValue, setValues]);
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
 const upper = edge(channel + 2);
-assert(frame + 368 <= low && high - low > 8192 && upper - high > 8192);
+assert(frame + 688 <= low && high - low > 8192 && upper - high > 8192);
 memory.grow(Math.max(0, Math.ceil(upper / 65536) - memory.buffer.byteLength / 65536));
 const base = memory.grow(2) * 65536, bytes = Buffer.from(memory.buffer);
 const p = base + 13, text = Buffer.from("abc\ndef\n"), initial = Buffer.from([8, 29, 0, 7]);
@@ -160,6 +161,15 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       setup(7, 48, syms, 2);
     }
     setup(6, 16, nodes, 3);
+  }
+  if (failure?.fn === setValues) {
+    // The other row has opposite arity. Reading the wrong row either
+    // skips a required report or attempts to record one on a void path.
+    const types = Buffer.alloc(360, 0x5b);
+    const offset = Number(failure.ty) * 180;
+    types.writeBigInt64LE(failure.kind, offset);
+    types.writeBigInt64LE(failure.kind === 1n ? 7n : 1n, 180 - offset);
+    setup(7, 20, types, 2);
   }
   if (failure?.fn === printValue) {
     // An invalid type must take the final report, including on indices
@@ -282,7 +292,8 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     bytes.writeUInt32LE(bytes.length - 1, p + 370);
   }
   if (failure?.fn === r || failure?.fn === branch || failure?.fn === exit ||
-      failure?.fn === address || failure?.fn === yieldOutside || failure?.fn === printValue) {
+      failure?.fn === address || failure?.fn === yieldOutside || failure?.fn === printValue ||
+      failure?.fn === setValues) {
     // All the unmentioned bytes in this caller-owned record must survive.
     assert(argument + message.length < receiver);
     bytes[receiver + 97] = Number(!!failure.parallel);
@@ -447,6 +458,13 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       runs++;
       return;
     }
+  }
+  if (failure?.fn === setValues && failure.kind === 1n) {
+    setValues(p, argument, receiver, failure.first, failure.ty, (1n << 63n) - 1n, failure.node);
+    assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+    assert(bytes.equals(expected), "void result with no value changed memory");
+    runs++;
+    return;
   }
   if (failure?.fn === signature && failure.ty < 0n) {
     signature(p, failure.fnTok, failure.ty, slice(argument, 5), failure.paramTok);
@@ -629,6 +647,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     else if (failure.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
     else if (failure.fn === address) address(p, argument, receiver, failure.node);
     else if (failure.fn === yieldOutside) yieldOutside(p, argument, receiver, failure.node);
+    else if (failure.fn === setValues) setValues(p, argument, receiver, failure.first, failure.ty, (1n << 63n) - 1n, failure.node);
     else if (failure.fn === printValue) printValue(p, argument, receiver, failure.ty, -(1n << 63n), failure.node);
     else r(p, receiver, failure.node, slice(argument, message.length));
     assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
@@ -656,6 +675,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     else if (failure?.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
     else if (failure?.fn === address) address(p, argument, receiver, failure.node);
     else if (failure?.fn === yieldOutside) yieldOutside(p, argument, receiver, failure.node);
+    else if (failure?.fn === setValues) setValues(p, argument, receiver, failure.first, failure.ty, (1n << 63n) - 1n, failure.node);
     else if (failure?.fn === printValue) printValue(p, argument, receiver, failure.ty, -(1n << 63n), failure.node);
     else if (failure?.fn === signature) signature(p, failure.fnTok, failure.ty, slice(argument, 5), failure.paramTok);
     else if (failure?.fn === slotValue) slotValue(p, receiver, failure.node, BigInt(failure.expected), 0);
@@ -680,7 +700,8 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert.equal(bytes.readUInt32LE(end - 16), start + full.length);
     assert(bytes.subarray(start, start + full.length).equals(full));
     unchanged(0, frame);
-    const scratch = failure?.fn === rely ? 368 :
+    const scratch = failure?.fn === setValues ? 688 :
+                    failure?.fn === rely ? 368 :
                     failure?.fn === exit || failure?.fn === yieldOutside || failure?.fn === signature ? 328 :
                     failure?.fn === address ? 280 :
                     failure?.fn === printValue ? 272 :
@@ -1248,6 +1269,24 @@ for (const ty of [-1n, -(1n << 63n), 2n, 1n << 32n, (1n << 63n) - 1n]) {
   run(0n, cannotRender, 0n, [], 0, false, -1n, { ...input, parallel: true });
 }
 assert.equal(runs - beforePrint, 303);
+// Separate the zero-result return from the serial missing-result report.
+// No module or slot should be inspected before either exit.
+const beforeValues = runs;
+const missing = Buffer.from("wasm: missing control result");
+for (const ty of [0n, 1n]) for (const first of [-1n, -(1n << 63n)]) {
+  for (const wasFailed of [false, true]) {
+    const input = { fn: setValues, ty, kind: 7n, first, wasFailed, node: 0n, last: -1 };
+    for (const [node, token] of [[0n, 0n], [1n, 2n], [2n, -1n], [-1n, -1n], [3n, -1n]])
+      run(-1n, missing, token, [], 0, false, -1n, { ...input, node });
+    run(0n, missing, 0n, [], 0, false, -1n, { ...input, kind: (1n << 32n) | 1n });
+    run(depth, missing, 0n, mixed, 1, false, -1n, input);
+    run(8n, missing, 0n, alternating, sequence, true, -1n, input);
+    run(2n, missing, 0n, [1, 1], 0, false, -1n, { ...input, parallel: true });
+    run(0n, missing, 0n, [], 0, false, -1n, { ...input, parallel: true });
+    run(0n, missing, 0n, [], 0, false, -1n, { ...input, kind: 1n });
+  }
+}
+assert.equal(runs - beforeValues, 152);
 // All calls deliberately use a destination just beyond the table.
 // A reporting return must neither index it nor reach the other report.
 const pendingMessage = Buffer.from("cannot infer the element type of this array from this value");
