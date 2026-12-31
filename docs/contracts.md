@@ -1933,6 +1933,19 @@ from `start` up to, but not including, `end`. The key is a new name that
 only `check` can use. [`life_only_static`](../examples/loops/life_only_static.json)
 uses it to ask that every alternative of a set is inside its table.
 
+[`check_has_format_hooks`](../examples/loops/check_has_format_hooks.json)
+needs no checks if the checker has already found a hook. Otherwise each
+remaining symbol index must be in bounds and safe to increment. A negative
+node or a nonnegative owner skips the name test. For other rows the
+[`token_is` condition](../examples/tokens/is/conditions.json) permits a
+negative or past-end token number, which counts as a miss, or a token whose
+byte range lies inside the text. Even a built-in symbol needs this check
+because the mask test follows the name test. The loop advances the cursor
+before it stops on a match. The [examples](../tests/format_hooks.py)
+include a match followed by a malformed token. The code stops in time to
+return an answer but the condition checks the whole suffix and rejects
+that input.
+
 `["while", keys, table, starts, test, steps, check]` follows a loop whose
 steps aren't a plain count. The keys get the values of `starts`. While
 `test` holds, `check` must hold too, and each key moves to its step. For

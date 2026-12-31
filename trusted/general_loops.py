@@ -275,6 +275,30 @@ class GeneralLoops:
                 and block["next"] == block["coerced_type"] == block["captures"] == -1, "expected a block")
         return self.loop_statements(fn, self.siblings(block["first"]), scope.copy(), place)
 
+    def read_only_row(self, fn, n, written):
+        """A const borrow of a direct field of another, unwritten parameter."""
+        if not self.steps or self.types[n["type_id"]]["flags"] != 4:
+            return False
+        borrow = self.node(n["right"])
+        if borrow["kind"] != 18 or borrow["integer"] != 49:
+            return False
+        index = self.node(borrow["left"])
+        if index["kind"] != 22:
+            return False
+        field = self.node(index["left"])
+        if field["kind"] == 18 and field["integer"] == 23:
+            field = self.node(field["left"])
+        if field["kind"] != 21:
+            return False
+        base = self.node(field["left"])
+        if base["kind"] != 18 or base["integer"] != 23:
+            return False
+        name = self.node(base["left"])
+        binding = self.bindings.get(name["symbol"])
+        return (name["kind"] == 17 and binding is not None and binding["owner"] == fn["id"]
+                and binding["slot"] != written and binding["slot"] in self.read_tables
+                and binding["slot"] not in self.editable and not self.lives(fn, n))
+
     def loop_statements(self, fn, items, scope, place):
         """Every path through these statements returns, or ends in one of the terms of the place."""
         self.open_loops[fn["id"]] = place.loops
@@ -315,7 +339,7 @@ class GeneralLoops:
                         and self.types[n["type_id"]]["kind"] == 7
                         and (fn["id"] in self.first_versions or not self.lives(fn, n))):
                     behind = [m for later in tail for m in self.below(later)]
-                    if self.written_parts(behind, place.written)[1]:
+                    if self.written_parts(behind, place.written)[1] and not self.read_only_row(fn, n, place.written):
                         # In a procedure the next immutable Boolean or integer can consume the borrow.
                         # It cannot keep the reference or change the record, and no
                         # statement after it may mention the borrowed row.
@@ -894,7 +918,15 @@ class GeneralLoops:
     def settle_bounds(self, target, args, caller, root):
         """Name the input behind each limit that `target` only knows as its own parameter."""
         for item, slot in self.unsettled.pop(target["root"], ()):
-            given = self.parameter_slot(args[target["slots"].index(slot)])
+            arg = args[target["slots"].index(slot)]
+            if arg["kind"] == 14 and self.is_bytes(arg["type_id"]):
+                # The outer call can pass a fixed text through its helper.
+                # Count the final test and use the same literal cap as loops.
+                length = self.literal_length(arg)
+                if length <= LITERAL:
+                    item.setdefault("bound", self.fixed_budget(length))
+                continue
+            given = self.parameter_slot(arg)
             if given is None or given not in caller["slots"]:
                 continue
             if caller is root:

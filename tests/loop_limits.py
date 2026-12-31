@@ -10,7 +10,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from trusted import loops, wasm
+from tools import extractor
+from trusted import capture, loops, wasm
 from trusted.layout import layout
 
 
@@ -57,7 +58,53 @@ def trips(*items):
     return out
 
 
+def forwarded_literals(goosew):
+    """A comparison in a helper receives its fixed text from the outer call."""
+    source = r"""
+fn main() {}
+fn equal(a: const u8[:], b: const u8[:]) -> bool {
+    if a.len != b.len { return false; }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false; }
+    }
+    return true;
+}
+fn compare(x: const u8[:], text: const u8[:]) -> bool {
+    return equal(x[0..x.len], text);
+}
+"""
+    values = {"blank": "", "encoded": r"α\n", "last": "x" * loops.LITERAL, "longer": "x" * (loops.LITERAL + 1)}
+    for name, value in values.items():
+        source += f'fn {name}(x: const u8[:]) -> bool {{ return compare(x, "{value}"); }}\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "forward.goose"
+        path.write_text(source)
+        data = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path])
+    lookup = capture.Selector(json.loads(data))
+    equal = lookup.select("equal", None, 0)["id"]
+
+    def limits(name):
+        cap = lookup.capture(name, general=True)
+        root = lookup.select(name, None, 0)["id"]
+        model = subprocess.check_output([*extractor.command(len(data)), name, cap.reading + str(root)], input=data)
+        # Both readers count the bytes of the argument that stays
+        # fixed, even though the loop indexes the first argument.
+        assert model.count(b"S.visits(v1)") == 1 and b"S.visits(v0)" not in model
+        return capture.query_loops(cap.evidence["functions"])[1][equal]
+
+    for name, n in (("blank", 0), ("encoded", 3), ("last", loops.LITERAL)):
+        assert limits(name) == [(("sum", ("literal", n), ("literal", 1)), [])]
+    assert limits("compare") == [(("bytes", 1), [])]
+    try:
+        limits("longer")
+    except ValueError as exc:
+        assert "the slice is not an input" in str(exc), exc
+    else:
+        raise AssertionError("used a literal beyond the limit")
+
+
 def fixture(goosew):
+    forwarded_literals(goosew)
     index, codes = compiled(goosew, Path(__file__).with_suffix(".goose"))
     nesting = {"subset": [[[]]], "both": [[], []], "paired": [[[], []]], "blend": [[]], "shifts": [[]],
                "only": [[]], "alike": [[], []], "mostly": [[]], "apart": []}
