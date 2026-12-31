@@ -23,6 +23,9 @@ import diagnostic_memory
 import diagnostic_thread as thread
 import diagnostic_branch as branches
 import diagnostic_break as exits
+import diagnostic_pending as pending
+import diagnostic_reindex as indexer
+import diagnostic_separator as separators
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -571,15 +574,25 @@ def roots(folder, module):
     branch_source = branches.origin(ir, dispatch, body)
     jump = root("cg_break")
     exits.origin(printer, jump, body)
+    infer = root("check_complete_pending")
+    reindex = root("type_reindex")
+    assert indices[reindex] == 184 and module.body(indices[reindex])[1] == (bytes([127, 126]), b"")
+    pending.origin(printer, infer, outer, reindex)
+    indexer.origin(printer, reindex)
+    separator = root("lex_separator")
+    hex_root = root("lex_hex")
+    assert indices[hex_root] == 272
+    separators.origin(printer, separator, outer, hex_root)
     expect_root = root("parse_expect")
     expectation.origin(printer, expect_root, root("parse_accept"), entry)
     return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
             location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind),
-            indices[expect_root], (indices[validation], thread_source), (indices[dispatch], branch_source), indices[jump])
+            indices[expect_root], (indices[validation], thread_source), (indices[dispatch], branch_source),
+            indices[jump], indices[infer], indices[separator])
 
 
 def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index,
-           ns_index, angle_index, expect_index, validation_index, branch_index, exit_index):
+           ns_index, angle_index, expect_index, validation_index, branch_index, exit_index, infer_index, separator_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -621,12 +634,14 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     validation_body, validation_entry = thread.quoted(module, validation_index, outer, bodies, linked)
     branch_body, branch_entry = branches.quoted(module, branch_index, callers[0], bodies, linked)
     exit_body, exit_entry = exits.quoted(module, exit_index, callers[0], bodies, linked)
+    infer_body, infer_entry = pending.quoted(module, infer_index, outer, bodies, linked)
+    separator_body, separator_entry = separators.quoted(module, separator_index, outer, bodies, linked)
     target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
                        note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
                        namespace=ns_entry, angle=angle_entry, expectation=expect_entry, thread=validation_entry,
-                       branch=branch_entry, exit=exit_entry)
+                       branch=branch_entry, exit=exit_entry, pending=infer_entry, separator=separator_entry)
     return (code + extra + extra_body + parser_body + ns_body + angle_body + expect_body
-            + validation_body + branch_body + exit_body), target_info
+            + validation_body + branch_body + exit_body + infer_body + separator_body), target_info
 
 
 def image_slots(images, ls):
@@ -710,6 +725,10 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticBreak.bend", ROOT / "tests/DiagnosticBreakLink.bend",
                  ROOT / "tests/DiagnosticBreakStep.bend", ROOT / "tests/DiagnosticBreakGuard.bend",
                  ROOT / "tests/DiagnosticBreakWalk.bend",
+                 ROOT / "tests/DiagnosticPending.bend", ROOT / "tests/DiagnosticPendingPath.bend",
+                 ROOT / "tests/DiagnosticPendingStore.bend", ROOT / "tests/DiagnosticReindex.bend",
+                 ROOT / "tests/DiagnosticSeparator.bend", ROOT / "tests/DiagnosticSeparatorLink.bend",
+                 ROOT / "tests/DiagnosticPendingLink.bend", ROOT / "tests/DiagnosticDestination.bend",
                  ROOT / "tests/DiagnosticExpectRetry.bend", ROOT / "tests/DiagnosticExpectShort.bend",
                  ROOT / "tests/DiagnosticAccept.bend", ROOT / "tests/DiagnosticRefresh.bend",
                  ROOT / "tests/DiagnosticAdvanceTrap.bend", ROOT / "tests/DiagnosticLast.bend",
@@ -742,6 +761,11 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                                      "import ./DiagnosticBranchSource.bend as Miss\n"
                                      "import ./DiagnosticBranchLink.bend as Branch\n"
                                      "import ./DiagnosticBreakLink.bend as Exit\n"
+                                     "import ./DiagnosticPendingLink.bend as Infer\n"
+                                     "import ./DiagnosticPendingStore.bend as Update\n"
+                                     "import ./DiagnosticReindex.bend as Reindex\n"
+                                     "import ./DiagnosticSeparatorLink.bend as Separator\n"
+                                     "import ./DiagnosticDestination.bend as Destination\n"
                                      "import ./DiagnosticExpectRetry.bend as I\n"
                                      "import ./DiagnosticExpectShort.bend as Z\n"
                                      "import ./DiagnosticAccept.bend as A\n"
@@ -764,7 +788,8 @@ def prove(work):
 
 
 def diagnostic_images(entry):
-    return entry["static_views"] + entry["note_views"] + [entry[key]["image"] for key in ("angle", "thread", "branch", "exit")]
+    images = [entry[key]["image"] for key in ("angle", "thread", "branch", "exit", "pending", "separator")]
+    return entry["static_views"] + entry["note_views"] + images + [entry["pending"]["later"]]
 
 
 def check_images(module, images):
@@ -796,6 +821,9 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind, t
     thread.audit(terms, book, raw, thread_source, entry)
     branches.audit(terms, book, raw, branch_source, entry)
     exits.audit(terms, book, raw, entry)
+    pending.audit(terms, book, raw, entry)
+    indexer.audit(terms, book, raw, entry)
+    separators.audit(terms, book, raw, entry)
     failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
@@ -1191,6 +1219,9 @@ def reject_changes(work, book, raw, root, index, callee):
     thread.reject_steps(proof, baseline, reject)
     branches.reject_steps(proof, baseline, reject)
     exits.reject_steps(proof, baseline, reject)
+    pending.reject_steps(proof, baseline, reject)
+    indexer.reject_steps(proof, baseline, reject)
+    separators.reject_steps(proof, baseline, reject)
     expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
@@ -1240,15 +1271,18 @@ def check(folder):
     module = layout(raw)
     (index, callee, outer, formatter, origin, location, failures,
      (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index,
-     (validation_index, thread_source), (branch_index, branch_source), exit_index) = roots(folder, module)
+     (validation_index, thread_source), (branch_index, branch_source),
+     exit_index, infer_index, separator_index) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
-                         caller_index, parse_index, ns_index, angle_index, expect_index, validation_index, branch_index, exit_index)
+                         caller_index, parse_index, ns_index, angle_index, expect_index, validation_index,
+                         branch_index, exit_index, infer_index, separator_index)
     diagnostic_memory.check(module.checked, [expect_index, parse_index, outer, index, callee])
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
                     *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
-                    str(expect_index), str(validation_index), str(branch_index), str(exit_index)],
+                    str(expect_index), str(validation_index), str(branch_index), str(exit_index), str(infer_index),
+                    str(entry["pending"]["indexer"]["function_index"]), str(separator_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
@@ -1269,6 +1303,11 @@ def check(folder):
     print("parse_expect tentative, fatal EOF and missing-row mismatches checked on the complete caller and parse_error")
     print("validation_thread_call_target checked on returns, traps and the thread report through recording")
     print("cg_break checked on a missing node and through both backedges to the serial diagnostic handoff")
+    print("lex_separator checked through the report with a preceding hex digit and exhausted peek")
+    print("type_reindex checked through signed early returns and the resumed pending caller")
+    print("check_complete_pending checked through the table update and type_reindex arguments")
+    print("check_complete_pending checked on missing destination and through the assignment operands")
+    print("check_complete_pending checked through the first report, element trap and later entry")
     print("cg_branch checked from empty and exhausted label stacks through the serial diagnostic handoff")
     print("parse_expect and parse_angle_end (reporting), parse_ns_error, parse_error, cg_body_fail,",
           "cg_fail, cc_fail, diagnose and diagnose_at")
