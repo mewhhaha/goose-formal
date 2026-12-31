@@ -21,30 +21,8 @@ def source(printer, root, reporter):
     query, (program, index) = shape.call(n[decl["right"]], "cg_type_kind", 5)
     shape.ref(program, p)
     shape.ref(index, ty)
-    kinds, key = shape.params(query, ["&Program", "i64"])
-
-    # Check the helper inlined by the compiler, including the signed
-    # comparisons before the type lookup.
-    guard, read = shape.statements(n[query["right"]])
-    condition, exit_node = shape.branch(guard)
-    lower, upper = shape.pair(condition, 53)
-    signed, zero = shape.pair(lower, 39)
-    shape.ref(signed, key)
-    shape.op(zero, 12, 0, 5)
-    high, length = shape.pair(upper, 42)
-    shape.ref(high, key)
-    label = n[length["left"]]
-    expect(label["symbol"] == length["symbol"] >= 0, "missing type count")
-    builtin = printer.symbols[label["symbol"]]
-    expect(length["kind"] == 20 and length["type_id"] == 5 and label["kind"] == 17
-           and printer.text(label) == printer.tokens[builtin["name_token"]]["text"] == "len"
-           and builtin["scope"] == -2 and builtin["node"] == -1, "wrong type count")
-    table, = printer.chain(length["first"])
-    shape.type_table(table, kinds)
-    shape.constant(shape.returns(exit_node, query), "TY_UNKNOWN", 0)
-    shape.type_field(shape.returns(read, query), kinds, key, 0, "kind", 0)
-    edits.extend([(decl, "kind", 4), (length, "type_id", 4), (label, "symbol", -1),
-                  (signed, "type_id", 4), (high, "type_id", 4), (zero, "type_id", 4)])
+    shape.type_kind(query)
+    edits.append((decl, "kind", 4))
 
     kind, ref = shape.pair(n[check["left"]], 37)
     shape.ref(kind, decl)

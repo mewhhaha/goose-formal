@@ -126,13 +126,13 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from twenty of the original 66 roots under
+standalone tests here start from twenty-one of the original 66 roots under
 the stated assumptions, namely `diagnose`, `check_complete_pending`,
 `check_named_writable`, `check_nonnegative_rely`, `check_require_referenceable`,
 `check_slot_value`, `coro_validate_header_type`, `lex_separator`,
 `cg_fail`, `cc_fail`, `cg_body_fail`, `cg_branch`, `cg_break`, `cg_address`,
-`cg_coro_yield`, `cg_print`, `parse_error`, `validation_thread_call_target`,
-`parse_ns_error` and `parse_angle_end`.
+`cg_coro_yield`, `cg_print`, `cg_set_values`, `parse_error`,
+`validation_thread_call_target`, `parse_ns_error` and `parse_angle_end`.
 The last two are among four roots with a shortest path through
 `parse_error`. The other two surrounding callers remain open.
 The additional caller `parse_expect` is outside that historical cohort.
@@ -144,6 +144,10 @@ lists `cg_branch`, `parse_angle_end`, `parse_error` and
 also lists that last function and adds `cg_fail` and `cc_fail`.
 These proofs stop at a reporting call. None of the 66 is included as
 a complete proof in the compiler plan.
+
+The five recording paths below use the theorems `recorded`, `quiet`,
+`formatted`, `repeated` and `interleaved`. Each has its own conditions
+on depth, available space and the token rows it visits.
 
 ## An explicit-copy report for a value slot
 
@@ -196,7 +200,7 @@ The indexed place is neither a name nor a member. The member loop
 returns false on its first turn. This resumes the caller, which reads
 the token at offset 20 from the same 64-byte node row. The
 [handoff](../tests/DiagnosticReferenceLink.bend) supplies that signed
-token and the 124-byte message to the five recording cases above.
+token and the 124-byte message to all five recording paths.
 Cache construction and misses, other node kinds and further member
 turns remain open. The reporting path stops at the diagnostic call.
 
@@ -224,7 +228,7 @@ the parent. The combined reservation through this call is 152 bytes.
 The caller then reads `writable_use` from byte 36 of the snapshot.
 On a nonnegative value the [handoff](../tests/DiagnosticRelyLink.bend)
 carries the program, original token and exact 88-byte message into
-the five recording cases above. The proof ends at the first report.
+all five recording paths. The proof ends at the first report.
 The runtime checks also inspect the full copy and the optional update
 to `nonnegative_use` at byte 52 of the original row. That write, active
 watchers and further turns remain open.
@@ -340,6 +344,37 @@ cover the inspected operands only. Four Wasm controls run through
 the write and return on scalar element rows, comparing the entire
 data page. A separate empty slice distinguishes a signed early
 return from a trap on the first type read for an in-range index.
+
+## A missing control result
+
+The [result proof](../tests/DiagnosticValues.bend) starts at entry to
+`cg_set_values`. Assume a negative first node, a serial body and a
+valid index into a contiguous type table. The selected kind must be
+neither `TY_VOID` nor `TY_TUPLE`.
+The caller reserves 456 bytes and passes the program and the type
+index to `cg_result_count`. After the signed check for an explicit list,
+the helper reads the kind twice from the same 180-byte row. Both
+inlined lookups check the index. The helper returns one and the
+caller resumes with its original locals.
+
+The last temporary address in the caller is 268 bytes into the frame.
+Those four address instructions use the interpreter's byte-offset rule.
+The proof checks that the frame survives and that no pending write
+or borrowed row crosses this step.
+
+With a nonzero result count and no first node, the caller skips the
+discard and follows the first report. The [handoff](../tests/DiagnosticValuesLink.bend)
+checks the program, the original reporting node and the 28 bytes at
+address 83653. It follows `cg_fail` through node and token resolution to
+each of the five recording paths under that path's conditions on source
+positions, frames and free space. The complete caller and helper are
+quoted, including the later report for a result count mismatch. The
+source checks cover the inspected guards and operands.
+
+The engine tests contrast a missing scalar with an empty void result,
+use both type rows, and check the failure flag on a parallel body.
+The proof leaves the void and parallel exits, lists, tuple walks, value
+transfers, the later report and the return from the first report open.
 
 ## Printing an optional reference
 
