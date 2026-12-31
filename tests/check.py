@@ -1903,7 +1903,7 @@ def compiler_runtime(name, folder):
         elif name in ("operation_return", "operation_reject_if", "operation_variant_arm"):
             import operation_entries
             operation_entries.check(folder)
-        elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed"):
+        elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed", "check_flow_set_full", "lin_set"):
             import flow_entries
             flow_entries.check(folder)
         elif name == "cc_flat_relative_image":

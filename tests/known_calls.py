@@ -34,7 +34,7 @@ COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name
                      "cg_image_owner", "cg_region_value", "life_root_relation", "life_tf_holds", "node_layout_aux",
                      "cc_tuple_channels", "cc_stage_leave", "cc_channel_target", "cc_flat_relative_image",
                      "cc_bounded_relative_image",
-                     "check_set_assigned", "check_set_narrowed", "check_names_storage",
+                     "check_set_assigned", "check_set_narrowed", "lin_set", "check_names_storage",
                      "cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding",
                      "cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
                      "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",

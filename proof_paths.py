@@ -1528,6 +1528,10 @@ class Search:
                         hole = {"_": "Cmp"}
                     elif before.name in ("Semantics_3a_safe", "Signed_3a_high"):
                         hole = {"_": "Bool"}
+                # A row count can recur inside every condition of the next
+                # flag store. Share these terms across the rewrite as well.
+                if self.flag_stores and before.name == "Semantics_3a_rows":
+                    hole = {"_": "Nat"}
                 motive = self.statement([self.render(replace(x, before, abstract("_")), **hole) for x in rest])
                 steps.append(f"  %{lemma} : {motive}\n")
                 rest = tuple(self.simplify(replace(x, before, after)) for x in rest)
@@ -2270,7 +2274,11 @@ import ./Assume.bend as U
         # interpreters evaluates the source again under modular arithmetic.
         # Give this phase one more reduction budget. Writers already have ten.
         book.allow()
-    backend = execution(book, capture, wasm, target, compact=staged_updates, share_updates=repeated) if target else None
+    # Replaying a whole row update for each later flag test exhausts
+    # the kernel's reduction budget. Check the flat procedure in stages.
+    staged_flags = flag_stores and revises_many(capture) and target and not wasm["procedure"]["depth"]
+    backend = execution(book, capture, wasm, target, compact=staged_updates or staged_flags,
+                        share_updates=repeated) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     source = "\n\n".join(dict.fromkeys(script)) + "\n"
     return (named_numbers(source, None) if pushing else source), backend

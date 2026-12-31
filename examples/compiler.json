@@ -2573,5 +2573,7 @@
   {"function": "life_reads_rehash", "module": "checker_lifetimes.goose", "proofs": "lifetimes/reads-rehash", "contracts": "lifetimes/reads-rehash/conditions.json"},
   {"function": "life_list_rehash", "module": "checker_lifetimes.goose", "proofs": "lifetimes/list-rehash", "contracts": "lifetimes/list-rehash/conditions.json"},
   {"function": "cg_message_bytes", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_set", "wa_op"], "contracts": "known/cg_message_bytes.json"},
-  {"function": "wchk_set_replay_key", "module": "checker.goose", "contracts": "step_writers/wchk_set_replay_key.json", "proofs": "checker/replay-key"}
+  {"function": "wchk_set_replay_key", "module": "checker.goose", "contracts": "step_writers/wchk_set_replay_key.json", "proofs": "checker/replay-key"},
+  {"function": "check_flow_set_full", "module": "checker.goose", "auto": true, "contracts": "known/check_flow_set_full.json"},
+  {"function": "lin_set", "module": "checker.goose", "auto": true, "known": ["check_flow_set_full"], "contracts": "known/lin_set.json"}
 ]
