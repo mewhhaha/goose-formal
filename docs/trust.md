@@ -3239,8 +3239,12 @@ reviewed profiles of the source, contract and store groups. It holds only
 the current Wasm profile. Earlier Wasm interpreters ran some counted loops
 in a separate state without checking that every instruction in the loop
 could be repeated there. An earlier result check could also read a table
-address as a numeric answer. Receipts that use a retired Wasm profile need
-a new proof.
+address as a numeric answer. The current result check recognizes an i32
+literal or offset followed by a flag, as in the
+[lifetime root encoder](contracts.md). The literal must carry exactly 32
+bits. The offset contributes its low 32 bits. This changes the Wasm and
+store fingerprints because both reach the result check. Receipts that
+use a retired Wasm profile need a new proof.
 Review changes using `python3 -m trusted.reference` before adding an
 entry. Preserve earlier entries for historical replay unless a flaw in
 them lets a proof describe other behavior. To select a specific historical

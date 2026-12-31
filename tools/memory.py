@@ -70,6 +70,7 @@ LARGE = {
     "life_set_refs": 5,
     "life_watch_can_decode_lsyms": 5,
     "life_isl_cmp_fn": 5,
+    "life_isl_enc_root": 6,
     "ws_fn_is_eligible": 5,
     "cc_flat_relative_image": 8,
     "cc_bounded_relative_image": 8,

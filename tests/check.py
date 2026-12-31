@@ -1847,6 +1847,9 @@ def compiler_runtime(name, folder):
         elif name == "life_isl_cmp_fn":
             import island_compare
             island_compare.check(folder)
+        elif name == "life_isl_enc_root":
+            import island_encode
+            island_encode.check(folder)
         elif name == "life_root_relation":
             import root_relations
             root_relations.check(folder)

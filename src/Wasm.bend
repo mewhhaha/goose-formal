@@ -4523,6 +4523,11 @@ def result(stack: Stack) -> S.Value:
       S.word(x)
     case Push{Flag{b}, EmptyStack{}}:
       S.bit(b)
+    case Push{Flag{b}, Push{Pattern{+xs}, EmptyStack{}}}:
+      Bool.pick(S.Value,Nat.is_eq(B.width(xs),32n),
+        S.Good{S.Pair{S.Flags{xs}, S.Bit{b}}},S.Fault{})
+    case Push{Flag{b}, Push{Offset{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{B.low(32n,x)}, S.Bit{b}}}
     case Push{Flag{b}, Push{Region{ptr, at, n, data}, EmptyStack{}}}:
       S.Good{S.Pair{S.View{at, n, data}, S.Bit{b}}}
     case Push{Flag{b}, Push{Float32{x}, EmptyStack{}}}:

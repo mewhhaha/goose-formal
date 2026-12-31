@@ -152,11 +152,16 @@ class LoopBook(Book):
         return bool(value) and not proof_digits.known(value)
 
     def invoke(self, fn, args):
-        if fn == "Bits_3a_width" and MAGNITUDE in self.raw:
+        if fn == "Bits_3a_width":
+            # The width of a 32-bit literal in a result pair is fixed by
+            # expand. Leave open group lists to ordinary reduction.
+            bits = self.quote(args[0])
+            if bits.name == "Bits_3a_expand" and width_of(bits) == 32 and fixed_word(bits) is not None:
+                return natural(32)
             # GtS64 and Sub64 check the width of Pattern before using it.
             # Expand takes its width from the list spine, even when the
             # low payload depends on the input. Bend checks the reduction.
-            if initial_group(self.quote(args[0])):
+            if MAGNITUDE in self.raw and initial_group(bits):
                 return natural(64)
         if fn in EXPANDED or fn.startswith("Model_3a_loop"):
             rounds = self.quote(args[0])
@@ -5244,6 +5249,23 @@ def inspect(bend, run, source_folder, modules, model, predicate=True):
         return LoopBook(exported(bend, run, folder)), types
 
 
+def forwarded_integer_scan(capture):
+    """Does the only loop scan an integer slice passed from the caller?"""
+    functions = capture.evidence["functions"]
+    if len(functions) != 2:
+        return False
+    caller, helper = functions
+    if caller.get("loops") != [{"callee": helper["root"]}]:
+        return False
+    match helper.get("loops"):
+        case [{"limit": ["length", i], "bound": ["length", j], "loops": []}]:
+            if 0 <= i < len(helper["params"]) and 0 <= j < len(caller["params"]):
+                ty = caller["params"][j]
+                return (helper["params"][i] == ty and ty in capture.integer_slices
+                        and dict(helper.get("integer_slices", ())).get(ty) == capture.integer_slices[ty])
+    return False
+
+
 def comparison_width(capture):
     """Find a common small literal width forwarded through a record writer's helper.
 
@@ -6104,6 +6126,12 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     borrowed = plan.narrow and len(capture.records) > 1
     plan.checked_lookup = borrowed and checks_answer and not capture.emission
     plan.several_records = borrowed and (capture.predicate or plan.checked_lookup or repeated_index(plan.normal(tree)))
+    # The call check and the original program unfold the same integer
+    # scan under several record bindings. Compare with the loop as a
+    # variable, then supply the prepared loop to both sides once.
+    if (not partial and condition and contracts.calls and len(capture.records) > 1
+            and not (capture.known or capture.emission) and forwarded_integer_scan(capture)):
+        plan.several_records = True
     # A probe before a loop needs no sharing with the loop's call step.
     plan.linked_calls = (plan.narrow and "Semantics_3a_ready" in book.opaque
                          and any(loop.name == ".Goose_3a_LimitedRows" and
