@@ -42,6 +42,65 @@ def local(source: W.Slot, +layout: W.Slot, size: Nat) -> S.Value:
 def one(x: Nat) -> S.Value:
   S.put(0n,S.word(x),S.blank())
 
+# A packed local can have a byte and an unsigned halfword between two
+# full words. The second word starts at byte seven, inside a larger frame.
+def columns() -> W.Slot:
+  W.Column{0n,0n,W.Dword{},W.Column{4n,1n,W.Byte{},W.Column{5n,2n,W.Unsigned16{},
+    W.Column{7n,3n,W.Dword{},W.Unknown{}}}}}
+
+def cells(kind: Nat) -> W.Slot:
+  W.Cell{0n,W.Full32{13n},W.Cell{4n,W.Small{kind},W.Cell{5n,W.Half{65535n},
+    W.Cell{7n,W.Full32{29n},W.Unknown{}}}}}
+
+def copied(kind: Nat) -> W.State:
+  W.Copying{W.Saved{},32n,W.Cell{12n,W.RowData{11n,cells(kind)},W.Unknown{}}}
+
+def load(at: Nat, off: Nat) -> W.Flow:
+  W.hold_advance(W.Load32{off},W.Push{W.Frame{at},W.EmptyStack{}},W.BaseLocals{},copied(2n),0n,0n)
+
+def words() ->
+  {[load(12n,0n),load(16n,3n)] ==
+   [W.Run{W.BaseLocals{},W.Push{W.Full32{13n},W.EmptyStack{}},copied(2n)},
+    W.Run{W.BaseLocals{},W.Push{W.Full32{29n},W.EmptyStack{}},copied(2n)}] : List<&2,W.Flow>}:
+  {==}
+
+# Before the base, inside a word, at either narrow field or at the end.
+def no_word() ->
+  {[load(11n,0n),load(12n,1n),load(12n,4n),load(12n,5n),load(23n,0n)] ==
+   [W.Trap{},W.Trap{},W.Trap{},W.Trap{},W.Trap{}] : List<&2,W.Flow>}:
+  {==}
+
+def short_row() -> {W.held32(19n,12n,10n,cells(2n)) == W.Unknown{} : W.Slot}:
+  {==}
+
+def byte(at: Nat) -> W.Flow:
+  W.hold_advance(W.StoreByte{},W.Push{W.Small{263n},W.Push{W.Frame{at},W.EmptyStack{}}},
+    W.BaseLocals{},copied(2n),0n,0n)
+
+def store_kind() ->
+  {byte(16n) == W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},copied(7n)},W.Trap{}} : W.Flow}:
+  {==}
+
+def allowed(f: W.Flow) -> Bool:
+  match f:
+    case W.Fork{ok,_,W.Trap{}}: ok
+    case _: False{}
+
+def no_overlap() ->
+  {[allowed(byte(11n)),allowed(byte(12n)),allowed(byte(17n)),allowed(byte(18n)),allowed(byte(23n)),allowed(byte(24n))] ==
+   [False{},False{},False{},False{},False{},False{}] : List<&2,Bool>}:
+  {==}
+
+def packed() ->
+  {[W.packed_size(cells(7n),0n),S.count(S.materialize(W.given_cell(W.Halfword{},W.Half{65535n}))),
+    S.count(S.materialize(W.given_cell(W.Byte{},W.Half{1n})))] == [11n,0n,0n] : List<&2,Nat>}:
+  {==}
+
+def pushed() ->
+  {Bool.pick(List<&2,S.Cell>,W.given_fits(columns(),cells(7n),0n,0n,11n),W.given_row(columns(),cells(7n)),[]) ==
+   [S.Scalar{13n},S.Scalar{7n},S.Scalar{65535n},S.Scalar{29n}] : List<&2,S.Cell>}:
+  {==}
+
 def same_type() -> {[out(record(number(7n)),unset(W.Dword{}),4n), local(record(number(7n)),unset(W.Dword{}),4n)]
                  == [one(7n),one(7n)] : List<&2,S.Value>}:
   {==}

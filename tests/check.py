@@ -1757,6 +1757,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "check_name_literal":
+        import name_literal
+        name_literal.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "driver_daemon_sock":
         import daemon_sock
         daemon_sock.check(folder)

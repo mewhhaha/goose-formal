@@ -56,6 +56,7 @@ import { byValue, recordValues } from "./record_values.mjs";
 import { readyFunctions, readyFunction } from "./ready_functions.mjs";
 import { diagnosticDistance } from "./diagnostic_distance.mjs";
 import { buildsRecord, builtRecords } from "./built_records.mjs";
+import { nameLiteral } from "./name_literal.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, fieldOrd, typeHash } from "./cache_round.mjs";
@@ -1876,6 +1877,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   daemonSock(call, instance.exports.memory, {signature, wasm});
 } else if (name === "life_prep_ev") {
   prepEvent(call, instance.exports.memory, {signature, wasm});
+} else if (name === "check_name_literal") {
+  nameLiteral(call, instance.exports);
 } else if (name === "lin_fresh_remove") {
   freshRemove(call, instance.exports.memory);
 } else if (name === "life_list_rehash") {

@@ -2277,7 +2277,12 @@ import ./Assume.bend as U
     # Replaying a whole row update for each later flag test exhausts
     # the kernel's reduction budget. Check the flat procedure in stages.
     staged_flags = flag_stores and revises_many(capture) and target and not wasm["procedure"]["depth"]
-    backend = execution(book, capture, wasm, target, compact=staged_updates or staged_flags,
+    # Building a record and revising the result of a nested push would
+    # repeat both rows at every subsequent field access. Keep the
+    # intermediate frame and the two appends in separate lemmas.
+    nested_push = (stepwise(capture) and capture.results and target and wasm["procedure"]["depth"]
+                   and len(capture.emission.get("pushes", ())) > 1 and capture.emission.get("revises"))
+    backend = execution(book, capture, wasm, target, compact=bool(staged_updates or staged_flags or nested_push),
                         share_updates=repeated) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     source = "\n\n".join(dict.fromkeys(script)) + "\n"

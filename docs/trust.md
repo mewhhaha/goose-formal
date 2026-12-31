@@ -1426,6 +1426,21 @@ The interpreter keeps the first word and shifts every copied field by
 eight bytes. As with other value parameters of a writer, the caller must
 keep the copy apart from the written record, its tables and the frame.
 
+[`check_name_literal`](../examples/row_push/name_literal.json) copies a
+32-byte token, replaces its kind and derives its text range from two
+four-byte fields in that copy. An integer can replace an existing byte
+field using its low eight bits. It cannot create a new column.
+A four-byte load must start at a four-byte field and stay inside the
+copy. The [machine tests](../tests/RecordCopies.bend) cover a word after
+an unaligned halfword, overlapping stores and a load before the row.
+
+The token index must be in bounds, the signed subtraction must fit and
+the old token count must fit in the new node's token field. The caller
+supplies room for one token and one node. The function pushes the token,
+calls `new_node`, then changes the new node's type. The [runtime test](../tests/name_literal.mjs)
+also checks the state when a reservation is short. If only the token
+fits, its append is visible before the second call aborts.
+
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one
 existing row, with the width of that column. The length of a table and the
