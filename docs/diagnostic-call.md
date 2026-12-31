@@ -126,12 +126,13 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from fifteen of the original 66 roots under
+standalone tests here start from twenty of the original 66 roots under
 the stated assumptions, namely `diagnose`, `check_complete_pending`,
-`check_named_writable`, `check_require_referenceable`, `check_slot_value`, `lex_separator`,
-`cg_fail`, `cc_fail`, `cg_body_fail`, `cg_branch`, `cg_break`,
-`parse_error`, `validation_thread_call_target`, `parse_ns_error` and
-`parse_angle_end`.
+`check_named_writable`, `check_nonnegative_rely`, `check_require_referenceable`,
+`check_slot_value`, `coro_validate_header_type`, `lex_separator`,
+`cg_fail`, `cc_fail`, `cg_body_fail`, `cg_branch`, `cg_break`, `cg_address`,
+`cg_coro_yield`, `cg_print`, `parse_error`, `validation_thread_call_target`,
+`parse_ns_error` and `parse_angle_end`.
 The last two are among four roots with a shortest path through
 `parse_error`. The other two surrounding callers remain open.
 The additional caller `parse_expect` is outside that historical cohort.
@@ -198,6 +199,35 @@ the token at offset 20 from the same 64-byte node row. The
 token and the 124-byte message to the five recording cases above.
 Cache construction and misses, other node kinds and further member
 turns remain open. The reporting path stops at the diagnostic call.
+
+## A comparison after a writable reference
+
+The [comparison proof](../tests/DiagnosticRely.bend) starts at
+`check_nonnegative_rely`. The first symbol comes from the proof
+argument. The caller reserves 136 bytes and tests the symbol before
+reading the signed length of `variable_lookup`. The
+[early exits](../tests/DiagnosticRelyExit.bend) check the complete
+caller with a budget of one iteration. A negative symbol, a symbol at
+or above the signed length, or a negative index from a valid lookup
+returns after restoring the frame. A nonnegative index outside the
+variable table traps before the row copy. None needs a second turn.
+
+On a hit the caller copies the selected 131-byte variable to the
+start of the frame. The proof follows all six arguments of
+`wchk_note_glob_use`, including mode 2. It assumes a negative
+`watch_inplace_target`, an inactive recording flag and a private
+16-byte child area disjoint from the caller's 136 bytes. The parent
+snapshot is suspended across the checked helper call. Only a normal
+return with an empty operand stack and a restored frame can resume
+the parent. The combined reservation through this call is 152 bytes.
+
+The caller then reads `writable_use` from byte 36 of the snapshot.
+On a nonnegative value the [handoff](../tests/DiagnosticRelyLink.bend)
+carries the program, original token and exact 88-byte message into
+the five recording cases above. The proof ends at the first report.
+The runtime checks also inspect the full copy and the optional update
+to `nonnegative_use` at byte 52 of the original row. That write, active
+watchers and further turns remain open.
 
 ## A named write after a comparison
 
@@ -310,6 +340,98 @@ cover the inspected operands only. Four Wasm controls run through
 the write and return on scalar element rows, comparing the entire
 data page. A separate empty slice distinguishes a signed early
 return from a trap on the first type read for an in-range index.
+
+## Printing an optional reference
+
+The [print proof](../tests/DiagnosticPrint.bend) starts at entry to
+`cg_print`, before a recursive call could read the element or the
+value. The inlined `cg_type_kind` compares the signed type index with
+zero and the length of `p.types`. For an index in range, the kind is
+at byte zero of a 180-byte row. If it is `TY_REF`, the caller checks
+the index again before loading the flags at byte 40 in the same row.
+Only bit 1 decides whether the reference is optional.
+
+With that bit set and a serial body, the caller keeps its 40-byte
+frame and passes the program, the original node and the 55 bytes at address 84178
+to `cg_fail`. The [handoff](../tests/DiagnosticPrintLink.bend) checks
+the live frame and the three stack arguments. It follows node and token
+resolution into each of the five recording paths.
+
+The runtime checks use both rows, flags with and without the high bit,
+missing nodes and both initial values of the failure flag. An invalid
+type index reaches the later message about a value that cannot be
+rendered. A parallel body sets the failure flag instead of recording a
+message. Those two cases have runtime coverage. The proof stops at the
+first report and leaves recursion, successful printing and the return
+from the report open.
+
+## A void type in a coroutine signature
+
+The [signature proof](../tests/DiagnosticSignature.bend) checks the first
+guard in `coro_validate_header_type`. A negative type index bypasses
+the lookup and returns with the original frame and channels restored.
+For a nonnegative index, the caller uses the parameter token when that
+token is nonnegative. Otherwise it uses the function token. The check
+preserves the full 64-bit value in either case.
+
+The array header comes from byte 20 of the program. A missing row
+traps in the complete optimized body. A valid row is 180 bytes wide,
+with the kind in the first word. For `TY_VOID` the arguments to
+`diagnose` are the program, the selected token and the 39 bytes of
+`coroutine signature type cannot be void` at address 67270. The
+[handoff](../tests/DiagnosticSignatureLink.bend) checks the stack and
+saved frame before following those arguments to all five recording paths.
+
+The runtime cases put the void type in each of two neighboring rows,
+give the unused description different bytes and check both signed
+token extremes. Negative indices run with an invalid header pointer.
+The other four diagnostic sites and the return after reporting remain
+open.
+
+## A yield outside a coroutine
+
+The [yield proof](../tests/DiagnosticYield.bend) starts at the entry
+of `cg_coro_yield`. The caller reserves 96 bytes and takes a reference
+to `p.nodes[node]` before testing the instance. An unsigned index at
+or above the node count traps in the complete optimized body, even
+with a negative instance.
+
+For an in-range node the caller reads the signed 64-bit instance
+at byte 65 of the body. A negative value skips both auxiliary tests,
+including the read of the yield table. When `f.parallel` is clear,
+the inlined handler skips the store to `f.failed` and passes the
+original program and node to `cg_fail`. The message is the 45 bytes
+of `wasm: yield outside coroutine resume function` at address 86291.
+The [link](../tests/DiagnosticYieldLink.bend) carries these operands
+into all five recording paths under their entry conditions.
+
+The runtime tests place the yield table pointer one byte before the
+end of memory. A table lookup would trap. They also check parallel
+reports with both initial values of the failure flag. The parallel
+store, nonnegative instances, the second diagnostic and the return
+from the serial reporter remain outside this proof.
+
+## Missing assignment locations
+
+The [address proof](../tests/DiagnosticAddress.bend) starts with
+the 48-byte frame in `cg_address`. A negative signed node index
+reaches the inlined `cg_body_fail` without reading a node or looking
+up the assignment destination. The proof splits the complete
+instruction stream at this test. It retains the nonnegative branch
+and the frame restoration in the byte encoding.
+
+When `f.parallel` is clear, the code reads the byte at offset 97
+and jumps over the write to `f.failed`. The operand stack at the
+call to `cg_fail` holds the program, the original negative node
+and the 33 bytes of `wasm: missing assignment location` from the
+active data segment. The [link](../tests/DiagnosticAddressLink.bend)
+uses those operands in all five recording paths under their
+existing entry conditions.
+
+The runtime tests also set `f.parallel` and check that only
+`f.failed` can change, including when it was already set. The
+parallel write, nonnegative branch and return after recording
+remain outside this proof.
 
 ## Missing exit targets
 

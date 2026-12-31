@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
 
-const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation, validation, dispatch, jump, pendingCheck, typeIndex, separatorIndex, writableIndex, referenceIndex, slotIndex] = process.argv.slice(2);
+const [file, index, caller, cg, cc, reporter, parser, namespace, angle, expectation,
+       validation, dispatch, jump, pendingCheck, typeIndex, separatorIndex,
+       writableIndex, referenceIndex, slotIndex, addressIndex, relyIndex, yieldIndex, signatureIndex, printIndex] = process.argv.slice(2);
 let body = expose(expose(readFileSync(file), Number(index)), Number(caller), 0, "y");
 body = expose(expose(body, Number(cg), 0, "g"), Number(cc), 0, "c");
 body = expose(body, Number(reporter), 0, "r");
@@ -21,6 +23,11 @@ body = expose(body, Number(separatorIndex), 0, "z");
 body = expose(body, Number(writableIndex), 0, "k");
 body = expose(body, Number(referenceIndex), 0, "o");
 body = expose(body, Number(slotIndex), 0, "l");
+body = expose(body, Number(addressIndex), 0, "D");
+body = expose(body, Number(relyIndex), 0, "R");
+body = expose(body, Number(yieldIndex), 0, "Y");
+body = expose(body, Number(signatureIndex), 0, "H");
+body = expose(body, Number(printIndex), 0, "P");
 for (const [global, name] of [[0, "s"], [3, "n"], [9, "e"], [11, "a"]]) body = expose(body, global, 3, name);
 const module = new WebAssembly.Module(body), imports = {};
 let abortLine;
@@ -34,12 +41,18 @@ for (const { module: host, name } of WebAssembly.Module.imports(module)) {
     throw Error("unexpected import " + name);
   };
 }
-const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit, q: pending, i: reindex, z: separator, k: writable, o: reference, l: slotValue, memory, s, n, e, a } = new WebAssembly.Instance(module, imports).exports;
+const { x, y, g, c, r, u, v, w, j: expectToken, t: target, b: branch, h: exit,
+        q: pending, i: reindex, z: separator, k: writable, o: reference, l: slotValue,
+        D: address, R: rely, Y: yieldOutside, H: signature, P: printValue, memory, s, n, e, a } =
+      new WebAssembly.Instance(module, imports).exports;
+// These callers read the message directly from active data.
+const staticMessages = new Set([target, branch, exit, pending, separator, writable, rely,
+                                reference, slotValue, address, yieldOutside, signature, printValue]);
 const frame = s.value, channel = n.value;
 const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
 const low = edge(channel), high = edge(channel + 1);
 const upper = edge(channel + 2);
-assert(frame + 328 <= low && high - low > 8192 && upper - high > 8192);
+assert(frame + 368 <= low && high - low > 8192 && upper - high > 8192);
 memory.grow(Math.max(0, Math.ceil(upper / 65536) - memory.buffer.byteLength / 65536));
 const base = memory.grow(2) * 65536, bytes = Buffer.from(memory.buffer);
 const p = base + 13, text = Buffer.from("abc\ndef\n"), initial = Buffer.from([8, 29, 0, 7]);
@@ -55,9 +68,12 @@ function setup(at, field, contents, count, spare = 0) {
   [data + contents.length, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   return { header, data, end };
 }
-let badTargets = 0, badBreaks = 0, badPending = 0;
+let badTargets = 0, badBreaks = 0, badYields = 0, badPending = 0, badSignatures = 0;
 let runs = 0, traps = 0, expectTraps = 0, spanTraps = 0, advanceTraps = 0, reloadTraps = 0, currentTraps = 0;
 let expectAdvance = 0, expectCurrent = 0, expectReload = 0;
+// Calls are synchronous. Save a fresh copy of the complete memory before each
+// invocation, reusing the same storage for the next comparison.
+const snapshot = Buffer.alloc(bytes.length);
 function run(depth, message, token, frames = [], notes = 0, located = false, decl = -1n, failure = null, declarations = null) {
   bytes.fill(0x56, base);
   const source = setup(0, 0, text, text.length);
@@ -145,6 +161,27 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     }
     setup(6, 16, nodes, 3);
   }
+  if (failure?.fn === printValue) {
+    // An invalid type must take the final report, including on indices
+    // whose low bits alone would select the optional reference.
+    const types = Buffer.alloc(360, 0x5b);
+    const offset = failure.ty === 1n ? 180 : 0;
+    types.writeBigInt64LE(7n, offset);
+    types.writeBigUInt64LE(failure.flags, offset + 40);
+    setup(7, 20, types, 2);
+  }
+  if (failure?.fn === signature) {
+    // The ignored description has different bytes from the static message.
+    bytes.write("other", argument);
+    if (failure.ty < 0n) {
+      // The signed guard has to win before even the type header is read.
+      bytes.writeUInt32LE(0xfffffffe, p + 20);
+    } else {
+      const types = Buffer.alloc(360, 0x5b);
+      if (failure.ty < 2n) types.writeBigInt64LE(1n, Number(failure.ty) * 180);
+      setup(7, 20, types, 2);
+    }
+  }
   if (failure?.fn === pending) {
     // Use a nonzero row. The neighboring kind, element and count
     // must not masquerade as either of the two tested fields.
@@ -166,8 +203,9 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
   if (failure?.ns) {
     failure.ns.prefix.copy(bytes, argument);
     failure.ns.suffix.copy(bytes, argument + 1024);
-  } else if (failure?.fn !== target && failure?.fn !== branch && failure?.fn !== exit && failure?.fn !== pending && failure?.fn !== separator && failure?.fn !== writable
-             && failure?.fn !== reference && failure?.fn !== slotValue) message.copy(bytes, argument);
+  } else if (!staticMessages.has(failure?.fn)) {
+    message.copy(bytes, argument);
+  }
   const known = failure?.ident !== undefined && (failure.kind ?? 1) === 1 && failure.last === 0;
   const [beginName, endName] = failure?.span ?? [5, 7];
   const label = known ? "`" + text.subarray(beginName, endName).toString() + "`" : failure?.value ? "function value" : "declaration";
@@ -188,7 +226,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     bytes[receiver + 1450] = 0;
   }
   if (failure?.fn === reference) bytes[receiver + 50] = Number(!!failure.render);
-  if (failure?.fn === writable) {
+  if (failure?.fn === writable || failure?.fn === rely) {
     // Checker owns two embedded 24-byte headers. Keep the lookup
     // and variable indices distinct to detect a substituted index.
     const header = (offset, start, size, count) => {
@@ -200,7 +238,7 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     };
     const lookup = header(116, 57600, 8, 3), variables = header(92, 58600, 131, 2);
     [-1n, -1n, failure.index ?? 1n].forEach((id, i) => bytes.writeBigInt64LE(id, lookup + i * 8));
-    for (const [slot, value] of [[28, -1n], [36, 2n], [52, failure.use]]) {
+    for (const [slot, value] of [[28, -1n], [36, failure.writable ?? 2n], [44, -1n], [52, failure.use]]) {
       bytes.writeBigInt64LE(value, variables + 131 + slot);
       bytes.writeBigInt64LE(-1n, variables + slot);
     }
@@ -237,7 +275,14 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     });
     [end, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   }
-  if (failure?.fn === r || failure?.fn === branch || failure?.fn === exit) {
+  if (failure?.fn === yieldOutside) {
+    bytes.writeBigInt64LE(failure.instance, receiver + 65);
+    // A negative instance must bypass the yield table even with a
+    // nonnegative auxiliary index. A read here would trap.
+    bytes.writeUInt32LE(bytes.length - 1, p + 370);
+  }
+  if (failure?.fn === r || failure?.fn === branch || failure?.fn === exit ||
+      failure?.fn === address || failure?.fn === yieldOutside || failure?.fn === printValue) {
     // All the unmentioned bytes in this caller-owned record must survive.
     assert(argument + message.length < receiver);
     bytes[receiver + 97] = Number(!!failure.parallel);
@@ -295,7 +340,8 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     [data, 0, end].forEach((value, i) => bytes.writeUInt32LE(value, header + i * 4));
     [data, 0, data].forEach((value, i) => bytes.writeUInt32LE(value, end + i * 4));
   }
-  const expected = Buffer.from(bytes);
+  const expected = snapshot;
+  assert.equal(bytes.copy(expected), expected.length);
   const local = failure?.ns;
   if (local?.invalid) {
     // A real abort can leave the scratch frame and channel open. Run
@@ -402,6 +448,40 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
       return;
     }
   }
+  if (failure?.fn === signature && failure.ty < 0n) {
+    signature(p, failure.fnTok, failure.ty, slice(argument, 5), failure.paramTok);
+    assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+    assert(bytes.equals(expected), "negative signature type changed memory");
+    runs++;
+    return;
+  }
+  if (failure?.fn === signature && failure.ty >= 2n) {
+    const fault = new WebAssembly.Instance(module, imports).exports;
+    fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+    const copy = Buffer.from(fault.memory.buffer);
+    copy.set(bytes);
+    abortLine = undefined;
+    assert.throws(() => fault.H(p, failure.fnTok, failure.ty, slice(argument, 5), failure.paramTok),
+                  error => error === aborted);
+    assert.equal(abortLine, 15537);
+    assert.deepEqual([fault.s.value, fault.n.value], [frame + 96, channel]);
+    assert(copy.subarray(base).equals(expected.subarray(base)), "invalid signature type reached the reporter");
+    badSignatures++;
+    return;
+  }
+  if (failure?.fn === yieldOutside && failure.trap) {
+    const fault = new WebAssembly.Instance(module, imports).exports;
+    fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+    const copy = Buffer.from(fault.memory.buffer);
+    copy.set(bytes);
+    abortLine = undefined;
+    assert.throws(() => fault.Y(p, argument, receiver, failure.node), error => error === aborted);
+    assert.equal(abortLine, 7436);
+    assert.deepEqual([fault.s.value, fault.n.value], [frame + 96, channel]);
+    assert(copy.subarray(base).equals(expected.subarray(base)), "invalid yield node reached the reporter");
+    badYields++;
+    return;
+  }
   if (failure?.fn === exit && failure.trap) {
     const fault = new WebAssembly.Instance(module, imports).exports;
     fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
@@ -461,6 +541,35 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert(bytes.equals(expected), "reference query changed memory");
     return;
   }
+  const copied = failure?.fn === rely && failure.root === 2n && failure.index === undefined;
+  const variable = base + 58600 + 131;
+  function expectCopy() {
+    // The local snapshot predates the optional nonnegative_use update.
+    expected.copy(expected, frame, variable, variable + 131);
+    if (expected.readBigInt64LE(variable + 52) < 0n) expected.writeBigInt64LE(token, variable + 52);
+  }
+  if (failure?.fn === rely && failure.outcome) {
+    if (failure.outcome === "trap") {
+      const fault = new WebAssembly.Instance(module, imports).exports;
+      fault.memory.grow((bytes.length - fault.memory.buffer.byteLength) / 65536);
+      const copy = Buffer.from(fault.memory.buffer);
+      copy.set(bytes);
+      abortLine = undefined;
+      assert.throws(() => fault.R(p, receiver, failure.root, token), error => error === aborted);
+      assert.equal(abortLine, 3089);
+      assert.deepEqual([fault.a.value, fault.s.value, fault.n.value], [0, frame + 136, channel]);
+      assert(copy.equals(expected), "bad variable reached the copy");
+      badRely++;
+    } else {
+      assert.equal(failure.outcome, "skip");
+      if (copied) expectCopy();
+      rely(p, receiver, failure.root, token);
+      assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+      assert(bytes.equals(expected), "unexpected effect in comparison check");
+      runs++;
+    }
+    return;
+  }
   if (failure?.fn === writable && failure.outcome) {
     const invoke = () => writable(p, receiver, failure.root, token);
     if (failure.outcome === "skip") {
@@ -518,6 +627,9 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     expected[receiver + 98] = 1;
     if (failure.fn === branch) branch(p, receiver, failure.label, failure.conditional);
     else if (failure.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
+    else if (failure.fn === address) address(p, argument, receiver, failure.node);
+    else if (failure.fn === yieldOutside) yieldOutside(p, argument, receiver, failure.node);
+    else if (failure.fn === printValue) printValue(p, argument, receiver, failure.ty, -(1n << 63n), failure.node);
     else r(p, receiver, failure.node, slice(argument, message.length));
     assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
     if (failure.fn === exit) {
@@ -542,9 +654,18 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     else if (failure?.fn === target) target(p, failure.node, failure.symbol);
     else if (failure?.fn === branch) branch(p, receiver, failure.label, failure.conditional);
     else if (failure?.fn === exit) exit(p, argument, receiver, failure.node, failure.continuing);
+    else if (failure?.fn === address) address(p, argument, receiver, failure.node);
+    else if (failure?.fn === yieldOutside) yieldOutside(p, argument, receiver, failure.node);
+    else if (failure?.fn === printValue) printValue(p, argument, receiver, failure.ty, -(1n << 63n), failure.node);
+    else if (failure?.fn === signature) signature(p, failure.fnTok, failure.ty, slice(argument, 5), failure.paramTok);
     else if (failure?.fn === slotValue) slotValue(p, receiver, failure.node, BigInt(failure.expected), 0);
     else if (failure?.fn === reference) reference(p, receiver, failure.node);
     else if (failure?.fn === writable) writable(p, receiver, failure.root, token);
+    else if (failure?.fn === rely) {
+      expectCopy();
+      rely(p, receiver, failure.root, token);
+      unchanged(frame, frame + 136);
+    }
     else if (failure?.fn === separator) {
       // Revisit the same token without resetting the diagnostic table.
       bytes.writeBigInt64LE(5n, receiver + 8);
@@ -559,7 +680,12 @@ function run(depth, message, token, frames = [], notes = 0, located = false, dec
     assert.equal(bytes.readUInt32LE(end - 16), start + full.length);
     assert(bytes.subarray(start, start + full.length).equals(full));
     unchanged(0, frame);
-    unchanged(frame + (failure?.fn === exit ? 328 : local || failure?.fn === branch ? 256 : 232), low);
+    const scratch = failure?.fn === rely ? 368 :
+                    failure?.fn === exit || failure?.fn === yieldOutside || failure?.fn === signature ? 328 :
+                    failure?.fn === address ? 280 :
+                    failure?.fn === printValue ? 272 :
+                    local || failure?.fn === branch ? 256 : 232;
+    unchanged(frame + scratch, low);
     if (local) unchanged(low + message.length, high - 16);
     unchanged(start + full.length, end - 16);
     unchanged(end, bytes.length);
@@ -1032,6 +1158,96 @@ for (const wasFailed of [false, true]) for (const continuing of [0, 1]) {
 assert.equal(runs - beforeBreak, 164);
 assert.equal(badBreaks, 16);
 console.log("cg_break traps outside the node table", badBreaks);
+
+// The first instruction path needs no node row and never touches m.
+// Check both initial failure flags on the serial and parallel paths.
+// With no main token, row zero is a call site too. Its file has an
+// empty path. The newline at byte three puts offset five on line two.
+const beforeAddress = runs;
+const zeroSite = "\n  note: while instantiating declaration called from :2:2";
+const missingAddress = Buffer.from("wasm: missing assignment location");
+for (const node of [-1n, -2n, -2147483648n, -(1n << 63n)]) {
+  for (const wasFailed of [false, true]) {
+    const input = { fn: address, node, last: 0, wasFailed };
+    run(0n, missingAddress, -1n, [], 0, false, -1n, input);
+    run(3n, missingAddress, -1n, [1, -1, 3], 1, true, 3n, input);
+    run(depth, missingAddress, -1n, mixed, [zeroSite, away, zeroSite, away, zeroSite, away], false, -1n, input);
+    run(8n, missingAddress, -1n, alternating, sequence, true, -1n, input);
+    run(1n, missingAddress, -1n, [1], 0, true, -1n, { ...input, parallel: true });
+    run(0n, missingAddress, -1n, [], 0, false, -1n, { ...input, parallel: true });
+  }
+}
+assert.equal(runs - beforeAddress, 80);
+const beforeYield = runs;
+const yieldMessage = Buffer.from("wasm: yield outside coroutine resume function");
+for (const instance of [-1n, -(1n << 31n) - 1n, -(1n << 32n), -(1n << 63n)]) {
+  for (const wasFailed of [false, true]) {
+    const input = { fn: yieldOutside, instance, wasFailed, node: 0n, last: -1 };
+    for (const [node, token] of [[0n, 0n], [1n, 2n], [2n, -1n]])
+      run(-1n, yieldMessage, token, [], 0, false, -1n, { ...input, node });
+    run(0n, yieldMessage, 0n, [], 0, false, -1n, input);
+    run(depth, yieldMessage, 0n, mixed, 1, false, -1n, input);
+    run(8n, yieldMessage, 0n, alternating, sequence, true, -1n, input);
+    run(2n, yieldMessage, 0n, [1, 1], 0, false, -1n, { ...input, parallel: true });
+    run(0n, yieldMessage, 0n, [], 0, false, -1n, { ...input, parallel: true });
+  }
+}
+assert.equal(runs - beforeYield, 112);
+for (const parallel of [false, true]) for (const node of [3n, -1n, -(1n << 63n), (1n << 63n) - 1n])
+  run(0n, yieldMessage, 0n, [], 0, false, -1n,
+      { fn: yieldOutside, instance: -1n, wasFailed: false, node, last: -1, parallel, trap: true });
+assert.equal(badYields, 8);
+console.log("cg_coro_yield traps before testing the instance", badYields);
+const signatureMessage = Buffer.from("coroutine signature type cannot be void");
+const beforeSignatures = runs;
+for (const ty of [0n, 1n]) {
+  for (const [fnTok, paramTok, token] of [
+    [0n, -1n, 0n], [2n, -1n, 2n], [-1n, -2n, -1n], [3n, -(1n << 63n), 3n],
+    [0n, 2n, 2n], [2n, 0n, 0n], [-1n, 0n, 0n], [0n, 3n, 3n],
+    [2n, 1n << 32n, 1n << 32n], [0n, (1n << 63n) - 1n, (1n << 63n) - 1n],
+  ]) {
+    const input = { fn: signature, ty, paramTok, fnTok };
+    run(-1n, signatureMessage, token, [], 0, false, -1n, input);
+    run(0n, signatureMessage, token, [], 0, false, -1n, input);
+    run(1n, signatureMessage, token, [1], 1, true, -1n, input);
+    // Frames at the main position are skipped. The remaining tokens
+    // are compared against the last note that actually got recorded.
+    const revisits = token === 0n ? 1 : [zeroSite, away, zeroSite, away, zeroSite, away];
+    run(depth, signatureMessage, token, mixed, revisits, false, -1n, input);
+    run(8n, signatureMessage, token, alternating, token === 2n ? [here] : sequence, true, -1n, input);
+  }
+}
+for (const ty of [-1n, -(1n << 32n), -(1n << 63n), 2n, 1n << 32n, (1n << 63n) - 1n]) {
+  for (const paramTok of [-1n, 2n]) {
+    run(0n, signatureMessage, 0n, [], 0, false, -1n, { fn: signature, ty, paramTok, fnTok: 0n });
+  }
+}
+assert.equal(runs - beforeSignatures, 206);
+assert.equal(badSignatures, 6);
+console.log("coro_validate_header_type traps on absent types", badSignatures);
+// Exercise the first and last reports from the same recursive body.
+// No real value or module is available for printing on either path.
+const beforePrint = runs;
+const narrow = Buffer.from("wasm: printing an optional reference requires narrowing");
+for (const ty of [0n, 1n]) for (const flags of [2n, 3n, (1n << 63n) | 2n, (1n << 64n) - 1n]) {
+  for (const wasFailed of [false, true]) {
+    const input = { fn: printValue, ty, flags, wasFailed, node: 0n, last: -1 };
+    for (const [node, token] of [[0n, 0n], [1n, 2n], [2n, -1n], [-1n, -1n], [3n, -1n]])
+      run(-1n, narrow, token, [], 0, false, -1n, { ...input, node });
+    run(0n, narrow, 0n, [], 0, false, -1n, input);
+    run(depth, narrow, 0n, mixed, 1, false, -1n, input);
+    run(8n, narrow, 0n, alternating, sequence, true, -1n, input);
+    run(2n, narrow, 0n, [1, 1], 0, false, -1n, { ...input, parallel: true });
+    run(0n, narrow, 0n, [], 0, false, -1n, { ...input, parallel: true });
+  }
+}
+const cannotRender = Buffer.from("wasm: this value cannot be rendered");
+for (const ty of [-1n, -(1n << 63n), 2n, 1n << 32n, (1n << 63n) - 1n]) {
+  const input = { fn: printValue, ty, flags: 2n, node: 0n, last: -1, wasFailed: false };
+  run(0n, cannotRender, 0n, [], 0, false, -1n, input);
+  run(0n, cannotRender, 0n, [], 0, false, -1n, { ...input, parallel: true });
+}
+assert.equal(runs - beforePrint, 303);
 // All calls deliberately use a destination just beyond the table.
 // A reporting return must neither index it nor reach the other report.
 const pendingMessage = Buffer.from("cannot infer the element type of this array from this value");
@@ -1162,6 +1378,32 @@ for (const watch of [-1n, -(1n << 63n)]) {
 assert.equal(badWritable, 4);
 assert.equal(runs - beforeWritable, 72);
 console.log("check_named_writable traps on a bad variable lookup", badWritable);
+const relyMessage = Buffer.from("comparison relies on a non-negative binding already exposed through a writable reference");
+let badRely = 0;
+const beforeRely = runs;
+for (const watch of [-1n, -(1n << 63n)]) {
+  const variable = { fn: rely, root: 2n, watch, writable: 0n, use: -1n };
+  for (const [writable, use] of [[0n, -1n], [2n, 5n], [(1n << 63n) - 1n, -(1n << 63n)]]) {
+    const input = { ...variable, writable, use };
+    run(-1n, relyMessage, -1n, [], 0, false, -1n, input);
+    run(1n, relyMessage, 2n, [2], 0, false, -1n, input);
+    run(1n, relyMessage, 0n, [1], 1, true, -1n, input);
+    run(depth, relyMessage, 0n, mixed, 1, false, -1n, input);
+    run(8n, relyMessage, 0n, alternating, sequence, true, -1n, input);
+  }
+  for (const root of [-(1n << 63n), -1n, 0n, 1n, 3n, (1n << 63n) - 1n]) {
+    run(0n, relyMessage, 0n, [], 0, false, -1n, { ...variable, root, outcome: "skip" });
+  }
+  for (const use of [-1n, 0n, 5n]) {
+    run(0n, relyMessage, 1n, [], 0, false, -1n, { ...variable, writable: -1n, use, outcome: "skip" });
+  }
+  for (const index of [2n, (1n << 63n) - 1n]) {
+    run(0n, relyMessage, 0n, [], 0, false, -1n, { ...variable, index, outcome: "trap" });
+  }
+}
+assert.equal(badRely, 4);
+assert.equal(runs - beforeRely, 78);
+console.log("check_nonnegative_rely traps before copying an invalid variable", badRely);
 const referenceMessage = Buffer.from("cannot reference a resizable value nested in a variable-size prefix or an ADT payload; reference the owning variable instead");
 let badReference = 0;
 const beforeReference = runs;
