@@ -712,6 +712,11 @@ const UPDATES = {
       rows.length = Number(base);
     }
   },
+  wchk_set_replay_key([{watch_fn_replay_key: keys}], node, key) {
+    if (node < 0n) return;
+    if (BigInt(keys.length) <= node) resize(keys, next(node), -1n);
+    keys[Number(node)] = key;
+  },
   wchk_set_fn_syms([{watch_fn_sym_base: bases, watch_fn_sym_count: counts}], node, base, count) {
     if (node < 0n) return;
     if (BigInt(bases.length) <= node) resize(bases, next(node), -1n);
@@ -772,6 +777,14 @@ const UPDATES = {
   },
   parse_refresh([c]) { refresh(c); },
   parse_next([c]) { return advance(c); },
+  parse_rewind([p], count) {
+    for (let i = count; i < BigInt(p.nodes.length); i++) {
+      Object.assign(at(p.nodes, i), {
+        integer: 0n, flags: 0n, kind: 47n, token: -1n, first: -1n, last: -1n, next: -1n,
+        left: -1n, right: -1n, third: -1n, type_id: -1n, symbol: -1n, scope: -1n, aux: -1n,
+      });
+    }
+  },
   parse_accept([c], kind) {
     if ((c.half_angle ? T_GT : c.kind) !== kind) return 0;
     advance(c);
@@ -1606,6 +1619,7 @@ const COMMON = {
   life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
   parse_refresh: TOKENS,
   parse_next: TOKENS,
+  parse_rewind: {rows: 7, arguments: [-1n, 0n, 0n, 1n, 2n, 3n, 7n, 8n, (1n << 63n) - 1n]},
   parse_accept: TOKENS,
   parse_error: {...TOKENS, tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
   parse_angle_end: {...TOKENS, kind: [0n, 40n, 44n, 44n, 255n], tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
@@ -1628,6 +1642,7 @@ const COMMON = {
     token: [0n, 1n, 2n], name_token: [0n, 1n, 2n], start: [0n], end: [0n, 0n, 1n], text_start: [0n, 1n, 2n], size: [0n, 8n, -1n],
   },
   wchk_commit_guses: {arguments: [0n, 0n, 1n, 2n, 3n]},
+  wchk_set_replay_key: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   wchk_set_fn_syms: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   inner_mark: {arguments: [0n, 1n, 2n, 3n, 4n, 5n]},
   inner_place: {arguments: [0n, 1n, 2n, 3n, 4n]},
@@ -1694,7 +1709,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1773,7 +1788,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
-  const resized = signature.emission?.fits ?? [];
+  const resized = signature.emission?.fits ?? signature.resized ?? [];
   const branches = new Set();
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
@@ -1811,7 +1826,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (attaches || storage || decodeSymbols) counts.cycles = 0;
   if (summary) counts.cycles = counts.outside = 0;
   const parameterUse = name === "cg_push_parameter_use", baseHash = name === "life_summary_base_hash";
-  const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms";
+  const undo = name === "wchk_commit_guses", symbols = name === "wchk_set_fn_syms" || name === "wchk_set_replay_key";
   if (parameterUse || baseHash) counts.outside = 0;
   const frames = [[4096n, 0], [4097n, 1], [-1n, 0]];
   // The first three queries can each stop a large frame from being passed
@@ -2168,7 +2183,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
-                             "parse_refresh", "parse_next", "parse_accept"].includes(name);
+                             "parse_refresh", "parse_next", "parse_accept", "parse_rewind"].includes(name);
   if (span) {
     assert.deepEqual(outcomes, new Set(["slot", "overflow", "range", "equal"]));
     assert(!counts.faults && counts.returns >= 18000);

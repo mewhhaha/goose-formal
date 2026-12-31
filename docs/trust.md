@@ -1830,6 +1830,13 @@ use of the frame row, and the length of the table stays. The
 independent page model, and change the source, the evidence and the
 compiled code.
 
+A loop can open the stack frame in one part of the execution plan
+and write the row in a later part. For [`parse_rewind`](contracts.md#rewinding-parser-nodes),
+`W.live_top` reads the existing 64-byte frame size from the row writer
+inside `Linking`. The usual frame bounds still apply to the individual
+stores and the copy. [Offset tests](../tests/rewind.py) exercise both
+48-byte and 64-byte allocations, including a pointer just beyond the end.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,

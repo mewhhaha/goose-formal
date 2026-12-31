@@ -113,19 +113,40 @@ def unproved():
     yield run(visit([*space(5, 6), ("BrIf", 2)])), "S.Fault{}", "S.Value"
 
 
+def resize_code(width, shift, value, owner=("Get", 0)):
+    visit = [("Get", 7), ("Get", 2), ("Ge32",), ("BrIf", 1), ("Get", 4), ("Get", 7), ("Small32", shift), ("Shl32",),
+             ("Add32",), ("Set", 8), ("Const64", value), ("Wrap64",), ("Set", 9), ("Get", 8), ("Get", 9),
+             ("Store32", 0), ("Get", 7), ("True32",), ("Add32",), ("Set", 7), ("Br", 0)]
+    return code(
+        owner, ("Load32", 4), ("Set", 1), ("Const64", 2), ("Wrap64",), ("Get", 1), ("Sub32",), ("Set", 2),
+        owner, ("Load32", 8), ("Tee", 3), ("Load32", 0), ("Set", 4), ("Get", 2), ("Extend32",),
+        ("Const64", width), ("Mul64",), ("Tee", 5), ("Get", 3), ("Get", 4), ("Sub32",), ("Extend32",), ("Gt64",),
+        ("Drop",), ("Get", 4), ("Get", 5), ("Wrap64",), ("Add32",), ("Set", 6), ("False32",), ("Set", 7),
+        ("Block", [("Loop", visit)]), ("Get", 3), ("Get", 6), ("Store32", 0), owner, ("Const64", 2), ("Wrap64",),
+        ("Store32", 4))
+
+
+def module_resizes():
+    """The first argument can be an index. A module array still needs its own writable address."""
+    data = array("Nil{}")
+    slot = ("Variable32", 76, 9, 1)
+    places = "W.Place{76n, 9n, 1n, 0n, W.NoPlace{}}"
+    owner = f"W.VariablesAt{{{places}, {data}, W.BaseLocals{{}}}}"
+    scalar = lambda rest: f"W.SetAt{{0n, W.Long{{5n}}, {rest}}}"
+    args = scalar(owner)
+    result = "S.put(0n, S.table([[7n], [7n]]), S.blank())"
+    for access, locals_, expected in (
+            (slot, args, result),
+            (("Variable32", 77, 9, 1), args, "S.Fault{}"),
+            (slot, args.replace("W.Mutable", "W.Record"), "S.Fault{}"),
+            (slot, scalar("W.BaseLocals{}"), "S.Fault{}"),
+            (("Get", 10), f"W.SetAt{{10n, {data}, {scalar('W.BaseLocals{}')}}}", result)):
+        program = resize_code(4, 2, 7, access)
+        yield f"W.run_resizes({program}, {locals_}, 0n)", expected, "S.Value"
+
+
 def layouts():
     """A fill loop writes one i32 per visit, so an element must be exactly that."""
-    def program(width, shift, value):
-        visit = [("Get", 7), ("Get", 2), ("Ge32",), ("BrIf", 1), ("Get", 4), ("Get", 7), ("Small32", shift), ("Shl32",),
-                 ("Add32",), ("Set", 8), ("Const64", value), ("Wrap64",), ("Set", 9), ("Get", 8), ("Get", 9),
-                 ("Store32", 0), ("Get", 7), ("True32",), ("Add32",), ("Set", 7), ("Br", 0)]
-        return code(
-            ("Get", 0), ("Load32", 4), ("Set", 1), ("Const64", 2), ("Wrap64",), ("Get", 1), ("Sub32",), ("Set", 2),
-            ("Get", 0), ("Load32", 8), ("Tee", 3), ("Load32", 0), ("Set", 4), ("Get", 2), ("Extend32",),
-            ("Const64", width), ("Mul64",), ("Tee", 5), ("Get", 3), ("Get", 4), ("Sub32",), ("Extend32",), ("Gt64",),
-            ("Drop",), ("Get", 4), ("Get", 5), ("Wrap64",), ("Add32",), ("Set", 6), ("False32",), ("Set", 7),
-            ("Block", [("Loop", visit)]), ("Get", 3), ("Get", 6), ("Store32", 0), ("Get", 0), ("Const64", 2), ("Wrap64",),
-            ("Store32", 4))
     column = lambda at, key, kind, rest="W.Unknown{}": f"W.Column{{{at}n, {key}n, W.{kind}{{}}, {rest}}}"
     filled = "S.put(0n, S.table([[7n], [7n]]), S.blank())"
     for width, shift, columns, result in (
@@ -133,7 +154,7 @@ def layouts():
             (2, 1, column(0, 0, "Halfword"), "S.Fault{}"), (8, 3, column(0, 0, "Word"), "S.Fault{}"),
             (8, 3, column(0, 0, "Dword", column(4, 1, "Dword")), "S.Fault{}")):
         rows = array("Nil{}").replace("0n, 4n,", f"0n, {width}n,").replace(CELLS, columns)
-        yield (f"W.run_resizes({program(width, shift, 7)}, W.SetAt{{0n, {rows}, W.BaseLocals{{}}}}, 0n)", result, "S.Value")
+        yield (f"W.run_resizes({resize_code(width, shift, 7)}, W.SetAt{{0n, {rows}, W.BaseLocals{{}}}}, 0n)", result, "S.Value")
 
 
 def pending():
@@ -160,7 +181,7 @@ def dropped():
 
 
 def verify(library=ROOT / "src"):
-    cases = [case for group in (shortcut, stale, filled, unproved, layouts, pending, dropped) for case in group()]
+    cases = [case for group in (shortcut, stale, filled, module_resizes, unproved, layouts, pending, dropped) for case in group()]
     laws = "".join(f"def law{i}() -> {{{term} == {value} : {kind}}}:\n  {{==}}\n\n"
                    for i, (term, value, kind) in enumerate(cases))
     with tempfile.TemporaryDirectory() as work:
