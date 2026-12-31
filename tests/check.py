@@ -1924,6 +1924,9 @@ def compiler_runtime(name, folder):
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
+        elif name == "check_push_function":
+            import push_function
+            push_function.check(folder)
         elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)

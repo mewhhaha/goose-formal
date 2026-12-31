@@ -3812,6 +3812,14 @@ starts a list. Otherwise it must name a row **before** the push. The
 works when the checker links its row to the new one. An index equal to
 the old length could write a self-link, so the condition excludes it.
 
+[`check_push_function`](../examples/step_writers/check_push_function.json)
+writes a seven-column row at `c.checking_count`. At the end it appends,
+otherwise it replaces the row at that position. The unsigned count must
+be at most the table length, and its increment must fit a signed i64.
+The first condition guards the indexed store. The second guards the
+increment on both paths. The stored node and all six fields of the flow
+mark are unrestricted.
+
 [`check_push_type_chain`](../examples/step_writers/check_push_type_chain.json)
 uses the new length minus one as the index. Its condition bounds the
 mathematical sum `1 + len(c.integer_work)` by the largest signed i64.

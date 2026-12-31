@@ -11131,6 +11131,12 @@ def kept_store(+to: Nat, +size: Nat, +v: Slot, state: State, ls: Locals, s: Stac
         Run{ls,s,Copying{sp,top,Cell{at,RowData{width,kept_change(data,off,v)},Unknown{}}}},Trap{}}
     case _: Trap{}
 
+# The copy with the offsets of the frame.
+def held_cells(data: Slot, +at: Nat) -> Slot:
+  match data:
+    case Cell{off,value,rest}: Cell{Nat.add(at,off),value,held_cells(rest,at)}
+    case _: Unknown{}
+
 def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match i s state:
     case Store64{} Push{v,Push{Frame{at},t}} state: kept_store(at,8n,kept_number(v,8n),state,ls,t)
@@ -11153,15 +11159,14 @@ def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
       hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
     case Copy{} Push{Large{n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
+    # A packed record copied just after the row's first i64. The saved
+    # frame holds exactly that word. Check all remaining bytes together.
+    case Copy{} Push{Small{1n+n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{8n},t}}} Copying{Saved{},top,Cell{0n,RowData{8n,Cell{0n,Long{x},Unknown{}}},Unknown{}}}:
+      hold_row(0n,Nat.add(8n,1n+n),Nat.add(8n,packed_size(data,0n)),
+        Cell{0n,Long{x},held_cells(data,8n)},ls,t,Saved{},top)
     case CopyEight{} Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}} Copying{sp,top,Unknown{}}:
       hold_row(at,8n,stride,data,ls,t,sp,top)
     case i s state: advance_step(i,s,ls,state,m,budget)
-
-# The copy with the offsets of the frame.
-def held_cells(data: Slot, +at: Nat) -> Slot:
-  match data:
-    case Cell{off,value,rest}: Cell{Nat.add(at,off),value,held_cells(rest,at)}
-    case _: Unknown{}
 
 # An address into the frame that isn't above the copy becomes one that only
 # reads the copy, and it keeps the place where the copy ends. Nothing lowers

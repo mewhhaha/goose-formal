@@ -1394,6 +1394,17 @@ const UPDATES = {
     const {kind} = at(p.types, type_id);
     if ([TY_STRUCT, TY_ENUM, TY_ARRAY].includes(kind)) c.pointees.push({type_id, token, chain: c.type_chain});
   },
+  check_push_function([c, mark], value) {
+    const row = {function_node: value, "mark.trail": mark.trail, "mark.stamp": mark.stamp, "mark.outer": mark.outer,
+                 "mark.work": mark.work, "mark.exits": mark.exits, "mark.narrowed": mark.narrowed};
+    const i = c.checking_count;
+    if (i === BigInt(c.checking.length)) c.checking.push(row);
+    else {
+      at(c.checking, i);
+      c.checking[Number(i)] = row;
+    }
+    c.checking_count = exact(i + 1n);
+  },
   check_push_type_chain([c], declaration) {
     c.integer_work.push({value: declaration, next: c.type_chain});
     c.type_chain = BigInt(c.integer_work.length) - 1n;
@@ -2220,6 +2231,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         else if (emptyFields(model[0], row) && (flags & 3n) !== 2n) flatEntry = "terminal size";
       }
     }
+    if (name === "check_push_function") {
+      const [{checking_count: i, checking}] = model, length = BigInt(checking.length);
+      if (0n <= i && i <= length) outcomes.add(i === length ? "append" : i ? "later" : "first");
+    }
     let answer, fault = false;
     try {
       answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
@@ -2339,6 +2354,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(!frames.length && counts.unmodeled > 0 && counts.faults > 0);
   }
   const least = partial || indexed || total || baseHash || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
+  if (name === "check_push_function") {
+    assert.deepEqual(outcomes, new Set(["append", "first", "later"]));
+    assert(counts.returns > 2000 && counts.faults > 2000);
+  }
   if (name === "coro_path_pop") {
     assert.equal(pathCases.size, 5);
     assert.equal(counts.returns, 20000);

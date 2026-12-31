@@ -1,0 +1,5 @@
+[
+  {"function": "check_push_function", "requires":
+    ["&&", ["<=", ["field", "c", "checking_count"], ["len", ["field", "c", "checking"]]],
+      ["add-safe", ["field", "c", "checking_count"], 1]]}
+]

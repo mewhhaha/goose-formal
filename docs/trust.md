@@ -1416,6 +1416,16 @@ has its full size, and every column has been stored before. The replay check
 derives again that each such copy names a local with a row of that type. Which
 one it is follows from the source model, which both readers have to agree on.
 
+The compiler builds the `CheckActive` row with one i64 store at frame
+offset zero, then a 48-byte copy of the value parameter at offset eight.
+`Holding` accepts that copy only after a single i64 in the saved frame.
+The source must start at the beginning of a read-only record, whose
+packed fields must account for the whole, nonempty copy. The destination
+must immediately follow the i64 and the combined row must fit the frame.
+The interpreter keeps the first word and shifts every copied field by
+eight bytes. As with other value parameters of a writer, the caller must
+keep the copy apart from the written record, its tables and the frame.
+
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one
 existing row, with the width of that column. The length of a table and the

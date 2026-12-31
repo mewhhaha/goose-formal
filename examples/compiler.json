@@ -2483,6 +2483,7 @@
   {"function": "check_interval_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_interval_push.json"},
   {"function": "opt_add_bits", "module": "optimizer.goose", "proofs": "loops/carry-addition", "general": true},
   {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
+  {"function": "check_push_function", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_function.json"},
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},
   {"function": "check_note_literal_use", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_note_literal_use.json"},
   {"function": "cg_ws_push_ext_line", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_ws_push_ext_line.json"},

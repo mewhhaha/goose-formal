@@ -36,7 +36,7 @@ VERY_SLOW = {
     "life_class_slot", "life_target_activation",
 }
 SLOW = {
-    "coro_path_pop",
+    "check_push_function", "coro_path_pop",
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
@@ -61,7 +61,8 @@ IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256
 # Seconds of a runtime check whose changed bodies need new verdicts.
 RUNTIME_SECONDS = {
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
-    "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
+    "check_storage_type": 200, "check_push_function": 190, "opt_len_target_into": 190,
+    "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
     "validation_c_nested_ref": 150,
     "lex_float_integer": 180,
