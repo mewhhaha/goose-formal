@@ -126,9 +126,9 @@ The first root is `diagnose` itself. The 29 direct callers are among
 147 in the pinned program. Of the 36 indirect callers, 28
 have a shortest path through `cg_fail`. All 26 roots at distances
 three and four have a shortest path through `cg_body_fail`. The
-standalone tests here start from twelve of the original 66 roots under
+standalone tests here start from fifteen of the original 66 roots under
 the stated assumptions, namely `diagnose`, `check_complete_pending`,
-`lex_separator`,
+`check_named_writable`, `check_require_referenceable`, `check_slot_value`, `lex_separator`,
 `cg_fail`, `cc_fail`, `cg_body_fail`, `cg_branch`, `cg_break`,
 `parse_error`, `validation_thread_call_target`, `parse_ns_error` and
 `parse_angle_end`.
@@ -143,6 +143,88 @@ lists `cg_branch`, `parse_angle_end`, `parse_error` and
 also lists that last function and adds `cg_fail` and `cc_fail`.
 These proofs stop at a reporting call. None of the 66 is included as
 a complete proof in the compiler plan.
+
+## An explicit-copy report for a value slot
+
+The [slot caller](../tests/DiagnosticSlot.bend) starts at
+`check_slot_value` for a non-aggregate slot, with a reachable checker
+outside a return. A negative value or negative expected type returns
+before reading the types table. When both are nonnegative, the first
+read traps for an out-of-range expected type. If the expected array
+type satisfies the cache conditions below, an out-of-range value
+traps in the address test before the second cache query. These proofs
+execute the whole caller.
+
+For an in-range expected array type (kind 5), the
+[size checks](../tests/DiagnosticSlotSize.bend) call
+`check_type_property` once for the expected type and again for the
+signed type id loaded from the indexed value. Both ids must be at
+least 13. Both queries must hit cache byte 3 under the bounds
+conditions of the reference proof below. The [address
+check](../tests/DiagnosticReferenceAddress.bend) requires an in-range
+`N_INDEX` node. The same row supplies the report token. Both
+inlinings use the same program and preserve the caller's globals,
+including the alias save and restore in the second inlining.
+
+The [owner proof](../tests/DiagnosticSlotOwner.bend) checks that
+`root_struct_type` returns false for the expected array row. The
+[handoff](../tests/DiagnosticSlotLink.bend) sends the 71-byte
+explicit-copy message to the five recording cases. It stops at
+`diagnose`, before any later read-only check. Aggregate, root-owner,
+cache-miss and returning cases remain open.
+
+## An indexed reference with a cached size class
+
+The [reference proof](../tests/DiagnosticReference.bend) starts at
+`check_require_referenceable`. A negative node returns before any table
+read. For a nonnegative node outside the table, `check_addressable`
+traps even when `render_reference` is set. In range, an indexed place
+of kind `N_INDEX` passes the address check. Rendering then returns
+early. These three conclusions cover the complete caller body.
+
+With rendering off, the [type check](../tests/DiagnosticReferenceType.bend)
+uses a nonnegative row type whose sign extension is at least 13.
+The inlined `check_size_class` reaches the real `check_type_property`
+function. The [cache proof](../tests/DiagnosticReferenceCache.bend)
+computes the key `type_id * 8 + 2` and requires both the signed length
+test and the unsigned bounds check to pass. It assumes row byte 3.
+It checks both signed loads, the nonzero test, subtraction of 1,
+the resulting size class 2 and restoration of the eight-byte frame.
+
+The indexed place is neither a name nor a member. The member loop
+returns false on its first turn. This resumes the caller, which reads
+the token at offset 20 from the same 64-byte node row. The
+[handoff](../tests/DiagnosticReferenceLink.bend) supplies that signed
+token and the 124-byte message to the five recording cases above.
+Cache construction and misses, other node kinds and further member
+turns remain open. The reporting path stops at the diagnostic call.
+
+## A named write after a comparison
+
+The [named write proof](../tests/DiagnosticWritable.bend) starts at
+`check_named_writable`. It follows the inlined lookup of a root symbol
+in the checker's `variable_lookup` slice. A negative symbol skips the
+length read. A symbol at or above the signed length takes the same
+missing-index exit. Both paths restore the saved alias count before
+testing the result. A negative index read from a valid slot also
+returns. All three are complete caller executions.
+
+For a nonnegative index the next call is `wchk_note_glob_use`. The
+proof checks all six arguments, including the use mode 3, and follows
+the helper through a 16-byte frame and back. It assumes a negative
+`watch_inplace_target` and an inactive `watch_chk_rec_active` flag. The
+test checks the flag address against the module variable layout. The
+flag's current value is a premise. The proof uses the inline headers
+of `variable_lookup` and `variables`, with 8-byte and 131-byte rows
+respectively. It assumes the lookup slot is in bounds for the unsigned
+read as well as the signed comparison.
+
+An out-of-range variable index now traps in the complete caller. In
+range, a nonnegative `nonnegative_use` field at offset 52 supplies
+the first report. The [handoff](../tests/DiagnosticWritableLink.bend)
+carries the actual program, token and 84-byte message into `diagnose`
+and the recording cases above. The proof stops at that call. The
+second diagnostic, later writes and active watchers remain open.
 
 ## Missing digits after a numeric separator
 

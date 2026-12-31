@@ -1,6 +1,7 @@
 """Audit the missing successor diagnostic of lex_separator."""
 from changes import reached
 from diagnostic_call import RESOLVER, altered, expect
+from diagnostic_shapes import Operands
 import proof_machine as pm
 from trusted import kernel, wasm
 
@@ -9,153 +10,92 @@ MESSAGE = "invalid numeric separator"
 
 def source(printer, root, diagnose, hex_root):
     """Match the report, its two byte conversions and the short inline peek."""
-    n, types, symbols, chain = printer.nodes, printer.types, printer.symbols, printer.chain
+    n, types, symbols = printer.nodes, printer.types, printer.symbols
     edits = []
 
-    def op(node, kind, value, ty):
-        expect(node["kind"] == kind and node["integer"] == value and node["type_id"] == ty,
-               "changed separator expression")
-        edits.append((node, "integer", value + 1))
-
-    def pair(node, value, ty=1):
-        op(node, 19, value, ty)
-        return n[node["left"]], n[node["right"]]
-
-    def ref(node, decl):
-        owner = symbols[decl["symbol"]]
-        expect(node["kind"] == 17 and node["symbol"] == decl["symbol"] and owner["node"] == decl["id"]
-               and node["type_id"] == decl["type_id"] == owner["type_id"], "wrong separator operand")
-        edits.append((node, "symbol", -1))
-
-    def call(node, name, ty):
-        label = n[node["left"]]
-        callee = n[symbols[node["symbol"]]["node"]]
-        args = chain(node["first"])
-        expect(node["kind"] == 20 and node["type_id"] == ty and label["kind"] == 17
-               and label["symbol"] == node["symbol"] == callee["symbol"] and callee["kind"] == 3
-               and printer.text(label) == printer.text(callee) == name
-               and [a["type_id"] for a in args] == [p["type_id"] for p in chain(callee["first"])],
-               "wrong separator helper")
-        edits.append((label, "symbol", -1))
-        return callee, args
-
-    def params(fn, expected):
-        args = chain(fn["first"])
-        expect([printer.type(a["type_id"]) for a in args] == expected
-               and all(a["kind"] == 4 and symbols[a["symbol"]]["owner"] == fn["id"] for a in args),
-               "unexpected separator parameter")
-        return args
-
-    def statements(block):
-        expect(block["kind"] == 11, "expected separator block")
-        return chain(block["first"])
-
-    def branch(node):
-        expect(node["kind"] == 27 and node["third"] == -1, "changed separator branch")
-        edits.append((node, "third", node["right"]))
-        action, = statements(n[node["right"]])
-        return n[node["left"]], action
-
-    def returns(node, fn):
-        expect(node["kind"] == 33 and node["symbol"] == fn["symbol"], "wrong separator return")
-        edits.append((node, "symbol", -1))
-        value, = chain(node["first"])
-        return value
-
-    def field(node, decl, index, name, size, offset):
-        base = n[node["left"]]
-        layout = types[base["type_id"]]
-        col = chain(layout["first"])[index]
-        op(base, 18, 23, types[decl["type_id"]]["element"])
-        ref(n[base["left"]], decl)
-        expect(layout["kind"] == 8 and layout["size"] == size and col["kind"] == 6
-               and printer.text(col) == name and col["integer"] == offset and node["kind"] == 21
-               and node["symbol"] == col["id"] and node["type_id"] == col["type_id"],
-               "wrong separator field")
-        edits.extend([(col, "integer", offset + 1), (node, "symbol", -1)])
-
+    shape = Operands(printer, "separator", edits)
     fn = n[root]
     expect(fn["kind"] == 3 and symbols[fn["symbol"]]["node"] == root
            and printer.text(fn) == "lex_separator" and fn["left"] == -1, "wrong separator routine")
-    p, cursor, token, radix = params(fn, ["&Program", "&LexCursor", "i64", "i64"])
-    before, after, guard, take = statements(n[fn["right"]])
+    p, cursor, token, radix = shape.params(fn, ["&Program", "&LexCursor", "i64", "i64"])
+    before, after, guard, take = shape.statements(n[fn["right"]])
     for local in (before, after):
         expect(local["kind"] == 10 and local["type_id"] == 5 and symbols[local["symbol"]]["owner"] == root,
                "wrong separator binding")
-    hex_fn, (read,) = call(n[before["right"]], "lex_hex", 5)
-    again, (lookup,) = call(n[after["right"]], "lex_hex", 5)
+    hex_fn, (read,) = shape.call(n[before["right"]], "lex_hex", 5)
+    again, (lookup,) = shape.call(n[after["right"]], "lex_hex", 5)
     expect(hex_fn["id"] == again["id"] == hex_root, "wrong hex conversion")
     expect(read["kind"] == 22 and read["type_id"] == 6, "wrong preceding byte")
     view = n[read["left"]]
     member = n[view["left"]]
-    op(view, 18, 23, types[member["type_id"]]["element"])
+    shape.op(view, 18, 23, types[member["type_id"]]["element"])
     expect(printer.type(view["type_id"]) == "[..]u8#1", "expected byte slice")
-    field(member, p, 0, "text", 374, 0)
-    at, one = pair(n[read["right"]], 22, 5)
-    field(at, cursor, 1, "at", 52, 8)
-    op(one, 12, 1, 5)
-    peek, (program, lexer, one) = call(lookup, "lex_peek", 6)
-    ref(program, p)
-    ref(lexer, cursor)
-    op(one, 12, 1, 5)
-    _, loc, ahead = params(peek, ["&Program", "&LexCursor", "i64"])
-    end, stop = branch(statements(n[peek["right"]])[0])
-    offset, limit = pair(end, 42)
-    at, by = pair(offset, 21, 5)
-    field(at, loc, 1, "at", 52, 8)
-    ref(by, ahead)
-    field(limit, loc, 2, "end", 52, 16)
-    op(returns(stop, peek), 12, 0, 6)
+    shape.field(member, p, 0, "text", 374, 0)
+    at, one = shape.pair(n[read["right"]], 22, 5)
+    shape.field(at, cursor, 1, "at", 52, 8)
+    shape.op(one, 12, 1, 5)
+    peek, (program, lexer, one) = shape.call(lookup, "lex_peek", 6)
+    shape.ref(program, p)
+    shape.ref(lexer, cursor)
+    shape.op(one, 12, 1, 5)
+    _, loc, ahead = shape.params(peek, ["&Program", "&LexCursor", "i64"])
+    end, stop = shape.branch(shape.statements(n[peek["right"]])[0])
+    offset, limit = shape.pair(end, 42)
+    at, by = shape.pair(offset, 21, 5)
+    shape.field(at, loc, 1, "at", 52, 8)
+    shape.ref(by, ahead)
+    shape.field(limit, loc, 2, "end", 52, 16)
+    shape.op(shape.returns(stop, peek), 12, 0, 6)
 
     def range_check(expr, arg, lo, hi):
-        lower, upper = pair(expr, 52)
+        lower, upper = shape.pair(expr, 52)
         for test, cmp, bound in ((lower, 42, lo), (upper, 41, hi)):
-            x, literal = pair(test, cmp)
-            ref(x, arg)
-            op(literal, 12, bound, 6)
+            x, literal = shape.pair(test, cmp)
+            shape.ref(x, arg)
+            shape.op(literal, 12, bound, 6)
 
-    arg, = params(hex_fn, ["u8"])
-    *cases, fallback = statements(n[hex_fn["right"]])
+    arg, = shape.params(hex_fn, ["u8"])
+    *cases, fallback = shape.statements(n[hex_fn["right"]])
     expect(len(cases) == 3, "missing digit case")
     for test, (lo, hi, base) in zip(cases, ((48, 57, 48), (97, 102, 87), (65, 70, 55))):
-        condition, action = branch(test)
+        condition, action = shape.branch(test)
         if lo == 48:
-            digit, (x,) = call(condition, "lex_digit", 1)
-            ref(x, arg)
-            char, = params(digit, ["u8"])
-            result, = statements(n[digit["right"]])
-            range_check(returns(result, digit), char, lo, hi)
+            digit, (x,) = shape.call(condition, "lex_digit", 1)
+            shape.ref(x, arg)
+            char, = shape.params(digit, ["u8"])
+            result, = shape.statements(n[digit["right"]])
+            range_check(shape.returns(result, digit), char, lo, hi)
         else:
             range_check(condition, arg, lo, hi)
-        cast, shift = pair(returns(action, hex_fn), 22, 5)
+        cast, shift = shape.pair(shape.returns(action, hex_fn), 22, 5)
         expect(cast["kind"] == 45 and cast["type_id"] == 5, "wrong digit conversion")
-        ref(n[cast["left"]], arg)
-        op(shift, 12, base, 5)
-    missing = returns(fallback, hex_fn)
-    op(missing, 18, 22, 5)
-    op(n[missing["left"]], 12, 1, 5)
+        shape.ref(n[cast["left"]], arg)
+        shape.op(shift, 12, base, 5)
+    missing = shape.returns(fallback, hex_fn)
+    shape.op(missing, 18, 22, 5)
+    shape.op(n[missing["left"]], 12, 1, 5)
 
-    test, send = branch(guard)
+    test, send = shape.branch(guard)
     for local, cmp in ((after, 42), (after, 39), (before, 42), (before, 39)):
         if local is before and cmp == 39:
             clause = test
         else:
-            test, clause = pair(test, 53)
-        operand, bound = pair(clause, cmp)
-        ref(operand, local)
+            test, clause = shape.pair(test, 53)
+        operand, bound = shape.pair(clause, cmp)
+        shape.ref(operand, local)
         if cmp == 42:
-            ref(bound, radix)
+            shape.ref(bound, radix)
         else:
-            op(bound, 12, 0, 5)
-    reporter, (owner, position, message) = call(send, "diagnose", 0)
-    ref(owner, p)
-    ref(position, token)
+            shape.op(bound, 12, 0, 5)
+    reporter, (owner, position, message) = shape.call(send, "diagnose", 0)
+    shape.ref(owner, p)
+    shape.ref(position, token)
     expect(reporter["id"] == diagnose and message["kind"] == 14 and printer.text(message) == f'"{MESSAGE}"',
            "wrong separator report")
     edits.append((message, "kind", 12))
-    _, (owner, lexer) = call(take, "lex_take", 6)
-    ref(owner, p)
-    ref(lexer, cursor)
+    _, (owner, lexer) = shape.call(take, "lex_take", 6)
+    shape.ref(owner, p)
+    shape.ref(lexer, cursor)
     return list({(row["id"], key): (row, key, wrong) for row, key, wrong in edits}.values())
 
 

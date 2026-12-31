@@ -26,6 +26,9 @@ import diagnostic_break as exits
 import diagnostic_pending as pending
 import diagnostic_reindex as indexer
 import diagnostic_separator as separators
+import diagnostic_writable as writables
+import diagnostic_reference as references
+import diagnostic_slot as slots
 import proof_machine as pm
 import record_diagnostic as record
 from changes import reached
@@ -583,16 +586,29 @@ def roots(folder, module):
     hex_root = root("lex_hex")
     assert indices[hex_root] == 272
     separators.origin(printer, separator, outer, hex_root)
+    write = root("check_named_writable")
+    watcher = root("wchk_note_glob_use")
+    assert indices[watcher] == 571
+    writables.origin(ir, printer, write, outer, root("check_variable_index"), watcher)
+    reference = root("check_require_referenceable")
+    address, eligible, prop = root("check_addressable"), root("check_referenceable"), root("check_type_property")
+    assert (indices[address], indices[eligible], indices[prop]) == (547, 549, 495)
+    references.origin(ir, printer, reference, outer, address, eligible, root("check_size_class"), prop)
+    slot = root("check_slot_value")
+    owner = root("root_struct_type")
+    assert indices[owner] == 145
+    slots.origin(ir, printer, slot, outer, address, root("check_size_class"), owner)
     expect_root = root("parse_expect")
     expectation.origin(printer, expect_root, root("parse_accept"), entry)
     return (indices[main], indices[callee], indices[outer], indices[formatter], parent.program(offset, with_kind=True),
             location, failures, caller_data, (indices[entry], parse), indices[ns], (indices[angle_root], kind),
             indices[expect_root], (indices[validation], thread_source), (indices[dispatch], branch_source),
-            indices[jump], indices[infer], indices[separator])
+            indices[jump], indices[infer], indices[separator], indices[write], indices[reference], indices[slot])
 
 
 def target(raw, module, index, callee, formatter, outer, callers, caller_index, parse_index,
-           ns_index, angle_index, expect_index, validation_index, branch_index, exit_index, infer_index, separator_index):
+           ns_index, angle_index, expect_index, validation_index, branch_index, exit_index, infer_index,
+           separator_index, write_index, reference_index, slot_index):
     """Build the bound child table and keep the live instruction offsets."""
     module.check_globals(12, (11,))
     reader, abi, entry = module.body(outer)
@@ -636,12 +652,16 @@ def views(i0: Nat,i1: Nat,i2: Nat,i3: Nat,i4: Nat,ls: W.Locals) -> W.Locals:
     exit_body, exit_entry = exits.quoted(module, exit_index, callers[0], bodies, linked)
     infer_body, infer_entry = pending.quoted(module, infer_index, outer, bodies, linked)
     separator_body, separator_entry = separators.quoted(module, separator_index, outer, bodies, linked)
+    write_body, write_entry = writables.quoted(module, write_index, outer, bodies, linked)
+    ref_body, ref_entry = references.quoted(module, reference_index, outer, bodies, linked)
+    slot_body, slot_entry = slots.quoted(module, slot_index, outer, bodies, linked)
     target_info = dict(entry, calls=body.calls, index_encoding="uleb2", callees=children, static_views=images,
                        note_views=notes, callers=parents, body_caller=info, parser_caller=parser_entry,
                        namespace=ns_entry, angle=angle_entry, expectation=expect_entry, thread=validation_entry,
-                       branch=branch_entry, exit=exit_entry, pending=infer_entry, separator=separator_entry)
+                       branch=branch_entry, exit=exit_entry, pending=infer_entry, separator=separator_entry,
+                       writable=write_entry, reference=ref_entry, slot=slot_entry)
     return (code + extra + extra_body + parser_body + ns_body + angle_body + expect_body
-            + validation_body + branch_body + exit_body + infer_body + separator_body), target_info
+            + validation_body + branch_body + exit_body + infer_body + separator_body + write_body + ref_body + slot_body), target_info
 
 
 def image_slots(images, ls):
@@ -727,6 +747,13 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                  ROOT / "tests/DiagnosticBreakWalk.bend",
                  ROOT / "tests/DiagnosticPending.bend", ROOT / "tests/DiagnosticPendingPath.bend",
                  ROOT / "tests/DiagnosticPendingStore.bend", ROOT / "tests/DiagnosticReindex.bend",
+                 ROOT / "tests/DiagnosticReference.bend", ROOT / "tests/DiagnosticReferenceAddress.bend",
+                 ROOT / "tests/DiagnosticReferenceType.bend", ROOT / "tests/DiagnosticReferenceCache.bend",
+                 ROOT / "tests/DiagnosticReferenceLink.bend",
+                 ROOT / "tests/DiagnosticSlot.bend", ROOT / "tests/DiagnosticSlotOwner.bend",
+                 ROOT / "tests/DiagnosticSlotEntry.bend", ROOT / "tests/DiagnosticSlotSize.bend",
+                 ROOT / "tests/DiagnosticSlotLink.bend",
+                 ROOT / "tests/DiagnosticWritable.bend", ROOT / "tests/DiagnosticWritableLink.bend",
                  ROOT / "tests/DiagnosticSeparator.bend", ROOT / "tests/DiagnosticSeparatorLink.bend",
                  ROOT / "tests/DiagnosticPendingLink.bend", ROOT / "tests/DiagnosticDestination.bend",
                  ROOT / "tests/DiagnosticExpectRetry.bend", ROOT / "tests/DiagnosticExpectShort.bend",
@@ -764,6 +791,9 @@ def prepare(work, code, formatter, images, outer, location, rules, failure_sourc
                                      "import ./DiagnosticPendingLink.bend as Infer\n"
                                      "import ./DiagnosticPendingStore.bend as Update\n"
                                      "import ./DiagnosticReindex.bend as Reindex\n"
+                                     "import ./DiagnosticReferenceLink.bend as Reference\n"
+                                     "import ./DiagnosticSlotLink.bend as Slot\n"
+                                     "import ./DiagnosticWritableLink.bend as Named\n"
                                      "import ./DiagnosticSeparatorLink.bend as Separator\n"
                                      "import ./DiagnosticDestination.bend as Destination\n"
                                      "import ./DiagnosticExpectRetry.bend as I\n"
@@ -788,7 +818,8 @@ def prove(work):
 
 
 def diagnostic_images(entry):
-    images = [entry[key]["image"] for key in ("angle", "thread", "branch", "exit", "pending", "separator")]
+    callers = ("angle", "thread", "branch", "exit", "pending", "separator", "writable", "reference", "slot")
+    images = [entry[key]["image"] for key in callers]
     return entry["static_views"] + entry["note_views"] + images + [entry["pending"]["later"]]
 
 
@@ -824,6 +855,9 @@ def audit(work, raw, entry, location, rules, captures, cap, text, parse, kind, t
     pending.audit(terms, book, raw, entry)
     indexer.audit(terms, book, raw, entry)
     separators.audit(terms, book, raw, entry)
+    writables.audit(terms, book, raw, entry)
+    references.audit(terms, book, raw, entry)
+    slots.audit(terms, book, raw, entry)
     failure.check_captures(terms, [kind], "KindSource_3a_")
     failure.check_captures(terms, [text], "TokenSource_3a_")
     assert {"DiagnosticQuote_3a_opening", "DiagnosticQuote_3a_closing",
@@ -1222,6 +1256,9 @@ def reject_changes(work, book, raw, root, index, callee):
     pending.reject_steps(proof, baseline, reject)
     indexer.reject_steps(proof, baseline, reject)
     separators.reject_steps(proof, baseline, reject)
+    writables.reject_steps(proof, baseline, reject)
+    references.reject_steps(proof, baseline, reject)
+    slots.reject_steps(proof, baseline, reject)
     expectation.reject_steps(proof, baseline, reject, root["parser_caller"]["function_index"])
 
     baseline("DiagnosticNames_3a_begins")
@@ -1272,17 +1309,18 @@ def check(folder):
     (index, callee, outer, formatter, origin, location, failures,
      (caller_index, cap, text), (parse_index, parse), ns_index, (angle_index, kind), expect_index,
      (validation_index, thread_source), (branch_index, branch_source),
-     exit_index, infer_index, separator_index) = roots(folder, module)
+     exit_index, infer_index, separator_index, write_index, reference_index, slot_index) = roots(folder, module)
     common, callers, captures = failures
     rules = contracts.read_contracts(ROOT / "examples/driver/location/conditions.json", location.evidence)
     code, entry = target(raw, module, index, callee, formatter, outer, callers,
                          caller_index, parse_index, ns_index, angle_index, expect_index, validation_index,
-                         branch_index, exit_index, infer_index, separator_index)
+                         branch_index, exit_index, infer_index, separator_index, write_index, reference_index, slot_index)
     diagnostic_memory.check(module.checked, [expect_index, parse_index, outer, index, callee])
     subprocess.run(["node", ROOT / "tests/diagnose_at.mjs", folder / "Module.wasm", str(index), str(outer),
                     *map(str, callers), str(caller_index), str(parse_index), str(ns_index), str(angle_index),
                     str(expect_index), str(validation_index), str(branch_index), str(exit_index), str(infer_index),
-                    str(entry["pending"]["indexer"]["function_index"]), str(separator_index)],
+                    str(entry["pending"]["indexer"]["function_index"]), str(separator_index), str(write_index),
+                    str(reference_index), str(slot_index)],
                    check=True, timeout=120)
     with tempfile.TemporaryDirectory() as path:
         work = Path(path)
@@ -1304,6 +1342,9 @@ def check(folder):
     print("validation_thread_call_target checked on returns, traps and the thread report through recording")
     print("cg_break checked on a missing node and through both backedges to the serial diagnostic handoff")
     print("lex_separator checked through the report with a preceding hex digit and exhausted peek")
+    print("check_require_referenceable checked on an indexed place with a cached resizable type")
+    print("check_slot_value checked through its explicit-copy report for an indexed value")
+    print("check_named_writable checked through missing indices, disabled watchers and the first diagnostic")
     print("type_reindex checked through signed early returns and the resumed pending caller")
     print("check_complete_pending checked through the table update and type_reindex arguments")
     print("check_complete_pending checked on missing destination and through the assignment operands")
