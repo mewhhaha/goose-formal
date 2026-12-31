@@ -828,6 +828,43 @@ the result, so the [cases](../tests/island_compare.py) include a read past
 the end that is avoided on unequal bytes but faults on equal bytes.
 On equal prefixes the signed lengths decide the order.
 
+The [lifetime root encoder](../examples/lifetimes/encode-root.json) returns
+an i32 and a success bit. For a negative root it returns zero with
+`allow_none`. Root zero and the globals root use distinct constants.
+None of these cases reads a table. Other roots need a row in `l.roots`.
+
+When a positive frame owns the root, `life_isl_enc_cls_ord` first tries
+the frame's class range. If the root lies outside that range, the helper
+scans `typed_roots` up to the first match. The caller passes its fifth
+argument unchanged to the helper's fourth parameter. The
+[capture](../trusted/general_loops.py) uses that
+input's row count plus one for the final test. Only a direct name for
+the same read-only integer slice can supply this limit, and a previously
+chosen text or table limit still takes precedence.
+
+Only calls from the branch where `fid > 0` and `rt.class_frame == fid`
+must satisfy the
+[class ordinal contract](../examples/slice_queries/class_ordinal/conditions.json).
+It requires a valid frame row. Both `3 * class_base` and
+`classes + 3 * class_base` must fit signed i64, as must `r - classes`
+on a direct hit. The unsigned value of the product plus
+`typed_roots.len` must be at most `INT64_MAX`. These bounds exclude
+negative class bases and can exclude calls whose source would return
+normally, for example when both the range check and an empty scan skip
+the multiplication. `Safety.calls` proves that inserting the helper's
+check preserves every answer under the encoder's entry condition.
+
+A nonnegative class ordinal becomes `2 + ordinal`. A global symbol needs
+a row in `l.isl.glob_ord` only after the symbol and flag checks succeed.
+Its nonnegative ordinal becomes `-1 - ordinal`. The condition guards the
+signed arithmetic that each path reaches and requires the encoded values
+to fit i32. A missing ordinal gives zero and a false success bit.
+
+For the globals constant, [Wasm](../src/Wasm.bend) returns a 32-bit pattern
+under the success flag. For an offset it returns the low 32 bits. The
+[tests](../tests/island_encode.py) distinguish both result orders and
+reject patterns of the wrong width.
+
 A table cell can supply the index of a later lookup. For instance, the
 [C code generator](../examples/tables/pool-mode) reads a symbol to get
 a node number. Either negative sentinel means no pool. Otherwise a

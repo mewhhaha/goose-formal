@@ -908,6 +908,29 @@ class GeneralLoops:
                 self.unsettled.setdefault(caller["root"], []).append((item, handed[0]))
             elif texts or tables:
                 item.setdefault("bound", (texts or tables)[0])
+            elif caller is root:
+                self.bound_integer_length(target, args, scope, root, item)
+
+    def bound_integer_length(self, target, args, scope, root, item):
+        """Use the same immutable slice when the root passes it by name at this position."""
+        from .capture import integer_slice
+
+        i = item["limit"][1]
+        if not 0 <= i < min(len(args), len(target["params"])):
+            return
+        arg = args[i]
+        ty, sym = arg["type_id"], arg["symbol"]
+        if (arg["kind"] != 17 or arg["coerced_type"] != -1 or sym not in scope or sym not in self.bindings
+                or ty != target["params"][i] or ty not in dict(target.get("integer_slices", ()))):
+            return
+        t = self.types[ty]
+        binding = self.bindings[sym]
+        if (integer_slice(t) and t["element"] == dict(target["integer_slices"])[ty]
+                and t["element"] == dict(root.get("integer_slices", ())).get(ty)
+                and binding["owner"] == root["root"] and binding["slot"] in root["slots"]):
+            given = root["slots"].index(binding["slot"])
+            if root["params"][given] == ty:
+                item.setdefault("bound", ["length", given])
 
     def parameter_slot(self, arg):
         """The slot of a text that is handed on under its name, or None."""

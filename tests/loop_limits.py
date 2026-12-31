@@ -103,8 +103,63 @@ fn compare(x: const u8[:], text: const u8[:]) -> bool {
         raise AssertionError("used a literal beyond the limit")
 
 
+def forwarded_integers(goosew):
+    """Match the named argument at the callee's length position."""
+    source = """
+struct Holder { marker: i64 }
+fn main() {}
+fn find(key: i64, data: const i64[:]) -> i64 {
+    for k in 0..data.len { if data[k] == key { return k; } }
+    return -1;
+}
+fn first(list: const i64[:], key: i64) -> i64 { return find(key, list); }
+fn second(keys: const i64[:], data: const i64[:]) -> i64 { return find(keys[0], data); }
+fn with_record(s: const Holder&, key: i64, data: const i64[:]) -> i64 {
+    if key < 0 { return s.marker; }
+    return find(key, data);
+}
+fn nested(list: const i64[:], key: i64) -> i64 { return first(list, key); }
+fn text(data: const i64[:], label: const u8[:]) -> i64 {
+    if data.len != label.len { return -1; }
+    for k in 0..data.len { if data[k] == 0 { return k; } }
+    return label.len;
+}
+fn caller(label: const u8[:], data: const i64[:]) -> i64 { return text(data, label); }
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "integer.goose"
+        path.write_text(source)
+        data = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path])
+    lookup = capture.Selector(json.loads(data))
+
+    from proof_loops import forwarded_integer_scan
+
+    def limit(name, kind, i):
+        cap = lookup.capture(name, general=True)
+        assert forwarded_integer_scan(cap) == (kind == "rows")
+        caller, called = cap.evidence["functions"]
+        assert called["loops"] == [{"limit": ["length", 1], "loops": [], "bound": ["length", i]}]
+        _, helpers = capture.query_loops([caller, called])
+        assert helpers == {called["root"]: [((kind, i), [])]}
+
+    limit("first", "rows", 0)
+    limit("second", "rows", 1)
+    limit("with_record", "rows", 2)
+    # The earlier byte limit of a compared pair still takes precedence.
+    limit("caller", "bytes", 0)
+    through = lookup.capture("nested", general=True)
+    assert not forwarded_integer_scan(through)
+    try:
+        capture.query_loops(through.evidence["functions"])
+    except ValueError as exc:
+        assert "the slice is not an input" in str(exc), exc
+    else:
+        raise AssertionError("borrowed an integer limit through another caller")
+
+
 def fixture(goosew):
     forwarded_literals(goosew)
+    forwarded_integers(goosew)
     index, codes = compiled(goosew, Path(__file__).with_suffix(".goose"))
     nesting = {"subset": [[[]]], "both": [[], []], "paired": [[[], []]], "blend": [[]], "shifts": [[]],
                "only": [[]], "alike": [[], []], "mostly": [[]], "apart": []}

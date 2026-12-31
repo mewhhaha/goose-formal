@@ -32,7 +32,7 @@ import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { rowSlices } from "./row_slices.mjs";
-import { classOrdinal } from "./record_slices.mjs";
+import { classOrdinal, encodeRoot } from "./record_slices.mjs";
 import { compareIsland } from "./island_compare.mjs";
 import { decodeRoot, decodeSet } from "./stored_records.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
@@ -1278,6 +1278,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
 } else if (name === "life_isl_cmp_fn") {
   compareIsland(name, call, programTables);
+} else if (name === "life_isl_enc_root") {
+  encodeRoot(name, call, programTables);
 } else if (name === "life_isl_enc_cls_ord") {
   classOrdinal(name, call, programTables);
 } else if (name === "life_isl_can_decode_set") {
