@@ -3727,6 +3727,17 @@ the assignment flags and checks the same transition.
 [`check_set_assigned`](../examples/known/check_set_assigned.json) passes
 the old narrowing unchanged, so it only requires the variable index.
 
+[`check_flow_set_full`](../examples/known/check_flow_set_full.json)
+also writes the linear state, empty mask, claim and location. Changing
+any one of them can append an undo row even when both flags and the
+narrowing stay the same. The same negative-to-nonnegative transition
+controls access to the narrowed list.
+
+[`lin_set`](../examples/known/lin_set.json) reads the old flags and
+narrowing at the variable index and passes them through unchanged. It
+can therefore accept a count beyond the end of the narrowed list. Its
+call condition is the full setter's condition on the actual arguments.
+
 The [tests](../tests/flow_entries.py) check the entire result, including
 the undo record for a changed variable born before the mark. The two
 Boolean fields are written as zero or one. The signed byte for the old
