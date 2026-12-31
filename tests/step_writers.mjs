@@ -82,7 +82,7 @@ const S_FUNCTION = 1n, S_GLOBAL = 2n, S_BUILTIN = 64n, F_THREAD = 65536n, F_DISP
 const N_MEMBER = 21n, N_INDEX = 22n, N_SLICE = 23n, N_CALL = 20n, N_WHILE = 28n, N_LOOP = 30n, N_MATCH = 31n, N_GUARD = 44n;
 const TYPE_U8 = 6n, TF_OPTIONAL = 2n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TY_FN = 10n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
-const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
+const N_FIELD = 6n, N_VARIABLE = 10n, N_ARRAY = 24n, N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
 // `(1 << n) - 1` with the shift count and the overflow of the machine.
 const mask = n => BigInt.asIntN(64, (1n << (n & 63n)) - 1n);
@@ -339,6 +339,36 @@ function oneImage(p, id) {
   const known = own(p, id) & 3n;
   if (!known) throw new FrameLimit();
   return known === 2n;
+}
+// Whether the size of a type is fixed (0), the length of its value decides (1), or it owns a pool (2).
+function sizeClass(p, id, depth = 0) {
+  if (id < 0n) return 0n;
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  const known = own(p, id) & 3n;
+  if (known) return known - 1n;
+  const type = at(p.types, id), {kind, array_kind, count, declaration} = type;
+  let answer = 0n;
+  if (kind === TY_INT) answer = type.storage !== 0n ? 1n : 0n;
+  else if (kind === TY_REF) answer = type.length_storage === 0n ? 1n : 0n;
+  else if (kind === TY_ARRAY) answer = array_kind === 0n || array_kind === A_LIMITED && count >= 0n ? 0n : array_kind === A_VAR || array_kind === A_LIMITED ? 1n : 2n;
+  else if (kind === TY_ENUM && !(type.flags & F_VARIABLE_MODE)) answer = 0n;
+  else {
+    if (kind === TY_ENUM) answer = 1n;
+    const named = declaration >= 0n;
+    if (named && (kind === TY_STRUCT || kind === TY_ENUM)) {
+      for (const {flags, type_id} of linked(p, at(p.nodes, declaration).first)) {
+        if (flags & F_PAD) continue;
+        const part = sizeClass(p, type_id, depth + 1);
+        if (part > answer) answer = part;
+      }
+    }
+    if (answer > 0n && kind === TY_STRUCT && named) {
+      const {kind: declared, flags} = at(p.nodes, declaration);
+      if (declared === N_STRUCT && flags & F_ROOT) answer = 2n;
+    }
+  }
+  mark(p, id, ~3n, answer + 1n);
+  return answer;
 }
 const imageType = (p, id) => recalled(p, id, 2n, type => {
   if (type.kind === TY_ARRAY) return type.array_kind === A_VAR || type.array_kind === A_LIMITED && type.count < 0n;
@@ -860,6 +890,22 @@ const UPDATES = {
   lin_set([c], id, lin_state, lin_empty, lin_claim, lin_at) {
     const {assigned, maybeassigned, narrowed} = at(c.variables, id);
     flow(c, id, assigned, maybeassigned, narrowed, {lin_state, lin_empty, lin_claim, lin_at});
+  },
+  lin_release_scope_claims([c], serial) {
+    c.variables.forEach((row, i) => {
+      const {assigned, maybeassigned, narrowed, lin_state, lin_claim, lin_at} = row;
+      if (!row.linear || lin_state !== 1n || lin_claim !== serial) return;
+      flow(c, BigInt(i), assigned, maybeassigned, narrowed, {lin_state: 2n, lin_empty: 0n, lin_claim: 0n, lin_at});
+    });
+  },
+  check_logical_apply([c], node) {
+    for (const kill of c.logical_kills) {
+      if (kill.node !== node || kill.symbol < 0n || kill.symbol >= BigInt(c.variable_lookup.length)) continue;
+      const id = at(c.variable_lookup, kill.symbol);
+      if (id < 0n) continue;
+      const {assigned, maybeassigned} = at(c.variables, id);
+      flow(c, id, assigned, maybeassigned, -1n);
+    }
   },
   lin_clear_empties([c]) {
     if (!c.linear_used) return;
@@ -1413,6 +1459,37 @@ const UPDATES = {
       {type_id, header, lifetime, elements, normal, escape, construction: state, open0,
        publication: -1n, entry, start: -1n}) - 1);
   },
+  cg_frame_tail_destination([p, f, {cg_wide: wide}], destination, field) {
+    const {header, lifetime, entry, construction} = at(f.construction_destinations, destination), {integer, type_id} = at(p.nodes, field);
+    get(f, header);
+    constant(f, integer, wide);
+    f.code.push(wide ? 0x7cn : 0x6an);
+    return UPDATES.cg_destination([f], type_id, save(f, ADDRESS(wide)), lifetime, 0n, 0n, 0n, entry, construction);
+  },
+  cg_member_memory_offset([p, m, {cg_wide: wide, cg_type_memos_frozen: frozen}], node, id) {
+    if (p.optimization < 2n || !m.safe_refs || m.resolver >= 0n || m.prefix_helper >= 0n || id < 0n) return -1n;
+    if (id >= 13n && [TY_ARRAY, TY_STRUCT, TY_ENUM].includes(kind(p, id))) return -1n;
+    if (kind(p, id) === TY_REF && at(p.types, id).length_storage >= 0n || at(p.types, id).storage !== 0n) return -1n;
+    const {symbol, left} = at(p.nodes, node);
+    if (symbol < 0n || symbol >= BigInt(p.nodes.length) || at(p.nodes, symbol).kind !== N_FIELD) return -1n;
+    let object = at(p.nodes, left).type_id;
+    if (kind(p, object) === TY_REF) object = at(p.types, object).element;
+    if (byteRecord(p, frozen, object) || recordImage(p, frozen, object)) return -1n;
+    const offset = at(p.nodes, symbol).integer;
+    if (offset <= 0n) return -1n;
+    return !wide && offset > exact(4294967295n - exact(p.maximum_pages * 65536n)) ? -1n : offset;
+  },
+  cc_empty_global_owner_init([p], symbol) {
+    const {node, type_id} = at(p.symbols, symbol);
+    if (node < 0n || type_id < 0n) return 0;
+    const n = at(p.nodes, node);
+    if (n.kind !== N_VARIABLE || n.first >= 0n || n.symbol !== symbol || n.right < 0n) return 0;
+    const value = at(p.nodes, n.right);
+    if (value.kind !== N_ARRAY || value.first >= 0n || value.right >= 0n || value.third >= 0n) return 0;
+    const grows = kind(p, type_id) === TY_ARRAY && [A_GROW, A_GROWSHRINK].includes(at(p.types, type_id).array_kind);
+    if (!grows || imageType(p, type_id) || selfRun(p, type_id)) return 0;
+    return Number(sizeClass(p, at(p.types, type_id).element) !== 1n);
+  },
   opt_collect_name([p, c], node, depsOnly, events) {
     const {symbol, flags} = at(c.nodes, node);
     const prior = c.last_dep;
@@ -1575,6 +1652,18 @@ const COMMON = {
   find: {arguments: [0n, 1n, 2n, 3n], key: [0n, 1n, 2n, 3n]},
   chase: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
   paces: {arguments: [0n, 1n, 2n, 3n], next: [-1n, 0n, 1n, 2n, 3n]},
+  cg_frame_tail_destination: {arguments: [0n, 0n, 0n, 0n, 1n, 2n], construction: [-1n, 0n, 0n, 1n], integer: [0n, 1n, 24n, 64n, 300n, -1n, 1n << 33n], header: [0n, 3n, 64n, 200n, 20000n]},
+  cg_member_memory_offset: {
+    ...IMAGES, arguments: [0n, 1n, 2n, 3n, 4n, 5n, 13n, 14n], kind: [N_FIELD, N_FIELD, N_FIELD, TY_REF, TY_STRUCT, TY_ARRAY], symbol: [0n, 1n, 2n, 3n, 4n, 5n, -1n],
+    left: [0n, 1n, 2n, 3n], element: [3n, 13n, 14n, 15n], optimization: [2n, 2n, 2n, 1n], safe_refs: [1n, 1n, 1n, 0n], resolver: [-1n, -1n, -1n, 0n], prefix_helper: [-1n, -1n, -1n, 5n],
+    integer: [0n, 8n, 24n, 65535n, 4294901759n, 4294901760n, -8n], maximum_pages: [0n, 1n, 65535n, 65536n], length_storage: [-1n, -1n, 0n],
+  },
+  cc_empty_global_owner_init: {
+    rows: 4, arguments: [0n, 0n, 1n, 2n, 3n], node: [0n, 1n, 2n, 3n, -1n], symbol: [0n, 0n, 1n, 2n, 3n], type_id: [0n, 1n, 2n, 3n], right: [-1n, 0n, 1n, 2n, 3n], first: [-1n, -1n, -1n, 0n],
+    third: [-1n, -1n, -1n, 0n], kind: [TY_ARRAY, TY_ARRAY, N_VARIABLE, N_VARIABLE, N_ARRAY, N_ARRAY, TY_INT, TY_REF, TY_STRUCT, TY_ENUM], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROW, A_GROWSHRINK],
+    element: [0n, 1n, 2n, 3n], count: [-1n, 4n], storage: [0n, 1n], length_storage: [-1n, 0n], declaration: [-1n, 0n, 1n], next: [-1n, -1n, 1n, 2n], flags: [0n, 0n, F_PAD, F_VARIABLE_MODE, F_ROOT],
+    cc_memo_id: [0n, 1n, 2n, 3n], cc_memo_flags: [0n, 0n, 1n, 2n, 3n, 4n, 5n, 8n, 21n],
+  },
   cg_branch: {arguments: [0n, 1n, 2n], labels: [0n, 1n, 2n], parallel: [0n, 1n, 1n]},
   cg_symbol_address: {
     rows: 4, arguments: [-1n, 0n, 0n, 0n, 0n, 1n, 1n, 1n, 2n, 3n, 4n], flags: [0n, 0n, 1n, 2n], globals: [-1n, 5n, 63n, 64n, 300n, 8192n, (1n << 31n) - 1n], slot_base: [-1n, 0n, 1n],
@@ -1683,6 +1772,8 @@ const COMMON = {
   check_flow_set_full: FLOWS,
   lin_set: FLOWS,
   lin_clear_empties: FLOWS,
+  lin_release_scope_claims: {...FLOWS, linear: [0n, 1n, 1n], lin_state: [0n, 1n, 1n, 2n], lin_claim: [0n, 1n]},
+  check_logical_apply: {...FLOWS, node: [0n, 1n], symbol: [-1n, 0n, 1n, 2n], variable_lookup: [-1n, 0n, 1n, 2n]},
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
   cc_transfer_width: WIDTHS,
@@ -1709,11 +1800,20 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_frame_tail_destination: 6000, cc_empty_global_owner_init: 18000, record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
+  // An empty array as the initial value of a global that owns a growing array.
+  cc_empty_global_owner_init([p], symbol, pick) {
+    const type = p.types[p.symbols[symbol]?.type_id];
+    if (!type || p.nodes.length < 2 || pick(3) === 0) return;
+    p.symbols[symbol].node = 0n;
+    Object.assign(p.nodes[0], {kind: N_VARIABLE, first: -1n, symbol, right: 1n});
+    Object.assign(p.nodes[1], {kind: N_ARRAY, first: -1n, right: -1n, third: -1n});
+    Object.assign(type, {kind: TY_ARRAY, array_kind: pick(2) ? A_GROW : A_GROWSHRINK});
+  },
   opt_collect_name([p, c], node, depsOnly, pick) {
     // All searches must terminate. For a collision we need a second
     // reachable slot, so use only a power-of-two length on that path.

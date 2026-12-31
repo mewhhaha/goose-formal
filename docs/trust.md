@@ -1441,6 +1441,16 @@ rows stay the same until the part closes. The address then drops them, and the n
 part has to look again. An address in the table that grows gets no rows, so the
 part cannot read through it.
 
+The part `Reading`, which changes no table, reads through a kept address in the same
+way. Here every table that the function can write shows its rows.
+
+A row can also belong to a record that the function only reads, next to the record it
+writes. The receipt already assumes that these records and the rows of their tables lie
+apart from everything that the function writes. So a loaded address of such a row keeps
+its values in all later parts, as the address of the record itself does, if it is
+the address where the row starts. The code can copy the whole row into the frame.
+It cannot store through that address or pass it as the record itself.
+
 A store can also change an `i8` column of an old row, as in `retag` of the same
 example. The runner stores the value's low byte, and only into a column of
 bytes: a column of flags is read as zero or one, so it takes nothing else.
@@ -1459,8 +1469,9 @@ The [open part](../examples/known/calls.goose) decides the condition, as in
 arm starts with an empty stack and ends with one value if the condition
 gives one, or else with none. What waits below the condition keeps its
 numbers and the address of the written record, but nothing that was read through that address.
-The address of a row is forgotten, since a push in an arm can move the row. A branch may leave an arm
-of a condition without a value, and may leave more blocks from either kind.
+The address of a row is forgotten, since a push in an arm can move the row. Only a
+row of a record that the function just reads keeps its address. A branch may leave an
+arm of a condition without a value, and may leave more blocks from either kind.
 The runner faults on a branch to the end of a condition with a value.
 
 A byte field can get a whole slice at once, as in `p.messages.append(message)`.
@@ -1611,8 +1622,14 @@ gives each round the same plan. Between two rounds no part is open, the operand
 stack is empty, and each local that the last part tied to the record is unknown or
 holds the record's address again. A loop of this kind can't run inside another one.
 A row that was held in the frame before the loop stays readable in a round whose plan
-never opens the frame. In any other round it is unknown. Too few copies, too few steps
-or a plan that doesn't fit the code fault.
+never opens the frame. In any other round the old contents are unknown. A round
+whose plan opens `Holding` through `Switch`, `Retain` or `Rebind` can overwrite
+the copy from the previous round. When that round starts, a local pointing inside
+the old copy becomes an ordinary frame address. No operand below the loop keeps
+the copy. In the [frame test](../tests/loop_turns.py), the same address reads
+one after the second write, even though the first write stored zero. A call
+can precede a write by the caller, but the callee uses its own frame.
+Too few copies, too few steps or a plan that doesn't fit the code fault.
 
 Each round of such a loop starts with the free bytes and the free rows that were there
 when the loop began. So the theorem assumes that room for every round, and it says
@@ -2838,8 +2855,8 @@ same call:
   as flags. So the declaration of the call says how each argument is taken: as a
   bool, as an `i8`, as another number (a flag then means zero or one), or as a
   slice or a buffer (`taken_as` in `trusted/known.py`, `taken_slot` in the
-  machine). A bool only takes a flag, an `i8` only a flag or a value whose sign
-  is extended. The kernel builds the same declaration from the parameters and
+  machine). A bool only takes a flag, an `i8` only a flag, a value whose sign is
+  extended or a number below 128. The kernel builds the same declaration from the parameters and
   compares it.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.

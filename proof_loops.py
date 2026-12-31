@@ -266,6 +266,8 @@ class Rounds(Text):
     inline = ()
     # Whether the runs belong to a record procedure, which steps with W.held_ordinary. Set for each function.
     stepped = False
+    # The names of its runs that step with W.held_seeing, as a part that only reads does.
+    seeing = frozenset()
     # Local work lists use the frame and pool operations of W.listing.
     listed = False
     # The names of the pieces that no step changes, one for each in the whole proof, or None without such names.
@@ -309,7 +311,8 @@ class Rounds(Text):
             if self.listed:
                 return f"W.listed_within({code}, {flow}, {m}, {budget})"
             if self.stepped:
-                return f"W.drive(~W.held_ordinary,~W.round_start,{code},{flow},{m},10n,10n,{budget})"
+                step = "held_seeing" if term.name in self.seeing else "held_ordinary"
+                return f"W.drive(~W.{step},~W.round_start,{code},{flow},{m},10n,10n,{budget})"
             return f"W.looped_within({code}, {flow}, {m}, {budget})"
         if term.name == "Wasm_3a_run__looped":
             # The theorem writes these numbers without names, and the kernel would run the function for each spelling.
@@ -3014,7 +3017,8 @@ class Loop(Search):
                 # An arm can leave an empty block behind the next round. All
                 # arrivals must have the same form.
                 if t.name.startswith(RUN) and t.args[0] == Term(".Wasm_3a_End") and self.last(t) in loops:
-                    ended = "Frames.held_ended" if self.text.stepped else "Frames.ended"
+                    ended = ("Frames.ended" if not self.text.stepped else
+                             "Frames.seen_ended" if t.name in self.text.seeing else "Frames.held_ended")
                     fact = call(ended, *map(self.text.show, (t.args[1], t.args[2], t.args[5])))
                     return self.rewrite(left, right, t, t.args[1], fact)
         if grown := self.pushed_limit([t.args[0] for t in loops]):
@@ -6014,6 +6018,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     Rounds.apart = None
     Rounds.saved = None
     Rounds.local_inputs = False
+    Rounds.seeing = frozenset(name for name, body in book.raw.items()
+                              if name.startswith(RUN) and re.search(r"\bWasm_3a_held__seeing\b", body))
     if callee:
         plan.callee = callee
         book.opaque |= callee.opaque

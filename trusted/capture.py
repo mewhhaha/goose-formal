@@ -13790,7 +13790,7 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 17 and ty == 1:
             return self.flag(sym, t)
-        if k == 17 and ty in (4, 5, 6, 8, 9):
+        if k == 17 and (ty in (4, 5, 6, 8, 9) or ty == 2 and self.steps):
             symbol = row(self.symbols, sym)
             require(symbol["owner"] == -1 and symbol["flags"] == 2, "expected a module constant")
             decl = row(nodes, symbol["node"])
@@ -13829,7 +13829,7 @@ class Projection(KnownCalls, GeneralLoops):
                 return f"G.Boundary{{True{{}}, {power}n}}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
-                    and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),
+                    and 0 <= value["integer"] < 1 << {5: 63, 2: 7}.get(ty, TYPES[ty][3]),
                     "expected an in-range integer literal for a global")
             slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                    "declaration": decl["id"], "literal": value["id"]})
@@ -13840,7 +13840,8 @@ class Projection(KnownCalls, GeneralLoops):
                 return f"G.NamedPower{{{slot['slot']}n, {x.bit_length() - 1}n}}"
             if ty in (5, 9) and 8191 < x < 1 << 63:
                 return f"G.NamedMagnitude{{{slot['slot']}n, {payloads(x)}}}"
-            return f"G.Constant{{{slot['slot']}n, {x}n}}"
+            constant = f"G.Constant{{{slot['slot']}n, {x}n}}"
+            return f"G.WrapI8{{{constant}}}" if ty == 2 else constant
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
         if k == 18 and t["text"] == "-" and ty == 5:
@@ -13873,6 +13874,8 @@ class Projection(KnownCalls, GeneralLoops):
                 return f"G.Magnitude{{{payloads(x)}}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
+        if k == 12 and ty == 2 and self.steps and 0 <= n["integer"] < 128:
+            return f"G.WrapI8{{G.Integer{{{n['integer']}n}}}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
         if k == 19 and t["text"] in ("+", "-") and ty == 4:

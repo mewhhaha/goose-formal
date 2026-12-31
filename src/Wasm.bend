@@ -1077,6 +1077,7 @@ def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: Lis
       match columns:
         case Reserved{Batch{count,layout}}: row_pointer(base,stride,layout,rows,index)
         case Reserved{layout}: row_pointer(base,stride,layout,rows,index)
+        case ReadOnly{cols}: kept_apart(row_pointer(base,stride,cols,rows,index))
         case cols: row_pointer(base,stride,cols,rows,index)
     case Revising{sp,xs,top,snapshot}:
       # Only the writable table may yield an Existing pointer. The
@@ -1091,7 +1092,10 @@ def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: Lis
         # part edits another field. Never renew a mutable slice this way.
         case ReadOnly{cols}: kept_apart(row_pointer(base,stride,cols,rows,index))
         case cols: row_pointer(base,stride,cols,rows,index)
-    case _: row_pointer(base,stride,columns,rows,index)
+    case _:
+      match columns:
+        case ReadOnly{cols}: kept_apart(row_pointer(base,stride,cols,rows,index))
+        case cols: row_pointer(base,stride,cols,rows,index)
 
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
                 +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
@@ -2289,12 +2293,28 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
           ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
           Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
         case _: Trap{}
+    case Record{ptr,0n,ReadOnly{RowData{+stride,+data}}} Editing{sp,fields} width:
+      match dst:
+        case Mutable{dest,0n,initial}:
+          ok = Bool.and(Nat.is_eq(width,stride),given_fits(result_columns(fields),data,0n,0n,stride))
+          Bool.pick(Flow,ok,stored(returned_cells(data,0n),sp,ls,s),Trap{})
+        case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
+      copy_row(dst, width, stride, data, ls, s, sp, top, old)
+    case Record{ptr, 0n, ReadOnly{RowData{stride, data}}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top, old)
     # Only a complete immutable row can be copied to the base of a
     # byte writer's frame. Discard older scratch contents, including
     # earlier row projections and any bytes the new copy overwrites.
     case Record{ptr,0n,RowData{+stride,fields}} Writing{sp,xs,ys,n,pos,cap,Area{+top,old,Unknown{}}} +width:
+      match dst:
+        case Frame{0n}:
+          ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
+          mem : Locals = SetAt{0n,RowData{stride,fields},BaseLocals{}}
+          st : State = Writing{sp,xs,ys,n,pos,cap,Area{top,mem,Unknown{}}}
+          Fork{ok,Run{ls,s,st},Trap{}}
+        case _: Trap{}
+    case Record{ptr,0n,ReadOnly{RowData{+stride,fields}}} Writing{sp,xs,ys,n,pos,cap,Area{+top,old,Unknown{}}} +width:
       match dst:
         case Frame{0n}:
           ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
@@ -4093,6 +4113,7 @@ def taken_slot(as: Taken, v: Slot) -> S.Value:
     case AsFlag{} _: S.Fault{}
     case AsByte{} Signed8{n}: S.i8(n)
     case AsByte{} Flag{b}: S.i8(Bool.pick(Nat,b,1n,0n))
+    case AsByte{} Small{+n}: Bool.pick(S.Value,Nat.is_lt(n,128n),S.i8(n),S.Fault{})
     case AsByte{} _: S.Fault{}
     case AsNumber{} Flag{b}: S.word(Bool.pick(Nat,b,1n,0n))
     case AsNumber{} Signed8{n}: S.Fault{}
@@ -4109,6 +4130,7 @@ def given_record(v: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
   match v:
     case Record{r,0n,RowData{w,data}}: S.Fault{}
     case Record{r,0n,Held{data}}: S.Fault{}
+    case Record{r,0n,ReadOnly{RowData{w,data}}}: S.Fault{}
     case Record{r,0n,ReadOnly{fields}}: given_cells(fields,offsets,keys)
     case Record{r,0n,fields}: given_cells(fields,offsets,keys)
     case _: S.Fault{}
@@ -10086,6 +10108,7 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
     case Events{i,want,+room}:
       match arity stack:
         case 2n Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: S.Fault{}
+        case 2n Push{Long{x},Push{Record{_,0n,ReadOnly{RowData{_,_}}},EmptyStack{}}}: S.Fault{}
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
           emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want,[True{}])},BaseLocals{}}},m,room)
         case _ _: S.Fault{}
@@ -11114,6 +11137,12 @@ def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
       hold_row(at,n,stride,data,ls,t,sp,top)
     case Copy{} Push{Large{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,stride,data,ls,t,sp,top)
+    case Copy{} Push{Small{n},Push{Record{ptr,0n,ReadOnly{RowData{stride,data}}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
+      hold_row(at,n,stride,data,ls,t,sp,top)
+    case Copy{} Push{Large{n},Push{Record{ptr,0n,ReadOnly{RowData{stride,data}}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
+      hold_row(at,n,stride,data,ls,t,sp,top)
+    case CopyEight{} Push{Record{ptr,0n,ReadOnly{RowData{stride,data}}},Push{Frame{at},t}} Copying{sp,top,Unknown{}}:
+      hold_row(at,8n,stride,data,ls,t,sp,top)
     # A row that the caller passes by value.
     case Copy{} Push{Small{n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
@@ -11633,19 +11662,21 @@ def opened_stack(s: Stack) -> Stack:
     case Push{v,rest}: Push{stacked_slot(v),opened_stack(rest)}
     case EmptyStack{}: EmptyStack{}
 
+# The rows that a table has now, for reading through a kept address.
 def seen_table(cols: Slot, table: Slot) -> Slot:
   match table:
     case Inline{Rows{base,width,_,rows}}: Rows{base,width,cols,rows}
+    case Header{h,Rows{base,width,_,rows}}: Rows{base,width,cols,rows}
     case _: cols
 
 # While the part of a push is open, no other table changes. So this part can read
-# through a kept address, except for the table that it pushes to. The address then
-# carries the table until the next part opens.
-def seen(address: Slot, +fields: Slot, +growing: Nat) -> Slot:
+# through a kept address, except for the table that it pushes to. The part that only
+# reads changes no table at all. The address then carries the table until the next
+# part opens.
+def seen(address: Slot, +fields: Slot) -> Slot:
   match address:
     case Existing{+i,RowData{+stride,SliceAt{+key,+cols}},+at}:
-      Bool.pick(Slot,Nat.is_eq(key,growing),Existing{i,RowData{stride,SliceAt{key,cols}},at},
-        Existing{i,RowData{stride,SliceAt{key,seen_table(cols,field(fields,key))}},at})
+      Existing{i,RowData{stride,SliceAt{key,seen_table(cols,field(fields,key))}},at}
     case other: other
 
 def unseen(address: Slot) -> Slot:
@@ -11653,16 +11684,17 @@ def unseen(address: Slot) -> Slot:
     case Existing{i,RowData{stride,SliceAt{key,Rows{base,width,cols,rows}}},at}: Existing{i,RowData{stride,SliceAt{key,cols}},at}
     case other: other
 
-def seen_locals(ls: Locals, +fields: Slot, +growing: Nat) -> Locals:
+def seen_locals(ls: Locals, +fields: Slot) -> Locals:
   match ls:
-    case SetAt{i,Lasting{address},old}: SetAt{i,Lasting{seen(address,fields,growing)},seen_locals(old,fields,growing)}
-    case SetAt{i,v,old}: SetAt{i,v,seen_locals(old,fields,growing)}
-    case VariablesAt{places,v,old}: VariablesAt{places,v,seen_locals(old,fields,growing)}
+    case SetAt{i,Lasting{address},old}: SetAt{i,Lasting{seen(address,fields)},seen_locals(old,fields)}
+    case SetAt{i,v,old}: SetAt{i,v,seen_locals(old,fields)}
+    case VariablesAt{places,v,old}: VariablesAt{places,v,seen_locals(old,fields)}
     case other: other
 
 def shown_locals(part: Section, ls: Locals, fields: Slot) -> Locals:
   match part:
-    case Growing{at}: seen_locals(ls,fields,at)
+    case Growing{at}: seen_locals(ls,set_part(fields,at,Unknown{}))
+    case Reading{}: seen_locals(ls,fields)
     case _: ls
 
 # The same for a part that opens with Retain. Only rows of the written record
@@ -11823,7 +11855,7 @@ def borrowed_row(v: Slot, ls: Locals, s: Stack, sp: Slot, +fields: Slot) -> Flow
 def borrowed_local(n: Nat, s: Stack, +ls: Locals, sp: Slot, fields: Slot) -> Flow:
   borrowed_row(get(ls,n),ls,s,sp,fields)
 
-# The same in the part of a push. The index is checked here too.
+# The same in the part of a push and in one that only reads. The index is checked here too.
 def seen_row(v: Slot, ls: Locals, s: Stack, st: State) -> Flow:
   match v:
     case Lasting{Existing{+i,RowData{+stride,SliceAt{key,Rows{base,width,cols,+rows}}},at}}:
@@ -11834,7 +11866,7 @@ def seen_row(v: Slot, ls: Locals, s: Stack, st: State) -> Flow:
 def seen_local(n: Nat, s: Stack, +ls: Locals, st: State) -> Flow:
   seen_row(get(ls,n),ls,s,st)
 
-def held_growing(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
+def held_seeing(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   match i:
     case Get{n}: seen_local(n,s,ls,st)
     case i: held_ordinary(i,s,ls,st,m,budget)
@@ -11856,7 +11888,8 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
     case Placing{at}: drive(~held_place_step,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
     case Borrowing{}: drive(~held_borrow,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     case Holding{}: drive(~held_hold,~link_loop,code,f,m,10n,10n,larger(allowance(code),top))
-    case Growing{at}: drive(~held_growing,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
+    case Growing{at}: drive(~held_seeing,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
+    case Reading{}: drive(~held_seeing,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
     # Outside a function with limits no loop has the form of a round mark:
     # its body would leave a value behind, which no valid module does.
     case _: drive(~held_ordinary,~round_start,code,f,m,10n,10n,larger(allowance(code),top))
@@ -12146,6 +12179,7 @@ def lent_at(at: Nat, record: Slot) -> Slot:
 def whole_slot(v: Slot, record: Slot) -> Slot:
   match v:
     case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{_,0n,ReadOnly{RowData{_,_}}}: Unknown{}
     case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,Held{_}}: Unknown{}
     case Record{_,0n,_}: record
@@ -12549,10 +12583,67 @@ def round_locals(still: Bool, ls: Locals) -> Locals:
     case True{}: ls
     case False{}: without_held(ls)
 
+# Whether the plan of a round can copy a row to this frame. All three
+# ways of opening a part can open Holding. A callee uses its own frame,
+# so follow the continuation of a call and leave its inner plan alone.
+def holds_again(plan: Plan) -> Bool:
+  match plan:
+    case Switch{Holding{},rest}: True{}
+    case Switch{part,rest}: holds_again(rest)
+    case Retain{Holding{},rest}: True{}
+    case Retain{part,rest}: holds_again(rest)
+    case Rebind{Holding{},i,at,rest}: True{}
+    case Rebind{part,i,at,rest}: holds_again(rest)
+    case Keep{n,rest}: holds_again(rest)
+    case Within{inside,rest}: Bool.or(holds_again(inside),holds_again(rest))
+    case Between{yes,no,rest}: Bool.or(holds_again(yes),Bool.or(holds_again(no),holds_again(rest)))
+    case LendWhole{want,keys,free,k,own,rest}: holds_again(rest)
+    case LendSlices{slices,LendWhole{want,keys,free,k,own,rest}}: holds_again(rest)
+    case LendEvents{want,k,rest}: holds_again(rest)
+    case LendSaved{want,k,rest}: holds_again(rest)
+    case LendLocal{locals,rest}: holds_again(rest)
+    case LendChoice{rest}: holds_again(rest)
+    case LendAnswer{k,rest}: holds_again(rest)
+    case LendBytes{k,rest}: holds_again(rest)
+    case LendConstant{k,rest}: holds_again(rest)
+    case other: False{}
+
+# Such a round can store a new copy over the old one. The address of the old copy
+# is an ordinary address into the frame again, which shows nothing of the bytes.
+# Behind the copy nothing says how far an address may lie from the frame.
+def written_again(v: Slot) -> Slot:
+  match v:
+    case Record{+end,+at,Held{fields}}: Bool.pick(Slot,Nat.is_lt(at,end),Frame{at},Unknown{})
+    case other: other
+
+def frames_again(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,written_again(v),frames_again(old)}
+    case VariablesAt{places,v,old}: VariablesAt{places,v,frames_again(old)}
+    case GlobalView{x,y,z,xs,old}: GlobalView{x,y,z,xs,frames_again(old)}
+    case ImageAt{x,y,z,ptr,xs,old}: ImageAt{x,y,z,ptr,xs,frames_again(old)}
+    case FlagAt{x,y,z,bit,old}: FlagAt{x,y,z,bit,frames_again(old)}
+    case AnswersAt{i,answers,old}: AnswersAt{i,answers,frames_again(old)}
+    case BaseLocals{}: BaseLocals{}
+    case EmptyPages{}: EmptyPages{}
+
+# No operand below the loop may show the old copy either.
+def without_copies(s: Stack) -> Stack:
+  match s:
+    case Push{v,rest}: Push{free_held(v),without_copies(rest)}
+    case EmptyStack{}: EmptyStack{}
+
+def copies_gone(again: Bool, rest: List<&2,Route>) -> List<&2,Route>:
+  match again rest:
+    case False{} rest: rest
+    case True{} Nil{}: Nil{}
+    case True{} Route{code,plan,under} <> more: Route{code,plan,without_copies(under)} <> copies_gone(True{},more)
+    case True{} Answer{code,plan,under} <> more: Answer{code,plan,without_copies(under)} <> copies_gone(True{},more)
+
 # The locals between two rounds. Which part ran last must not matter to the
 # next round, so they lose what that part showed of the record.
-def settled_round(r: Nat, +width: Nat, ls: Locals) -> Locals:
-  opened_locals(new_round(width,ls),Record{r,0n,Unknown{}},Unknown{})
+def settled_round(r: Nat, +width: Nat, again: Bool, +ls: Locals) -> Locals:
+  opened_locals(new_round(width,Bool.pick(Locals,again,frames_again(ls),ls)),Record{r,0n,Unknown{}},Unknown{})
 
 # The same for a function with loops. A choice inside a part costs no turn
 # here: a loop can make one in each round, and no number of turns that
@@ -12588,8 +12679,10 @@ def looped_run(depth: Nat, turns: Nat, copies: Code, fuel: Nat, walk: Walk, +ful
     case depth 1n+turns _ 1n+n Walk{Resting{EmptyStack{},ls,top,+room},+code,Turns{inside},+rest}:
       Bool.pick(S.Value,between_rounds(rest),S.Fault{},
         looped_run(depth,turns,code,n,Walk{Resting{EmptyStack{},ls,top,room},End{},Round{room,free_fields(fields),inside},rest},full,r,fields,keys,m,limit))
-    case depth turns Loop{Step{Get{width},End{}},next} _ Walk{Resting{EmptyStack{},ls,top,_},End{},Round{+room,+free,inside},rest}:
-      looped_run(depth,turns,next,full,Walk{Resting{EmptyStack{},settled_round(r,width,ls),top,room},End{},Round{room,free,inside},rest},
+    case depth turns Loop{Step{Get{width},End{}},next} _ Walk{Resting{EmptyStack{},ls,top,_},End{},Round{+room,+free,+inside},rest}:
+      +again = holds_again(inside)
+      looped_run(depth,turns,next,full,
+        Walk{Resting{EmptyStack{},settled_round(r,width,again,ls),top,room},End{},Round{room,free,inside},copies_gone(again,rest)},
         full,r,restocked_fields(fields,free),keys,m,limit)
     case depth turns Block{+body,next} _ Walk{Resting{EmptyStack{},ls,top,room},End{},Round{+full_room,+free,+inside},rest}:
       looped_run(depth,turns,next,full,

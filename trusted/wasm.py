@@ -854,7 +854,8 @@ class Target:
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
                     if "procedure" in self.metadata and index != capture.written and index not in joined:
-                        pass
+                        # These rows lie apart from all that the function writes, so their addresses last.
+                        columns = f"W.ReadOnly{{{columns}}}"
                     elif "procedure" in self.metadata:
                         # The plan lists a module variable by its offset in the source record.
                         at = field["offset"] + (offset_base(root, index) if index in joined else 0)

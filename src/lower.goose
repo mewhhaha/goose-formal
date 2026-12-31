@@ -2364,7 +2364,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
            (named || slot < 0 || slot >= c.bindings.len || writes_parameter(ir, c.function, c.bindings[slot].symbol)) {
             reject(ir, n, "a row is borrowed from a table that can lose it");
         }
-        let live = n.kind != N_INDEX && work.revising || named;
+        let live = n.kind != N_INDEX && work.revising && !ir.steps || named;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
         widened(c, row.right, work, out);
@@ -2393,7 +2393,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         open_narrow(n.ty, raw, out);
         let decl = ir.nodes[ir.symbols[c.bindings[slot].symbol].declaration];
-        if ir.nodes[n.left].kind == N_UNARY && (work.revising || live_borrow(ir, c.function, decl.ty)) {
+        if ir.nodes[n.left].kind == N_UNARY && (work.revising && !ir.steps || live_borrow(ir, c.function, decl.ty)) {
             let row = ir.nodes[row_value(ir, ir.nodes[decl.right])];
             let receiver, field = table_member(c, ir.nodes[row.left], work);
             out.append(str("S.apply(~S.column, S.member(v", receiver, ", ", field,
@@ -2557,6 +2557,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
+    } else if n.kind == N_INTEGER && n.ty == I8 && ir.steps && n.integer >= 0 && n.integer < 128 {
+        out.append(str("S.wrap_i8(S.word(", n.integer, "n))"));
     } else if n.kind == N_UNARY && n.integer == 48 && (n.ty == U32 || n.ty == I64 || n.ty == U64) &&
               n.symbol < 0 && n.left >= 0 && ir.nodes[n.left].ty == n.ty &&
               n.right < 0 && n.third < 0 && n.first < 0 && n.aux < 0 {

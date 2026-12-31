@@ -4324,7 +4324,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if table:
                 columns = column_slots(table["columns"], "\nWasm_3a_Width :" not in kernel)
                 if beside:
-                    pass
+                    columns = constructor("Wasm_3a_ReadOnly", columns)
                 elif procedure:
                     count = dict(target["procedure"]["rows"]).get(joined[position] + field["offset"], 0)
                     if count > 1:

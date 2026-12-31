@@ -67,16 +67,21 @@ def path0() -> {run(once(),leaves(W.Arrived{})) == good(8n) : S.Value}:
 def path1() -> {run(once(),leaves(W.Round{0n,Nil{},add()})) == S.Fault{} : S.Value}:
   {==}
 
+# Each round writes the counter at the same address, then restores the
+# frame pointer. The second round reads through the address from the first.
 def held() -> W.Code:
   body : W.Code = steps([W.Get{3n},W.Set{4n},W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},
     W.Get{2n},W.Get{1n},W.Store64{},W.Get{2n},W.Set{3n},W.Get{2n},W.WriteFrame{},
     W.Get{1n},W.Const64{1n},W.Add64{},W.Set{1n},W.Get{1n},W.Const64{2n},W.Eq64{},W.BrIf{1n},W.Br{0n}],W.End{})
   steps([W.Const64{0n},W.Set{1n},W.Small32{1n},W.Set{3n}],
     W.Block{W.Loop{body,W.End{}},steps([W.Get{0n},W.Get{4n},W.Load64{},W.Store64{}],W.End{})})
-def frames() -> W.Plan:
-  round : W.Plan = W.Switch{W.Holding{},W.Keep{12n,W.Switch{W.Reading{},W.Keep{11n,W.Arrived{}}}}}
+def frames(round: W.Plan) -> W.Plan:
   W.Switch{W.Scalars{},W.Keep{4n,W.Within{W.Turns{round},W.Switch{W.Scalars{},W.Keep{4n,W.Arrived{}}}}}}
-def path2() -> {run(held(),frames()) == S.Fault{} : S.Value}:
+def writes() -> W.Plan:
+  W.Keep{12n,W.Switch{W.Reading{},W.Keep{11n,W.Arrived{}}}}
+def path2() -> {run(held(),frames(W.Switch{W.Holding{},writes()})) == good(1n) : S.Value}:
+  {==}
+def path_retained() -> {run(held(),frames(W.Retain{W.Holding{},writes()})) == good(1n) : S.Value}:
   {==}
 
 # A row of 16 bytes is held at the start of a frame of 32.
@@ -189,15 +194,22 @@ def machine(work):
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copy(path, folder)
     source = folder / "Rounds.bend"
-    for text, valid in ((MACHINE, True), (MACHINE.replace("== S.Fault{}", "== good(9n)", 1), False),
-                        (MACHINE.replace("held(),frames()) == S.Fault{}", "held(),frames()) == good(0n)"), False),
-                        (MACHINE.replace("holds(16n) == W.Frame{16n}", "holds(16n) == copy(16n)"), False),
-                        (MACHINE.replace("[[7n]]) : W.Slot}: {==}\ndef path11", "[[8n]]) : W.Slot}: {==}\ndef path11"), False)):
-        source.write_text(text)
+    changed = [
+        ("path1", "== S.Fault{}", "== good(9n)"),
+        ("path2", "W.Switch{W.Holding{},writes()})) == good(1n)",
+                  "W.Switch{W.Holding{},writes()})) == good(0n)"),
+        ("path_retained", "W.Retain{W.Holding{},writes()})) == good(1n)",
+                          "W.Retain{W.Holding{},writes()})) == good(0n)"),
+        ("path4", "holds(16n) == W.Frame{16n}", "holds(16n) == copy(16n)"),
+        ("path10", "[[7n]]) : W.Slot}: {==}\ndef path11", "[[8n]]) : W.Slot}: {==}\ndef path11"),
+    ]
+    for law, old, new in [("", "", ""), *changed]:
+        assert not old or MACHINE.count(old) == 1, old
+        source.write_text(MACHINE.replace(old, new, 1) if old else MACHINE)
         run = subprocess.run(["bend", source.name, "--verdict"], capture_output=True, text=True, cwd=folder)
-        if valid != (run.returncode == 0) or not valid and "Location: path" not in run.stdout + run.stderr:
+        if bool(old) == (run.returncode == 0) or old and f"Location: {law}\n" not in run.stdout + run.stderr:
             raise AssertionError((run.stdout + run.stderr)[-600:])
-    print("A plan can't name the point between two rounds, and no round reads what an earlier one held in its frame")
+    print("A plan can't name the point between two rounds, and a reused frame address reads the new value")
     print("No store reaches a held row, and each round starts with the free rows of the first one")
 
 
