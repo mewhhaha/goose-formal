@@ -297,7 +297,7 @@ class Parser:
                 return value
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=64)
 def source_file(data):
     return Source(data)
 

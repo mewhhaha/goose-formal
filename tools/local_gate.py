@@ -5,6 +5,8 @@ checkout of a commit. A proof whose inputs didn't change is looked up instead
 of checked again, under the same rules as in CI (tools/ci_memo.py and
 docs/proof-gate.md). Verdicts and shard results go to a shared folder, so
 machines can divide the shards. The nightly run on main reads none of them.
+New proofs go to the fast servers of tools/ci_fast.py, unless --official says
+to use Bend and BendTT for everything, like the nightly run.
 
     python3 tools/local_gate.py --quick          only the checks without proofs
     python3 tools/local_gate.py                  the whole gate
@@ -38,7 +40,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import ci_memo
+from tools import ci_fast, ci_memo
 from trusted.kernel import digest
 
 SHARED = Path("/mnt/project-files/ci/gate")
@@ -126,7 +128,7 @@ def build_tools():
         return tar([(copy, "goose-to-wasm"), (source, "tools/bend"), (Path(kernel).resolve(), "tools/bendtt")])
 
 
-def install_tools(shared):
+def install_tools(shared, official):
     """Unpack the shared tools, check their pins and add the recording launchers."""
     revision = pin(r"GOOSE_REVISION: ([0-9a-f]{40})", ROOT / WORKFLOW)
     recipe = digest((revision + (ROOT / "tools/ci-bend.sh").read_text()).encode())[:16]
@@ -142,6 +144,8 @@ def install_tools(shared):
         raise SystemExit("the shared compiler checkout isn't at the pinned revision")
     shutil.copyfile(ROOT / "tools/ci_memo.py", TOOLS / "ci_memo.py")
     ci_memo.install(TOOLS, TOOLS / "ci_memo.py")
+    if not official:
+        ci_fast.build(TOOLS)
 
 
 def extractor_releases(root, checkout):
@@ -237,7 +241,9 @@ class Gate:
         new.mkdir(parents=True)
         log = self.args.logs / f"{name}.log"
         env = dict(self.env, CI_MEMO_NEW=str(new), CI_MEMO_STORE=str(self.store), CI_MEMO_LOG=str(reused),
-                   CI_MEMO_REUSE="false" if self.args.fresh else "true", **dict(extra))
+                   CI_MEMO_REUSE="true", **dict(extra))
+        if not self.args.official:
+            env["CI_FAST"] = str(TOOLS / "fast")
         timed = ["python3", "tools/ci_timing.py", name.replace("_", "-"), *command]
         start = time.monotonic()
         with log.open("wb") as stream:
@@ -261,6 +267,7 @@ class Gate:
         jobs.append(("call-conditions", ["python3", "tools/check_calls.py"]))
         jobs.append(("compiler-readers", ["python3", "tools/check_readers.py"]))
         jobs.append(("proof-names", ["python3", "tools/check_names.py"]))
+        jobs.append(("fast-servers", ["python3", "tests/ci_fast.py"]))
         with ThreadPoolExecutor(4) as pool:
             return all(list(pool.map(lambda job: self.run(*job), jobs)))
 
@@ -269,7 +276,7 @@ class Gate:
         if not self.run("extractor", ["make", "build/extract-wtime"]):
             raise SystemExit("the extractor doesn't build")
         files = [TOOLS / "bend/bin/bend", TOOLS / "bendtt", TOOLS / "ci_memo.py", GOOSE / "build/bin/goosew",
-                 REPO / "build/extract-wtime"]
+                 REPO / "build/extract-wtime", *([] if self.args.official else [TOOLS / "fast/settings.json"])]
         self.tools = digest(json.dumps([digest(path.read_bytes()) for path in files]).encode())
         self.results = self.args.shared / "results" / self.tree / f"{self.args.base[:12]}-{self.tools[:16]}"
         self.binding = {"GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_STEP_SUMMARY": os.devnull,
@@ -292,8 +299,7 @@ class Gate:
         lane = next(name for name, shards in self.lanes.items() if shard in shards)
         print(f"started {shard}", flush=True)
         with self.pulling:
-            if not self.args.fresh:
-                pull(self.verdicts, self.store)
+            pull(self.verdicts, self.store)
         temp, output = WORK / "stages" / f"{shard}-files", WORK / "stages" / f"{shard}-output"
         shutil.rmtree(temp, ignore_errors=True)
         temp.mkdir(parents=True)
@@ -459,7 +465,8 @@ def main():
     what.add_argument("--status", action="store_true", help="list the finished shards")
     parser.add_argument("--commit", default="HEAD", help="the commit to test")
     parser.add_argument("--base", default="origin/main", help="the main commit to merge into")
-    parser.add_argument("--fresh", action="store_true", help="look up no verdict or earlier result")
+    parser.add_argument("--fresh", action="store_true", help="look up no verdict or result of an earlier gate")
+    parser.add_argument("--official", action="store_true", help="give every new proof to Bend and BendTT themselves")
     parser.add_argument("--jobs", type=int, default=1, metavar="N",
                         help="run N shards at once. Two run out of memory on 16 GB with the long writers")
     parser.add_argument("--stop", action="store_true", help="stop at the first failure")
@@ -468,6 +475,7 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         raise SystemExit("Python assertions are disabled")
+    pinned = args.shared
     if args.fresh:
         # Private folders, so neither verdicts nor results of earlier runs count.
         args.cache = args.cache / f"fresh-{time.time_ns()}"
@@ -491,7 +499,7 @@ def main():
         git("fetch", "-q", ROOT, commit, args.base, folder=REPO)
         git("checkout", "-q", "--detach", commit, folder=REPO)
         extractor_releases(ROOT, REPO)
-        install_tools(args.shared)
+        install_tools(pinned, args.official)
         if not args.quick and not args.status:
             print(f"Read {pull(args.shared / 'verdicts', args.cache / 'store')} shared verdicts", flush=True)
         else:
@@ -500,7 +508,10 @@ def main():
         gate = Gate(args, environment(), commit, tree)
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(number, gate.stop)
-        passed, scope = execute(args, gate)
+        try:
+            passed, scope = execute(args, gate)
+        finally:
+            ci_fast.stop(TOOLS / "fast")
         text = gate.summary(passed, scope)
     (args.logs / "summary.md").write_text(text + "\n")
     print("\n" + text)

@@ -107,10 +107,12 @@ Both final jobs derive their expected assignments from the checked plan.
   checks stay ordered after their runtime checks. The row suite checks
   three distinct member folders at a time and joins before the final fixture.
 * Each compiler job uses the hosted memory and region profile. It creates
-  fresh proofs and performs full module replay for its assigned functions
-  that lack matching proof and replay evidence from the verified base.
-  Replay audits the archive, extracts again, elaborates again and runs
-  BendTT again. The reproduced receipt digests must match the originals.
+  fresh proofs for its assigned functions that lack matching evidence from
+  the verified base, audits them and checks each book once. On a PR or a push
+  that uses the [fast servers](#fast-servers). The nightly run also performs
+  full module replay: it audits the archive, extracts and searches again, and
+  the reproduced receipt digests must match the originals. Its second
+  elaboration of a byte-identical book reads the verdict of the first.
   Workers transfer only the required files as deduplicated blobs. The final
   job builds its own IR, statistics and Wasm, reconstructs the entire
   inventory and checks both the exact partition and its replay bindings.
@@ -169,7 +171,7 @@ miss still requires a fresh check. The first run of this workflow change
 checks everything.
 
 * The compiler shard copies only the unchanged members' checked blobs and
-  replay digests. It proves and replays the rest. The final Compiler job
+  replay digests. It proves the rest. The final Compiler job
   still extracts every member, checks the combined inventory against the
   fresh compiler, verifies cross-function calls, and runs self-build,
   program, coverage and rejection checks.
@@ -182,15 +184,47 @@ Every shard emits a new result bound to this run and attempt. The job
 summary reports the number reused and checked. A failed fresh check
 fails the job. The nightly run independently rebuilds everything.
 
+## Fast servers
+
+Official Bend starts again for each function, translates the shared files
+again and repeats most of the comparisons that BendTT makes afterwards. BendTT
+follows every occurrence of a term by itself. On PRs, pushes and in the local
+gate, [ci_fast.py](../tools/ci_fast.py) therefore gives new proofs to two
+programs that stay up:
+
+* Bend itself with [bend.patch](../tools/fast/bend.patch). It keeps the shared
+  files between proofs and leaves out three comparisons that the checker of
+  the finished book makes again. The build pins the program before and after
+  the patch. The official Bend writes the same book byte for byte.
+* [checker.cpp](../tools/fast/checker.cpp), which follows the rules of
+  `bendtt.lean`. It keeps equal terms once, so it does the same work on them
+  once, and it doesn't check an unchanged definition again.
+
+They can only confirm a proof. If they refuse, crash, take too long or get a
+request with an unusual setting, the official tools decide, and every refusal
+shown is theirs. A mistake in `checker.cpp` could let a wrong proof onto main
+until the next night. **The nightly run takes no verdict from these programs.**
+Bend and BendTT check every proof there, and a failure opens an issue. The
+fast checker has no budget of steps, so a true proof that BendTT can't finish
+also shows up only at night.
+
+Their verdicts have keys of their own, which also cover the sources of both
+programs. Nothing that looks for an official verdict can read them.
+[tests/ci_fast.py](../tests/ci_fast.py) compares them with the official tools:
+good and bad books for each rule, 600 randomly changed books, a changed shared
+file and mistakes in a source. `CHANGED_BOOKS=20000` tries more. Run it after a
+change of either program or a new Bend, together with
+`python3 tools/local_gate.py --official` on a few shards.
+
 ## Reused verdicts
 
 PR runs and pushes to main reuse a Bend or BendTT verdict when all of its
 inputs are byte-identical to an earlier check. This also applies to work
-selected for fresh verification above. Full replay of those functions
-regenerates each book's inputs and can look up an unchanged elaboration
-or kernel check.
-**The nightly run on main reads no recorded verdicts** and checks every proof
-from scratch. Start the workflow by hand on main for the same full check.
+selected for fresh verification above.
+**The nightly run on main reads no verdicts of earlier runs** and checks every
+proof from scratch, once: its replay and its example shards use the verdicts
+that its own compiler shards just made for byte-identical inputs. Start the
+workflow by hand on main for the same full check.
 
 [ci_memo.py](../tools/ci_memo.py) puts launchers in front of the verified
 tools. A key covers the arguments, both tool binaries, the Bend library,
@@ -213,7 +247,9 @@ Changing `ci_memo.py` starts an empty store. Receipts name the launcher's
 digest, which pins the real tools, so hosted and local tool digests differ.
 A wrong record could last until the next successful nightly run. Treat a
 nightly failure as a failure on main. If the nightly rejects a proof that
-main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
+main accepted, first repair the fast server that accepted it, which also
+drops its verdicts. If an official record was wrong, change `ci_memo.py` or
+delete the `memo-main` caches.
 
 ## Local gate
 
@@ -255,6 +291,9 @@ prove the functions of the compiler shards again with byte-identical inputs
 and then only look up those verdicts. A claim expires after 45 minutes. The
 first machine waits for all shards and runs the final checks. `--status`
 lists the shards, and `--shards NAME` repeats a failed one.
+
+New proofs go to the [fast servers](#fast-servers). `--official` gives them
+to Bend and BendTT instead, and `--fresh` looks up nothing from earlier gates.
 
 It looks up verdicts under the rules above, from a folder that several
 authors can share (`GOOXEDO_GATE`). Each stage adds one pack there, named

@@ -1,5 +1,6 @@
 """Recheck the exported proof bytes with BendTT and audit their statements."""
 
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -63,6 +64,11 @@ def kernel_check(folder, kernel=None, *, pass_fds=()):
     if result.returncode or result.stdout.strip() != VERDICT:
         raise ValueError(f"BendTT rejected the saved proof\n{result.stdout.strip()}")
     return {"sha256": digest(kernel.read_bytes())}
+
+
+@lru_cache(maxsize=1)
+def book_lines(kernel):
+    return frozenset(kernel.splitlines())
 
 
 def nat(v, maximum=255):
@@ -449,7 +455,7 @@ def audit_encoding(kernel, module, target, callee=None, functions=None, empty_li
     suffix = str(callee) if callee is not None else ""
     label = "callee" + suffix if suffix else "code"
     statement = f"Target_3a_encoding{suffix} : {{(Encode_3a_bytes Target_3a_{label}) == "
-    if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
+    if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in book_lines(kernel):
         raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
     code = audit_code(kernel, label, empty_limit)
     if functions is not None:
@@ -571,7 +577,7 @@ def audit_queries(kernel, target, callees, writer=False):
                 or any(f"\nTarget_3a_{leaf} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel for leaf in leaves)
                 or not {f"Target_3a_field__loop{query} : {{(Wasm_3a_looping Target_3a_callee{query}) == (.True, ()) : Bool}} =",
                         f"Target_3a_direct{query} : {{(Encode_3a_direct__child Target_3a_callee{query} +Target_3a_target{query})"
-                        " == (.True, ()) : Bool} ="} <= set(kernel.splitlines())):
+                        " == (.True, ()) : Bool} ="} <= book_lines(kernel)):
             raise ValueError("pair query differs from the execution binding")
     if not nested:
         if "nested" in target:
@@ -591,7 +597,7 @@ def audit_queries(kernel, target, callees, writer=False):
         raise ValueError("invalid nested query binding")
     indices = []
     counts = {}
-    lines = set(kernel.splitlines())
+    lines = book_lines(kernel)
     cursor = target.get("cursor", False)
     if cursor and (cursor is not True or "recursive" in target or "scan" in target or target["results"] != ["bool"]):
         raise ValueError("invalid receiver walk binding")
@@ -694,7 +700,7 @@ def audit_limited(kernel, target, callees, queries, deep=None):
                     or any(k in target for k in ("nested", "scan", "cursor", "descent"))):
         raise ValueError("invalid caller of recursive queries")
     counts = {}
-    lines = set(kernel.splitlines())
+    lines = book_lines(kernel)
     for i, query in zip(limited, queries):
         callee = callees.get(i)
         arity = len(query["params"])
@@ -767,7 +773,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         law = key.replace("_", "__")
         theorem = f"Target_3a_{law}__loop : {{(Wasm_3a_looping Target_3a_{label}) == (.True, ()) : Bool}} ="
         if (type(scan) is not int or scan in nested or (scan != main and scan not in callees)
-                or 1 not in nested.values() or theorem not in kernel.splitlines()):
+                or 1 not in nested.values() or theorem not in book_lines(kernel)):
             raise ValueError("missing guarded scan loop or nested fold binding")
     if "entry_scan" in target:
         updating_scan(module[target["instruction_offset"]:target["end_offset"]], target["entered"]["index"])
@@ -819,11 +825,11 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         # The single call of a descent or a tail query is outside every loop, and so are the
         # calls of a query with a depth limit. Only the direct theorem below
         # applies to them.
-        if not descent and not deep and not layered and theorem not in kernel.splitlines():
+        if not descent and not deep and not layered and theorem not in book_lines(kernel):
             raise ValueError("missing direct field-loop self call")
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
                 recursive_edge("Target_3a_code", "Target_3a_recursion", arity, bool(deep) and "marks" in deep))
-        if (search or deep or layered) and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
+        if (search or deep or layered) and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in book_lines(kernel):
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
@@ -852,7 +858,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
             used.add(i)
     line = ("Target_3a_linkage : {(Encode_3a_calls Target_3a_code) == "
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
-    if any(remaining.values()) or used != set(callees) or line not in kernel.splitlines():
+    if any(remaining.values()) or used != set(callees) or line not in book_lines(kernel):
         raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
     found = {}
     for i, entry in callees.items():
@@ -879,7 +885,7 @@ def audit_scratch(kernel, size):
     else:
         value = nat(size)
     expected = f"{{(Encode_3a_scratch Target_3a_code) == {value} : Nat}}"
-    if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
+    if f"Target_3a_scratch : {expected} =" not in book_lines(kernel):
         raise ValueError("scratch reservation differs from the BendTT theorem")
 
 
@@ -1006,6 +1012,8 @@ def audit_tree(kernel, source, functions):
     header, *definitions = program.split("\n\n")
     if not sep or header != "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G":
         raise ValueError("unexpected capture module")
+    # The searches below would try every line of the whole book.
+    kernel = "\n\n".join(chunk for chunk in kernel.split("\n\n") if "\nCapture_3a_" in f"\n{chunk}")
     compiled = dict(re.findall(r"^Capture_3a_(\w+) : Goose_3a_Expr =\n  (.+)$", kernel, re.M))
     opened = {}
     for arity in (1, 3, 4):
@@ -5115,11 +5123,20 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     if not partial:
         expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")
-    statements = set(kernel.splitlines())
+    statements = book_lines(kernel)
     for name, body in expected.items():
         if f"{name} : {body} =" not in statements:
             raise ValueError(f"unexpected {name} statement in BendTT")
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
+
+
+def stated(kernel, label):
+    """Match the first line `label : statement =`. A search with ^ would try every line."""
+    line = re.compile(rf"{re.escape(label)} : (.+) =$", re.M)
+    match, at = line.match(kernel), 0
+    while not match and (at := kernel.find(f"\n{label} : ", at) + 1):
+        match = line.match(kernel, at)
+    return match
 
 
 def audit(folder, target, signature, function, scope, post=None, *, pin=False, partial=False):
@@ -5129,12 +5146,12 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
     names = re.findall(r"^law ([A-Za-z][A-Za-z0-9_]*):", laws, re.M)
     if not names or len(names) != len(re.findall(r"^law\b", laws, re.M)):
         raise ValueError("expected named 'law name:' declarations in LAWS.bend")
-    if not re.search(r"^Model_3a_run : ", kernel, re.M):
+    if not ("\n" + kernel).count("\nModel_3a_run : "):
         raise ValueError("generated Model.run missing from BendTT")
     claims = {}
     for name in names:
         encoded = "LAWS_3a_" + name.replace("_", "__")
-        match = re.search(rf"^{encoded} : (.+) =$", kernel, re.M)
+        match = stated(kernel, encoded)
         if not match or not re.search(r"\bModel_3a_run\b", match[1]):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
@@ -5182,11 +5199,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 "{(Bits_3a_masked (Nat.add x0 x1) +x2 (Signed_3a_mask x0)) == (Bits_3a_low x0 x2) : Nat}")
         for name, expected in (("low_mask", mask), ("signed_zero", zero)):
             label = "Mask_3a_" + name.replace("_", "__")
-            if f"{label} : {expected} =" not in kernel.splitlines():
+            if f"{label} : {expected} =" not in book_lines(kernel):
                 raise ValueError(f"missing exact {name} statement in BendTT")
             checks[name] = expected
     if target and signature and signature.get("projected"):
-        statement = re.search(r"^Records_3a_linear__load : (.+) =$", kernel, re.M)
+        statement = stated(kernel, "Records_3a_linear__load")
         if not statement:
             raise ValueError("missing record load correspondence in BendTT")
         checks["linear_load"] = statement[1]
@@ -5194,7 +5211,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         if any("table" in f for r in [first, *first.get("others", [])] for f in r["observed"]):
             for name in ("row_bound", "row_address", "column_load"):
                 label = "Tables_3a_" + name.replace("_", "__")
-                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                statement = stated(kernel, label)
                 if not statement:
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
@@ -5203,31 +5220,31 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 expected = ("∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
                             f"∀x3 : (Signed_3a_Below x2 (Signed_3a_weight {width})) -> "
                             f"{{(Bits_3a_low {width} (Wasm_3a_signed__index x0 x1 x2)) == x2 : Nat}}")
-                if f"Tables_3a_wrapped__index : {expected} =" not in kernel.splitlines():
+                if f"Tables_3a_wrapped__index : {expected} =" not in book_lines(kernel):
                     raise ValueError("missing exact index narrowing theorem in BendTT")
                 checks["wrapped_index"] = expected
             if "\nWasm_3a_copy__row :" in kernel:
                 expected = copied_load_statement()
-                if f"Tables_3a_copied__load : {expected} =" not in kernel.splitlines():
+                if f"Tables_3a_copied__load : {expected} =" not in book_lines(kernel):
                     raise ValueError("missing exact copied field load theorem in BendTT")
                 checks["copied_load"] = expected
         if not signature["results"] or signature.get("receiver") is not None:
             for name in ("current_load", "linear_store"):
                 label = "RecordWrite_3a_" + name.replace("_", "__")
-                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                statement = stated(kernel, label)
                 if not statement:
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
     if signature and signature.get("reference"):
         for name in ("advance_bound", "first_addend", "second_addend"):
             label = "Bounds_3a_" + name.replace("_", "__")
-            statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+            statement = stated(kernel, label)
             if not statement:
                 raise ValueError(f"missing {name} statement in BendTT")
             checks[name] = statement[1]
     # Format 3 receipts predate unconditional totality and exact statement checks.
     for name in (() if signature else ("translation", "preservation")):
-        statement = re.search(rf"^{name} : (.+) =$", kernel, re.M)
+        statement = stated(kernel, name)
         if not statement or not all(word in statement[1] for word in
                                     ("Model_3a_run", "Goose_3a_eval", "Capture_3a_tree")):
             raise ValueError(f"missing {name} statement in BendTT")
@@ -5274,11 +5291,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 if type(limits) is not int or not 0 <= limits <= 3:
                     raise ValueError("missing frame limits")
                 expected = f"{{(Encode_3a_limits +Target_3a_code) == {nat(limits)} : Nat}}"
-                if f"Target_3a_limits : {expected} =" not in kernel.splitlines():
+                if f"Target_3a_limits : {expected} =" not in book_lines(kernel):
                     raise ValueError("frame limits differ from the BendTT theorem")
                 checks["frame_limits"] = limits
         if signature and signature.get("writer"):
-            statement = re.search(r"^Store_3a_absolute__store : (.+) =$", kernel, re.M)
+            statement = stated(kernel, "Store_3a_absolute__store")
             if not statement or not all(token in statement[1] for token in
                                         ("Store_3a_put", "Store_3a_memory", "Store_3a_run")):
                 raise ValueError("missing absolute_store theorem in BendTT")
@@ -5287,12 +5304,12 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 for name, tokens in (("indexed_store", ("Store_3a_put", "Store_3a_memory", "Store_3a_indexed__run")),
                                      ("same_size", ("Semantics_3a_count", "Semantics_3a_replace__byte"))):
                     label = "Store_3a_" + name.replace("_", "__")
-                    statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                    statement = stated(kernel, label)
                     if not statement or not all(token in statement[1] for token in tokens):
                         raise ValueError(f"missing {name} theorem in BendTT")
                     checks[name] = statement[1]
             if "\nWasm_3a_Workspace :" in kernel:
-                statement = re.search(r"^Store_3a_absolute__copy : (.+) =$", kernel, re.M)
+                statement = stated(kernel, "Store_3a_absolute__copy")
                 if not statement or not all(token in statement[1] for token in
                                             ("Store_3a_put__block", "Store_3a_memory", "Store_3a_block")):
                     raise ValueError("missing absolute_copy theorem in BendTT")
@@ -5301,26 +5318,26 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
                 for name, tokens in (("absolute_segment", ("Store_3a_put__block", "Store_3a_memory")),
                                      ("segment_return", ("Store_3a_publish",))):
                     label = "Store_3a_" + name.replace("_", "__")
-                    statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                    statement = stated(kernel, label)
                     if not statement or not all(token in statement[1] for token in
                                                 (*tokens, "Wasm_3a_observe", "Wasm_3a_merge")):
                         raise ValueError(f"missing {name} theorem in BendTT")
                     checks[name] = statement[1]
             if "\nWasm_3a_unallocated :" in kernel:
-                statement = re.search(r"^Store_3a_scratch__bound : (.+) =$", kernel, re.M)
+                statement = stated(kernel, "Store_3a_scratch__bound")
                 if not statement or "Wasm_3a_unallocated" not in statement[1]:
                     raise ValueError("missing scratch_bound theorem in BendTT")
                 checks["scratch_bound"] = statement[1]
         if target.get("memory"):
             for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
                 label = "Memory_3a_" + name.replace("_", "__")
-                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                statement = stated(kernel, label)
                 if not statement:
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
         legacy = [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]
         for name, expected_reference in ([] if signature else legacy):
-            statement = re.search(rf"^Target_3a_{name} : (.+) =$", kernel, re.M)
+            statement = stated(kernel, f"Target_3a_{name}")
             if not statement or not all(word in statement[1] for word in
                                         ("Wasm_3a_run", "Target_3a_code", expected_reference)):
                 raise ValueError(f"missing {name} statement in BendTT")

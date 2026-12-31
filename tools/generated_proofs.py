@@ -74,6 +74,7 @@ def main(args):
     # The workers share the extracted program. Each proof gets a worker of
     # its own, so that nothing piles up.
     gc.freeze()
+    gc.set_threshold(200_000, 20, 100)
     with get_context("fork").Pool(options.jobs, maxtasksperchild=1) as pool:
         results = []
         for result in pool.imap_unordered(generate, range(len(JOBS)), chunksize=1):

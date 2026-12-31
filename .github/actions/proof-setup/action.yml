@@ -93,7 +93,8 @@ runs:
         sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
 
     # Main keeps one store that every branch can read. A PR adds its own small
-    # set per job, which GitHub shows to no other PR. Nightly reads neither.
+    # set per job, which GitHub shows to no other PR. Nightly reads neither,
+    # only the verdicts that this very run has recorded.
     - name: Restore the verdicts recorded on main
       if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -112,7 +113,7 @@ runs:
 
     # A pattern, unlike a name, may match nothing when that job failed.
     - name: Download the verdicts of the proofs in this run
-      if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true' && inputs.verdicts != ''
+      if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE != 'false' && inputs.verdicts != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: ${{ inputs.verdicts }}
@@ -131,3 +132,11 @@ runs:
         python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" "$memo/proofs" | tee -a "$GITHUB_STEP_SUMMARY"
         python3 tools/ci_memo.py install "$RUNNER_TEMP"
         printf 'CI_MEMO_NEW=%s\nCI_MEMO_STORE=%s\nCI_MEMO_LOG=%s\n' "$memo/new" "$memo/store" "$memo/log" >> "$GITHUB_ENV"
+
+    # New proofs of a PR or push go to the fast servers. What they don't
+    # confirm, and everything in the nightly run, goes to Bend and BendTT.
+    - name: Build the fast proof servers
+      if: env.CI_TOOLS_SHA256 != '' && (github.event_name == 'pull_request' || github.event_name == 'push')
+      shell: bash
+      working-directory: goose-formal
+      run: echo "CI_FAST=$(python3 tools/ci_fast.py build "$RUNNER_TEMP")" >> "$GITHUB_ENV"
