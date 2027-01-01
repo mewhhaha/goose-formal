@@ -20,8 +20,8 @@ LOCAL = HERE.parents[1] / "goose-to-wasm/build/bin/goosew"
 COMPILER = Path(os.environ.get("GOOSEW", LOCAL if LOCAL.is_file() else "goosew"))
 
 
-def checked(source):
-    return json.loads(subprocess.check_output([COMPILER, "--library", "-O2", "--check", "--dump-ir", source],
+def checked(source, *options):
+    return json.loads(subprocess.check_output([COMPILER, *options, "-O2", "--check", "--dump-ir", source],
                                               stdin=subprocess.DEVNULL))
 
 
@@ -57,7 +57,9 @@ def compare(source, ir, form):
 
 if __name__ == "__main__":
     cases = HERE / "bounds.goose"
-    compare(cases, checked(cases), "checked")
+    compare(cases, checked(cases, "--library"), "checked")
+    program = HERE / "bounds_exits.goose"
+    compare(program, checked(program), "checked")
     if len(sys.argv) > 1:
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)

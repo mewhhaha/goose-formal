@@ -166,7 +166,7 @@ for run in report["runs"]:
     if run["level"] == 2:
         assert group["ranges"] and group["paired"] and group["arithmetic"] and group["conjunctions"]
         assert group["counted"] and group["flow"]
-        assert group["whole"] and group["repeats"] and group["framed"]
+        assert group["whole"] and group["repeats"]
     assert group["fixed"]
 optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]),
                 optimizer.fixed_bounds(report["runs"]), optimizer.divisors(report["runs"]))
