@@ -1014,6 +1014,24 @@ const UPDATES = {
       flow(c, BigInt(i), assigned, maybeassigned, narrowed, {lin_state: 2n, lin_empty: 0n, lin_claim: 0n, lin_at});
     });
   },
+  check_logical_capture([c, list], outcomes) {
+    c.flow_clock = next(c.flow_clock);
+    let used = 0n;
+    for (let i = 0n; i < c.narrowed_count; i++) {
+      const id = at(c.narrowed_variables, i), row = at(c.variables, id);
+      if (row.narrowed < 0n || row.seen === c.flow_clock) {
+        outcomes.add(row.narrowed < 0n ? "inactive" : "already seen");
+        continue;
+      }
+      row.seen = c.flow_clock;
+      outcomes.add(used === i ? "retain" : "compact");
+      c.narrowed_variables[Number(used++)] = id;
+      outcomes.add(list.last < 0n ? "first" : "link");
+      link(c.integer_work, list, {value: row.symbol});
+    }
+    outcomes.add(used === 0n ? "empty" : used === 1n ? "one" : "several");
+    c.narrowed_count = used;
+  },
   check_logical_apply([c], node) {
     for (const kill of c.logical_kills) {
       if (kill.node !== node || kill.symbol < 0n || kill.symbol >= BigInt(c.variable_lookup.length)) continue;
@@ -1963,6 +1981,7 @@ const COMMON = {
   lin_set: FLOWS,
   lin_clear_empties: {...FLOWS, lin_empty: [0n, 1n, 2n, 0x80000000n, 0xffffffffn]},
   lin_release_scope_claims: {...FLOWS, linear: [0n, 1n, 1n], lin_state: [0n, 1n, 1n, 2n], lin_claim: [0n, 1n]},
+  check_logical_capture: {rows: 4, flow_clock: [0n, 1n, 2n], narrowed_count: [-1n, 0n, 1n, 2n, 3n, 4n]},
   check_logical_apply: {...FLOWS, node: [0n, 1n], symbol: [-1n, 0n, 1n, 2n], variable_lookup: [-1n, 0n, 1n, 2n]},
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
@@ -2000,6 +2019,15 @@ const LEAST = {cg_set_array_anchor: 18000, cc_flat_image_reference: 11800, cg_fr
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
+  // Fill a prefix with valid variable indices, including repeated
+  // entries. Other runs can still encounter a bad index or link.
+  check_logical_capture([c, list], pick) {
+    if (!pick(4)) return;
+    const ids = c.narrowed_variables;
+    c.narrowed_count = BigInt(pick(ids.length + 1));
+    for (let i = 0; i < ids.length; i++) ids[i] = BigInt(pick(c.variables.length));
+    list.last = pick(2) ? -1n : BigInt(pick(c.integer_work.length));
+  },
   // An empty array as the initial value of a global that owns a growing array.
   cc_empty_global_owner_init([p], symbol, pick) {
     const type = p.types[p.symbols[symbol]?.type_id];
@@ -2511,7 +2539,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     let answer, fault = false;
     try {
-      answer = name === "opt_collect_name" ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
+      answer = name === "opt_collect_name" || name === "check_logical_capture"
+        ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
       if (example || flatEntry) throw error; // Each selected case must run through the oracle.
       // Omitted layouts and the width model's traversal limits say
@@ -2640,6 +2669,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "check_nonnegative_set") {
     assert.deepEqual(outcomes, new Set(["negative", "clear", "replace", "skip", "overflow", "append", "gap"]));
     assert(counts.returns > 6000 && counts.faults > 1000);
+  }
+  if (name === "check_logical_capture") {
+    assert.deepEqual(outcomes, new Set(["inactive", "already seen", "retain", "compact", "first", "link",
+                                       "empty", "one", "several"]));
+    assert(counts.returns > 14000 && counts.faults > 500);
   }
   if (name === "check_push_function") {
     assert.deepEqual(outcomes, new Set(["append", "first", "later"]));

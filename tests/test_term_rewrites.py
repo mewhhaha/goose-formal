@@ -156,6 +156,43 @@ class TermRewrites(unittest.TestCase):
         self.assertEqual(join.count("from1(m)"), 2)
         self.assertEqual(join.count("from2(m)"), 1)
 
+    def test_joined_loop_keeps_initial_length_equalities(self):
+        from types import SimpleNamespace
+        from proof_loops import Rounds, started_loop
+
+        p, q = Term("$p"), Term("$q")
+        size = Term("Semantics_3a_rows", (p,))
+        bound = Term(".Succ", (size,))
+        end = Term(".Wasm_3a_NoTrips")
+        trip = Term(".Wasm_3a_Trip", (bound, end, end))
+        lemma = SimpleNamespace(name="scan", size=size, kept={"x": p, "y": q}, source_form=None)
+        params = dict.fromkeys(("p", "q"), "List<&2,List<&2,Nat>>")
+        text = Rounds(params, "", "")
+
+        def start(count, proof):
+            machine = Term("Wasm_3a_run__joined__looped", (Term(".Nil"), count, Term(".Wasm_3a_NoCallee")))
+            return started_loop(params, machine, (lemma, (p, q)), proof, text, text.show)
+
+        proof = "scan(1n+S.rows(p), p, q, {==}, {==})"
+        step, call = start(trip, proof)
+        self.assertIn("W.Trip{limit, W.NoTrips{}, W.NoTrips{}}", step)
+        self.assertIn("scan_right(limit, p, q)", step)
+        self.assertIn("scan(limit, p, q, {==}, {==})", step)
+        self.assertEqual(call, "scan_started(1n+S.rows(p), p, q)")
+        self.assertIsNone(start(trip, "scan(1n+S.rows(p), p, q, {==}, previous)"))
+        self.assertIsNone(start(Term(".Wasm_3a_Trip", (bound, trip, end)), proof))
+
+    def test_joined_width_is_also_a_field_key(self):
+        from proof_loops import literal_pieces
+
+        machine = "W.run_joined_looped([number159()], [number159(), number160()])"
+        pieces = {Term("#", (n,)): (f"number{n}()", "defined") for n in (159, 160, 161)}
+        steps = literal_pieces(machine, "answer", pieces)
+        self.assertIn("W.run_joined_looped([159n], [159n, _])", steps)
+        self.assertIn("W.run_joined_looped([_], [_, number160()])", steps)
+        self.assertEqual(steps.count("Unfold.same_number("), 2)
+        self.assertNotIn("number161()", steps)
+
     def test_numeric_target(self):
         zero, one, x = Term("#", (0,)), Term("#", (1,)), Term("$x")
         target = Term("#", (0,))
@@ -176,6 +213,76 @@ class TermRewrites(unittest.TestCase):
                 left, right = rewrite(expr, one, value).args
                 self.assertIs(left, value)
                 self.assertIs(right, value)
+
+    def test_keyed_lookup_excludes_table_writers(self):
+        from types import SimpleNamespace
+        from proof_loops import keyed_lookup
+
+        def lookup(keys, results, receiver=0, records=2, loops=True):
+            capture = SimpleNamespace(keyed=keys, results=results, receiver=receiver, records=range(records))
+            return keyed_lookup(capture, loops)
+
+        self.assertTrue(lookup([], [5]))
+        self.assertFalse(lookup(None, [5]))
+        self.assertFalse(lookup([], [5], receiver=None))
+        self.assertFalse(lookup([], [5], records=1))
+        self.assertFalse(lookup([], [5], loops=False))
+        self.assertFalse(lookup([], []))
+        self.assertFalse(lookup([0], [5]))
+        self.assertFalse(lookup([0, 1], []))
+
+    def test_keyed_answer_supplies_trips_after_opening(self):
+        from proof_loops import Loop, LoopBook, Plan
+
+        plan = Plan(LoopBook(""), {})
+        plan.keyed_walk = True
+        params = {"n": "Nat", "m": "Nat", "code": "W.Code", "ls": "W.Locals", "flow": "W.Flow"}
+        n, m, code, ls, flow = (Term("$" + p) for p in params)
+        limit, width = Term(".Succ", (n,)), Term("#", (11,))
+        empty = Term(".Wasm_3a_NoTrips")
+        trips = Term(".Wasm_3a_Trip", (limit, empty, empty))
+        entry = Term("Wasm_3a_looped__answer", (code, ls, m, width, trips, Term(".Wasm_3a_NoCallee")))
+        loop = Term("Wasm_3a_rounds__left", (limit, width, code))
+        inner = Term("Wasm_3a_looped__within", (loop, flow, m, n))
+        end = Term("Wasm_3a_record__and__number", (inner,))
+        search = Loop(plan, params, "prefix", "S.Value", {})
+        proof = search.ran_to(entry, end)
+        helper, = search.helpers
+        self.assertIn("W.Trip{trips,", helper)
+        self.assertIn("W.rounds_left(trips,", helper)
+        self.assertNotIn("1n+n", helper)
+        self.assertTrue(proof.endswith(", 1n+n)"))
+
+    def test_keyed_lookup_opens_rows_before_running_the_branches(self):
+        from proof_loops import LoopBook, Plan, opened
+
+        plan = Plan(LoopBook(""), {})
+        plan.keyed_walk = True
+        zero, row = Term("#", (0,)), Term("$row")
+        inputs = Term("Capture_3a_inputs", (row,))
+        env = Term(".Goose_3a_Bind", (zero, row, Term(".Goose_3a_EmptyEnv")))
+        body = Term(".Goose_3a_Integer", (zero,))
+        walk = Term(".Goose_3a_LimitedRows", (zero, zero, body))
+        size = Term("Semantics_3a_visits", (Term("Semantics_3a_member", (row, zero)),))
+        program = Term("Goose_3a_descend", (size, zero, body))
+
+        def branch(expr):
+            return Term(".Goose_3a_If", (Term(".Goose_3a_Name", (zero,)), body, expr))
+
+        tree, expanded = branch(walk), branch(Term(".Goose_3a_Expanded", (program,)))
+        prepared = Term("Goose_3a_prepare", (tree, inputs))
+        known = {prepared: expanded, inputs: env}
+        plan.normal = lambda t: known.get(t, t)
+        policy = Term(".Semantics_3a_Exact")
+        source = Term("Goose_3a_eval", (tree, inputs, policy))
+        goal = Term("Goose_3a_execute", (expanded, inputs, policy))
+        _, helpers, _ = opened(plan, "lookup", {"row": "S.Value"}, (goal, source), goal,
+                               "S.Value", source, "{==}", None)
+        proof = "\n".join(helpers)
+        self.assertIn("Unfold.rows(", proof)
+        self.assertIn("Unfold.chosen(", proof)
+        self.assertIn("def lookup_reached(+loop0: G.Expr", proof)
+        self.assertIn("lookup_reached(G.descend(", proof)
 
     def test_apply_literal_abstraction_under_binder(self):
         book = Book("")

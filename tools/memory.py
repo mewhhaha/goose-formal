@@ -25,12 +25,15 @@ LARGE = {
     "lin_clear_empties": 10,
     "lin_release_scope_claims": 10,
     "check_logical_apply": 10,
+    "check_find_member": 10,
     "check_has_format_hooks": 9,
+    "check_list_at": 9,
     "check_effect_remove": 6,
     "ci_emit_type_decls": 7,
     "operation_reject_if": 10,
     "cg_mark_regions": 10,
     "check_flow_set_full": 8,
+    "check_logical_capture": 10,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix cg_frame_tail_destination parse_rewind

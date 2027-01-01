@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 
 import { afterWalk } from "./after_walk.mjs";
+import { cachedList } from "./list_cached.mjs";
+import { memberLookup } from "./member_lookup.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
@@ -1911,6 +1913,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (name === "check_list_at") {
+  cachedList(call, instance.exports);
+} else if (name === "check_find_member") {
+  memberLookup(call, programTables);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
 } else if (name === "token_column") {
