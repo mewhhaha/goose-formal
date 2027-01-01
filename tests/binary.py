@@ -97,7 +97,8 @@ def check(work, compiler):
     # Any disagreement between the readers must stop a proof.
     first = layout(data)
     for change in ("signatures", "exports", "bodies", "imported", "code", "globals"):
-        wrong = layout(data)
+        # The cached layout is shared and nothing else changes one.
+        wrong = layout.__wrapped__(data)
         value = getattr(wrong, change)
         if change == "signatures":
             value[0] = value[0][1], value[0][0] + b"\x7f"
