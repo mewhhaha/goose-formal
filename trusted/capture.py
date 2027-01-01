@@ -1255,6 +1255,9 @@ class Capture:
         if (limits := self.loop_arguments(target)) is not None:
             if self.emission:
                 return self.procedure_run(target, prefix, vals, limits)
+            if self.writer and self.known:
+                pos = output_position(self.evidence["functions"][0])
+                return f"W.print_looped({args}, {pos}n, {', '.join(limits)})"
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             if self.results and self.receiver is not None:
                 require(runner == "looped", "a local array beside a written record and a result")
@@ -1393,6 +1396,8 @@ class Capture:
             code = f"{prefix}code()"
             state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
             start = f"W.Run{{{slots},W.EmptyStack{{}},{state}}}"
+            if self.known:
+                return f"W.print_run({args}, {output_position(self.evidence['functions'][0])}n)"
             if self.writer.get("deferred"):
                 return f"W.beside_writer({args}, {output_position(self.evidence['functions'][0])}n)"
             if self.writer.get("frames"):

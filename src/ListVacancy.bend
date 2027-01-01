@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Enlarge.bend as E
 import ./ListWindow.bend as W
 import ./MemoRows.bend as M
@@ -11,16 +12,16 @@ import ./Threshold.bend as H
 import ./TypeSyncResult.bend as R
 
 def cells() -> List<&2,S.Cell>:
-  [S.Ones{64n},S.Ones{32n},S.Scalar{0n}]
+  Site.first(31n) <> Site.rest(31n)
 
 def negative(+x: Nat, on: {Z.high(31n,x) == True{} : Bool}) ->
   {Cmp.is_ge(Z.compare32(x,0n)) == False{} : Bool}:
   %Equal.sym(Bool,Z.high(31n,x),True{},on) : {Cmp.is_ge(Z.order(_,False{},x,0n)) == False{} : Bool}
   {==}
 
-def sentinel(+k: Nat, sign: {Z.high(31n,Z.mask(k)) == True{} : Bool}) ->
-  {W.present(S.materialize([S.Ones{64n},S.Ones{k},S.Scalar{0n}])) == False{} : Bool}:
-  negative(Z.mask(k),sign)
+def sentinel(+w: Nat, sign: {Z.high(31n,Z.mask(1n+w)) == True{} : Bool}) ->
+  {W.present(S.materialize(Site.first(w) <> Site.rest(w))) == False{} : Bool}:
+  negative(Z.mask(1n+w),sign)
 
 def signed(+w: Nat, eq: {w == 31n : Nat}) -> {Z.high(31n,Z.mask(1n+w)) == True{} : Bool}:
   %eq : {Z.high(_,Z.mask(1n+w)) == True{} : Bool}

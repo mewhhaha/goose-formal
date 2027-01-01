@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./BucketIndex.bend as I
 import ./Capture.bend as A
 import ./Goose.bend as G
@@ -48,12 +49,12 @@ def fits(b: Bool, clear: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
 # An active row needs a slot. The disjunction in the contract
 # supplies the maximum of the two lower bounds from the sizing loop.
 def convert(+old: W.Rows(), +c: Nat, +t: Nat, amount: {t == Z.twice(1n+c) : Nat},
-           good: {Bool.or(Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),1024n)),
+           good: {Bool.or(Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),Site.base())),
                           Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),t))) == True{} : Bool}) ->
   C.Scope(D.live(old),c):
-  +a = Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),1024n))
-  %amount : {Bool.or(Nat.is_le(D.live(old),1024n),Nat.is_le(D.live(old),_)) == True{} : Bool}
-  %D.reduce(old,1024n) : {Bool.or(_,Nat.is_le(D.live(old),t)) == True{} : Bool}
+  +a = Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),Site.base()))
+  %amount : {Bool.or(Nat.is_le(D.live(old),Site.base()),Nat.is_le(D.live(old),_)) == True{} : Bool}
+  %D.reduce(old,Site.base()) : {Bool.or(_,Nat.is_le(D.live(old),t)) == True{} : Bool}
   %D.reduce(old,t) : {Bool.or(a,_) == True{} : Bool}
   good
 
@@ -62,7 +63,7 @@ def checked(+old: W.Rows(), +c: Nat) -> S.Value:
   +neg = S.negative_rows(old,1n)
   S.choose(S.bit(Bool.not(Z.high(32n,n))),
     S.choose(S.bit(Nat.is_le(c,n)),
-      S.choose(S.bit(Nat.is_le(n,Nat.add(neg,1024n))),S.bit(True{}),
+      S.choose(S.bit(Nat.is_le(n,Nat.add(neg,Site.base()))),S.bit(True{}),
         S.bit(Nat.is_le(n,Nat.add(neg,Nat.add(1n+c,1n+c))))),S.bit(False{})),S.bit(False{}))
 
 def Conditions(+old: W.Rows(), +c: Nat) -> Type:
@@ -70,7 +71,7 @@ def Conditions(+old: W.Rows(), +c: Nat) -> Type:
 
 def combine(+old: W.Rows(), +c: Nat, amount: {Bool.not(Z.high(30n,1n+c)) == True{} : Bool},
             info: Q.Small(S.rows(old)) & {Nat.is_le(c,S.rows(old)) == True{} : Bool} &
-                   {Bool.or(Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),1024n)),
+                   {Bool.or(Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),Site.base())),
                      Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),Nat.add(1n+c,1n+c)))) == True{} : Bool}) ->
   Conditions(old,c):
   (small,bounded,space) = info
@@ -81,8 +82,5 @@ def take(+old: W.Rows(), +c: Nat, data: {Bool.not(Z.high(30n,1n+c)) == True{} : 
   (amount,ok) = data
   +n = S.rows(old)
   +neg = S.negative_rows(old,1n)
-  combine(old,c,amount,split(Z.high(32n,n),Nat.is_le(c,n),Nat.is_le(n,Nat.add(neg,1024n)),
+  combine(old,c,amount,split(Z.high(32n,n),Nat.is_le(c,n),Nat.is_le(n,Nat.add(neg,Site.base())),
     Nat.is_le(n,Nat.add(neg,Nat.add(1n+c,1n+c))),ok))
-
-def guard(+old: W.Rows(), +c: Nat, ok: Allow(old,c)) -> Conditions(old,c):
-  take(old,c,short(Bool.not(Z.high(30n,1n+c)),checked(old,c),ok))

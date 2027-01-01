@@ -55,7 +55,7 @@ def readers():
     print("Both readers rejected", len(cases) - 1, "changes to sizing or use of the copy")
 
 
-def controls(folder, target):
+def controls(folder, target, field):
     ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     entry = original.evidence["functions"][0]
@@ -79,8 +79,8 @@ def controls(folder, target):
         (item, "flags", 1), (item, "type_id", 5), (value, "symbol", local["symbol"]),
         (value, "type_id", 5), (assign, "integer", 38),
     ])
-    limit = {"limit": ["rows", 0, 57], "loops": []}
-    assert entry["loops"] == [limit, {"fill": 57}, {**limit, "loops": [limit]}]
+    limit = {"limit": ["rows", 0, field], "loops": []}
+    assert entry["loops"] == [limit, {"fill": field}, {**limit, "loops": [limit]}]
     groups = [(0, kernel.projected_fields(original.evidence, original.projected))]
     kernel.audit_procedure(original.evidence, entry, entry["emission"], groups, target)
     # The independent projection must not justify a placement from a
@@ -163,7 +163,7 @@ def scope(folder, receipt):
             raise AssertionError("downgraded reservation")
 
 
-def bounds(book, enabled, disabled, mask):
+def bounds(book, enabled, disabled, mask, field):
     # Evaluate each bound separately, since a short table fails the
     # count comparison on both sides of the actual doubling threshold.
     entry = book.quote(book.invoke("Requires_3a_entry", ()))
@@ -177,7 +177,7 @@ def bounds(book, enabled, disabled, mask):
         assert book.quote(got) == book.quote(enabled if valid else disabled), count
     # Substitute a scalar length for the row count at the u32 boundary.
     op, size, maximum = length_test.args
-    assert size == book.quote(wrap("Goose_3a_Length", wrap("Goose_3a_Member", 0, 57)))
+    assert size == book.quote(wrap("Goose_3a_Length", wrap("Goose_3a_Member", 0, field)))
     env = book.invoke("Capture_3a_inputs", (table(), 0))
     upper = book.invoke("Goose_3a_eval", (book.unquote(maximum), env, exact))
     for n, valid in (((1 << 32) - 1, True), (1 << 32, False)):
@@ -186,41 +186,50 @@ def bounds(book, enabled, disabled, mask):
         assert book.quote(got) == book.quote(enabled if valid else disabled), n
 
 
-def examples(book):
+def examples(book, field, minimum):
     mask = (1 << 64) - 1
-    empty = (mask, (1 << 32) - 1, 0)
+    summary = field == 35
+    empty = (mask, (1 << 32) - 1, (1 << 32) - 1 if summary else 0)
     enabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("True")))
     disabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("False")))
     fuel, nodes, limit = book.fuel, book.nodes, sys.getrecursionlimit()
     try:
-        sys.setrecursionlimit(max(limit, 20000))
-        bounds(book, enabled, disabled, mask)
+        sys.setrecursionlimit(max(limit, 40000))
+        bounds(book, enabled, disabled, mask, field)
+        half = minimum // 2
         for n, count, admitted in ((0, 0, True), (0, 1, False), (1, 1, True), (2, mask, False),
-                                   (2, 1 << 30, False), (1024, 0, True), (1025, 0, False),
-                                   (1025, 511, False), (1025, 512, True)):
+                                   (2, 1 << 30, False), (minimum, 0, True), (minimum + 1, 0, summary),
+                                   (minimum + 1, half - 1, summary), (minimum + 1, half, True)):
             book.fuel, book.nodes = fuel, nodes
             args = table(*([()] * n)), count
             got = outcome(book, args, "Requires_3a_entry")
             assert got == book.quote(enabled if admitted else disabled), (n, count)
-        last, wrapped = (1023, 0, 19), (2047, 7, 23)
+        last, wrapped = (minimum - 1, 0, 19), (2 * minimum - 1, 7, 23)
         skip = (0, 1 << 31, 31)
         # A too-large original table can still fit if the excess rows
-        # are vacant. Count slots by the sign bit of set, not by key.
-        for rows, admitted in (([skip] * 1025, True), ([last] * 1024 + [skip], True),
-                               ([skip] + [last] * 1025, False)):
+        # are vacant. The summary guard allows any occupancy, as the
+        # length comparison ensures enough space on the rebuild path.
+        for rows, admitted in (([skip] * (minimum + 1), True), ([last] * minimum + [skip], True),
+                               ([skip] + [last] * (minimum + 1), summary)):
             book.fuel, book.nodes = fuel, nodes
             got = outcome(book, (table(*rows), 0), "Requires_3a_entry")
             assert got == book.quote(enabled if admitted else disabled), (len(rows), admitted)
         cases = [([], 0, []), ([skip], 0, []), ([last, skip, wrapped, (mask, 9, 100)], 3,
-                  [(1023, last), (0, wrapped), (1, (mask, 9, 100))])]
+                  [(minimum - 1, last), (0, wrapped), (1, (mask, 9, 100))])]
+        if summary:
+            # At the exact threshold the table grows. The extra row
+            # makes room for insertion without reserving any new slots.
+            cases.extend([([last, skip], 0, [(minimum - 1, last)]),
+                          ([last, skip, wrapped], 0, None)])
         for rows, count, inserted in cases:
+            book.fuel, book.nodes = fuel, nodes
             args = table(*rows), count
             assert outcome(book, args, "Requires_3a_entry") == book.quote(enabled)
-            result = [empty] * 1024
-            for slot, row in inserted:
+            result = rows if inserted is None else [empty] * minimum
+            for slot, row in inserted or []:
                 result[slot] = row
-            rest = wrap("Semantics_3a_Field", 58, wrap("Semantics_3a_Word", count), wrap("Semantics_3a_EmptyRecord"))
-            record = wrap("Semantics_3a_Field", 57, wrap("Semantics_3a_Table", table(*result)), rest)
+            rest = wrap("Semantics_3a_Field", field + 1, wrap("Semantics_3a_Word", count), wrap("Semantics_3a_EmptyRecord"))
+            record = wrap("Semantics_3a_Field", field, wrap("Semantics_3a_Table", table(*result)), rest)
             want = book.quote(wrap("Semantics_3a_Good", record))
             for name in ("Model.run", "Capture.tree"):
                 book.fuel, book.nodes = fuel, nodes
@@ -231,19 +240,29 @@ def examples(book):
                 assert got == want, (name, rows)
     finally:
         sys.setrecursionlimit(limit)
-    print("Checked list entry bounds, signed vacancies, collisions and all 1,024 slots")
+    print("Checked entry bounds, signed vacancies, collisions and all", minimum, "slots")
 
 
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     full(receipt)
-    examples(ClosedBook((folder / "Proof.bendtt").read_text(), budget=4))
+    summary = receipt["function"] == "life_summary_reserve"
+    field, minimum = (35, 2048) if summary else (57, 1024)
+    # The closed evaluator constructs each concrete row twice, once from
+    # the model and once from the source. Summary tables start at 2,048.
+    budget = 8 if minimum == 2048 else 4
+    examples(ClosedBook((folder / "Proof.bendtt").read_text(), budget=budget), field, minimum)
     scope(folder, receipt)
-    readers()
-    controls(folder, receipt["wasm"])
-    reject_body_uses(folder, 40)
+    if not summary:
+        readers()
+    controls(folder, receipt["wasm"], field)
+    reject_body_uses(folder, 45 if summary else 40)
     reject_result(folder, "ListCopy_3a_fresh", "ListCopy_3a_rebuilt", [
         ("snapshot length", "(Semantics_3a_rows x1)", "(.Zero, ())"),
         ("mask", "(Signed_3a_mask x0)", "x0"),
     ])
-    reject_wasm(folder, receipt, MUTATIONS, "BACKEND.runs_started")
+    extra = [
+        ("reservation threshold", "42017c7e55450d00", "42017c7e59450d00"),
+        ("initial capacity", "42801021110240", "42800821110240"),
+    ] if summary else []
+    reject_wasm(folder, receipt, MUTATIONS + extra, "BACKEND.runs_started")

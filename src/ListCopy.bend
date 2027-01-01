@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./BitmapMath.bend as Step
 import ./Bounds.bend as A
 import ./Enlarge.bend as E
@@ -46,7 +47,7 @@ def choose(+n: Nat, +m: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +r
     S.chain(S.binary(S.BitAnd{64n},S.Exact{},S.member(r,0n),S.word(m)),+start =>
       S.chain(M.loop0_2(1n+S.rows(old),v,P.record(old,c),S.word(1n+m),S.word(1n+m),S.table(old),S.word(m),
                          S.word(i),r,start),+j =>
-        S.bind(j,+at => S.chain(S.update(D.three(S.member(v,57n),at,r),v,57n),
+        S.bind(j,+at => S.chain(S.update(D.three(S.member(v,Site.slots()),at,r),v,Site.slots()),
           +next => D.scan(n,m,next,old,c,D.bumped(i)))))))
 
 def enter(+n: Nat, +m: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat,

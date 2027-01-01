@@ -300,3 +300,85 @@ def reserved_after_call() -> {after(W.Reserved{W.Unknown{}},called()) == False{}
 
 def table_beside_other_image() -> {after(W.Unknown{},W.Static{0n,0n,0n}) == False{} : Bool}:
   {==}
+
+# A standalone writer supplies the output header and one i64. Its
+# reply depends on both the bytes already appended and the exact word.
+def print_args() -> W.Passed:
+  W.Given{W.AsPlain{},0n,W.Given{W.AsNumber{},1n,W.Complete{}}}
+
+def print_needs() -> W.Needs:
+  W.Needed{Nil{},Nil{},Nil{},2n,72n}
+
+def print_body() -> W.Code:
+  W.Step{W.Known{print_args(),S.Octets{},3n,print_needs()},W.End{}}
+
+def print_inputs(values: List<&2,Nat>, digit: S.Atom) -> W.Locals:
+  key : S.Atom = S.Pair{S.Buffer{values,Nil{}},S.Pair{digit,S.EmptyRecord{}}}
+  answer : S.Atom = S.Pair{S.Pair{key,S.Buffer{[9n],Nil{}}},S.EmptyRecord{}}
+  W.AnswersAt{3n,answer,W.BaseLocals{}}
+
+def posted(i: Nat,j: Nat,k: Nat) -> W.State:
+  W.Writing{W.Saved{},[1n],[2n],i,j,k,W.Area{0n,W.BaseLocals{},W.Unknown{}}}
+
+def printing(+k: Nat) -> W.Slot:
+  W.Output{7n,[1n],k,W.Unknown{}}
+
+def operands(x: W.Slot,more: W.Stack) -> W.Stack:
+  W.Push{x,W.Push{printing(3n),more}}
+
+def publish(need: W.Needs,i: Nat,j: Nat,k: Nat) -> S.Value:
+  W.observe(W.print_word(print_inputs([1n,2n],S.Word{8n}),7n,W.Long{8n},print_args(),3n,need,posted(i,j,k)))
+
+def published() -> {publish(print_needs(),1n,1n,3n) == S.buffer([9n]) : S.Value}:
+  {==}
+
+def counts_and_room() ->
+  {[publish(print_needs(),0n,1n,3n),publish(print_needs(),1n,0n,3n),publish(print_needs(),1n,1n,2n),
+    publish(W.Needed{Nil{},Nil{},[1n],2n,72n},1n,1n,3n)] ==
+   [S.Fault{},S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
+  {==}
+
+def sent(stack: W.Stack,x: S.Atom) -> S.Value:
+  W.observe(W.print_call(print_body(),2n,stack,posted(1n,1n,3n),print_inputs([1n,2n],x),0n,W.Trap{}))
+
+def compact_missing() ->
+  {sent(operands(W.Limit{True{},0n},W.EmptyStack{}),S.Limit{True{},0n}) == S.buffer([9n]) : S.Value}:
+  {==}
+
+def wrong_operands() ->
+  {[sent(operands(W.Small{8n},W.EmptyStack{}),S.Word{8n}),
+    sent(operands(W.Long{8n},W.Push{W.Long{2n},W.EmptyStack{}}),S.Word{8n}),
+    sent(W.Push{W.Long{8n},W.Push{W.Long{7n},W.EmptyStack{}}},S.Word{8n})] ==
+   [S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
+  {==}
+
+def stale_print(v: W.Slot) -> W.Slot:
+  before : W.Locals = W.SetAt{5n,v,W.BaseLocals{}}
+  W.get(W.current_output(before,W.Output{7n,[9n],0n,W.Unknown{}}),5n)
+
+def refreshed_locals() ->
+  {[stale_print(W.Used{1n,3n}),stale_print(W.Pool{}),stale_print(W.Address{7n,0n,[1n]}),
+    stale_print(printing(3n)),stale_print(W.Long{8n})] ==
+   [W.Unknown{},W.Unknown{},W.Unknown{},W.Output{7n,[9n],0n,W.Unknown{}},W.Long{8n}] : List<&2,W.Slot>}:
+  {==}
+
+def standalone_print() -> W.Code:
+  W.Step{W.Get{1n},W.Step{W.Get{2n},W.Call{index(),2n,print_body(),W.End{}}}}
+
+def run_print(code: W.Code,position: Nat) -> S.Value:
+  ls : W.Locals = W.SetAt{1n,printing(2n),W.SetAt{2n,W.Long{8n},print_inputs([1n],S.Word{8n})}}
+  W.print_run(code,ls,0n,position)
+
+def print_block() ->
+  {run_print(W.Block{standalone_print(),W.End{}},1n) == S.buffer([9n]) : S.Value}:
+  {==}
+
+def print_location() ->
+  {[run_print(standalone_print(),0n),
+    run_print(W.Step{W.Get{2n},W.Block{standalone_print(),W.Step{W.Set{3n},W.End{}}}},1n),
+    run_print(W.Step{W.False32{},W.IfVoid{standalone_print(),W.End{}}},1n),
+    run_print(W.Loop{standalone_print(),W.End{}},1n),
+    run_print(W.Call{index(),0n,standalone_print(),W.End{}},1n),
+    run_print(print_body(),1n)] ==
+   [S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{},S.Fault{}] : List<&2,S.Value>}:
+  {==}

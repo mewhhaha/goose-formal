@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./ListVacancy.bend as V
@@ -14,7 +15,7 @@ import ./TypeLinkResult.bend as L
 import ./TypeSyncResult.bend as R
 
 def record(xs: W.Rows(), count: Nat) -> S.Value:
-  S.put(57n,S.table(xs),S.put(58n,S.word(count),S.blank()))
+  S.put(Site.slots(),S.table(xs),S.put(Site.count(),S.word(count),S.blank()))
 
 def loop(n: Nat, +m: Nat, xs: W.Rows(), +old: W.Rows(), +count: Nat, pos: Nat, row: List<&2,Nat>,
          i: S.Value) -> S.Value:

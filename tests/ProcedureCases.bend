@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Wasm.bend as W
@@ -502,6 +503,33 @@ def power_honest() ->
 
 def power_refused() ->
   {reaches(127n) == S.bit(False{}) : S.Value}:
+  {==}
+
+# The source row and a compiled eight-byte fill agree on negative
+# powers of two. Decode the same word for insertion and replacement.
+def negative_fill(+k: Nat) ->
+  {S.row_cell(S.Limit{True{},1n+k},S.PendingRow{Nil{}}) ==
+   S.Good{S.PendingRow{W.fresh_cell(8n,W.Limit{True{},1n+k})}} : S.Value}:
+  {==}
+
+def decoded_fill(+k: Nat) ->
+  {S.materialize(W.fresh_cell(8n,W.Limit{True{},1n+k})) ==
+   [B.boundary(True{},1n+k)] : List<&2,Nat>}:
+  {==}
+
+def placed_fill(+k: Nat) ->
+  {W.placed_row(W.fresh_cell(8n,W.Limit{True{},1n+k}),0n,[[]],0n) ==
+   [[B.boundary(True{},1n+k)]] : List<&2,List<&2,Nat>>}:
+  {==}
+
+def narrow_fill_refused(+k: Nat) ->
+  {[W.fresh_cell(4n,W.Limit{True{},1n+k}),W.fresh_cell(1n,W.Limit{True{},1n+k})] ==
+   [[],[]] : List<&2,List<&2,S.Cell>>}:
+  {==}
+
+def fill_constants() ->
+  {[W.fresh_cell(8n,W.Limit{True{},0n}),W.fresh_cell(8n,W.Limit{True{},1n})] ==
+   [[S.Ones{64n}],[S.NegativePower{1n}]] : List<&2,List<&2,S.Cell>>}:
   {==}
 
 # Loops of a procedure. This one counts the second local up from zero until
