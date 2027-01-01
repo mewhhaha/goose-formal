@@ -129,8 +129,9 @@ Both final jobs derive their expected assignments from the checked plan.
   start in three groups, as soon as the source, the assembled members and the
   report are there. The manifest says why each other function can't be read.
   That list depends only on the checked IR, the sources and the reader's
-  code, and takes 22 processor minutes. So it is kept beside the verdicts and
-  reused under the same rules, which means that the nightly run makes it again.
+  code, and takes 22 processor minutes. So each compiler shard makes a part of
+  it, which is kept beside the verdicts and reused under the same rules. The
+  nightly run makes it again.
   Every process must succeed and the receipts must stay fixed.
 * After every proof job succeeds on a ready PR, the policy job publishes
   an artifact named for the tested base and tree. On a push to main,

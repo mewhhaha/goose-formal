@@ -169,10 +169,10 @@ def report(path, replay, checkout=None):
     return summarize(*load_archive(path, replay, checkout), replay)
 
 
-def diagnose_all(ir, tree):
+def diagnose_all(ir, tree, part=None):
     """Why each declaration can't be read, or None. This depends on the checked IR alone."""
     sources = {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])}
-    declared = list(modulecheck.declarations(ir, tree))
+    declared = list(modulecheck.declarations(ir, tree)) if part is None else part
     ir = ir | {"nodes": Nodes(ir["nodes"])}
     # Reading every function is most of the work. The processes share the IR.
     found = workers.ordered(lambda root: diagnose(ir, root, sources), declared, min(os.cpu_count(), 4))

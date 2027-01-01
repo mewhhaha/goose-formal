@@ -348,11 +348,6 @@ def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     with ci_timing.phase("assemble"):
         extracted = generation(source, requests, tree, folder)
-        # The coverage report reads all declarations of the compiler, proved or
-        # not. That needs only its checked IR, so it overlaps everything else.
-        diagnoses = BUILD / "ci/diagnoses.json"
-        diagnoses.unlink(missing_ok=True)
-        started.append(subprocess.Popen([sys.executable, "-m", "tools.ci_compiler", folder / "Checked.json", tree, diagnoses], cwd=ROOT))
         path, index, samples = join(parts, folder, tree, requests, extracted)
         del extracted
     refuse_failed(started)
@@ -374,29 +369,41 @@ def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
     for process in started:
         process.wait()
     refuse_failed(started)
-    checked, found = json.loads(diagnoses.read_bytes())
-    cli.compare(index["ir_sha256"], checked, "diagnosed compiler")
-    found = {root: tuple(reason) for root, reason in found}
-    summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full", found)
+    summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full",
+                                 all_diagnoses(parts, index["ir_sha256"]))
     (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
     subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
     if any(file.read_bytes() != data for file, data in snapshots.items()):
         raise ValueError("receipt changed during coverage checks")
 
 
-def diagnose(checked, tree, output):
-    """Read every declaration for the coverage report, in a process of its own.
+def diagnose(shard):
+    """Say why functions can't be read, for the coverage report. Each shard reads a part of all functions.
 
-    This says why a function can't be read. The milestones also want no such reason
-    for a proved one, but the inventory reads each of those itself. The list
-    depends only on the checked IR, the sources and the program that reads them.
+    The milestones want no such reason for a proved function, but the
+    inventory reads each of those itself. The list depends only on the
+    checked IR, the sources and the program that reads them.
     """
-    raw = checked.read_bytes()
+    goosew, _, _, tree, source, _ = cli.compiler_inputs(GOOSE, 2, True)
+    raw = cli.checked_ir(goosew, source, 2, True, modulecheck.SELFHOST_PAGES)[2]
     ir = json.loads(raw)
+    part = list(modulecheck.declarations(ir, tree))[int(shard.rpartition("-")[2]) - 1::SHARDS]
     files = [*map(Path, ir["sources"]), *sorted((ROOT / "trusted").glob("*.py")), ROOT / "tools/manifest.py"]
-    inputs = ["diagnoses", sys.version, digest(raw), [digest(path.read_bytes()) for path in files]]
-    found = remembered(inputs, lambda: list(manifest.diagnose_all(ir, tree).items()))
-    output.write_text(json.dumps([digest(raw), found]))
+    inputs = ["diagnoses", sys.version, digest(raw), [digest(path.read_bytes()) for path in files], part]
+    with ci_timing.phase("diagnoses"):
+        found = remembered(inputs, lambda: list(manifest.diagnose_all(ir, tree, part).items()))
+    return dict(ir_sha256=digest(raw), found=found)
+
+
+def all_diagnoses(parts, ir_sha256):
+    found = {}
+    for result, _ in parts.values():
+        cli.compare(ir_sha256, result["diagnoses"]["ir_sha256"], "diagnosed compiler")
+        for root, reason in result["diagnoses"]["found"]:
+            if root in found:
+                raise ValueError("a function was diagnosed twice")
+            found[root] = tuple(reason)
+    return found
 
 
 def remembered(inputs, make):
@@ -463,8 +470,3 @@ def complete(names, output, saved, members):
         members.rename(output)
     validate(names, saved)
     return saved
-
-
-if __name__ == "__main__":
-    # Its own process, since forked workers need a program without other threads.
-    diagnose(*map(Path, sys.argv[1:]))

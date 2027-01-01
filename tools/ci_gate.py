@@ -80,6 +80,8 @@ def run(lane, shard, folder):
     folder.mkdir()
     if lane == "compiler" or shard.startswith(EXAMPLES):
         result = incremental(lane, shard, original, folder)
+        if lane == "compiler":
+            result = dict(result, diagnoses=ci_compiler.diagnose(shard))
     elif shard == INTERFACES:
         subprocess.run(["python3", "tools/ci_timing.py", "interfaces", "make", "interfaces"], check=True)
         subprocess.run(["bash", "tools/ci_serial.sh", "writers"], check=True)
