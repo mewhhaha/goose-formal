@@ -12,6 +12,8 @@ a member of the parameter. The addresses follow from the declarations in
 Projection.global_layout, as for module flags.
 """
 
+from functools import cached_property
+
 NAME = "module"
 MODULE = 10  # the symbol flags of a mutable module variable
 VARIABLE = 257
@@ -42,6 +44,33 @@ class Overlay:
 
     def change(self, i, **fields):
         self.rows[i] = self[i] | fields
+
+
+class Nodes(list):
+    """The nodes of a checked IR that nobody changes, with an index of its calls."""
+
+    @cached_property
+    def calls(self):
+        found = {}
+        for i, n in enumerate(self):
+            if is_call(n):
+                found.setdefault(n["symbol"], []).append((i, n))
+        return found
+
+
+def is_call(n):
+    return n["kind"] == 20 and n["first"] >= 0
+
+
+def calls(rows, symbol):
+    """All calls of one function that pass arguments, in the order of the table."""
+    if isinstance(rows, Nodes):
+        return rows.calls.get(symbol, [])
+    if isinstance(rows, Overlay):
+        below = [(i, n) for i, n in calls(rows.source, symbol) if i not in rows.rows]
+        return sorted(below + [(i, n) for i, n in rows.rows.items() if is_call(n) and n["symbol"] == symbol], key=lambda c: c[0])
+    return [(i, n) for i, n in (rows.items() if isinstance(rows, dict) else enumerate(rows))
+            if is_call(n) and n["symbol"] == symbol]
 
 
 class Uses:

@@ -18,6 +18,7 @@ from trusted.capture import TABLES, Projection, ReadTable, behind_rows, called_f
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 from trusted.names import with_fields
+from trusted.variables import Nodes
 
 
 class Trace(Projection):
@@ -172,6 +173,7 @@ def diagnose_all(ir, tree):
     """Why each declaration can't be read, or None. This depends on the checked IR alone."""
     sources = {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])}
     declared = list(modulecheck.declarations(ir, tree))
+    ir = ir | {"nodes": Nodes(ir["nodes"])}
     # Reading every function is most of the work. The processes share the IR.
     found = workers.ordered(lambda root: diagnose(ir, root, sources), declared, min(os.cpu_count(), 4))
     return dict(zip(declared, found, strict=True))

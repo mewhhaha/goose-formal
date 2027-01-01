@@ -1926,15 +1926,15 @@ def report_reference(receipts):
         print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
 
 
-def rebuild_inventory(path, archive):
+def rebuild_inventory(path, archive, each=map):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
         if type(archive.get("complete")) is not bool or not isinstance(archive.get("tree"), str):
             raise ValueError("invalid coverage receipt")
-        rebuilt = modulecheck.inventory(path.parent, archive["wasm"], Path(archive["tree"]), archive["complete"])
+        rebuilt = modulecheck.inventory(path.parent, archive["wasm"], Path(archive["tree"]), archive["complete"], each)
     else:
-        rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
+        rebuilt = modulecheck.inventory(path.parent, archive["wasm"], each=each)
     compare(archive, rebuilt, "module receipt")
     return rebuilt
 
@@ -2070,8 +2070,8 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         return index_batch(archive, wasm, tree, complete, check_calls, check_group, check_known)
 
 
-def index_batch(archive, wasm, tree, complete, check_calls, check_group, check_known=False):
-    index = modulecheck.inventory(archive, wasm, tree, complete)
+def index_batch(archive, wasm, tree, complete, check_calls, check_group, check_known=False, each=map):
+    index = modulecheck.inventory(archive, wasm, tree, complete, each)
     if check_calls or check_group:
         print(*modulecheck.call_obligations(archive, index, group=check_group), sep="\n")
     if check_known:

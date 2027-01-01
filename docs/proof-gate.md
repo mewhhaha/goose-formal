@@ -125,8 +125,13 @@ Both final jobs derive their expected assignments from the checked plan.
   Both checks must finish successfully before replay can execute. Only then
   does the job generate the manifest and run the coverage and milestones.
   The queue and specialization tests read those completed files concurrently.
-  The negative tests need only the report and overlap that replay. Every
-  process must succeed and the receipts must stay fixed.
+  The checks with changed inputs ([tests/compiler.py](../tests/compiler.py))
+  start in three groups, as soon as the source, the assembled members and the
+  report are there. The manifest says why each other function can't be read.
+  That list depends only on the checked IR, the sources and the reader's
+  code, and takes 22 processor minutes. So it is kept beside the verdicts and
+  reused under the same rules, which means that the nightly run makes it again.
+  Every process must succeed and the receipts must stay fixed.
 * After every proof job succeeds on a ready PR, the policy job publishes
   an artifact named for the tested base and tree. On a push to main,
   [ci_proven.py](../tools/ci_proven.py) looks for that name. It accepts only

@@ -8,10 +8,11 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 
-from tools import ci_members, ci_timing, manifest
+from tools import ci_members, ci_memo, ci_timing, manifest, workers
 from trusted import modulecheck
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
@@ -237,12 +238,19 @@ def rehash(folder, receipt):
     cli.compare(receipt["artifacts_sha256"], actual, "assembled artifacts")
 
 
+def each(check, items):
+    """Share independent checks among the cores."""
+    return workers.ordered(check, items, min(os.cpu_count(), 4))
+
+
 def match_replay(folder, entries, requests, extracted):
     """Bind the distributed full replay to this fresh, whole-module extraction."""
     by_name = {item["function"]: item for item in entries}
     if len(by_name) != len(requests) or len(entries) != len(requests):
         raise ValueError("duplicate or missing compiler replay")
-    for request, (model, captured, target, fields) in zip(requests, extracted, strict=True):
+
+    def match(pair):
+        request, (model, captured, target, fields) = pair
         item = by_name[request.function]
         root = captured.evidence["root"]
         cli.compare(root, item["root"], "compiler root")
@@ -259,6 +267,9 @@ def match_replay(folder, entries, requests, extracted):
         cli.compare(receipt["artifacts_sha256"]["Model.bend"], digest(model), "replayed model")
         cli.compare(receipt["wasm"], target[0].metadata, "replayed target")
 
+    for _ in each(match, zip(requests, extracted, strict=True)):
+        pass
+
 
 def restore(parts, folder):
     expected = plan()
@@ -272,13 +283,8 @@ def restore(parts, folder):
     return entries
 
 
-# Use module-level workers with paths and data only. No live proof objects
+# Use a module-level worker with paths and data only. No live proof objects
 # or compiled code are exchanged between processes.
-def index_module(folder, tree):
-    with ci_timing.phase("assembly-inventory"):
-        return cli.index_batch(folder, True, tree, False, False, False)
-
-
 def recheck_inventory(path, index):
     with ci_timing.phase("replay-inventory"):
         cli.rebuild_inventory(path, index)
@@ -287,15 +293,16 @@ def recheck_inventory(path, index):
 def join(parts, folder, tree, requests, extracted):
     # Runtime probes read the new compiler. Restore writes only private
     # member directories. Inventory and receipt checks then read the same
-    # complete immutable member set and must agree before any use.
+    # complete immutable member set and must agree before any use. Both fork
+    # their workers, so no other thread may run then.
     with ThreadPoolExecutor(max_workers=1) as pool:
         samples = pool.submit(cli.compiler_samples, folder, extracted, 2)
         entries = restore(parts, folder)
         cases = samples.result()
-    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
-        rebuilt = pool.submit(index_module, folder, tree)
+    with ci_timing.phase("assembly-receipts"):
         match_replay(folder, entries, requests, extracted)
-        path, index = rebuilt.result()
+    with ci_timing.phase("assembly-inventory"):
+        path, index = cli.index_batch(folder, True, tree, False, False, False, each=each)
     cli.compare(cli.identify("bend", "version", "bend 2.0.41")[1], index["bend"], "Bend")
     cli.compare({"sha256": digest(cli.kernel_path().read_bytes())}, index["bendtt"], "BendTT")
     for result, _ in parts.values():
@@ -313,16 +320,33 @@ def check(parts):
         (Path("examples/linked/lookup.goose"), Path("examples/linked/plan.json")),
         (BUILD / "ci/stdlib.goose", Path("examples/gate/plan.json")),
         (Path("examples/links/list.goose"), Path("examples/links/plan.json"))])
+    started = [start_checks("source", source)]
+    try:
+        return assemble(parts, goosew, runner, tree, source, requests, libraries, started)
+    finally:
+        for process in started:
+            process.kill()
+            process.wait()
+
+
+def start_checks(group, path):
+    """Start the checks with changed inputs. They only read `path` and what belongs to it."""
+    return subprocess.Popen(["python3", "tools/ci_timing.py", f"compiler-negatives-{group}",
+                             "python3", "tests/compiler.py", group, path])
+
+
+def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     with ci_timing.phase("assemble"):
         extracted = generation(source, requests, tree, folder)
         # The coverage report reads all declarations of the compiler, proved or
         # not. That needs only its checked IR, so it overlaps everything else.
-        reader = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
-        diagnoses = reader.submit(diagnose, folder / "Checked.json", tree)
-        reader.shutdown(wait=False)
+        diagnoses = BUILD / "ci/diagnoses.json"
+        diagnoses.unlink(missing_ok=True)
+        started.append(subprocess.Popen([sys.executable, "-m", "tools.ci_compiler", folder / "Checked.json", tree, diagnoses], cwd=ROOT))
         path, index, samples = join(parts, folder, tree, requests, extracted)
         del extracted
+    started.append(start_checks("module", path))
     with ci_timing.phase("compiler-self-build-programs"):
         report = cli.finish_compiler(goosew, runner, tree, requests, 2, path, index, samples,
                                      libraries, None, True, parallel=True)
@@ -331,20 +355,16 @@ def check(parts):
     # All local CLI invocations still perform the entire replay on one machine.
     snapshots = {file: file.read_bytes() for file in (report, path)}
     # The checks with changed reports and compilers only read the finished
-    # report. They overlap the replay, and both must succeed.
-    negatives = subprocess.Popen(["python3", "tools/ci_timing.py", "compiler-negatives",
-                                  "python3", "tests/compiler.py", report])
-    try:
-        # Only the nightly run also does all of this a second time.
-        if not os.environ.get("CI_FAST"):
-            replay(report, path, index, requests, snapshots, source, folder)
-        if negatives.wait():
-            raise ValueError("the checks with changed reports failed")
-    finally:
-        negatives.kill()
-        negatives.wait()
-    checked, found = diagnoses.result()
+    # report. They overlap the replay, and all must succeed.
+    started.append(start_checks("report", report))
+    # Only the nightly run also does all of this a second time.
+    if not os.environ.get("CI_FAST"):
+        replay(report, path, index, requests, snapshots, source, folder)
+    if any([process.wait() for process in started]):
+        raise ValueError("the checks with changed inputs or the diagnoses failed")
+    checked, found = json.loads(diagnoses.read_bytes())
     cli.compare(index["ir_sha256"], checked, "diagnosed compiler")
+    found = {root: tuple(reason) for root, reason in found}
     summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full", found)
     (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
     subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
@@ -352,10 +372,34 @@ def check(parts):
         raise ValueError("receipt changed during coverage checks")
 
 
-def diagnose(checked, tree):
-    """Read every declaration for the coverage report, in a process of its own."""
+def diagnose(checked, tree, output):
+    """Read every declaration for the coverage report, in a process of its own.
+
+    This says why a function has no proof, and decides nothing about proofs. It
+    depends only on the checked IR, the sources and the program that reads them.
+    """
     raw = checked.read_bytes()
-    return digest(raw), manifest.diagnose_all(json.loads(raw), tree)
+    ir = json.loads(raw)
+    files = [*map(Path, ir["sources"]), *sorted((ROOT / "trusted").glob("*.py")), ROOT / "tools/manifest.py"]
+    inputs = ["diagnoses", sys.version, digest(raw), [digest(path.read_bytes()) for path in files]]
+    found = remembered(inputs, lambda: list(manifest.diagnose_all(ir, tree).items()))
+    output.write_text(json.dumps([digest(raw), found]))
+
+
+def remembered(inputs, make):
+    """Keep a JSON value beside the verdicts of tools/ci_memo.py, and reuse it where CI reuses those."""
+    new, old = os.environ.get("CI_MEMO_NEW"), os.environ.get("CI_MEMO_STORE")
+    key = digest(json.dumps(inputs).encode())
+    reuse = os.environ.get("CI_MEMO_REUSE") in ("true", "run")
+    if found := ci_memo.lookup([store for store in (new, old) if store and reuse], key, ROOT):
+        if log := os.environ.get("CI_MEMO_LOG"):
+            with open(log, "ab", buffering=0) as stream:
+                stream.write(f"{inputs[0]} {key}\n".encode())
+        return json.loads(found[1])
+    value = make()
+    if new:
+        ci_memo.record(new, key, ci_memo.pack(key, 0, json.dumps(value).encode(), b"", None, ROOT))
+    return value
 
 
 def replay(report, path, index, requests, snapshots, source, folder):
@@ -406,3 +450,8 @@ def complete(names, output, saved, members):
         members.rename(output)
     validate(names, saved)
     return saved
+
+
+if __name__ == "__main__":
+    # Its own process, since forked workers need a program without other threads.
+    diagnose(*map(Path, sys.argv[1:]))
