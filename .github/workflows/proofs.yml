@@ -549,9 +549,21 @@ jobs:
           github-token: ${{ github.token }}
       - name: Merge the new verdicts
         id: keep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.proven.outputs.hit == 'true' && needs.proven.outputs.run || github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/memo/incoming"
+          # A single artifact, from a run with few jobs, comes without its folder.
+          if [[ -n "$(find "$RUNNER_TEMP/memo/incoming" -maxdepth 1 -type f -print -quit)" ]]; then
+            name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100" \
+              --jq '.artifacts[].name | select(startswith("memo-"))' | sort -u)
+            [[ "$name" =~ ^memo-[a-z0-9-]+$ ]]
+            mv "$RUNNER_TEMP/memo/incoming" "$RUNNER_TEMP/memo/$name"
+            mkdir "$RUNNER_TEMP/memo/incoming"
+            mv "$RUNNER_TEMP/memo/$name" "$RUNNER_TEMP/memo/incoming/"
+          fi
           python3 tools/ci_memo.py keep "$RUNNER_TEMP/memo/incoming" "$RUNNER_TEMP/memo/main" | tee -a "$GITHUB_STEP_SUMMARY"
           du -sh "$RUNNER_TEMP"/memo/main/* | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
