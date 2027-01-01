@@ -496,8 +496,11 @@ def stale_result_refused() ->
 
 # A pair hash uses three i32 fields. Its two temporary rows share
 # the same header and release protocol as the wider-key tables.
+def pair_columns() -> W.Slot:
+  W.Column{0n,0n,W.Dword{},W.Column{4n,1n,W.Dword{},W.Column{8n,2n,W.Dword{},W.Unknown{}}}}
+
 def pair_header(width: Nat) -> W.Slot:
-  W.Inline{W.Rows{0n,width,W.Elastic{W.Column{0n,0n,W.Dword{},W.Column{4n,1n,W.Dword{},W.Column{8n,2n,W.Dword{},W.Unknown{}}}}},[]}}
+  W.Inline{W.Rows{0n,width,W.Elastic{pair_columns()},[]}}
 
 def pair_origin(width: Nat) -> W.Slot:
   W.Record{0n,8n,W.Cell{8n,pair_header(width),W.Unknown{}}}
@@ -576,6 +579,33 @@ def wrong_pair_row_width_refused() -> {local_pair(16n,16n) == W.Trap{} : W.Flow}
   {==}
 
 def partial_pair_row_refused() -> {local_pair(12n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+# Copy the saved row back into the second slot of the new table. The
+# snapshot and both neighbouring rows must survive the publication.
+def pair_target(xs: List<&2,List<&2,Nat>>) -> W.State:
+  origin : W.Slot = W.Rows{0n,12n,W.Unknown{},[[3n,5n,9n]]}
+  target : W.Slot = W.Inline{W.Rows{0n,12n,W.SliceAt{8n,pair_columns()},xs}}
+  W.Stores{W.Editing{token(W.Scanning{pair_data()}),origin},
+           W.Editing{W.Saved{},W.Entry{8n,0n,target,W.Unknown{}}}}
+
+def store_pair(width: Nat, amount: Nat, key: Nat) -> W.Flow:
+  dst : W.Slot = W.Existing{1n,W.RowData{width,W.SliceAt{key,pair_columns()}},0n}
+  args : W.Stack = W.Push{W.Small{amount},W.Push{W.Frame{24n},W.Push{dst,W.EmptyStack{}}}}
+  W.held_ordinary(W.Copy{},args,W.BaseLocals{},pair_target([[1n,2n,3n],[0n,0n,0n],[6n,7n,8n]]),0n,48n)
+
+def pair_row_published() ->
+  {store_pair(12n,12n,8n) ==
+   W.Run{W.BaseLocals{},W.EmptyStack{},pair_target([[1n,2n,3n],[3n,5n,9n],[6n,7n,8n]])} : W.Flow}:
+  {==}
+
+def wrong_pair_destination() -> {store_pair(16n,16n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+def partial_pair_destination() -> {store_pair(12n,8n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+def wrong_pair_table() -> {store_pair(12n,12n,0n) == W.Trap{} : W.Flow}:
   {==}
 
 def pair_key_load(op: W.Instr, offset: Nat) -> W.Flow:
