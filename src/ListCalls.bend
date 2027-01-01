@@ -9,6 +9,7 @@ import ./ListCapacity.bend as Capacity
 import ./ListProbe.bend as Probe
 import ./ListResult.bend as ResultTable
 import ./ListWindow.bend as W
+import ./LoopAgreement.bend as Agreement
 import ./Model.bend as M
 import ./RehashBounds.bend as Q
 import ./Requires.bend as Requires
@@ -280,11 +281,11 @@ def entry(+k: Nat, mark: Bool) -> G.Expr:
 
 def plain(+xs: W.Rows(), +hs: Nat) ->
   {G.prepare(C.tree(),C.inputs(xs,hs)) == entry(1n+S.rows(xs),False{}) : G.Expr}:
-  {==}
+  Agreement.same_expanded(xs,hs)
 
 def enforced(+xs: W.Rows(), +hs: Nat) ->
   {G.prepare(K.enforce(C.tree(),Requires.rules()),C.inputs(xs,hs)) == entry(1n+S.rows(xs),True{}) : G.Expr}:
-  {==}
+  Agreement.guarded_expanded(xs,hs)
 
 def size_env(r: S.Atom, x: Nat, e: G.Env) -> G.Env:
   G.Bind{2n,S.word(x),G.Bind{0n,S.Good{r},e}}

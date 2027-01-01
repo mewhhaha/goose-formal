@@ -3632,7 +3632,7 @@ class Plan:
         self.guarded_scan = False
         # Whether the loops of a writer have values of their own.
         self.several = self.one_call_loop = False
-        self.filling = self.nested_fill = self.rebuilding = False
+        self.filling = self.nested_fill = self.rebuilding = self.guarded_fill = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
         # The programs of writers that a proof has variables for.
@@ -4664,13 +4664,20 @@ def parted(plan, name, params, whole, source, branched, proofs):
             good, (model, _) = sides(show(part.good)), sides(value)
             after = sides(running)[1]
             there, initial = "there", running
+            rewrite = ""
             if part.updated:
+                if plan.guarded_fill:
+                    # Match the updated record before reducing the scan under
+                    # its binding. The same value enters both continuations.
+                    updated = call("S.update", f"S.Good{{{atom}}}", *map(show, part.value.args[1:]))
+                    rewrite = (f"      %Equal.sym(S.Value,{updated},{show(part.good)},{{==}}) :\n"
+                               f"        {equal(*sides('_'))}\n")
                 there = call("S.update", "there", *map(show, part.value.args[1:]))
                 initial = show(part.value.args[0])
             before.append(
                 f"def {name}_there{index}({formal}, +there: S.Value) ->\n  {equal(*sides(there))}:\n  match there:\n"
                 f"    case S.Fault{{}}: {{==}}\n    case S.Good{{+{atom}}}:\n"
-                f"      %Equal.sym(S.Value,{good[1]},{begun},Unfold.bound({again},{show(part.good.args[0])},{show(slot)},{show(rest)},{here},{policy})) :\n"
+                f"{rewrite}      %Equal.sym(S.Value,{good[1]},{begun},Unfold.bound({again},{show(part.good.args[0])},{show(slot)},{show(rest)},{here},{policy})) :\n"
                 f"        {equal(good[0], '_')}\n"
                 f"      %Equal.sym(S.Value,{good[0]},{inside},{name}_followed{index}({given}, {atom})) :\n        {equal('_', begun)}\n"
                 f"      {check}")
@@ -6133,6 +6140,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
     plan.rebuilding = plan.nested_fill and "W.Rebuilding{" in target_text
+    plan.guarded_fill = agreement_only and plan.nested_fill and "Requires_3a_rules" in book.raw
     Rounds.inline, Rounds.share_bound = (), False
     Rounds.listed = any("work_list" in fn for fn in capture.evidence["functions"])
     Rounds.printing = bool(capture.writer and capture.known and not capture.emission)
@@ -6324,6 +6332,13 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None
     plan.alone = False
+    if plan.guarded_fill:
+        # A manual rebuild relates both scans, with and without the call
+        # rule. Expand the guarded tree one local at a time just as for same.
+        guarded = Term("Contracts_3a_enforce", (tree, Term("Requires_3a_rules")))
+        expanded = plan.normal(Term("Goose_3a_prepare", (guarded, inputs)))
+        steps = expand(plan, "guarded_expanded", params, guarded, inputs, expanded, Rounds(params, "", "").show)
+        same = "\n\n".join([same, *steps])
     if plan.filling:
         same = Rounds.written() + "\n\n" + same
         Rounds.pieces, Rounds.more = None, {}
@@ -6418,7 +6433,7 @@ import ./RowEdit.bend as E
 import ./Trailing.bend as Trailing
 import ./Model.bend as M
 import ./Capture.bend as C
-""" + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
+""" + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked or plan.guarded_fill else "")
         + (LITERAL_BYTES if plan.comparison_width else "")
         + ("\n" + WRITTEN_FLAG + "\n" if any("written_flag(" in part for part in (same, *checked, answers)) else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),

@@ -24,7 +24,7 @@ CONJUNCTION = """def builder_and(+x: G.Expr, +y: G.Expr, +env: G.Env, +policy: S
   {==}"""
 
 
-def guarded_builder(book, params, reduced):
+def guarded_builder(book, params, reduced, shared):
     """Connect the reduced entry used by both proofs to the contract's original G.eval.
 
     A single conversion replays every earlier table update at each use of a
@@ -64,6 +64,7 @@ def guarded_builder(book, params, reduced):
     shown.heavy = {**shown.heavy, ".Goose_3a_Binary": "G.Expr", ".Goose_3a_Update": "G.Expr"}
     shown.LONG = 185
     shown.lighten()
+    shown.names.update({term: label.pretty() for term, label in shared.items()})
     show = shown.show
     run = BuilderRun("expanded", params, policy, normal, show)
     shown.params = run.types
