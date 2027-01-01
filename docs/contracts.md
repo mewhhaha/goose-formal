@@ -521,6 +521,39 @@ an existing state. The header must fit a local read, and the save must
 fit after the read, the field offset and the addition have changed
 the code buffer. The parent’s lifetime and entry pass through unchanged.
 
+[`cg_region_cursor_slot`](../examples/known/cg_region_cursor_slot.json)
+loads the header’s second word and saves it. With a fixed heap this is
+the result. With a dynamic heap the next two reads use the returned
+slot. The final save must still fit after the first save changes the
+local table. On a wide target the two truth-test bytes and the select
+byte count toward the code length at that point.
+
+[`cg_region_publish_at`](../examples/known/cg_region_publish_at.json)
+stores the top through the cursor. Only the statistics path checks
+the serial increment and the labels for a conditional update to the
+maximum. A dynamic heap adds an outer condition. Each new block sees
+the fields returned by the previous call, including the serial after
+the outer block opens and the label stack after the inner one closes.
+
+[`cg_owner_read_capacity`](../examples/known/cg_owner_read_capacity.json)
+checks the header slot and current code length. Ordinary owners load
+the fourth control word directly. The image path opens a conditional
+block, so its serial must increment safely. Both widths check the code
+length after the image load. With event recording enabled the next
+slot read sees an extra event with that length as its start, operand
+zero and opcode five. The buffer includes the else byte in either case.
+The final block close needs a label in the table returned by the opener.
+
+[`cg_set_array_anchor`](../examples/known/cg_set_array_anchor.json)
+reads the array kind and length width from the indexed type. A variable
+array with zero stored width uses mode six and a one-byte length. A
+limited array uses mode five and a two-word length. The other modes
+depend on the stored width. The writer emits the anchor, mode, data
+address, initial length and variable flag at words 4, 5, 0, 1 and 3.
+Each slot read uses the current code buffer and both slots must fit a
+signed i32. The tests distinguish the order of writes and include both
+address widths for all six modes.
+
 [`cg_sp_call_fix`](../examples/known/cg_sp_call_fix.json) checks each slot
 and the current code length just before each `cg_get`. A missing
 previous span (`was == -1`) emits zero. Other negative values of
@@ -3944,6 +3977,7 @@ a parameter or a JSON array with the operation first.
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["after", [writer, buffer, ...], test]` | Evaluate `test` with the byte field set to the returned buffer. The answer key includes the entire old buffer. A buffer writer takes no result name |
+| `["after-row-push", table, [[column, value], ...], test]` | Append one row to an observed record field and check `test` on the updated record. The table must be a dynamic field that the captured function appends to on its written record. Name every column in declaration order. Values for `i32` columns are checked conversions from `i64` or nonnegative integer literals that fit. Values for `u8` columns are unsigned and must fit eight bits. No other column types are supported |
 | `["after-push", buffer, byte, ..., test]` | Append one or more unsigned bytes to the named byte field, then check `test` on the updated record. Each computed byte must fit eight bits. The other fields keep their values |
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |

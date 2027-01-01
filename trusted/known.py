@@ -445,9 +445,15 @@ class KnownCalls:
         grown = {k for k in tables if fields[k]["table"].get("append")}
         require(grown <= rows.keys() | set(emission.get("pushes", ())) and rows.keys() <= set(tables),
                 "a called function adds an unknown number of rows")
+        # A pop removes the last row. Preserve this alongside growth so
+        # the caller audits both effects when two callees share a table.
+        popped = set(emission.get("pops", ()))
+        require(popped <= set(tables), "a called function removes a row from an unknown table")
+        revised = [k for k in tables if k not in bytes_
+                   and (k not in rows and k not in popped or fields[k]["table"].get("revise"))]
         effect = {"allocates": bool(emission.get("allocates")), "procedure": True, "steps": True, "calls": [],
-                  "pushes": sorted(k for k in tables if k in rows and k not in bytes_), "pops": [], "stores": sorted(numbers),
-                  "revises": sorted(k for k in tables if (k not in rows or fields[k]["table"].get("revise")) and k not in bytes_), "clears": [],
+                  "pushes": sorted(k for k in tables if k in rows and k not in bytes_), "pops": sorted(popped),
+                  "stores": sorted(numbers), "revises": sorted(revised), "clears": [],
                   "rows": sorted([k, n] for k, n in rows.items() if n)}
         if "code" in emission:
             effect["code"] = emission["code"]

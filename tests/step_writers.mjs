@@ -773,6 +773,103 @@ const UPDATES = {
     bases[Number(node)] = base;
     counts[Number(node)] = count;
   },
+  cg_owner_read_capacity([, m, f, {cg_wide: wide}], header) {
+    const load = index => {
+      get(f, header);
+      f.code.push(wide ? 0x29n : 0x28n, wide ? 3n : 2n, index * (wide ? 8n : 4n));
+    };
+    if (m.ordinary_owners) {
+      load(3n);
+      return;
+    }
+    const control = opcode => { note(f, opcode, 0n); f.code.push(opcode); };
+    load(5n);
+    constant(f, 5n, wide);
+    f.code.push(wide ? 0x51n : 0x46n);
+    control(4n);
+    f.code.push(ADDRESS(wide));
+    f.serial = word64(f.serial + 1n);
+    f.labels.push(f.serial);
+    load(4n);
+    f.code.push(wide ? 0x29n : 0x28n, 0n, 0n);
+    control(5n);
+    load(3n);
+    control(0x0bn);
+    f.labels.popped = [f.labels.pop()];
+  },
+  cg_region_cursor_slot([f, {cg_wide: wide, cg_dynamic_heap: dynamic}], header) {
+    get(f, header);
+    f.code.push(wide ? 0x29n : 0x28n, wide ? 3n : 2n, wide ? 16n : 8n);
+    const word = save(f, ADDRESS(wide));
+    if (!dynamic) return word;
+    get(f, header);
+    constant(f, wide ? 24n : 12n, wide);
+    f.code.push(wide ? 0x7cn : 0x6an);
+    get(f, word);
+    get(f, word);
+    constant(f, 1n, wide);
+    f.code.push(wide ? 0x83n : 0x71n);
+    if (wide) f.code.push(0x50n, 0x45n);
+    f.code.push(0x1bn);
+    return save(f, ADDRESS(wide));
+  },
+  cg_region_publish_at([f, {cg_wide: wide, cg_dynamic_heap: dynamic, cg_region_stats: stats}], slot, top) {
+    const control = opcode => { note(f, opcode, 0n); f.code.push(opcode); };
+    const begin = () => {
+      control(4n);
+      f.code.push(0x40n);
+      f.serial = word64(f.serial + 1n);
+      f.labels.push(f.serial);
+    };
+    // Popping a label shortens the live array. Its bytes remain in spare capacity.
+    f.labels.popped = [];
+    const end = () => { control(0x0bn); f.labels.popped.unshift(f.labels.pop()); };
+    const write = offset => {
+      get(f, slot);
+      get(f, top);
+      f.code.push(wide ? 0x37n : 0x36n, wide ? 3n : 2n, offset);
+    };
+    write(0n);
+    if (!stats) return;
+    if (dynamic) {
+      get(f, slot);
+      f.code.push(0x23n, 10n, wide ? 0x5an : 0x4fn);
+      begin();
+    }
+    get(f, top);
+    get(f, slot);
+    const offset = wide ? 24n : 12n;
+    f.code.push(wide ? 0x29n : 0x28n, wide ? 3n : 2n, offset, wide ? 0x56n : 0x4bn);
+    begin();
+    write(offset);
+    end();
+    if (dynamic) end();
+  },
+  cg_set_array_anchor([p, f, {cg_wide: wide}], header, anchor, id) {
+    const {array_kind: kind, length_storage: length} = at(p.types, id);
+    const bytes = wide ? 8n : 4n;
+    const variable = kind === A_VAR && length === 0n;
+    const width = variable ? 1n : kind === A_LIMITED ? 2n * bytes : length;
+    const mode = variable ? 6n : kind === A_LIMITED ? 5n :
+      width === 1n ? 1n : width === 2n ? 2n : width === 4n ? 3n : 4n;
+    const store = offset => f.code.push(wide ? 0x37n : 0x36n, wide ? 3n : 2n, bytes * offset);
+    get(f, header);
+    get(f, anchor);
+    store(4n);
+    get(f, header);
+    constant(f, mode, wide);
+    store(5n);
+    get(f, header);
+    get(f, anchor);
+    constant(f, width, wide);
+    f.code.push(wide ? 0x7cn : 0x6an);
+    store(0n);
+    for (const [offset, value] of [[1n, 0n], [3n, variable ? 1n : 0n]]) {
+      get(f, header);
+      constant(f, value, wide);
+      store(offset);
+    }
+  },
   cg_message_bytes([f, text, {cg_wide: wide}], cursor) {
     get(f, cursor);
     get(f, text.data);
@@ -1752,6 +1849,13 @@ const COMMON = {
   cc_result_indirect: RESULTS,
   cc_tuple_channels: RESULTS,
   cg_publish_header: {arguments: [0n, 1n, 4n, 4n, 64n], header_helper: [0n, 5n, 127n, 128n, 20000n]},
+  cg_owner_read_capacity: {arguments: [-1n, 0n, 127n, 128n, 2147483647n], serial: [-1n, 0n, 127n, 128n]},
+  cg_region_cursor_slot: {arguments: [-1n, 0n, 127n, 128n, 2147483647n], params: [0n, 1n, 127n, 128n]},
+  cg_region_publish_at: {arguments: [-1n, 0n, 127n, 128n, 2147483647n], serial: [-1n, 0n, 127n, 128n]},
+  cg_set_array_anchor: {
+    rows: 3, arguments: [-1n, 0n, 1n, 2n, 127n, 128n, 2147483647n], params: [0n, 1n, 128n],
+    array_kind: [0n, A_VAR, A_GROW, A_LIMITED], length_storage: [0n, 1n, 2n, 4n, 8n, 127n, -1n, 1n << 34n],
+  },
   cg_message_bytes: {arguments: [-1n, 0n, 127n, 128n, 16384n], data: [1n, 5n, 127n, 128n, 300n], length: [0n, 2n, 64n, 8191n, 8192n]},
   cg_index_add_scaled: {arguments: [0n, 1n, 2n, 4n, 8n, 16n, 32n, 64n, 65n, 128n, 256n, 300n, 20000n]},
   check_names_storage: {
@@ -1843,7 +1947,7 @@ const COMMON = {
 };
 // Minimum successful runs among the 20,000 inputs, including writers
 // promoted from partial proofs that still have entry conditions.
-const LEAST = {cc_flat_image_reference: 11800, cg_frame_tail_destination: 6000, cc_empty_global_owner_init: 18000, record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
+const LEAST = {cg_set_array_anchor: 18000, cc_flat_image_reference: 11800, cg_frame_tail_destination: 6000, cc_empty_global_owner_init: 18000, record: 17000, check_flow_set_full: 16000, lin_set: 17900, retag: 13500, retag_both: 9300, check_flow_set: 16000, check_set_assigned: 17500, check_set_narrowed: 16000, cg_literal_saved: 13500, region_sum: 11000, inner_mark: 15900, inner_place: 7700, cc_stage_leave: 18200, check_names_storage: 6400, wchk_commit_guses: 9400, cg_region_call: 18400, life_summary_seen: 12000, cg_symbol_address: 8100, cg_closure: 14200, cg_emit_coro_frame_ptr: 11500, cg_capture_arguments: 16100, cc_tuple_channels: 18700, cc_flat_relative_image: 18600, cc_bounded_relative_image: 18200, stamp: 15000, stamp_both: 7000, stamp_four: 4800, claim: 3400, claim_both: 700, chase: 6000, paces: 6000, cg_branch: 14000, parse_error: 10000, parse_expect: 11000, parse_angle_end: 14000, life_mark_cell_read: 16500, life_par_vis_mark: 13700, parse_refresh: 13000, parse_next: 13000, parse_rewind: 16000, parse_accept: 13000, location_token: 18500, cc_run_skip: 11000, life_depth_note: 14500, life_fp_map_clear: 12500, life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, called: 12500, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000, cc_map_value: 17000, cg_temporary: 18000, validation_thread_call_target: 11000, validation_value_type: 11500, cc_result_indirect: 16500, cc_receives: 16500, cg_forward_result_channel: 18300, share: 2300, follow: 1000};
 // More than the rounds of any loop here, whose arrays have at most four rows.
 const ROUNDS = 6;
 // Random inputs that seldom agree are made to agree here.
@@ -1948,7 +2052,12 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = resized.length ? 32768 : 16384;
   const linked = {check_binding_push: "binding_work", check_interval_push: "interval_work"}[name];
   const links = {first: 0, previous: 0};
+  const anchor = name === "cg_set_array_anchor";
+  if (anchor) counts.outside = 0;
   const slots = {cg_forward_span: 3, cg_sp_slot_addr: 2, cg_sp_load64: 2}[name];
+  const cursorSlot = name === "cg_region_cursor_slot", publishAt = name === "cg_region_publish_at";
+  const capacity = name === "cg_owner_read_capacity";
+  if (cursorSlot || publishAt || capacity) counts.outside = 0;
   const saves = {ws_pack: 1, cg_mark_regions: 2}[name];
   const search = {first: 0, later: 0, appended: 0};
   const abort = name === "cg_abort_helper";
@@ -2050,7 +2159,11 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         });
         // The update may put another array of rows in the place of this one.
         const cells = (row, pos) => fields.length ? columns.map(c => [c.type, pos + c.offset, row[c.name]]) : [[element, pos, row]];
-        places.push(() => state[field.name].flatMap((row, i) => cells(row, data + i * stride)));
+        places.push(() => {
+          const rows = state[field.name];
+          const written = rows.popped ? [...rows, ...rows.popped] : rows;
+          return written.flatMap((row, i) => cells(row, data + i * stride));
+        });
       }
     }
     // A slice of i32 numbers is an address and a length in one word.
@@ -2098,6 +2211,27 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // Both sides of the signed increment and the first missing row.
       model[0]["batch.parameter_uses_len"] = [(1n << 63n) - 2n, (1n << 63n) - 1n, -1n][run];
     }
+    if (capacity && run < 8) {
+      const [, m, f, flags] = model;
+      args ??= draw();
+      // Overflow is relevant only on the branch that opens a block.
+      m.ordinary_owners = BigInt(run & 1);
+      flags.cg_wide = BigInt((run >> 1) & 1);
+      f.record_events = BigInt(run >> 2);
+      f.serial = (1n << 63n) - BigInt(1 + (run >> 1));
+      args[0] = run === 2 ? 1n << 31n : 0n;
+    }
+    if ((cursorSlot || publishAt) && run < 3) {
+      const [f, flags] = model;
+      args ??= draw();
+      args[0] = run === 2 ? 1n << 31n : 0n;
+      flags.cg_dynamic_heap = f.record_events = 1n;
+      if (cursorSlot) f.params = (1n << 31n) - BigInt(f.locals.length) - BigInt(run + 1);
+      else {
+        flags.cg_region_stats = 1n;
+        f.serial = (1n << 63n) - BigInt(run + 2);
+      }
+    }
     // Force the last encodable slot, with a second recorded save just beyond it.
     if (saves === 2 && run === 0) {
       const [f, flags] = model;
@@ -2125,6 +2259,16 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       // The scratch area ends exactly where the receipt lets it end.
       instance.exports.s.value = frame;
       if (!["restart", "hand_over", "inner_mark", "inner_place"].includes(name)) instance.exports.l.value = frame + stack;
+    }
+    if (anchor) {
+      args ??= draw();
+      // Exercise all six modes with each address width before the random draws.
+      if (run < 12) {
+        const [kind, width] = [[0n, 1n], [A_VAR, 2n], [0n, 4n], [0n, -65n], [A_LIMITED, 1n], [A_VAR, 0n]][run >> 1];
+        Object.assign(model[0].types[0], {array_kind: kind, length_storage: width});
+        model[2].cg_wide = BigInt(run & 1);
+        args = [127n, 128n, 0n];
+      } else if (pick(10)) args[2] = BigInt(pick(model[0].types.length));
     }
     const write = bytes => {
       for (const table of tables) table(bytes);
@@ -2164,6 +2308,23 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     // is a sentinel or the index of the next insertion could overflow.
     let outside = outsideSlot || abort && (model[0].abort_base < 0n ||
       model[0].abort_base + BigInt(model[0].abort_helpers.length) >= 1n << 63n);
+    if (capacity) {
+      const [, m, f] = model;
+      outside ||= word(args[0]) !== args[0] || (!m.ordinary_owners && f.serial === (1n << 63n) - 1n);
+    }
+    if (cursorSlot || publishAt) {
+      const [f, flags] = model;
+      outside ||= args.some(x => word(x) !== x);
+      if (cursorSlot) {
+        const first = f.params + BigInt(f.locals.length);
+        const last = first + flags.cg_dynamic_heap;
+        outside ||= word(first) !== first || word(last) !== last;
+      } else {
+        const increments = flags.cg_region_stats ? 1n + flags.cg_dynamic_heap : 0n;
+        outside ||= f.serial + increments >= 1n << 63n;
+      }
+    }
+    if (anchor) outside ||= word(args[0]) !== args[0] || word(args[1]) !== args[1];
     if (parameterUse || baseHash) {
       const current = parameterUse ? model[0]["batch.parameter_uses_len"] : args[0];
       outside ||= current === (1n << 63n) - 1n;
@@ -2360,7 +2521,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (flatCaller) {
     assert.deepEqual(flatPaths, new Set(["cached true", "cached false", "nonstruct miss", "terminal size"]));
   }
-  const indexed = linked || imageCaller || tupleCaller || flatCaller || boundedCaller || referenceCaller || storage || flowWriter || name === "cc_stage_leave" ||
+  if (anchor) assert(counts.outside > 0 && counts.returns >= 18000);
+  const indexed = anchor || linked || imageCaller || tupleCaller || flatCaller || boundedCaller || referenceCaller || storage || flowWriter || name === "cc_stage_leave" ||
     attaches || summary || undo || parameterUse || name === "life_depth_note" ||
     name === "life_summary_seen" || name === "cg_region_call" || ["cg_length_load", "cg_length_store", "opt_watch_dependency",
                              "life_fp_map_clear", "cc_run_skip", "life_mark_cell_read",
@@ -2373,6 +2535,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (serialWriter || epochs) assert(counts.outside > 0 && !counts.faults && counts.returns >= 19000);
   if (indexed) assert(counts.faults > 0, `${name} never tried an invalid index`);
   if (linked) assert(links.first > 0 && links.previous > 0, `${name} missed a valid way to link the new row`);
+  if (cursorSlot || publishAt || capacity) assert(counts.outside >= 2 && !counts.faults && counts.returns >= 19000);
   if (saves === 2) assert(secondOnly > 0, "missed a second save beyond the signed slot range");
   if (slots || saves) {
     assert(counts.outside > 0 && counts.returns >= (saves ? 19000 : 18000), `${name} missed a slot boundary`);

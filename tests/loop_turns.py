@@ -184,6 +184,16 @@ def check_readers(work, compiler):
         assert "unknown number of rows" in str(error), error
     else:
         raise AssertionError("accepted a call that adds an unknown number of rows")
+    # A callee can remove a row of the very table it also grows. Neither
+    # effect authorizes a change to an unrelated table.
+    def changes(field):
+        effect = {"rows": [[2, 1]], "pops": [field]}
+        fields = {2: {"table": {"row": 5, "append": True}}}
+        return known.KnownCalls.known_effect(None, {"emission": effect}, [2], [], fields)
+
+    change = changes(2)
+    assert change["pushes"] == change["pops"] == [2] and not change["revises"]
+    refuse("a pop from an unlisted table", lambda: changes(3))
     print("Read two loops that add a row in every round, and refused five other loops")
 
 
