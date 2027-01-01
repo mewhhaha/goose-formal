@@ -289,6 +289,46 @@ def messages():
                 yield b.case([n & MINUS_ONE for n in values], ["get", "set", "op"], wide=wide)
 
 
+def tail_destinations():
+    """Only the chosen node and parent should supply the new destination."""
+    def case(wide, *, destination=1, field=1, header=-1, state=0, params=2, type_id=-3):
+        body = Body(locals_=True, params=params)
+        integer, lifetime, entry = (1 << 33) + 1, 23, 24
+        nodes = table((99,) + (0,) * 10, (integer,) + (0,) * 9 + (type_id & 0xFFFFFFFF,))
+        states = table((91,))
+        parents = table((0,) * 11, (11, header, lifetime, 0, 0, 0, state, 87, -1, entry, -1))
+        before = fields([(13, atom("Table", states)), (14, atom("Table", parents))])
+        after_states, after_parents = table((93,), (94,)), table((56,) * 11)
+        after = fields([(13, atom("Table", after_states)), (14, atom("Table", after_parents))])
+
+        body.allowed &= destination == 1 and field == 1 and state < 1
+        body.access(header)
+        body.write("const", (buffer(body.data), word(integer), bit(wide)), ())
+        body.write("op", (buffer(body.data), word(106), bit(wide)), ())
+        body.save(wide)
+        body.add("destination", (before, word(type_id), word(37), word(lifetime), bit(False),
+                                 bit(False), bit(False), word(entry), word(state)), pair(word(17), after))
+
+        args = (nodes, *body.initial[:4], states, parents, body.initial[4],
+                destination & MINUS_ONE, field & MINUS_ONE,
+                *(body.replies[n] for n in ("save", "get", "const", "op", "destination")), flag(wide))
+        result = fields([(0, atom("Table", body.events)), (1, bit(True)), (2, buffer(body.data)),
+                         (3, atom("Table", body.locals)), (13, atom("Table", after_states)),
+                         (14, atom("Table", after_parents)), (25, word(params))])
+        return args, pair(word(17), result) if body.allowed else None
+
+    for wide in (False, True):
+        for state in (-1, 0, 1):
+            yield case(wide, state=state)
+        for index in (-1, 2):
+            yield case(wide, destination=index)
+            yield case(wide, field=index)
+        for header in SLOTS:
+            yield case(wide, header=header, type_id=15)
+        for params in (-(1 << 31) - 2, (1 << 31) - 2, (1 << 31) - 1, MAX_COUNT):
+            yield case(wide, params=params)
+
+
 def examples(book, name):
     cases = {
         "cg_index_add_scaled": scaled,
@@ -300,6 +340,7 @@ def examples(book, name):
         "wB_slice_repoint": repoint,
         "cg_sp_call_fix": fixes,
         "cg_message_bytes": messages,
+        "cg_frame_tail_destination": tail_destinations,
     }[name]
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
@@ -443,6 +484,7 @@ def check(folder):
         "cg_publish_header": (21, {"cg_get", "wa_const", "wb_u"}),
         "cg_sp_resolve_params": (23, {"cg_get", "cg_resolve_pointer", "cg_set"}),
         "cg_resolve_location": (16, {"cg_get", "cg_resolve_pointer", "cg_save"}),
+        "cg_frame_tail_destination": (38, {"cg_get", "wa_const", "wa_op", "cg_save", "cg_destination"}),
         "cg_temporary": (23, {"cg_frame", "cg_frame_address", "cg_relative_type", "cg_save", "cg_size"}),
         "cg_wire_add_i64": (17, {"cg_get", "cg_set", "wb_signed_op"}),
         "wB_slice_repoint": (37, {"cg_get", "wb_signed_op", "wb_u"}),
@@ -472,6 +514,13 @@ def check(folder):
         private_copy(book)
     examples(book, name)
     changes = {
+        "cg_frame_tail_destination": [
+            ("use the destination as the node index", "2003a7410674", "2002a7410674"),
+            ("subtract the field offset", "42ea0010eb0e", "42eb0010eb0e"),
+            ("allocate a narrow local on the wide path", "42fe002105", "42ff002105"),
+            ("reuse the parent lifetime as the entry", "41336a4108", "41106a4108"),
+            ("pass the parent entry as the construction", "411b6a4108", "41336a4108"),
+        ],
         "cg_message_bytes": [
             ("write the initial cursor", "02402000200110e50e", "02402000200110e60e"),
             ("read the first object for data", "2002411010fd17410810fd17", "2000411010fd17410810fd17"),

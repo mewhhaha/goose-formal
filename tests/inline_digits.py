@@ -1,7 +1,7 @@
 """Check the integer format sites in the pinned optimized selfhost.
 
-The compiler suite checks the complete cache, storage type, stage, array argument and thread image writers.
-Running this file also checks the extracted sites in all six functions independently.
+The compiler suite checks each writer as a whole. Running this file also
+checks the extracted sites in all seven functions independently.
 """
 import gc
 import json
@@ -25,6 +25,7 @@ FUNCTIONS = {
     "cc_storage_type": ("codegen_c_storage.goose", 2),
     "ci_array_args": ("codegen_c_images.goose", 3),
     "cc_thread_emit_image": ("codegen_c_threads.goose", 5),
+    "ci_emit_type_decls": ("codegen_c_images.goose", 5),
 }
 
 
@@ -54,12 +55,14 @@ def check_writer(folder):
         ], goal="BACKEND.select")
         reject_wasm(folder, record, repeated_edits(module, target, name), goal="BACKEND.linked")
         return
-    assert name in ("cache_append_int_field", "cache_append_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type")
+    assert name in FUNCTIONS
     subprocess.run(["node", ROOT / "tests/inline_digits.mjs", str(target["function_index"]), name],
                    input=module, check=True)
     if name == "cc_storage_type":
         storage_inputs(folder, record)
-    if name in ("cc_thread_emit_image", "cc_stage_caught", "cc_storage_type"):
+    if name == "ci_emit_type_decls":
+        declaration_inputs(folder)
+    if name in ("cc_thread_emit_image", "cc_stage_caught", "cc_storage_type", "ci_emit_type_decls"):
         changes = repeated_edits(module, target, name)
         reject_wasm(folder, record, changes, goal="BACKEND.linked")
         return
@@ -131,6 +134,20 @@ def storage_inputs(folder, record):
     ])
 
 
+def declaration_inputs(folder):
+    """Distinguish every declaration prefix, suffix and occurrence of the ID."""
+    from changes import checked_rows, reject_ir, tell_apart
+
+    ir, root, capture = checked_rows(folder)
+    used = [ir["nodes"][r["id"]] for r in capture.evidence["nodes"]]
+    literals = [n for n in used if n["kind"] == 14]
+    values = [n for n in used if n["kind"] == 17 and n["type_id"] == 5]
+    assert len(literals) == 10 and len(values) == 5
+    reject_ir(ir, root, [(n, "symbol", -1) for n in values])
+    tell_apart(ir, root, capture, [(n, "token", other["token"])
+                                  for n, other in zip(literals, literals[1:] + literals[:1])])
+
+
 def repeated_edits(module, target, name):
     """Use the distinct frame setups to change one copy of the loop at a time."""
     if name == "ci_array_args":
@@ -144,6 +161,16 @@ def repeated_edits(module, target, name):
             (2, "reuse the count slot", "200841f4016a", "200841d4016a"),
         ]
         prefix, count = 36, 3
+    elif name == "ci_emit_type_decls":
+        assert target["scratch_bytes"] == 160 and target["spare_bytes"] == 582
+        edits = [
+            (0, "size quotient", "420a80", "420a82"),
+            (1, "skip remainder", "420a82", "420a80"),
+            (2, "write minus sign", "412d3a", "412b3a"),
+            (3, "unpack position", "41016b22062007", "41016a22062007"),
+            (4, "read reuses the previous slot", "20024180016a", "200241e0006a"),
+        ]
+        prefix, count = 16, 5
     elif name == "cc_thread_emit_image":
         assert target["scratch_bytes"] == 160 and target["spare_bytes"] == 405
         edits = [
@@ -173,7 +200,8 @@ def repeated_edits(module, target, name):
             (1, "reuse the first frame", "200241206a", "200241006a"),
         ]
         prefix, count = 32, 2
-    assert len(target["static_views"]) == {"cc_storage_type": 4, "ci_array_args": 1}.get(name, 6)
+    assert len(target["static_views"]) == {"cc_storage_type": 4, "ci_array_args": 1,
+                                            "ci_emit_type_decls": 10}.get(name, 6)
     body = module[target["instruction_offset"]:target["end_offset"]]
     append, = [c["function_index"] for c in target["callees"] if c.get("name") == "$append"]
     sites = proof_format.sites(body, append)

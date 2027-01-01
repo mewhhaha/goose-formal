@@ -24,12 +24,14 @@ LARGE = {
     "cg_branch": 10,
     "check_has_format_hooks": 9,
     "check_effect_remove": 6,
+    "ci_emit_type_decls": 7,
     "operation_reject_if": 10,
     "cg_mark_regions": 10,
     "check_flow_set_full": 8,
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
-        opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix parse_rewind
+        opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix cg_frame_tail_destination parse_rewind
+        cg_sp_call_2 cg_sp_call_delete
     """.split(), 8),
     **dict.fromkeys("""
         cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_contents life_set_live node_extra_index

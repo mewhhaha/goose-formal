@@ -1,9 +1,10 @@
-"""Check tuple layouts, the channel writer and the reverse stage walk."""
+"""Check the tuple, channel, loop leaf and stage writers."""
 import json
 import sys
 from pathlib import Path
 
-from changes import reject_body_uses, reject_wasm
+from changes import (changed_steps, checked_rows, reject_body_uses, reject_ir,
+                     reject_stale_source, reject_wasm)
 from closed_terms import ClosedBook
 from image_owner import atom, bit, fields, link, pair
 from proof_terms import wrap
@@ -36,6 +37,67 @@ class Output:
         self.serial += 1
         self.data = bytes((0x80 + self.serial, 0))
         self.answers = pair(pair(key, buffer(self.data)), self.answers)
+
+
+def check_leaf_operands(folder):
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+
+    def arguments(name):
+        owner, = [f for f in original.evidence["functions"] if f["function"] == name]
+        symbol = nodes[owner["root"]]["symbol"]
+        call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == symbol
+                 and nodes[n["first"]]["kind"] == 21]
+        index = call["first"]
+        while index >= 0:
+            yield nodes[index]
+            index = nodes[index]["next"]
+
+    _, _, symbol = arguments("cc_id")
+    _, type_id = arguments("cc_type")
+    argument, cast = arguments("cc_u64")
+    signed = symbol, type_id
+    assert cast["kind"] == 45 and cast["type_id"] == 9
+    assert all(n["kind"] == 21 and n["type_id"] == 4 for n in signed) and cast["flags"] & 512
+    # Keep both i32 reads signed and let only the explicit wrapping
+    # conversion send an i64 column to the unsigned writer.
+    edits = [(n, "coerced_type", 9) for n in signed] + [
+        (cast, "type_id", 5),
+        (argument, "next", cast["left"]),
+    ]
+    reject_ir(ir, root, edits, known=dict(original.order))
+    # Removing ! makes this a different program with a checked conversion.
+    reject_stale_source(folder, ir, root, original, [(cast, "flags", cast["flags"] & ~512)])
+
+
+def leaves():
+    """Feed distinct answers to the signed and unsigned writers at their exact arguments."""
+    def case(index, kind, symbol, type_id, integer):
+        # The input table keeps the original Node field ordinals.
+        mask = (1 << 32) - 1
+        node = [0] * 12
+        node[0], node[2], node[10], node[11] = integer, kind, type_id & mask, symbol & mask
+        nodes = table([0] * 12, node)
+        output = Output()
+        unsigned = EMPTY
+        if kind == 17:
+            output.number(b"g_s", symbol)
+            signed = output.answers
+        else:
+            output.number(b"(g_t", type_id)
+            signed, output.answers = output.answers, EMPTY
+            output.number(b")UINT64_C(", integer & MINUS_ONE)
+            unsigned = output.answers
+            output.data += b")"
+        args = nodes, rows(*PREFIX), index & MINUS_ONE, signed, unsigned
+        return args, atom("Field", 0, buffer(output.data), EMPTY) if index == 1 else None
+
+    for value in (-2147483648, -1, 0, 2147483647):
+        yield case(1, 17, value, 8, 41)
+        for integer in (-(1 << 63), -1, 0, 1, (1 << 63) - 1):
+            yield case(1, 12, 72, value, integer)
+    for index in (-1, 2):
+        yield case(index, 17, 7, 42, 0)
 
 
 def stages():
@@ -141,7 +203,8 @@ def tuples():
 
 
 def examples(book, name):
-    cases = {"cc_stage_leave": stages, "cc_channel_target": targets, "cc_tuple_channels": tuples}[name]
+    cases = {"cc_emit_simple_while_leaf": leaves, "cc_stage_leave": stages,
+             "cc_channel_target": targets, "cc_tuple_channels": tuples}[name]
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
         sys.setrecursionlimit(max(limit, 40000))
@@ -165,9 +228,15 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     assert "partial" not in receipt and {"total", "satisfiable", "execution"} <= receipt["checks"].keys()
-    assert receipt["known"] == (["cc_frame_size"] if name == "cc_tuple_channels" else ["cc_number"])
+    expected = {"cc_tuple_channels": ["cc_frame_size"], "cc_emit_simple_while_leaf": ["cc_number", "cc_u64"]}
+    assert receipt["known"] == expected.get(name, ["cc_number"])
+    if name == "cc_emit_simple_while_leaf":
+        assert receipt["wasm"]["procedure"]["room"] == 96
+        assert receipt["wasm"]["procedure"]["stack"] == 72
+        check_leaf_operands(folder)
     calls = {
         "cc_stage_leave": {},
+        "cc_emit_simple_while_leaf": {},
         "cc_channel_target": {"cc_ref_temp": "emission/field/ref-temp/conditions.json",
                               "cc_channels_place": "tables/scans/cc-channels-place/conditions.json"},
         "cc_tuple_channels": {"cc_indirect": "known/cc_indirect.json",
@@ -182,9 +251,19 @@ def check(folder):
             entries = json.loads((parent / source).read_bytes())
             assert rules[callee] == next(c["requires"] for c in entries if c["function"] == callee)
 
-    reject_body_uses(folder, {"cc_tuple_channels": 34, "cc_stage_leave": 26, "cc_channel_target": 65}[name])
+    uses = {"cc_emit_simple_while_leaf": 36, "cc_tuple_channels": 34,
+            "cc_stage_leave": 26, "cc_channel_target": 65}
+    reject_body_uses(folder, uses[name])
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
     changes = {
+        "cc_emit_simple_while_leaf": [
+            ("allow the end index", "2002200b4220885a", "2002200b42208856"),
+            ("test for the wrong kind", "ac4211520d00", "ac4212520d00"),
+            ("zero-extend the symbol", "280200ac210c", "280200ad210c"),
+            ("zero-extend the type", "280200ac210b", "280200ad210b"),
+            ("print the type as unsigned", "2004200b109514", "2004200b109614"),
+            ("read flags as the integer", "290300109614", "290308109614"),
+        ],
         "cc_stage_leave": [
             ("skip a one-word prefix", "200a4200570d01", "200a4201570d01"),
             ("advance by four instead of five", "200a42057d210a", "200a42047d210a"),
@@ -213,4 +292,8 @@ def check(folder):
             ("follow the field type as the next link", "41c00010fd1741206a", "41c00010fd1741306a"),
         ],
     }
-    reject_wasm(folder, receipt, changes[name], goal="runs*")
+    goal = "BACKEND.ran" if name == "cc_emit_simple_while_leaf" else "runs*"
+    reject_wasm(folder, receipt, changes[name], goal=goal)
+    if name == "cc_emit_simple_while_leaf":
+        # The first edit changes the trap boundary. All other edits change output bytes.
+        changed_steps(folder, receipt, changes[name][1:])

@@ -596,6 +596,11 @@ const UPDATES = {
     const links = serial(f);
     print(f.out, `GPublication g_links${links}[${count}];\ng_map_${type}(g_ref(&g_v${value}),g_v${target},g_links${links});\n`);
   },
+  cc_emit_simple_while_leaf([p, f], index) {
+    const {kind, symbol, type_id, integer} = at(p.nodes, index);
+    if (kind === N_NAME) print(f.out, `g_s${symbol}`);
+    else print(f.out, `(g_t${type_id})UINT64_C(${BigInt.asUintN(64, integer)})`);
+  },
   cc_stage_leave([, f], depth) {
     // Every stage has five words. The fourth is its mark, the last its depth.
     for (let index = f.stages.length; index > 0;) {
@@ -1801,6 +1806,11 @@ const COMMON = {
   check_set_assigned: FLOWS,
   check_set_narrowed: FLOWS,
   cc_transfer_width: WIDTHS,
+  cc_emit_simple_while_leaf: {
+    arguments: [0n, 0n, 1n, 2n], kind: [N_NAME, 0n, N_NAME, 12n],
+    symbol: [-2147483648n, -1n, 0n, 2147483647n], type_id: [-2147483648n, -1n, 0n, 2147483647n],
+    integer: [-(1n << 63n), -1n, 0n, 1n, (1n << 63n) - 1n],
+  },
   cc_map_value: {...WIDTHS, serial: [0n, 7n, -1n]},
   cg_length_store: TYPES,
   cg_length_load: TYPES,
@@ -2209,6 +2219,14 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       else if (c.dep_used === BigInt(c.dep_edges.length)) outcomes.add("overflow");
       else if (c.dep_used >= 0n && c.dep_used < BigInt(c.dep_edges.length)) outcomes.add("store");
     }
+    if (name === "cc_emit_simple_while_leaf") {
+      const row = model[0].nodes[Number(args[0])];
+      if (row?.kind === N_NAME) outcomes.add(row.symbol < 0n ? "negative symbol" : "symbol");
+      else if (row) {
+        outcomes.add(row.type_id < 0n ? "negative type" : "type");
+        if (row.integer === -1n || row.integer === -(1n << 63n) || row.integer === 0n) outcomes.add(row.integer);
+      }
+    }
     const priorSerial = name === "cc_map_value" ? model[1].serial : undefined;
     // Check the full-proof entry separately from the other modeled paths.
     let flatEntry;
@@ -2354,6 +2372,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(!frames.length && counts.unmodeled > 0 && counts.faults > 0);
   }
   const least = partial || indexed || total || baseHash || frameCaller || widthCaller ? LEAST[name] ?? 19000 : 500;
+  if (name === "cc_emit_simple_while_leaf") {
+    assert.deepEqual(outcomes, new Set(["negative symbol", "symbol", "negative type", "type", -1n, -(1n << 63n), 0n]));
+    assert(counts.returns > 6000 && counts.faults > 2000);
+  }
   if (name === "check_push_function") {
     assert.deepEqual(outcomes, new Set(["append", "first", "later"]));
     assert(counts.returns > 2000 && counts.faults > 2000);

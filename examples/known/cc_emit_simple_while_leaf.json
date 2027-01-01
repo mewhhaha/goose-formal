@@ -1,0 +1,4 @@
+[
+  {"function": "cc_emit_simple_while_leaf", "requires":
+    ["<", "node", ["len", ["field", "p", "nodes"]]]}
+]

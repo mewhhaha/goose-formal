@@ -35,6 +35,7 @@ def prepared(+h: H.Layout,+a: Nat,+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat) ->
   match h:
     case H.Thread{}: {==}
     case H.Stage{}: {==}
+    case H.Declarations{}: {==}
 
 def loaded(+h: H.Layout,+a: Nat,+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat,
            pos: Offset(h,a),frame: {W.get(ls,H.frame(h)) == W.Frame{0n} : W.Slot},
@@ -52,19 +53,29 @@ def loaded(+h: H.Layout,+a: Nat,+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat,
     {I.path(D.proceed(H.site(h),tail,W.push(_,ns,W.EmptyStack{},st),m,10n)) == end : W.Flow}
   pos(ns,st,m)
 
-def parameter(k: Nat,a: Nat) -> J.Prefix:
-  J.MorePrefix{J.PlainOp{W.Get{k}},assign(H.Thread{},a)}
+def parameter(h: H.Layout,k: Nat,a: Nat) -> J.Prefix:
+  J.MorePrefix{J.PlainOp{W.Get{k}},assign(h,a)}
 
-def parameter_at(+k: Nat,+a: Nat,+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat,
-                 pos: Offset(H.Thread{},a),num: {W.get(ls,k) == W.Wide{x} : W.Slot},
-                 frame: {W.get(ls,4n) == W.Frame{0n} : W.Slot}) ->
-  {I.path(D.proceed(H.site(H.Thread{}),J.emit(parameter(k,a),W.End{}),T.run(ls,st),m,10n)) ==
-    T.run(H.ready(H.Thread{},ls,a,x),st) : W.Flow}:
-  +tail = J.emit(assign(H.Thread{},a),W.End{})
-  %Equal.sym(W.Slot,W.get(ls,k),W.Wide{x},num) :
-    {I.path(D.proceed(H.site(H.Thread{}),tail,W.push(_,ls,W.EmptyStack{},st),m,10n)) ==
-     T.run(H.ready(H.Thread{},ls,a,x),st) : W.Flow}
-  loaded(H.Thread{},a,x,ls,st,m,pos,frame,{==})
+def pushed(+wide: Bool,+x: Nat,+ls: W.Locals,+st: W.State) ->
+  {W.Run{ls,W.Push{I.slot(wide,x),W.EmptyStack{}},st} ==
+    W.push(I.slot(wide,x),ls,W.EmptyStack{},st) : W.Flow}:
+  match wide:
+    case True{}: {==}
+    case False{}: {==}
+
+def parameter_at(+h: H.Layout,+k: Nat,+a: Nat,+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat,
+                 pos: Offset(h,a),num: {W.get(ls,k) == I.slot(H.wide(h),x) : W.Slot},
+                 frame: {W.get(ls,H.frame(h)) == W.Frame{0n} : W.Slot},
+                 sep: F.different(H.frame(h),H.digit(h))) ->
+  {I.path(D.proceed(H.site(h),J.emit(parameter(h,k,a),W.End{}),T.run(ls,st),m,10n)) ==
+    T.run(H.ready(h,ls,a,x),st) : W.Flow}:
+  +tail = J.emit(assign(h,a),W.End{})
+  %Equal.sym(W.Slot,W.get(ls,k),I.slot(H.wide(h),x),num) :
+    {I.path(D.proceed(H.site(h),tail,W.push(_,ls,W.EmptyStack{},st),m,10n)) ==
+     T.run(H.ready(h,ls,a,x),st) : W.Flow}
+  %pushed(H.wide(h),x,ls,st) :
+    {I.path(D.proceed(H.site(h),tail,_,m,10n)) == T.run(H.ready(h,ls,a,x),st) : W.Flow}
+  loaded(h,a,x,ls,st,m,pos,frame,sep)
 
 # The stage writer reads the i64 at offset 204 of its borrowed record.
 # The same forwarding body is called once for the receiver and twice
