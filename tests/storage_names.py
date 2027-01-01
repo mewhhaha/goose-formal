@@ -6,7 +6,6 @@ from pathlib import Path
 from changes import reject_body_uses, reject_wasm
 from closed_terms import ClosedBook
 from image_owner import atom, bit, pair
-from proof_terms import wrap
 from stack_scan import table
 from step_entries import MINUS_ONE, outcome, rows
 
