@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -159,6 +160,14 @@ class Inputs(unittest.TestCase):
         # made nearly every file an input of every check.
         sizes = sorted(len(tests.inputs(**root)) for name, root in roots.items() if name.startswith(ci.EXAMPLE))
         self.assertLess(sizes[len(sizes) // 2], len(tests.files) // 4)
+
+
+    def test_readiness_finds_the_plan(self):
+        # tools/ci_incremental.py starts without the folder of the tests.
+        program = f"import sys; sys.path[0] = {str(ci.ROOT)!r}; from tools import ci_affected; print(len(ci_affected.plan()))"
+        env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+        count = subprocess.check_output([sys.executable, "-c", program], cwd="/", env=env, text=True)
+        self.assertEqual(int(count), len(ci.plan()))
 
 
 class Jobs(unittest.TestCase):
