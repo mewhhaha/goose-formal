@@ -1206,6 +1206,12 @@ static void check_book(const string& book, string& where, Counts& counts) {
     }
 
     vector<u32> place(n);  // of each position in defs
+    vector<bool> checked(n, false);
+    // The kernel goes through the book in order and names the first failure.
+    auto in_order = [&](u32 i, Refused& e) {
+        if (std::find(checked.begin(), checked.begin() + i, false) != checked.begin() + i) e.why += ", and an earlier def is open";
+        return e;
+    };
     auto check_group = [&](vector<u32> group) {
         std::sort(group.begin(), group.end());
         std::unordered_map<u32, u32> inside;
@@ -1227,6 +1233,7 @@ static void check_book(const string& book, string& where, Counts& counts) {
             for (u32 i : group) {
                 where = names[texts[ids[i]].def.name];
                 need(passed[place[i]], "a def that passed before");
+                checked[i] = true;
             }
             return;
         }
@@ -1248,8 +1255,12 @@ static void check_book(const string& book, string& where, Counts& counts) {
             guard.group = first;
             guard.later.clear();
             for (u32 j : uses[i]) if (j > i && !inside.count(j)) guard.later.insert(place[j]);
-            check_def(place[i]);
-            passed[place[i]] = true;
+            try {
+                check_def(place[i]);
+            } catch (Refused& e) {
+                throw in_order(i, e);
+            }
+            passed[place[i]] = checked[i] = true;
             counts.fresh++;
         }
     };
