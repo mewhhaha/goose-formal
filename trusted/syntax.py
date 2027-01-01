@@ -66,7 +66,7 @@ def read_tokens(data):
 
 class Source:
     def __init__(self, data):
-        self.tokens = read_tokens(data)
+        self.tokens = list(read_tokens(data))
         self.lines = [0, *(m.end() for m in re.finditer(rb"\n", data))]
         self.size = len(data)
 
