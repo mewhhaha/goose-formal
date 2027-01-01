@@ -287,9 +287,10 @@ class Effects:
             s = row(c.symbols, place.root)
             return s["owner"] == function["id"] and not s["flags"] & (GLOBAL | CAPTURE)
 
-        pending = [function["right"]]
+        pending, own_nodes, exits = [function["right"]], set(), []
         while pending:
             n = row(c.nodes, pending.pop())
+            own_nodes.add(n["id"])
             k = n["kind"]
             if k in INERT and k not in (FUNCTION, FUNCTION_VALUE):
                 continue
@@ -326,8 +327,8 @@ class Effects:
                         lost |= shrinks
                         grown |= grows
                         touched |= changed(self.fields, c, n)
-            elif k == RETURN and not stays(c, function["id"], n):
-                return None, calls  # builds the result of another function
+            elif k in (RETURN, BREAK):
+                exits.append(n)
             elif k == UNARY and n["symbol"] != -1 or k == BINARY and n["symbol"] != -1:
                 return None, calls
             elif k == UNARY and n["integer"] in (INCREMENT, DECREMENT):
@@ -337,15 +338,20 @@ class Effects:
                   k not in PLAIN and k not in (UNARY, BINARY, BLOCK, VARIABLE, IF, WHILE, FOR, LOOP_NODE,
                                                RETURN, BREAK, CONTINUE, BINDING, FUNCTION, FUNCTION_VALUE)):
                 return None, calls
+        if not all(stays(c, function["id"], own_nodes, n) for n in exits):
+            return None, calls  # builds a value that another function wants
         return (frozenset(lost), frozenset(grown), frozenset(touched)), calls
 
 
-def stays(c, function, n):
+def stays(c, function, own, n):
     """Whether `return` or `break` gives its values to a place that the
     function knows, and not to a caller or an enclosing block."""
-    if all(x["type_id"] in BITS for x in chain(c.nodes, n["first"])):
+    values = list(chain(c.nodes, n["first"])) + (list(chain(c.nodes, n["left"])) if n["kind"] == BREAK else [])
+    if all(x["type_id"] in BITS and x["coerced_type"] == -1 for x in values):
         return True
-    return n["kind"] == RETURN and n["symbol"] >= 0 and row(c.symbols, n["symbol"])["node"] == function
+    if n["kind"] == BREAK:
+        return n["symbol"] in own
+    return n["symbol"] >= 0 and row(c.symbols, n["symbol"])["node"] == function
 
 
 def builtin(c, n):
@@ -397,6 +403,7 @@ class Flow:
         self.nodes, self.symbols = checker.nodes, checker.symbols
         self.breaks, self.continues, self.arrays = {}, {}, {}
         self.borrowed, self.building = set(), []
+        self.inner = set()
         self.fields = effects.fields
         # Fields of the values that are being built, see `building`.
         self.unsettled = []
@@ -411,6 +418,7 @@ class Flow:
         while pending:
             i, parent = pending.pop()
             n = row(self.nodes, i)
+            self.inner.add(i)
             if n["kind"] in (DEFER, YIELD) or n["kind"] == CAST and n["flags"] & UNSAFE and not all(
                     checker.store.kind(row(self.nodes, x)["type_id"]) in NUMBERS for x in (i, n["left"])):
                 raise Unsupported
@@ -1015,7 +1023,7 @@ class Flow:
         if k == CALL and builtin(self.c, n) == "read" and n["type_id"] in (-1, 0):
             if self.c.text(row(self.symbols, n["symbol"])["name_token"]) == "assert":
                 return self.condition(n["first"], facts)[0]
-        if k in (RETURN, BREAK) and not stays(self.c, self.f, n):
+        if k in (RETURN, BREAK) and not stays(self.c, self.f, self.inner, n):
             # The values can be built in place, over anything that this
             # function also reaches. Nothing is known while that goes on.
             self.building.append((Place(None), None))
@@ -1112,7 +1120,13 @@ class Flow:
         c, store = self.c, self.c.store
         left = row(self.nodes, n["left"])
         if left["kind"] not in (NAME, MEMBER, INDEX) or n["symbol"] != -1:
-            self.visit(n["right"], self.visit(n["left"], facts))
+            # Several results can go to places that the right side reads.
+            facts = self.visit(n["left"], facts)
+            self.building.append((Place(None), None))
+            self.unsettled.append(frozenset({Fields.ANY}))
+            self.visit(n["right"], frozenset())
+            self.building.pop()
+            self.unsettled.pop()
             return frozenset()
         facts = self.visit(n["left"], facts)
         rebinds = n["integer"] == REBIND and store.kind(left["type_id"]) == REF_TYPE

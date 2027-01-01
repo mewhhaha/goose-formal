@@ -18,16 +18,30 @@ fn make_number() -> Glass {
     leave_number(SHORT[..]);
     return Glass { n: 1, spot: Spot { x: 1, small: 1 }, at: SHORT[..], xs: [2] };
 }
+struct Pane { n: i64, at: const i64[:], xs: i64[>..] }
+var pane: Pane = Pane { n: 1, at: LONG[..], xs: [1] };
 fn leave_length() {
-    return Glass { n: ({ if glass.at.len < 6 { return; } 900 }), spot: Spot { x: 1, small: 1 }, at: SHORT[..1],
-        xs: [glass.at[5]] } from make_length; // no
+    return Pane { n: ({ if pane.at.len < 6 { return; } 900 }), at: SHORT[..1],
+        xs: [pane.at[5]] } from make_length; // no
 }
-fn make_length() -> Glass {
-    leave_length();
-    return Glass { n: 1, spot: Spot { x: 1, small: 1 }, at: SHORT[..], xs: [2] };
+fn make_length() -> Pane { leave_length(); return Pane { n: 1, at: SHORT[..], xs: [2] }; }
+// An exit that is given up leaves a part of its value behind.
+fn give_up(a: const i64[:], c: i64) {
+    loop { return Glass { n: 900, spot: Spot { x: 900, small: 1 }, at: a, xs: [({ if c > 0 { break; } 1 })] } from hold; }
+}
+fn across(a: const i64[:]) -> i64 {
+    let r: const Spot& = glass.spot;
+    if r.x < 0 || r.x >= a.len { return 0; }
+    give_up(a, a.len);
+    return a[r.x]; // no
+}
+fn hold() -> Glass {
+    let m = across(SHORT[..]);
+    return Glass { n: 1, spot: Spot { x: 1, small: 1 }, at: SHORT[..], xs: [m] };
 }
 fn main() {
     print(padding(SHORT[..], 1, 1, 1, 1, 1, 1, 1));
     glass = make_number();
-    glass = make_length();
+    pane = make_length();
+    glass = hold();
 }
