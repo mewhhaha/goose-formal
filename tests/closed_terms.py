@@ -54,3 +54,16 @@ class ClosedBook(Book):
         if fn not in self.functions:
             self.functions[fn] = Reader(self.raw[fn]).expression()
         return self.evaluate(self.functions[fn], (), list(reversed(args)))
+
+
+class DifferenceBook(ClosedBook):
+    """Cancel common successors in one step and evaluate the exported base case."""
+    def invoke(self, fn, args):
+        if fn == "Semantics_3a_difference":
+            # The bit patterns of two negative i64 numbers can both be near
+            # 2^64. Each successor pair reduces to the two predecessors.
+            width, x, y = args
+            a, b = self.number(x), self.number(y)
+            common = min(a, b)
+            args = width, a - common, b - common
+        return super().invoke(fn, args)

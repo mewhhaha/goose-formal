@@ -384,10 +384,11 @@ function last(fields) {
   return at
 }
 
-// Both rebuilds allocate at least 1,024 rows, even for these empty inputs.
+// The rebuilds allocate a full initial table even for these empty inputs.
 const EMPTY_REHASH = new Map([
   ['life_reads_rehash', { p0: list([]), p1: list([]) }],
   ['life_list_rehash', { p0: list([]), p1: 0n }],
+  ['life_summary_reserve', { p0: list([]), p1: 0n }],
 ])
 
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
@@ -467,7 +468,7 @@ class Layout {
 
   /** Room for an array, more elements and the control block behind them. */
   pool(stride, elements, spare) {
-    const rows = EMPTY_REHASH.has(this.f.name) ? 1024 : 60
+    const rows = this.f.name === 'life_summary_reserve' ? 2048 : EMPTY_REHASH.has(this.f.name) ? 1024 : 60
     const more = spare !== undefined && below(2) ? spare : stride === 1 ? 700 : rows
     const size = stride * ((elements.$ ? items(elements).length : 0) + more), at = this.take(size + 16)
     this.ends.set(Number(at), Number(at) + size)

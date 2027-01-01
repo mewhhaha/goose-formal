@@ -1633,6 +1633,15 @@ depth and the frame.
 The [machine checks](../tests/FitCases.bend) distinguish these depths and
 refuse stale cursors, early publication and reads after release.
 
+The [summary slot reservation](../examples/lifetimes/summary-reserve/PROOF.bend)
+can skip the copy. Before any channel opens, the high half of the inline
+table header supplies its original length to the signed i64 comparison.
+On the early return path the machine accepts only a restoration of the
+saved channel count with an otherwise empty stack and the original
+56-byte frame. It keeps every input field, then requires restoration of
+the frame. Tests cover the strict comparison, stale channel counts,
+shortened frames and attempts to take this exit after opening a channel.
+
 A round may also add rows, or call a function that writes to the record, as
 [`cg_branch`](../examples/reported.json) does when it finds its label. The value
 then holds the written records as a whole, and a return in a round leaves with the
@@ -2096,6 +2105,22 @@ then tests the revised row. Its entry condition still holds after that edit. If
 the row qualifies, the function sets its dirty flag and appends the index. It
 always advances the contents stamp and writes it at the root index, extending
 the stamp table with zeroes through that index if needed.
+
+[`check_nonnegative_set`](../examples/checker/nonnegative) uses `-2` for a
+missing proof. At an existing node it writes any value, including `-2`.
+Past the end, `-2` leaves the whole table alone. Any other proof grows
+the table through the requested node and fills the gap with `-2`.
+The [source law](../examples/checker/nonnegative/LAWS.bend) gives the
+complete table in each case. Both interpreters keep negative powers of
+two compact while constructing a row. The [machine tests](../tests/ProcedureCases.bend)
+check that the eight-byte fill materializes the same word for insertion
+and replacement, and that a smaller store does not accept it.
+
+On the existing-row path the unsigned index must be in bounds. Only
+growth requires a nonnegative signed old length, a defined signed
+increment and a new length that fits a u32. The caller supplies space
+for the new rows. The [entry tests](../tests/record_entries.py) check
+the last legal u32 length without constructing a table of that size.
 
 For these stepwise procedures with a resize, a manual source proof can leave
 `BACKEND.bend` to the path search. In the root mark proof the search groups the turns
@@ -2952,6 +2977,21 @@ the whole buffer after it. The caller lends the free bytes that the writer's
 own proof asks for (`LendAnswer`), and the machine traps if it has fewer left,
 if the writer wants a field or a row, or if the buffer isn't open. A writer
 that needs as many free bytes as a text is long has no such form yet.
+
+With a separate output parameter, [`cc_param` and `cc_export_c_type`](contracts.md#printing-an-export-type-or-parameter-name)
+read a record and pass one signed word to a known byte writer.
+`W.print_run` accepts this call only on the designated output with no
+other operands on the stack. The two published counts must agree with
+the bytes written so far. The call consumes the writer's full reservation
+and starts the next append with its answer. The machine refreshes output
+locals and discards saved addresses and counts that could be stale.
+
+A call inside another callee, conditional arm or loop cannot use this
+rule. A read-only query can compute the word first. `W.print_looped`
+checks call sites before copying the query's loop and uses the same
+trip counts as the source. The [machine tests](../tests/DeferredCalls.bend)
+cover stale locals, compact negative one, extra operands, misplaced calls
+and insufficient space.
 
 `cg_vector_memory` writes a prefix byte and calls `wb_u` three times
 on the same buffer for the opcode, the alignment and the offset. The

@@ -78,6 +78,16 @@ def loop_limits(functions, observed, lengths, texts=()):
         functions = [root, *({k: v for k, v in f.items() if k != "emission"} for f in functions[1:])]
         # A called function without a loop needs no limit, whatever else it does.
         functions = [root, *(f if f.get("loops") else {"root": f["root"]} for f in functions[1:])]
+    # A byte writer can compute a word with a bounded read-only query.
+    # Only the query has a loop. The other helpers append to the one
+    # output buffer, including the writer with its own proof.
+    if root.get("writer") and "position" in root["writer"] and any(
+            f.get("known") and f.get("writer") for f in functions[1:]):
+        require(root.get("loops") and all(set(loop) == {"callee"} for loop in root["loops"])
+                and all(not f.get("writer") for f in functions[1:] if "loops" in f),
+                "a loop may compute a writer argument but may not write")
+        functions = [{k: v for k, v in f.items() if k != "writer"} for f in functions]
+        root = functions[0]
     # A query that calls itself up to a limit has a limit for its loop too.
     # It needs a caller, whose "walk" names the table of that limit.
     recursive = [f for f in functions[1:] if "deep" in f]

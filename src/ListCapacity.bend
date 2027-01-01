@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bounds.bend as A
 import ./Enlarge.bend as E
 import ./ListVacancy.bend as V
@@ -41,20 +42,20 @@ def increment(+c: Nat, +few: Fit(c)) ->
   {S.calculate(S.Plus{},False{},S.Exact{},S.word(c),S.word(1n)) == S.word(1n+c) : S.Value}:
   P.plus_one(63n,c,E.below(63n,1n+c,E.above(33n,30n,1n+c,few)))
 
-def exact(+r: S.Value, +c: Nat, raw: {S.member(r,58n) == S.word(c) : S.Value}, +few: Fit(c)) ->
-  {twice(S.calculate(S.Plus{},False{},S.Exact{},S.member(r,58n),S.word(1n))) == S.word(Z.twice(1n+c)) : S.Value}:
-  %Equal.sym(S.Value,S.member(r,58n),S.word(c),raw) :
+def exact(+r: S.Value, +c: Nat, raw: {S.member(r,Site.count()) == S.word(c) : S.Value}, +few: Fit(c)) ->
+  {twice(S.calculate(S.Plus{},False{},S.Exact{},S.member(r,Site.count()),S.word(1n))) == S.word(Z.twice(1n+c)) : S.Value}:
+  %Equal.sym(S.Value,S.member(r,Site.count()),S.word(c),raw) :
     {twice(S.calculate(S.Plus{},False{},S.Exact{},_,S.word(1n))) == S.word(Z.twice(1n+c)) : S.Value}
   %Equal.sym(S.Value,S.calculate(S.Plus{},False{},S.Exact{},S.word(c),S.word(1n)),S.word(1n+c),increment(c,few)) :
     {twice(_) == S.word(Z.twice(1n+c)) : S.Value}
   product(1n+c,few)
 
-def turn(+n: Nat, +r: S.Value, +x: Nat, +c: Nat, raw: {S.member(r,58n) == S.word(c) : S.Value},
+def turn(+n: Nat, +r: S.Value, +x: Nat, +c: Nat, raw: {S.member(r,Site.count()) == S.word(c) : S.Value},
          +fits: Q.Small(x), +few: Fit(c)) ->
   {loop(1n+n,r,x) == S.choose(S.bit(Nat.is_le(x,Z.twice(1n+c))),more(n,r,x),S.word(x)) : S.Value}:
   +t = Z.twice(1n+c)
   +end = S.choose(S.bit(Nat.is_le(x,t)),more(n,r,x),S.word(x))
-  %Equal.sym(S.Value,twice(S.calculate(S.Plus{},False{},S.Exact{},S.member(r,58n),S.word(1n))),S.word(t),
+  %Equal.sym(S.Value,twice(S.calculate(S.Plus{},False{},S.Exact{},S.member(r,Site.count()),S.word(1n))),S.word(t),
     exact(r,c,raw,few)) :
     {S.choose(S.binary(S.SignedLe{},S.Exact{},S.word(x),_),more(n,r,x),S.word(x)) == end : S.Value}
   %Equal.sym(Cmp,Z.compare(x,t),Nat.cmp(x,t),T.unsigned(x,t,E.above(31n,32n,x,fits),
@@ -106,7 +107,7 @@ def later(+n: Nat, +r: S.Value, +x: Nat, +c: Nat, +base: Nat, width: Q.Small(Z.t
 
 # There are length+1 visits, including the final failed comparison.
 # Each doubling increases the half-size by at least one.
-def sized(n: Nat, +r: S.Value, +w: Nat, +c: Nat, +base: Nat, +raw: {S.member(r,58n) == S.word(c) : S.Value},
+def sized(n: Nat, +r: S.Value, +w: Nat, +c: Nat, +base: Nat, +raw: {S.member(r,Site.count()) == S.word(c) : S.Value},
           +few: Fit(c), +clear: Q.Small(Z.weight(1n+w)), +initial: W.Less(base,1n+Z.weight(1n+w)),
           enough: {Nat.is_lt(Nat.add(Z.weight(w),n),2n+c) == False{} : Bool}) ->
   Sized(base,c,loop(1n+n,r,Z.weight(1n+w))):
@@ -130,12 +131,12 @@ def sized(n: Nat, +r: S.Value, +w: Nat, +c: Nat, +base: Nat, +raw: {S.member(r,5
           sized(j,r,1n+w,c,base,raw,few,width,R.less(base,1n+x,1n+Z.weight(2n+w),initial,larger),
             T.visit(Z.mask(w),j,2n+c,enough))))
 
-def begin(+r: S.Value, +n: Nat, +c: Nat, +raw: {S.member(r,58n) == S.word(c) : S.Value},
+def begin(+r: S.Value, +n: Nat, +c: Nat, +raw: {S.member(r,Site.count()) == S.word(c) : S.Value},
           few: Fit(c), enough: {Nat.is_le(c,n) == True{} : Bool}) ->
-  Sized(1024n,c,loop(1n+n,r,1024n)):
+  Sized(Site.base(),c,loop(1n+n,r,Site.base())):
   +ok : {Nat.is_lt(n,c) == False{} : Bool} = R.negated(Nat.is_lt(n,c),
     %E.reversed(c,n) : {_ == True{} : Bool} enough)
-  sized(n,r,9n,c,1024n,raw,few,{==},{==},T.beyond(510n,2n+n,2n+c,ok))
+  sized(n,r,Site.width(),c,Site.base(),raw,few,{==},{==},T.beyond(Site.spare(),2n+n,2n+c,ok))
 
 def powers(a: Nat, b: Nat, smaller: W.Less(Z.weight(a),Z.weight(b))) -> W.Less(a,b):
   match a b:
@@ -158,8 +159,8 @@ def cover(+n: Nat, +base: Nat, +t: Nat, +size: Nat, first: Bool, eq: {Nat.is_le(
     case False{}: R.less(n,1n+t,1n+size,Q.enter(n,t,guard),b)
 
 def Scope(+n: Nat, c: Nat) -> Data:
-  {Bool.or(Nat.is_le(n,1024n),Nat.is_le(n,Z.twice(1n+c))) == True{} : Bool}
+  {Bool.or(Nat.is_le(n,Site.base()),Nat.is_le(n,Z.twice(1n+c))) == True{} : Bool}
 
-def enough(+n: Nat, +c: Nat, +size: Nat, guard: Scope(n,c), a: W.Less(1024n,1n+size),
+def enough(+n: Nat, +c: Nat, +size: Nat, guard: Scope(n,c), a: W.Less(Site.base(),1n+size),
            b: W.Less(Z.twice(1n+c),size)) -> W.Less(n,1n+size):
-  cover(n,1024n,Z.twice(1n+c),size,Nat.is_le(n,1024n),{==},guard,a,b)
+  cover(n,Site.base(),Z.twice(1n+c),size,Nat.is_le(n,Site.base()),{==},guard,a,b)

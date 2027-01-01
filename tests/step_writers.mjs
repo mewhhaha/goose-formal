@@ -753,6 +753,14 @@ const UPDATES = {
       rows.length = Number(base);
     }
   },
+  check_nonnegative_set([{node_nonnegative: values}], node, proof) {
+    if (node >= BigInt(values.length)) {
+      if (proof === -2n) return;
+      resize(values, next(node), -2n);
+    }
+    at(values, node);
+    values[Number(node)] = proof;
+  },
   wchk_set_replay_key([{watch_fn_replay_key: keys}], node, key) {
     if (node < 0n) return;
     if (BigInt(keys.length) <= node) resize(keys, next(node), -1n);
@@ -1753,6 +1761,7 @@ const COMMON = {
     token: [0n, 1n, 2n], name_token: [0n, 1n, 2n], start: [0n], end: [0n, 0n, 1n], text_start: [0n, 1n, 2n], size: [0n, 8n, -1n],
   },
   wchk_commit_guses: {arguments: [0n, 0n, 1n, 2n, 3n]},
+  check_nonnegative_set: {arguments: [-2n, -1n, 0n, 1n, 2n, 7n, 9n, BigInt(ROOM - 1), 0xffffffffn, (1n << 63n) - 1n]},
   wchk_set_replay_key: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   wchk_set_fn_syms: {arguments: [0n, 1n, 2n, 5n, 40n, -1n]},
   inner_mark: {arguments: [0n, 1n, 2n, 3n, 4n, 5n]},
@@ -2249,6 +2258,18 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         else if (emptyFields(model[0], row) && (flags & 3n) !== 2n) flatEntry = "terminal size";
       }
     }
+    if (name === "check_nonnegative_set") {
+      const n = BigInt(model[0].node_nonnegative.length);
+      // Keep extreme skipped indices and overflow checks. A successful
+      // growth must stay within the space reserved by this harness.
+      if (args[1] !== -2n && args[0] >= BigInt(ROOM) && args[0] < 0xffffffffn) args[0] = BigInt(ROOM - 1);
+      const [i, v] = args;
+      if (i < 0n) outcomes.add("negative");
+      else if (i < n) outcomes.add(v === -2n ? "clear" : "replace");
+      else if (v === -2n) outcomes.add("skip");
+      else if (i >= 0xffffffffn) outcomes.add("overflow");
+      else outcomes.add(i === n ? "append" : "gap");
+    }
     if (name === "check_push_function") {
       const [{checking_count: i, checking}] = model, length = BigInt(checking.length);
       if (0n <= i && i <= length) outcomes.add(i === length ? "append" : i ? "later" : "first");
@@ -2375,6 +2396,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "cc_emit_simple_while_leaf") {
     assert.deepEqual(outcomes, new Set(["negative symbol", "symbol", "negative type", "type", -1n, -(1n << 63n), 0n]));
     assert(counts.returns > 6000 && counts.faults > 2000);
+  }
+  if (name === "check_nonnegative_set") {
+    assert.deepEqual(outcomes, new Set(["negative", "clear", "replace", "skip", "overflow", "append", "gap"]));
+    assert(counts.returns > 6000 && counts.faults > 1000);
   }
   if (name === "check_push_function") {
     assert.deepEqual(outcomes, new Set(["append", "first", "later"]));

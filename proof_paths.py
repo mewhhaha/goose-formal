@@ -1629,10 +1629,14 @@ def pushes_after_edits(capture):
                 and len(set(capture.keyed).difference(root["pushes"])) > 1)
 
 
+def prints(capture):
+    return bool(capture.projected and capture.writer and capture.known)
+
+
 def writes_record(capture):
     """An update of single fields and existing rows of one record, without loops or pushes."""
     root = capture.evidence["functions"][0]
-    return bool(capture.projected
+    return prints(capture) or bool(capture.projected
                 and (capture.receiver is not None if capture.results else capture.keyed is not None)
                 and not root.get("idle_loops") and not root.get("pushes") and not capture.emission) or (
                     edits_table(capture) or stepwise(capture))
@@ -1971,6 +1975,8 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
         compiled = book.invoke("Semantics_3a_put", (natural(capture.revision), rows, book.invoke("Semantics_3a_blank", ())))
     elif blocks is not None:
         compiled = blocks.value
+    elif prints(capture):
+        compiled = book.invoke("Wasm_3a_print__run", (code, locals_, modulus, natural(capture.writer["position"])))
     elif reporter is None:
         # A function with a result can also return its updated record.
         runner = ("Wasm_3a_run__built" if capture.built else

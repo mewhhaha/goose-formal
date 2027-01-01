@@ -1,0 +1,10 @@
+[
+  {
+    "function": "life_summary_reserve",
+    "requires": ["&&",
+      ["<", ["+", 1, ["field", "l", "summary_slot_count"]], 1073741824],
+      ["&&",
+        ["<", ["len", ["field", "l", "summary_slots"]], 4294967296],
+        ["<=", ["field", "l", "summary_slot_count"], ["len", ["field", "l", "summary_slots"]]]]]
+  }
+]

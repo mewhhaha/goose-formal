@@ -275,6 +275,8 @@ class Rounds(Text):
     seeing = frozenset()
     # Local work lists use the frame and pool operations of W.listing.
     listed = False
+    # Keep the byte writer's call rule when the query loop exits.
+    printing = False
     # The names of the pieces that no step changes, one for each in the whole proof, or None without such names.
     # The kernel runs two programs that are the same but for the names in them.
     pieces = None
@@ -315,6 +317,9 @@ class Rounds(Text):
             code, flow, m, budget = map(self.show, (code, flow, m, budget))
             if self.listed:
                 return f"W.listed_within({code}, {flow}, {m}, {budget})"
+            if self.printing:
+                return (f"W.dispatch_by(~W.field_block,~W.advance_step,~W.round_start,~W.print_call,"
+                        f"{code},{flow},{m},10n,10n,{budget})")
             if self.stepped:
                 step = "held_seeing" if term.name in self.seeing else "held_ordinary"
                 return f"W.drive(~W.{step},~W.round_start,{code},{flow},{m},10n,10n,{budget})"
@@ -3588,7 +3593,7 @@ class Plan:
         self.guarded_scan = False
         # Whether the loops of a writer have values of their own.
         self.several = self.one_call_loop = False
-        self.filling = self.nested_fill = False
+        self.filling = self.nested_fill = self.rebuilding = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
         # The programs of writers that a proof has variables for.
@@ -3804,9 +3809,13 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
             first = None
         else:
             helper = None
-            if (plan.filling and first and whole[0].name == "Wasm_3a_run__looped"
-                    and whole[0].args[-2].name == ".Wasm_3a_Trip"):
-                search, helper, proof = first_budget(plan, name, params, whole[0], first, lemmas)
+            if (plan.filling and whole[0].name == "Wasm_3a_run__looped" and whole[0].args[-2].name == ".Wasm_3a_Trip"):
+                if first:
+                    search, helper, proof = first_budget(plan, name, params, whole[0], first, lemmas)
+                elif plan.rebuilding and plan.long and not reached and whole[1] == source:
+                    guarded = sizing_after_test(name, params, whole[0].args[-2], right)
+                    if guarded:
+                        search, helper, proof = first_budget(plan, name, params, whole[0], None, lemmas, guarded)
             # The first machine state includes every continuation of
             # the repeated call. Check it independently of the loops.
             entry = left if search.text.share_bound and whole[0].name == "Wasm_3a_run__looped" and not first else None
@@ -4173,27 +4182,55 @@ class Sized:
                     *(show(abstract[p] if abstract is not None else p) for p in programs))
 
 
-def first_budget(plan, name, params, machine, first, lemmas):
+def sizing_after_test(name, params, trip, right):
+    """Match the first loop in the rebuild arm of a reserve test.
+
+    The return arm does no work. Keep the sizing loop's trip count
+    symbolic through the branch, retaining the scan and probe budgets.
+    Use the loop order of opened() for the source side of the proof.
+    """
+    if right.name != "Semantics_3a_choose" or right.args[2].name != "Semantics_3a_seq":
+        return None
+    first = {t for t in terms(right.args[2].args[0]) if t.name == "Goose_3a_descend"}
+    if len(first) != 1:
+        return None
+    program, = first
+    if program.args[0] != trip.args[0]:
+        return None
+    loops = {}
+    close_loops(right, loops)
+    if program not in loops:
+        return None
+    sized = Term(program.name, (var("turns"), *program.args[1:]))
+    show = Rounds({}, "", "").show
+    answer = call(name + "_reached_end0", *(show(sized if t == program else t) for t in loops), *params)
+    return replace(right, program, sized), answer
+
+
+def first_budget(plan, name, params, machine, first, lemmas, guarded=None):
     """Reach a sizing loop without executing its first round.
 
     Its count can be a large constant. Keep the budget of this loop
     symbolic while matching the induction hypothesis, then instantiate
     the resulting lemma at the actual limit, leaving later limits alone.
     """
-    lemma, args = first
     trip = machine.args[-2]
     bound = var("turns")
     changed = Term(trip.name, (bound, *trip.args[1:]))
     start = Term(machine.name, (*machine.args[:-2], changed, machine.args[-1]))
-    end = substitute(lemma.sides[1], {"n": bound, **dict(zip(lemma.params, args))})
     show = Rounds({}, "", "").show
     params_ = {**params, "turns": "Nat"}
     search = Loop(plan, params_, name + "_entry", "S.Value", lemmas)
-    lemma.sized = Sized(lemma, args)
-    entered, finish = plan.normal(start), plan.normal(end)
-    right = lemma.sized.right(bound)
-    search.text.names.update(zip(args, lemma.sized.arguments()))
-    search.text.names[finish] = right
+    entered = plan.normal(start)
+    if guarded is None:
+        lemma, args = first
+        lemma.sized = Sized(lemma, args)
+        finish = plan.normal(substitute(lemma.sides[1], {"n": bound, **dict(zip(lemma.params, args))}))
+        right = lemma.sized.right(bound)
+        search.text.names.update(zip(args, lemma.sized.arguments()))
+        search.text.names[finish] = right
+    else:
+        finish, right = guarded
     proof = search.prove(entered, finish)
     if search.failed:
         raise search.failed
@@ -5158,6 +5195,8 @@ def placed_values(cells:List<&2,S.Cell>, +i:Nat, +xs:List<&2,List<&2,Nat>>, +c:N
       placed_values(t,i,S.replaced(xs,i,c,x),1n+c)
     case S.PowerCell{n} <> t:
       placed_values(t,i,S.replaced(xs,i,c,Z.weight(n)),1n+c)
+    case S.NegativePower{n} <> t:
+      placed_values(t,i,S.replaced(xs,i,c,B.boundary(True{},n)),1n+c)
     case S.Ones{+n} <> +t:
       %saved_ones(xs,i,c,n) :
         {W.placed_numbers(S.materialize(t),i,S.replaced(xs,i,c,Z.mask(n)),1n+c)
@@ -6041,8 +6080,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.one_call_loop = len(loops) == 1 and "callee" in loops[0]
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
+    plan.rebuilding = plan.nested_fill and "W.Rebuilding{" in target_text
     Rounds.inline, Rounds.share_bound = (), False
     Rounds.listed = any("work_list" in fn for fn in capture.evidence["functions"])
+    Rounds.printing = bool(capture.writer and capture.known and not capture.emission)
     Rounds.stepped, Rounds.pieces, Rounds.whole, Rounds.more = bool(capture.emission), None, False, {}
     Rounds.apart = None
     Rounds.saved = None
@@ -6192,7 +6233,13 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.shared_edits = (not (plan.narrow or plan.several or plan.filling or callee)
                          and (bool(contracts and contracts.calls) and copies_flags(capture)
                               or not plan.long and book.replacing))
-    repeated = repeated or plan.shared_edits
+    # Independent scans of different fields reuse the same input record
+    # and continuation in the source, entry and machine obligations.
+    row_scans = [loop["limit"] for loop in loops
+                 if loop.get("limit", [])[:1] == ["rows"] and not loop.get("loops")]
+    repeated = repeated or plan.shared_edits or (
+        not (callee or capture.emission or plan.narrow or plan.filling)
+        and any(limit != row_scans[0] for limit in row_scans[1:]))
     ranked = plan.narrow and "Semantics_3a_layout" in book.opaque
     if ranked or plan.comparison_width:
         # Layout guards and nested comparisons repeat closed expression trees.
@@ -6360,6 +6407,9 @@ import ./Capture.bend as C
     limits = machine_limits(capture, target["loops"])
     if capture.emission:
         machine = procedure(capture, target, started, limits)
+    elif capture.writer and capture.known:
+        machine = Term("Wasm_3a_print__looped", (
+            Term("Target_3a_code"), started, var("m"), Term("#", (capture.writer["position"],)), *limits))
     else:
         if callee:
             runner = "Wasm_3a_looped__calling"

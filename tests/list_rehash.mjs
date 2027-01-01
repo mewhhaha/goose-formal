@@ -2,7 +2,11 @@
 // table is cleared. Check every byte outside the channel and frame.
 import assert from "node:assert/strict";
 
-export function listRehash(call, {memory, a, s, n, e}, wasm) {
+export const listRebuilds = new Set(["life_list_rehash", "life_summary_reserve"]);
+
+export function listRehash(name, call, {memory, a, s, n, e}, wasm) {
+  const summary = name === "life_summary_reserve";
+  const minimum = summary ? 2048 : 1024;
   assert(wasm.empty_channels && wasm.scratch_bytes === 56);
   const channel = n.value, frame = s.value;
   const edge = i => new DataView(memory.buffer).getUint32(e.value + 4 * i, true);
@@ -11,20 +15,25 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
   memory.grow(Math.max(0, Math.ceil(high / 65536) - memory.buffer.byteLength / 65536));
   const base = memory.grow(2) * 65536;
   const bytes = Buffer.from(memory.buffer);
-  const record = base + 13, header = record + 1264, rows = record + 8193, pool = rows + 85003;
-  let runs = 0, collisions = 0;
-  for (const old of [0, 1, 2, 31, 510, 511, 512, 1022, 1023, 1024, 1025]) {
+  const record = base + 13, header = record + (summary ? 844 : 1264);
+  const countAt = header + (summary ? 28 : 24), rows = record + 8193, pool = rows + 85003;
+  let runs = 0, spared = 0, collisions = 0;
+  const lengths = [0, 1, 2, 31, 510, 511, 512, 1022, 1023, 1024, 1025];
+  for (const old of lengths) {
     const cases = Array.from(new Set([0, old >> 1, old]), count => [count, count]);
     // The guard allows a stale count when every live row still fits.
     // These runs fill the final slot, with and without a vacant input.
-    if (old >= 1024) cases.push([0, 1024]);
+    if (!summary && old >= 1024) cases.push([0, 1024]);
+    // At 2 * (count + 1) the summary table grows. One row more
+    // must return without copying, clearing or reinserting any slot.
+    if (summary && old >= 1024) cases.push([511, 1024]);
     for (const [count, live] of cases) {
       bytes.fill(0xa7, base);
       bytes.fill(0, header, header + 24);
       bytes.writeUInt32LE(rows, header);
       bytes.writeUInt32LE(old, header + 4);
       bytes.writeUInt32LE(pool, header + 8);
-      bytes.writeBigInt64LE(BigInt(count), header + 24);
+      bytes.writeBigInt64LE(BigInt(count), countAt);
       bytes.fill(0, pool, pool + 16);
       bytes.writeUInt32LE(rows + old * 16, pool);
       bytes.writeUInt32LE(rows, pool + 8);
@@ -38,12 +47,23 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
       }
       const snapshot = Buffer.from(bytes.subarray(rows, rows + 16 * old));
       const expected = Buffer.from(bytes);
-      const size = 2 ** Math.max(10, Math.floor(Math.log2(2 * (count + 1))) + 1);
+      if (summary && old > 2 * (count + 1)) {
+        assert.equal(call(record), undefined);
+        assert.equal(memory.buffer, bytes.buffer);
+        assert.deepEqual([a.value, s.value, n.value], [0, frame, channel]);
+        assert(bytes.subarray(0, frame).equals(expected.subarray(0, frame)));
+        assert(bytes.subarray(frame + 56).equals(expected.subarray(frame + 56)));
+        spared++;
+        continue;
+      }
+      let size = minimum;
+      while (size <= 2 * (count + 1)) size *= 2;
+      assert(rows + 16 * size <= pool);
       expected.writeUInt32LE(size, header + 4);
       expected.writeUInt32LE(rows + 16 * size, pool);
       for (let p = rows; p < rows + 16 * size; p += 16) {
         expected.fill(255, p, p + 12);
-        expected.fill(0, p + 12, p + 16);
+        expected.fill(summary ? 255 : 0, p + 12, p + 16);
       }
       for (let i = 0; i < old; ++i) {
         const p = rows + 16 * i;
@@ -70,5 +90,6 @@ export function listRehash(call, {memory, a, s, n, e}, wasm) {
     }
   }
   assert(collisions > 0);
-  console.log("life_list_rehash matched", runs, "rebuilds with", collisions, "collisions");
+  if (summary) assert(spared > 0);
+  console.log(name, "matched", runs, "rebuilds,", collisions, "collisions and", spared, "early returns");
 }

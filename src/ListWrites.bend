@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bits.bend as B
 import ./ListLinks.bend as Edit
 import ./ListProbe.bend as P
@@ -42,7 +43,7 @@ def bumped(i: Nat) -> S.Value:
   S.calculate(S.Plus{},False{},S.Exact{},S.word(i),S.word(1n))
 
 def after(n: Nat, m: Nat, +v: S.Value, old: W.Rows(), c: Nat, i: Nat, r: List<&2,Nat>, j: S.Value) -> S.Value:
-  S.bind(j,+at => S.chain(S.update(three(S.member(v,57n),at,item(r)),v,57n),+next => scan(n,m,next,old,c,bumped(i))))
+  S.bind(j,+at => S.chain(S.update(three(S.member(v,Site.slots()),at,item(r)),v,Site.slots()),+next => scan(n,m,next,old,c,bumped(i))))
 
 def find(+n: Nat, +m: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +r: List<&2,Nat>, start: S.Value) -> S.Value:
   S.chain(start,+p => S.chain(P.loop(1n+S.rows(old),m,xs,old,c,i,r,p),+j => after(n,m,P.record(xs,c),old,c,i,r,j)))
@@ -65,5 +66,5 @@ def install(+n: Nat, +k: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +
     {S.chain(_,+p => after(n,m,v,old,c,i,r,p)) == result : S.Value}
   %Equal.sym(S.Value,three(S.table(xs),S.word(j),item(r)),S.table(ys),three_stored(xs,j,r,
     %Equal.sym(Nat,S.rows(xs),Z.weight(k),width) : W.Less(j,_) p)) :
-    {S.chain(S.update(_,v,57n),+next => scan(n,m,next,old,c,bumped(i))) == result : S.Value}
+    {S.chain(S.update(_,v,Site.slots()),+next => scan(n,m,next,old,c,bumped(i))) == result : S.Value}
   {==}

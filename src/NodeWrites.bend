@@ -24,6 +24,7 @@ def stored(+xs: List<&2,S.Cell>, +c: Nat, +v: Nat) ->
     case S.Scalar{x} <> t 0n: {==}
     case S.Ones{w} <> t 0n: {==}
     case S.PowerCell{w} <> t 0n: {==}
+    case S.NegativePower{w} <> t 0n: {==}
     case S.Scalar{+x} <> +t 1n++n:
       %stored(t,n,v) : {x <> S.set_cell(S.materialize(t),n,v) == x <> _ : List<&2,Nat>}
       {==}
@@ -32,6 +33,9 @@ def stored(+xs: List<&2,S.Cell>, +c: Nat, +v: Nat) ->
       {==}
     case S.PowerCell{+w} <> +t 1n++n:
       %stored(t,n,v) : {Z.weight(w) <> S.set_cell(S.materialize(t),n,v) == Z.weight(w) <> _ : List<&2,Nat>}
+      {==}
+    case S.NegativePower{+w} <> +t 1n++n:
+      %stored(t,n,v) : {B.boundary(True{},w) <> S.set_cell(S.materialize(t),n,v) == B.boundary(True{},w) <> _ : List<&2,Nat>}
       {==}
 
 # Lift a single checked column change to the whole appended table.

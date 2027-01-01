@@ -1,0 +1,13 @@
+[
+  {"function": "check_nonnegative_set", "requires":
+    ["if",
+      ["signed>=", "node", ["len", ["field", "c", "node_nonnegative"]]],
+      ["if", ["==", "proof", -2],
+        true,
+        ["&&",
+          ["add-safe", "node", 1],
+          ["&&",
+            ["signed>=", ["len", ["field", "c", "node_nonnegative"]], 0],
+            ["<=", ["i64.add", "node", 1], 4294967295]]]],
+      ["<", "node", ["len", ["field", "c", "node_nonnegative"]]]]}
+]

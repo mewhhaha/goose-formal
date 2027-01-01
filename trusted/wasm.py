@@ -2098,7 +2098,9 @@ def decode(ir, captured, source, indices, module):
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit
         # on each actual payload write and both final header values.
-        spare, lengths = writer_space(ir, functions)
+        rooms = {f["root"]: located[indices[f["root"]]][1]["known"]["room"] for f in functions
+                 if "known" in f and "writer" in f and indices.get(f["root"]) in located}
+        spare, lengths = writer_space(ir, functions, rooms=rooms)
         if lengths:
             if captured.projected:
                 # Name the inputs. They list the fields of all records first.

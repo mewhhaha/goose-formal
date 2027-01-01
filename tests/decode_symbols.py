@@ -3,7 +3,7 @@ import json
 import sys
 
 from changes import checked_rows, changed_steps, reject_ir, reject_wasm
-from closed_terms import ClosedBook
+from closed_terms import DifferenceBook
 from node_origins import source_literals
 from proof_terms import wrap
 from stack_scan import table
@@ -13,19 +13,6 @@ from step_entries import outcome
 I32 = (1 << 32) - 1
 MASK = (1 << 64) - 1
 CYCLE = object()
-
-
-class SymbolBook(ClosedBook):
-    """Cancel common successors in one step and evaluate the exported base case."""
-    def invoke(self, fn, args):
-        if fn == "Semantics_3a_difference":
-            # The bit patterns of two negative i64 numbers can both be near
-            # 2^64. Each successor pair reduces to the two predecessors.
-            width, x, y = args
-            a, b = self.number(x), self.number(y)
-            common = min(a, b)
-            args = width, a - common, b - common
-        return super().invoke(fn, args)
 
 
 def cases():
@@ -142,7 +129,7 @@ def check(folder):
     assert {"total", "satisfiable", "execution", "compiled"} <= receipt["checks"].keys()
     assert "partial" not in receipt
     check_source(folder)
-    examples(SymbolBook((folder / "Proof.bendtt").read_text()))
+    examples(DifferenceBook((folder / "Proof.bendtt").read_text()))
     # This equality connects the actual body to the one run by the loop
     # proof, with its low literal group behind the slice-length identity.
     reject_wasm(folder, receipt, CHANGES, goal="BACKEND.initial_code_same")

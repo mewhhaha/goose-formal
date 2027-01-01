@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bits.bend as B
 import ./Enlarge.bend as E
 import ./ListCapacity.bend as C
@@ -15,7 +16,7 @@ import ./Semantics.bend as S
 import ./Signed.bend as Z
 
 # Resizing the cleared table makes a nonempty power-of-two array
-# of the delayed LifeListSlot cells. The model checks both widths.
+# of the delayed slot cells. The model checks both widths.
 def fit(+m: Nat, +head: S.Cell, +tail: List<&2,S.Cell>, +clear: Q.Small(1n+m)) ->
   {S.fit_rows([],1n+m,head <> tail) == S.table(S.repeated_cells(1n+m,head <> tail)) : S.Value}:
   +size : Nat = 1n+m
@@ -31,14 +32,14 @@ def fit(+m: Nat, +head: S.Cell, +tail: List<&2,S.Cell>, +clear: Q.Small(1n+m)) -
   {==}
 
 def post(v: S.Value, old: S.Value) -> S.Value:
-  S.bind(S.bind(v,+p => S.bind(p,+r => S.member(r,57n))),+t => S.bind(S.update(t,old,57n),+out => out))
+  S.bind(S.bind(v,+p => S.bind(p,+r => S.member(r,Site.slots()))),+t => S.bind(S.update(t,old,Site.slots()),+out => out))
 
 def begin(+old: W.Rows(), +c: Nat, +v: S.Value, +size: S.Value, mask: S.Value) -> S.Value:
   S.chain(mask,+m =>
     post(M.loop0_1(1n+S.rows(old),v,P.record(old,c),size,size,S.table(old),m,S.word(0n)),v))
 
 def before(+old: W.Rows(), +c: Nat, +size: S.Value, grown: S.Value) -> S.Value:
-  S.chain(S.update(grown,P.record([],c),57n),+v =>
+  S.chain(S.update(grown,P.record([],c),Site.slots()),+v =>
     begin(old,c,v,size,S.calculate(S.Minus{},False{},S.Exact{},size,S.word(1n))))
 
 def allocated(+old: W.Rows(), +c: Nat, fill: List<&2,S.Cell>, +size: S.Value) -> S.Value:
@@ -108,6 +109,48 @@ def installed(+old: W.Rows(), +c: Nat, +k: Nat, +head: S.Cell, +tail: List<&2,S.
 
 def specialized(+old: W.Rows(), +c: Nat, +k: Nat, +w: Nat, end: {w == 31n : Nat},
                 +clear: Q.Small(Z.weight(k)), short: W.Less(Spare.live(old),1n+Z.weight(k)), old_size: Q.Small(S.rows(old))) ->
-  {allocated(old,c,[S.Ones{64n},S.Ones{1n+w},S.Scalar{0n}],S.word(Z.weight(k))) ==
-   P.record(Copy.rebuilt(k,old,[S.Ones{64n},S.Ones{1n+w},S.Scalar{0n}]),c) : S.Value}:
-  installed(old,c,k,S.Ones{64n},[S.Ones{1n+w},S.Scalar{0n}],V.sentinel(1n+w,V.signed(w,end)),clear,short,old_size)
+  {allocated(old,c,Site.first(w) <> Site.rest(w),S.word(Z.weight(k))) ==
+   P.record(Copy.rebuilt(k,old,Site.first(w) <> Site.rest(w)),c) : S.Value}:
+  installed(old,c,k,Site.first(w),Site.rest(w),V.sentinel(w,V.signed(w,end)),clear,short,old_size)
+
+# The same sizing, vacancy and insertion proof for each table layout.
+def Rebuilt(+old: W.Rows(), +c: Nat, size: S.Value, v: S.Value) -> Type:
+  &k:Nat -> {size == S.word(Z.weight(k)) : S.Value} & Q.Small(Z.weight(k)) & W.Less(Site.base(),1n+Z.weight(k)) &
+    W.Less(Z.twice(1n+c),Z.weight(k)) & W.Less(Spare.live(old),1n+Z.weight(k)) &
+    {v == P.record(Copy.rebuilt(k,old,V.cells()),c) : S.Value}
+
+def linked(+old: W.Rows(), +c: Nat, +n: Nat, +fill: List<&2,S.Cell>, +v: S.Value, +size: S.Value, +out: S.Value,
+           same: {v == dispatch(old,c,fill,size) : S.Value}, picked: {size == S.word(n) : S.Value},
+           ready: {allocated(old,c,fill,S.word(n)) == out : S.Value}) -> {v == out : S.Value}:
+  %Equal.sym(S.Value,v,dispatch(old,c,fill,size),same) : {_ == out : S.Value}
+  %Equal.sym(S.Value,size,S.word(n),picked) : {dispatch(old,c,fill,_) == out : S.Value}
+  ready
+
+def typed(+old: W.Rows(), +c: Nat, +k: Nat, +w: Nat, eq: {w == 31n : Nat},
+          cells: {Site.first(w) <> Site.rest(w) == V.cells() : List<&2,S.Cell>},
+          clear: Q.Small(Z.weight(k)), short: W.Less(Spare.live(old),1n+Z.weight(k)), old_size: Q.Small(S.rows(old))) ->
+  {allocated(old,c,V.cells(),S.word(Z.weight(k))) == P.record(Copy.rebuilt(k,old,V.cells()),c) : S.Value}:
+  %cells : {allocated(old,c,_,S.word(Z.weight(k))) == P.record(Copy.rebuilt(k,old,_),c) : S.Value}
+  specialized(old,c,k,w,eq,clear,short,old_size)
+
+def choose(+old: W.Rows(), +c: Nat, +size: S.Value, +v: S.Value,
+           same: {v == dispatch(old,c,V.cells(),size) : S.Value}, guard: C.Scope(Spare.live(old),c),
+           old_size: Q.Small(S.rows(old)),
+           +k: Nat, +picked: {size == S.word(Z.weight(k)) : S.Value}, +low: Q.Small(Z.weight(k)),
+           +floor: W.Less(Site.base(),1n+Z.weight(k)), +large: W.Less(Z.twice(1n+c),Z.weight(k))) -> Rebuilt(old,c,size,v):
+  +short = C.enough(Spare.live(old),c,Z.weight(k),guard,floor,large)
+  (k,picked,low,floor,large,short,
+    linked(old,c,Z.weight(k),V.cells(),v,size,P.record(Copy.rebuilt(k,old,V.cells()),c),same,picked,
+      typed(old,c,k,31n,{==},{==},low,short,old_size)))
+
+def finish(+old: W.Rows(), +c: Nat, +size: S.Value, +v: S.Value,
+           same: {v == dispatch(old,c,V.cells(),size) : S.Value}, guard: C.Scope(Spare.live(old),c),
+           old_size: Q.Small(S.rows(old)),
+           width: C.Sized(Site.base(),c,size)) -> Rebuilt(old,c,size,v):
+  (k,picked,low,floor,large) = width
+  choose(old,c,size,v,same,guard,old_size,k,picked,low,floor,large)
+
+def total(+old: W.Rows(), +c: Nat, +size: S.Value, +v: S.Value, rebuilt: Rebuilt(old,c,size,v)) ->
+  (&answer:S.Atom -> {v == S.Good{answer} : S.Value}):
+  (+k,picked,low,min,large,short,done) = rebuilt
+  (S.Field{Site.slots(),S.Table{Copy.rebuilt(k,old,V.cells())},S.Field{Site.count(),S.Word{c},S.EmptyRecord{}}},done)

@@ -2811,6 +2811,18 @@ def audit_output(capture, root):
     effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
                "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
+    # A separate number writer owns only its designated output. A
+    # read-only query may compute the word with a bounded table walk.
+    printing = bool(capture.get("known"))
+    if printing:
+        if (set(writer) & {"frames", "deferred", "turns"}
+                or any(f["params"] != [writer["id"], 5] or not f.get("writer")
+                       for f in capture["functions"][1:] if "known" in f)):
+            raise ValueError("expected a direct word writer beside the input records")
+        # A caller inherits traversal from a bounded argument query. The
+        # root may only forward limits to read-only callees (loop_limits).
+        if "loops" in root and (root.get("traversal") is not True or not query_loops(capture["functions"])):
+            raise ValueError("missing limits for a query before a number writer")
     # A frame for scratch bytes and a loop over a text have different limits.
     frames = any("scratch_blocks" in f.get("writer", {}) for f in capture["functions"])
     # Calls of a decimal writer are set aside, so none may need a frame beside it.
@@ -2824,8 +2836,8 @@ def audit_output(capture, root):
             or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, array["id"], 4, 0, 0)
             or tuple(array[k] for k in ("kind", "array_kind", "element", "size", "flags", "storage", "count"))
             != (5, 3, 6, 24, 0, 0, -1)
-            or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
-                            "writer", "projected"}):
+            or set(root) - ({"loops", "traversal"} if printing and "loops" in root else set()) - {
+                "root", "function", "source", "index", "params", "slots", "results", "reference", "writer", "projected"}):
         raise ValueError("invalid output buffer beside a record")
     # Reads after a write are only allowed for a function that counts over a text.
     turns = [f for f in projected_records(root)[0]["observed"] if f["ordinal"] == writer.get("turns", -1)]
@@ -4814,6 +4826,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif limits is not None:
             if signature.get("emission"):
                 runner = procedure_call(slots, m, signature, wasm, loop_arguments(wasm, limits))
+            elif signature.get("writer") and records and ANSWERS in params:
+                runner = (f"(Wasm_3a_print__looped +Target_3a_code +{slots} x{m} "
+                          f"{nat(signature['writer']['position'])} {' '.join(loop_arguments(wasm, limits))})")
             else:
                 answering = signature["results"] and signature.get("receiver") is not None
                 if listing and answering:
@@ -5019,7 +5034,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             limit = f"+{nat(10)}" if turns is None else f"+(Nat.add (Semantics_3a_count x{turns}) {nat(11)})"
             runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} {limit} "
                       "(Wasm_3a_allowance Target_3a_code)))")
-            if signature["writer"].get("frames"):
+            if ANSWERS in params:
+                runner = (f"(Wasm_3a_print__run +Target_3a_code +{slots} x{m} "
+                          f"{nat(signature['writer']['position'])})")
+            elif signature["writer"].get("frames"):
                 runner = (f"(Wasm_3a_observe (Wasm_3a_fixed__in +Target_3a_code {entry} x{m} "
                           "(Wasm_3a_reservation Target_3a_code)))")
             elif signature["writer"].get("deferred"):
