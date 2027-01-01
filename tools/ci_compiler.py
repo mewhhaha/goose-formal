@@ -22,7 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 GOOSE = ROOT.parent / "goose-to-wasm"
 BUILD = ROOT / "build"
 cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
-SHARDS = 12
+# A PR or a push has fast proof servers, so most of a small job would be its
+# setup. The nightly run needs more machines. Each part of the proofs has
+# this many parts of runtime checks.
+SHARDS, EXAMPLES = (3, 2) if os.environ.get("CI_JOBS") == "few" else (12, 1)
 
 # Coarse scheduling hints, never proof inputs. For longer jobs use the
 # per-function Bend timings, independent of receipt order. Most very
@@ -61,94 +64,78 @@ MEDIUM = {
 }
 IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256", "flags", "optimization",
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
-# Seconds of a runtime check whose changed bodies need new verdicts.
+# Seconds of a runtime check in a PR run whose proofs are new. The others take less than 10.
 RUNTIME_SECONDS = {
-    "ci_emit_type_decls": 240,
-    "life_summary_reserve": 420, "life_span_rehash": 420, "life_typed_rehash": 420,
-    "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
-    "lin_clear_empties": 210, "lin_release_scope_claims": 210, "check_logical_apply": 210,
-    "check_storage_type": 200, "check_push_function": 190, "opt_len_target_into": 190,
-    "check_name_literal": 190, "cc_emit_simple_while_leaf": 180,
-    "check_float_constant_tree": 180,
-    "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
-    "validation_c_nested_ref": 150,
-    "lex_float_integer": 180, "token_column": 180, "cc_export_c_type": 620, "cc_param": 220,
-    "source_spmd_find_file": 150,
-    "life_class_slot": 120,
-    "life_target_activation": 150,
-    "driver_daemon_sock": 90,
-    "life_prep_ev": 90,
-    "life_mod_map_get": 150,
-    "cg_normalize": 170, "cache_sp_bytes": 160, "cc_stage_kind": 160, "check_bottom": 160,
-    "life_fpw_field_ord": 160, "cg_hoist_array_types_disjoint": 150, "cc_relative_fields": 140,
-    "check_nonnegative_set": 140,
-    "opt_array_path_into": 140, "cc_variable_prefix_frame": 130, "cg_frame_owner": 130, "expansion_query": 130,
-    "cc_root_component_size": 120, "check_copy_roots": 120, "check_in_defer_body": 120,
-    "life_effect_recursive": 120, "node_extra_index": 120, "token_ident_key": 120, "cc_array_value_ref": 110,
-    "cg_wire_advance": 110, "check_literal_scalar": 110, "check_literal_tree": 110, "check_root_head": 110,
-    "format_token_location": 110, "life_isl_enc_cls_ord": 110, "opt_index_key_into": 110,
-    "validation_contains_binding": 110, "cg_result_types": 100, "cg_save": 100, "cg_set": 100, "life_find": 100,
-    "coro_path_pop": 90,
-    "cc_emit_local_field_store": 90, "cc_fixed": 90, "check_add_root": 90, "opt_collect_fact": 90,
-    "opt_add_bits": 90, "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "wchk_add_mdep": 90,
-    "cache_sip_round": 80, "cache_sp_i64": 80,
-    "cc_channels_address": 80, "cc_fixed_storage": 80, "cc_region_width": 80, "cc_split_match": 80,
-    "cg_decl_diverges": 80, "cg_tee": 80, "check_numeric_value_type": 80, "check_tail_contains": 80,
-    "life_assume_meta": 80, "life_isl_can_decode_root": 80, "model_top_const_eq": 80,
-    "opt_unwrap_wide_cast": 80, "validation_fresh_local": 80, "ws_specs_same_order": 80, "cc_cursor_symbol": 70,
-    "cc_match_bytes": 70, "cc_run_reference": 70, "cc_temporary_ref": 70, "cg_get": 70, "cg_replayable": 70,
-    "cg_snapshot_field": 70, "check_proven_nonnull": 70, "life_defer_target_mark": 70, "life_frame_for": 70,
-    "life_reached": 70, "model_may_same_type": 70, "opt_diverges": 70, "opt_has_nonneg": 70,
-    "opt_sym_const_ub": 70, "type_link": 70, "validation_array_type": 70, "validation_zero_layout": 70,
-    "wc_load": 70, "wc_store": 70, "cache_expect": 60, "cg_heap_type_has_ref_or_slice": 60,
-    "cg_may_contain_owner": 60, "cg_scalar_only_import": 60, "cg_sp_node_ptr": 60, "check_empty_tree": 60,
-    "check_need_active": 60, "check_obvious_void_body": 60, "check_place_root": 60, "check_valueless_tail": 60,
-    "driver_size": 60, "life_kill_matches_root": 60, "life_next_live": 60, "life_next_local_holder": 60,
-    "life_root_class": 60, "life_slice_slot_params": 60, "opt_add_len_eq_raw": 60, "opt_length_le": 60,
-    "type_index_sync": 60, "append_child": 50, "cache_get_u8": 50, "cache_parse_uint": 50, "cc_id": 50,
-    "cc_memo_set_bool": 50, "cc_needs_clone": 50, "cc_undef": 50, "cg_borrowed_sequence": 50,
-    "cg_call_sroa_return": 50, "cg_field_defaults": 50, "cg_heap_expr_has_call_or_mut": 50,
-    "cg_sp_call_newnode": 50, "cg_terminal": 50, "check_namespace_in": 50, "check_pattern_literal": 50,
-    "check_reference_kind": 50, "driver_link_flags": 50, "gp_grow_nodes": 50, "life_defer_target_hold_mark": 50,
-    "life_field_killed": 50, "life_fpw_hash_type": 50, "life_root_is_slot_container": 50,
-    "life_value_roots": 50, "lin_is_storage_place": 50, "lin_var_named": 50, "operation_array_operand": 50,
-    "operation_unsigned_leaf": 50, "opt_add_guard_raw": 50, "opt_add_nonneg": 50, "type_find": 50,
-    "type_has_field_defaults": 50, "wchk_op_bucket_key": 50, "ws_count": 50, "cc_alias_symbol": 40,
-    "cc_has_yield": 40, "cc_region_call": 40, "cc_self_relative_image": 40, "cc_type": 40, "cg_begin": 40,
-    "cg_control": 40, "cg_end": 40, "cg_frame_address": 40, "cg_fresh_aggregate_expr": 40,
-    "cg_heap_expr_mentions_global": 40, "cg_private_place": 40, "cg_record": 40, "cg_record_initializer": 40,
-    "cg_temp_node_pins": 40, "check_branch_array_literal": 40, "check_constant_wrap": 40,
-    "check_function_cutoff": 40, "check_init_binding": 40, "driver_opt_flag": 40, "gp_grow_cg_body_results": 40,
-    "gp_grow_cg_calls": 40, "gp_grow_cg_fixups": 40, "gp_grow_cg_scan_results": 40,
-    "gp_grow_opt_body_results": 40, "gp_grow_opt_fact_deltas": 40, "gp_grow_opt_i32": 40, "life_for_path": 40,
-    "life_has_bytes": 40, "life_next_holder": 40, "life_par_sr_set": 40, "life_par_ss_set": 40,
-    "life_set_has_nonstatic": 40, "life_storage_path": 40, "operation_field_operand": 40,
-    "opt_bound_proven": 40, "push_instantiation": 40, "ws_len": 40, "cc_const_scalar_elem": 30,
-    "cc_emit_indirect_wrap": 30, "cc_loop_path": 30, "cc_memo_prepare": 30, "cc_number": 30, "cc_ref_start": 30,
-    "cc_ref_temp": 30, "cc_region_argument": 30, "cc_relative_origin": 30, "cc_restore": 30, "cc_self_run": 30,
-    "cc_set": 30, "cc_u64": 30, "cc_zero_initializer": 30, "cg_index_effects": 30, "cg_mark_publications": 30,
-    "cg_memo_set": 30, "cg_memo_write": 30, "cg_named_prefix": 30, "cg_record_has_self": 30,
-    "cg_scan_patch": 30, "cg_sp_dropnode": 30, "check_list_push": 30, "driver_help": 30, "driver_number": 30,
-    "driver_set_color": 30, "driver_set_error_format": 30, "expansion_hide": 30, "gp_grow_cc_edges": 30,
-    "gp_grow_cc_names": 30, "gp_grow_cc_results": 30, "gp_grow_cg_reqs": 30, "gp_grow_cg_scan_patches": 30,
-    "gp_grow_cg_symbol_ids": 30, "gp_grow_check_scope_column": 30, "gp_grow_opt_u8": 30,
-    "gp_grow_parse_idents": 30, "gp_grow_parse_imports": 30, "gp_grow_tokens": 30, "gp_grow_u8": 30,
-    "life_alt_same": 30, "life_has_class_root": 30, "life_leaf_offered_in": 30, "life_par_sr_get": 30,
-    "life_push_future": 30, "life_set_kept": 30, "opt_has_defer": 30, "opt_key_unsigned_raw": 30,
-    "opt_mapped_symbol": 30, "opt_pool_path": 30, "parse_link": 30, "wa_add": 30, "ww": 30, "cache_get_u32": 20,
-    "cache_sp_u8": 20, "cc_function_result": 20, "cc_memo_set2": 20, "cg_close_constructor": 20,
-    "cg_const_divisor": 20, "cg_const_integer": 20, "cg_receiving": 20, "cg_restore_publications": 20,
-    "cg_scale_index": 20, "cg_scan_capture_edge": 20, "cg_scan_edge": 20, "cg_scan_node_flag": 20,
-    "cg_scan_print_root": 20, "cg_scan_region": 20, "cg_scan_symbol_flag": 20, "cg_vector_offset": 20,
-    "cg_ws_pack_hflags": 20, "cg_ws_push_unique_res": 20, "check_align": 20, "check_defer_pointee": 20,
-    "check_root_index": 20, "diag_append_did_you_mean": 20, "driver_error": 20, "driver_set_runner": 20,
-    "driver_set_target": 20, "float_bits": 20, "gp_barrier": 20, "gp_editor_tool": 20, "gp_grow_opt_proofs": 20,
-    "guide_usage": 20, "life_assume_hash": 20, "life_leaf_offered": 20, "life_named_result_push": 20,
-    "life_paged_get": 20, "life_par_set_wl_r2s": 20, "life_par_ss_get": 20, "opt_float_value": 20,
-    "opt_mul_safe": 20, "opt_sym_has_guard": 20, "set_node_float": 20, "set_token_float": 20,
-    "type_holds_linear": 20, "wa_const": 20, "wa_op": 20, "watch_chk_clear_syn_cache": 20,
-    "watch_chk_note_call": 20, "wb_f32": 20, "wb_f64": 20, "wb_i32": 20, "wb_i64": 20, "wb_signed_op": 20,
-    "wb_slice_s": 20, "wb_slice_u": 20, "ws_push_unique_i32": 20,
+    "cg_record_image": 400, "cg_byte_record": 300, "cc_flat_relative_image": 250, "life_summary_reserve": 160,
+    "node_extra_index": 130, "cg_heap_expr_mentions_sym": 110, "cc_export_c_type": 100,
+    "cc_flat_image_reference": 100, "check_add_root": 100, "validation_contains_binding": 100,
+    "cg_region_value": 90, "lin_clear_empties": 90, "lin_release_scope_claims": 90, "cg_mark_regions": 80,
+    "check_in_defer_body": 80, "life_effect_recursive": 80, "opt_has_len_min_raw": 80,
+    "validation_fresh_local": 80, "cc_relative_fields": 70, "cg_set_array_anchor": 70,
+    "format_token_location": 70, "life_holds": 70, "source_embed_literal": 70, "type_index_sync": 70,
+    "cc_bounded_relative_image": 60, "cc_compiler_parallel_used": 60, "cg_result_types": 60,
+    "check_copy_roots": 60, "check_float_literal_tree": 60, "check_flow_set_full": 60,
+    "check_logical_apply": 60, "check_root_head": 60, "check_valueless_tail": 60,
+    "life_cycle_destination": 60, "life_find": 60, "life_isl_can_decode_set": 60, "opt_length_le": 60,
+    "validation_c_nested_ref": 60, "cc_fixed": 50, "cc_frame_size": 50, "cc_relative_tail_struct": 50,
+    "cc_root_component_size": 50, "cc_tuple_channels": 50, "cc_variable_prefix_frame": 50,
+    "cg_region_cursor_slot": 50, "cg_region_publish_at": 50, "cg_sp_call_fix": 50, "cg_sp_call_newnode": 50,
+    "check_resolve_component": 50, "life_list_rehash": 50, "life_watch_can_decode_lsyms": 50,
+    "model_zero_is_value": 50, "cc_channel_target": 40, "cc_has_yield": 40, "cg_field_defaults": 40,
+    "cg_frame_tail_destination": 40, "cg_from_bytes_needs_check": 40, "cg_heap_type_can_grow": 40,
+    "cg_owner_read_capacity": 40, "cg_replayable": 40, "cg_snapshot_field": 40, "cg_sp_call_delete": 40,
+    "cg_sp_load64": 40, "check_nonnegative_set": 40, "check_obvious_void_body": 40, "check_tail_contains": 40,
+    "expansion_query": 40, "life_fpw_field_ord": 40, "life_has_generics": 40, "life_isl_cmp_fn": 40,
+    "life_reads_rehash": 40, "life_set_contents": 40, "model_top_const_eq": 40, "opt_add_len_eq_raw": 40,
+    "opt_diverges": 40, "type_find": 40, "cache_sp_bytes": 30, "cc_array_value_ref": 30,
+    "cc_emit_local_field_store": 30, "cc_emit_simple_while_leaf": 30, "cc_needs_clone": 30,
+    "cc_region_width": 30, "cc_self_relative_image": 30, "cc_stage_kind": 30, "cc_stage_leave": 30,
+    "cg_byte_record_bound": 30, "cg_capture_pair_slot": 30, "cg_frame_owner": 30,
+    "cg_hoist_array_types_disjoint": 30, "cg_hoist_find": 30, "cg_image_owner": 30,
+    "cg_index_simple_local": 30, "cg_message_bytes": 30, "cg_normalize": 30, "cg_record_prefix": 30,
+    "cg_sp_call_2": 30, "cg_sp_resolve_params": 30, "cg_sp_slot_addr": 30, "cg_temporary": 30,
+    "check_bottom": 30, "check_float_constant_tree": 30, "check_flow_set": 30, "check_has_format_hooks": 30,
+    "check_literal_scalar": 30, "check_literal_tree": 30, "check_names_storage": 30,
+    "check_pattern_literal": 30, "check_push_function": 30, "life_class_frame": 30, "life_isl_enc_root": 30,
+    "life_par_vis_mark": 30, "life_same_path": 30, "life_span_rehash": 30, "life_typed_rehash": 30,
+    "location_token": 30, "operation_reject_if": 30, "operation_unsigned_leaf": 30,
+    "operation_variant_arm": 30, "opt_collect_dep_val": 30, "opt_collect_fact": 30, "opt_collect_name": 30,
+    "opt_collect_name_owner": 30, "opt_len_target_into": 30, "parse_accept": 30, "parse_rewind": 30,
+    "push_instantiation": 30, "token_column": 30, "type_has_field_defaults": 30, "watch_chk_end_build": 30,
+    "watch_chk_save_replay_marks": 30, "wchk_note_op_fn": 30, "ws_fn_is_eligible": 30, "ws_life_clear": 30,
+    "ws_pack": 30, "cache_parse_uint": 20, "cc_alias_symbol": 20, "cc_const_scalar_elem": 20,
+    "cc_field_index": 20, "cc_fixed_storage": 20, "cc_has_capture": 20, "cc_helper_indirect": 20,
+    "cc_image_padding": 20, "cc_indirect": 20, "cc_is_packed": 20, "cc_map_value": 20, "cc_match_bytes": 20,
+    "cc_number": 20, "cc_param": 20, "cc_parse_helper_id": 20, "cc_region_call": 20, "cc_region_slot": 20,
+    "cc_relative_origin": 20, "cc_run_reference": 20, "cc_run_skip": 20, "cc_split_intern_local": 20,
+    "cc_transfer_width": 20, "cg_abort_helper": 20, "cg_allocator_body": 20, "cg_callback_expression": 20,
+    "cg_canonical_address": 20, "cg_close_constructor": 20, "cg_const_divisor": 20, "cg_decl_diverges": 20,
+    "cg_emit_in_span": 20, "cg_forward_span": 20, "cg_heap_expr_has_call_or_mut": 20,
+    "cg_heap_expr_mentions_global": 20, "cg_heap_type_has_ref_or_slice": 20, "cg_index_add_scaled": 20,
+    "cg_length_load": 20, "cg_mark_publications": 20, "cg_named_result": 20, "cg_prefix_mapping_body": 20,
+    "cg_publish_header": 20, "cg_push_parameter_use": 20, "cg_region_call": 20, "cg_resolve_location": 20,
+    "cg_resolve_pointer": 20, "cg_resolver_body": 20, "cg_sp_node_ptr": 20, "cg_sroa_has_padding": 20,
+    "cg_vector_memory": 20, "cg_watch_wasm_clear": 20, "cg_wire_advance": 20, "cg_ws_clear_pending": 20,
+    "cg_ws_push_ext_line": 20, "check_defer_pointee": 20, "check_effect_remove": 20,
+    "check_mark_literal_binding": 20, "check_name_literal": 20, "check_root_index": 20,
+    "check_set_assigned": 20, "check_set_narrowed": 20, "check_storage_type": 20, "coro_path_pop": 20,
+    "driver_size": 20, "gp_grow_cg_scan_results": 20, "lex_float_integer": 20, "life_assume_link_nc": 20,
+    "life_atom_hash": 20, "life_body_or_globals": 20, "life_bump_gval_cell": 20, "life_defer_target_mark": 20,
+    "life_depth_note": 20, "life_fpw_hash_type": 20, "life_isl_can_decode_root": 20,
+    "life_isl_enc_cls_ord": 20, "life_isl_watch_clear": 20, "life_mark_cell_read": 20,
+    "life_mark_root_read": 20, "life_nearest_recursive_slow": 20, "life_paged_set": 20,
+    "life_par_enc_root": 20, "life_par_sr_set": 20, "life_par_ss_set": 20, "life_push_future": 20,
+    "life_root_relation": 20, "life_set_refs": 20, "life_summary_base_hash": 20, "life_summary_insert": 20,
+    "life_summary_seen": 20, "life_target_activation": 20, "life_tf_holds": 20, "lin_set": 20,
+    "model_may_same_type": 20, "operation_return": 20, "opt_add_guard_raw": 20, "opt_array_path_into": 20,
+    "opt_index_key_into": 20, "opt_kill_field_only": 20, "opt_kill_mutable_arrays": 20,
+    "opt_kill_mutable_arrays_only": 20, "opt_kill_ref_indices": 20, "opt_mark_guard_pos": 20,
+    "opt_push_map": 20, "opt_push_node_map": 20, "opt_sym_const_ub": 20, "parse_find_ns_alias": 20,
+    "parse_next": 20, "parse_refresh": 20, "source_spmd_find_file": 20, "token_ident_key": 20,
+    "type_link": 20, "validation_checkfree": 20, "validation_zero_layout": 20, "wB_slice_repoint": 20,
+    "warn": 20, "watch_chk_clear_syn_cache": 20, "watch_chk_note_call": 20, "wchk_commit_guses": 20,
+    "wchk_set_fn_syms": 20, "wchk_set_replay_key": 20, "ws_apply_post_cg_flags": 20,
+    "ws_restore_pre_cg_flags": 20,
 }
 
 
@@ -158,23 +145,50 @@ def cost(name):
     return 6 if name in SLOW else 3 if name in MEDIUM else 1
 
 
+def spread(names, costs, count):
+    """Divide names into groups with about the same sum of each of their costs."""
+    share = {name: costs(name) for name in names}
+    loads = [(0, 0)] * count
+    owner = {}
+    for name in sorted(names, key=lambda name: max(share[name]), reverse=True):
+        after = [[load + part for load, part in zip(row, share[name])] for row in loads]
+        i = min(range(count), key=lambda i: (max(after[i]), sum(after[i])))
+        loads[i] = after[i]
+        owner[name] = i
+    return owner
+
+
 def partition(names):
     """Give each function one shard. CI uses the same shards for the runtime checks.
 
     They follow the proofs and look up their verdicts, so balance both costs.
     """
-    # The plan has about 20 runtime seconds per proof cost unit. Scaling
+    # The plan has about 7 runtime seconds per proof cost unit. Scaling
     # by the totals of each new plan moved hundreds of unchanged members
     # between shards when just one ordinary function was appended.
-    share = {name: (20 * cost(name), RUNTIME_SECONDS.get(name, 2)) for name in names}
-    loads = [[0, 0] for _ in range(SHARDS)]
-    owner = {}
-    for name in sorted(names, key=lambda name: max(share[name]), reverse=True):
-        after = [[load + part for load, part in zip(row, share[name])] for row in loads]
-        i = min(range(SHARDS), key=lambda i: (max(after[i]), sum(after[i])))
-        loads[i] = after[i]
-        owner[name] = i
-    return owner
+    return spread(names, lambda name: (7 * cost(name), runtime(name)), SHARDS)
+
+
+def runtime(name):
+    return RUNTIME_SECONDS.get(name, 4)
+
+
+def examples(names):
+    """Divide the runtime checks. Each part has functions of one part of the proofs."""
+    owner = partition(names)
+    parts = []
+    for i in range(SHARDS):
+        group = [name for name in names if owner[name] == i]
+        half = spread(group, lambda name: (runtime(name), 1), EXAMPLES)
+        parts.extend([name for name in group if half[name] == j] for j in range(EXAMPLES))
+    return parts
+
+
+def few(names):
+    """Divide the runtime checks of a small change, about ten minutes for each job."""
+    count = min(-(-sum(map(runtime, names)) // 2000), SHARDS * EXAMPLES)
+    owner = spread(names, lambda name: (runtime(name), 1), count)
+    return [[name for name in names if owner[name] == i] for i in range(count)]
 
 
 def plan():
@@ -389,11 +403,16 @@ def diagnose(shard):
     goosew, _, _, tree, source, _ = cli.compiler_inputs(GOOSE, 2, True)
     raw = cli.checked_ir(goosew, source, 2, True, modulecheck.SELFHOST_PAGES)[2]
     ir = json.loads(raw)
-    part = list(modulecheck.declarations(ir, tree))[int(shard.rpartition("-")[2]) - 1::SHARDS]
+    roots = list(modulecheck.declarations(ir, tree))
+    first = int(shard.rpartition("-")[2]) - 1
     files = [*map(Path, ir["sources"]), *sorted((ROOT / "trusted").glob("*.py")), ROOT / "tools/manifest.py"]
-    inputs = ["diagnoses", sys.version, digest(raw), [digest(path.read_bytes()) for path in files], part]
+    inputs = ["diagnoses", sys.version, digest(raw), [digest(path.read_bytes()) for path in files]]
+    found = []
     with ci_timing.phase("diagnoses"):
-        found = remembered(inputs, lambda: list(manifest.diagnose_all(ir, tree, part).items()))
+        # Always twelve parts, so that a PR finds those of the nightly run.
+        for i in range(first, 12, SHARDS):
+            part = roots[i::12]
+            found.extend(remembered([*inputs, part], lambda: list(manifest.diagnose_all(ir, tree, part).items())))
     return dict(ir_sha256=digest(raw), found=found)
 
 

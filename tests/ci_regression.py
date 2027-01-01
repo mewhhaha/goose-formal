@@ -12,7 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import check
-from tools import ci_compiler
+from tools import ci_affected, ci_compiler
 from trusted.contracts import unique_keys
 
 
@@ -35,7 +35,21 @@ INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", 
 
 
 def plan():
-    """Describe all work without configuring tools or executing any checks."""
+    """Describe the work of this run without configuring tools or executing any checks."""
+    jobs = full_plan()
+    chosen = ci_affected.selection()
+    if chosen is None:
+        return jobs
+    names = [name for shard in jobs.values() for name in shard["roots"]]
+    if not set(chosen["examples"]) <= set(names):
+        raise ValueError("selected an unknown compiler example")
+    result = {shard: jobs[shard] for shard in GROUPS if shard in chosen["regression"]}
+    requests = json.loads(check.COMPILER_PLAN.read_bytes(), object_pairs_hook=unique_keys)
+    selected = [r["function"] for r in requests if r["function"] in chosen["examples"]]
+    return {**result, **example_shards(ci_compiler.few(selected))}
+
+
+def full_plan():
     serial = (*check.STANDARD_CHECKS, *check.SELFHOST_CHECKS, check.final_checks)
     if Counter(fn for group in GROUPS.values() for fn in group) != Counter(serial):
         raise ValueError("regression groups do not match the serial suite")
@@ -51,12 +65,7 @@ def plan():
         raise ValueError("missing compiler example required by a regression check")
     # Use the partition of the proofs, whose verdicts these jobs look up.
     # Keep the original plan order in a shard.
-    owner = ci_compiler.partition(names)
-    for i in range(ci_compiler.SHARDS):
-        roots = [name for name in names if owner[name] == i]
-        work = [f"compiler_runtime:{name}" for name in roots]
-        work.extend(f"{case.__name__}:{name}" for name, case, *_ in check.COMPILER_CASES if name in roots)
-        result[f"regression-examples-{i + 1}"] = {"work": work, "roots": roots}
+    result.update(example_shards(ci_compiler.examples(names)))
 
     ids = [item for shard in result.values() for item in shard["work"]]
     roots = [name for shard in result.values() for name in shard["roots"]]
@@ -64,6 +73,15 @@ def plan():
         raise ValueError("incomplete compiler example partition")
     if len(set(ids)) != len(ids) or any(not shard["work"] for shard in result.values()):
         raise ValueError("duplicate work or empty regression shard")
+    return result
+
+
+def example_shards(parts):
+    result = {}
+    for i, roots in enumerate(parts, 1):
+        work = [f"compiler_runtime:{name}" for name in roots]
+        work.extend(f"{case.__name__}:{name}" for name, case, *_ in check.COMPILER_CASES if name in roots)
+        result[f"regression-examples-{i}"] = {"work": work, "roots": roots}
     return result
 
 
@@ -161,7 +179,7 @@ def run(shard, saved=None):
             done = []
             if pending:
                 folders, done = check.compiler_examples(work, pending,
-                                                        lambda name: ci_compiler.RUNTIME_SECONDS.get(name, 0))
+                                                        ci_compiler.runtime)
                 if list(folders) != pending:
                     raise ValueError("wrong fresh compiler examples")
                 result["identity"] = identity(folders)

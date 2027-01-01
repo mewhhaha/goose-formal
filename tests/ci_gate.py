@@ -218,8 +218,10 @@ class Scheduling(unittest.TestCase):
 
     def test_examples_follow_their_proofs(self):
         proofs, examples = ci_compiler.plan(), ci_gate.ci_regression.plan()
-        for i in range(1, ci_compiler.SHARDS + 1):
-            self.assertEqual(proofs[f"compiler-{i}"], examples[f"regression-examples-{i}"]["roots"])
+        count = ci_compiler.EXAMPLES
+        for i in range(ci_compiler.SHARDS):
+            parts = [examples[f"regression-examples-{i * count + j}"]["roots"] for j in range(1, count + 1)]
+            self.assertCountEqual(proofs[f"compiler-{i + 1}"], sum(parts, []))
 
     def simulate(self, parallel, *, failure=None, self_compile=True):
         run = ci_compiler.cli.run_compiler

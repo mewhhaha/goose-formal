@@ -311,7 +311,7 @@ class Gate:
                           dict(self.binding, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output)))
         try:
             if passed:
-                publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
+                publish(self.results, f"{shard}.", tar([(temp / "outgoing" / f"1-1-{shard}", "outgoing"), (output, "output")]))
                 (self.results / f"{shard}.failed.log").unlink(missing_ok=True)
                 self.here += 1
             else:
