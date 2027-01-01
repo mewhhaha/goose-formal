@@ -2488,6 +2488,8 @@
   {"function": "check_binding_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_binding_push.json"},
   {"function": "check_interval_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_interval_push.json"},
   {"function": "opt_add_bits", "module": "optimizer.goose", "proofs": "loops/carry-addition", "general": true},
+  {"function": "opt_mul_bits", "module": "optimizer.goose", "proofs": "loops/shift-and-add", "general": true},
+  {"function": "opt_isqrt_lt", "module": "optimizer.goose", "proofs": "loops/strict-square-root", "general": true},
   {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
   {"function": "check_push_function", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_function.json"},
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},

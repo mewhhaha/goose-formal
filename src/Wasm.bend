@@ -2519,20 +2519,23 @@ def pages(ls: Locals) -> Bool:
 def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
   Fork{pages(shared(ls)), Run{ls, Push{x, s}, state}, Trap{}}
 
+# Retain a possible packed pointer until a numeric consumer needs the
+# actual shifted word. Wasm uses only the low six bits of the count.
+def shifted_value(x: Nat, n: Nat) -> Nat:
+  B.low(64n,B.shift(B.low(6n,n),x))
+
 # Inspect the operand before the count. Integer counts may be symbolic.
 # Packed lengths use the high 32 bits and require that exact shift.
 def shl64(value: Slot, count: Nat) -> Slot:
   match value count:
     case Long{x} n: Shifted64{x,n}
+    # A second shift consumes the first truncated word. Each count is
+    # masked separately, so a sequence can discard all 64 bits.
+    case Shifted64{x,k} n: Shifted64{shifted_value(x,k),n}
     case Limit{True{},0n} n: Long{B.boundary(True{},B.low(6n,n))}
     case Extended{x} 32n: Raised{32n,x}
     case Extended{x} n: Shifted64{x,n}
     case _ _: Unknown{}
-
-# Retain a possible packed pointer until a numeric consumer needs the
-# actual shifted word. Wasm uses only the low six bits of the count.
-def shifted_value(x: Nat, n: Nat) -> Nat:
-  B.low(64n,B.shift(B.low(6n,n),x))
 
 # A pointer may only be packed with a length shifted into the upper half.
 # Defer this check until the other operand is known to be a pointer.
