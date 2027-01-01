@@ -334,7 +334,7 @@ jobs:
           pattern: ${{ github.run_id }}-${{ github.run_attempt }}-compiler-*
           path: ${{ runner.temp }}/incoming
           digest-mismatch: error
-      - name: Verify the assembled module, self-build, five programs, full replay and coverage
+      - name: Verify the assembled module, self-build, five programs and coverage, and at night the full replay
         env:
           CI_SHARD_OUTPUTS: ${{ toJSON(needs.compiler_parts.outputs) }}
         run: python3 tools/ci_timing.py compiler-gate python3 tools/ci_gate.py check compiler

@@ -4723,15 +4723,9 @@ def arithmetic_checks(work):
 
 
 def frontend_suite(work):
-    module_checks(work)
-    gate_checks(work)
-    frontend_checks(work)
-    import_checks(work)
-    lexer_checks(work)
-    binding_checks(work)
-    run("python3", ROOT / "tests/bodies.py")
-    cast_checks(work)
-    tree_checks(work)
+    import bodies
+    overlapping(work, [(fn, work) for fn in (module_checks, gate_checks, frontend_checks, import_checks, lexer_checks,
+                                             binding_checks, cast_checks, tree_checks)] + [(bodies.main,)])
 
 
 def library_checks(work):
@@ -4765,88 +4759,90 @@ def library_checks(work):
 
 
 def writer_checks(work):
-    writers(work)
     import after_walk
-    after_walk.fixture(GOOSEW)
     import text_literals
-    text_literals.fixture(GOOSEW)
     import number_list
-    number_list.fixture(GOOSEW)
     import array_push
-    array_push.fixture(GOOSEW)
     import cached_search
-    cached_search.check(GOOSEW)
     import procedures
-    procedures.sources(GOOSEW)
-    procedures.bodies()
     import procedure_attacks
-    procedure_attacks.verify()
     import record_writers
-    record_writers.check()
     import procedure_sources
-    procedure_sources.check(GOOSEW)
     import step_sources
-    step_sources.check(GOOSEW)
     import scalar_outputs
-    scalar_outputs.models(GOOSEW)
     import entry_conditions
-    entry_conditions.check(GOOSEW)
     import module_variables
-    module_variables.check(GOOSEW)
     import slice_names
-    slice_names.check(GOOSEW)
     import emission_stack
-    emission_stack.verify()
     import record_output
-    record_output.shapes(GOOSEW)
     import resolve_component
-    resolve_component.fixture(GOOSEW)
     import nested_calls
-    nested_calls.fixture(GOOSEW)
     import nested_entry
-    nested_entry.fixture()
     import nested_scans
-    nested_scans.fixture(GOOSEW)
     import each_condition
-    each_condition.verify()
     import loop_sources
-    loop_sources.verify(GOOSEW)
     import partial_proofs
-    partial_proofs.check(work)
     import reported
-    reported.check(work / "reported", GOOSEW)
     import loop_limits
-    loop_limits.fixture(GOOSEW)
     import known_calls
-    known_calls.check(work)
     import loop_attacks
-    loop_attacks.verify()
     import loop_calls
-    loop_calls.verify(GOOSEW)
     import local_lists
-    local_lists.fixture(GOOSEW)
     import fixed_rows
-    fixed_rows.fixture(GOOSEW)
     import word_loops
-    word_loops.readers(GOOSEW)
     import daemon_sock
-    daemon_sock.readers(GOOSEW)
     import prep_event
-    prep_event.readers(GOOSEW)
-    checked_casts(work)
     import list_links
-    list_links.fixture(work)
-    bounded_writers(work)
-    composed_writers(work)
-    bounded_counters(work)
-    changed_writes(work)
     import byte_cursor
-    byte_cursor.tail_calls(GOOSEW, work)
-    record_calls(work)
-    shared_records(work)
-    record_updates(work)
-    growth_laws(work)
-    division_laws(work)
+    overlapping(work, [
+        (writers, work),
+        (after_walk.fixture, GOOSEW),
+        (text_literals.fixture, GOOSEW),
+        (number_list.fixture, GOOSEW),
+        (array_push.fixture, GOOSEW),
+        (cached_search.check, GOOSEW),
+        (procedures.sources, GOOSEW),
+        (procedures.bodies,),
+        (procedure_attacks.verify,),
+        (record_writers.check,),
+        (procedure_sources.check, GOOSEW),
+        (step_sources.check, GOOSEW),
+        (scalar_outputs.models, GOOSEW),
+        (entry_conditions.check, GOOSEW),
+        (module_variables.check, GOOSEW),
+        (slice_names.check, GOOSEW),
+        (emission_stack.verify,),
+        (record_output.shapes, GOOSEW),
+        (resolve_component.fixture, GOOSEW),
+        (nested_calls.fixture, GOOSEW),
+        (nested_entry.fixture,),
+        (nested_scans.fixture, GOOSEW),
+        (each_condition.verify,),
+        (loop_sources.verify, GOOSEW),
+        (partial_proofs.check, work),
+        (reported.check, work / "reported", GOOSEW),
+        (loop_limits.fixture, GOOSEW),
+        (known_calls.check, work),
+        (loop_attacks.verify,),
+        (loop_calls.verify, GOOSEW),
+        (local_lists.fixture, GOOSEW),
+        (fixed_rows.fixture, GOOSEW),
+        (word_loops.readers, GOOSEW),
+        (daemon_sock.readers, GOOSEW),
+        (prep_event.readers, GOOSEW),
+        (checked_casts, work),
+        (list_links.fixture, work),
+        (bounded_writers, work),
+        (composed_writers, work),
+        (bounded_counters, work),
+        (changed_writes, work),
+        (byte_cursor.tail_calls, GOOSEW, work),
+        (record_calls, work),
+        (shared_records, work),
+        (record_updates, work),
+        (growth_laws, work),
+        (division_laws, work),
+    ])
 
 
 def row_push(work):

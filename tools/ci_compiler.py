@@ -337,7 +337,9 @@ def check(parts):
     negatives = subprocess.Popen(["python3", "tools/ci_timing.py", "compiler-negatives",
                                   "python3", "tests/compiler.py", report])
     try:
-        replay(report, path, index, requests, snapshots, source, folder)
+        # Only the nightly run also does all of this a second time.
+        if not os.environ.get("CI_FAST"):
+            replay(report, path, index, requests, snapshots, source, folder)
         if negatives.wait():
             raise ValueError("the checks with changed reports failed")
     finally:

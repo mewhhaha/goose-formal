@@ -213,8 +213,9 @@ def check(path):
         fn, *args = job
         fn(*args)
 
-    # Two at once leave room for the replay that CI runs beside them.
-    for _ in workers.settled(workers.ordered(workers.attempt(run, AssertionError), checks, 2), AssertionError):
+    # The replay that the nightly run does beside them needs room for itself.
+    jobs = 4 if os.environ.get("CI_FAST") else 2
+    for _ in workers.settled(workers.ordered(workers.attempt(run, AssertionError), checks, jobs), AssertionError):
         pass
     print("Rejected a missing nested writer and a compiler emitting local.set for local.get.")
 
