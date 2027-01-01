@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import ci_regression
-from tools import ci_compiler, ci_incremental, ci_members
+from tools import ci_affected, ci_compiler, ci_incremental, ci_members
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -25,12 +25,51 @@ COMMANDS = {
 }
 
 
+# Jobs of a PR or a push that do several shards, one after the other. Alone,
+# much of their time would be the setup, and each would wait for a runner.
+JOBS = {
+    "regression-core": ["regression-core"],
+    "regression-library": ["regression-library", "regression-rows"],
+    "regression-frontend": ["regression-frontend"],
+    "regression-partial": ["regression-agreed-1", "regression-agreed-2", "regression-agreed-3", "regression-arithmetic"],
+    "regression-machine": [MACHINE, INTERFACES],
+}
+
+
 def assignments(lane):
+    chosen = ci_affected.selection()
     if lane == "compiler":
-        return ci_compiler.plan()
+        return ci_compiler.plan() if chosen is None or chosen["compiler"] else {}
     if lane == "regression":
-        return {**ci_regression.plan(), **COMMANDS}
+        commands = {name: work for name, work in COMMANDS.items() if chosen is None or name in chosen["regression"]}
+        jobs = {**ci_regression.plan(), **commands}
+        if chosen and not set(chosen["regression"]) <= set(jobs):
+            raise ValueError("selected an unknown regression shard")
+        return jobs
     raise ValueError("unknown proof lane")
+
+
+def jobs(lane):
+    """The shards that each job of this run does."""
+    shards = list(assignments(lane))
+    if lane == "compiler" or os.environ.get("CI_JOBS") != "few":
+        return {name: [name] for name in shards}
+    fixed = {name: [shard for shard in group if shard in shards] for name, group in JOBS.items()}
+    result = {name: group for name, group in fixed.items() if group}
+    result.update((name, [name]) for name in shards if name.startswith(EXAMPLES))
+    if sorted(shard for group in result.values() for shard in group) != sorted(shards):
+        raise ValueError("a shard has no job or several")
+    return result
+
+
+def roots(lane, shard):
+    """Where the checks of a shard start, for tools/ci_affected.py."""
+    if lane == "compiler":
+        return [dict()] # Only the final job runs files of tests/.
+    checks = ci_affected.plan()
+    if shard.startswith(EXAMPLES):
+        return [checks[ci_affected.EXAMPLE + name] for name in assignments(lane)[shard]["roots"]]
+    return [checks[shard]]
 
 
 def prefix():
@@ -107,6 +146,8 @@ def run(lane, shard, folder):
 
 def collect(lane, directory, pins):
     jobs = assignments(lane)
+    # A shard without a job in this run has an empty output.
+    pins = {name: pin for name, pin in pins.items() if pin}
     expected = {prefix() + name for name in jobs}
     if (set(os.listdir(directory)) != expected
             or set(pins) != {name.replace("-", "_") for name in jobs}):
@@ -129,9 +170,12 @@ def collect(lane, directory, pins):
 
 def regression(parts):
     for shard, names in COMMANDS.items():
-        if parts.pop(shard)[0] != names:
+        if shard in assignments("regression") and parts.pop(shard)[0] != names:
             raise ValueError(f"missing checks of {shard}")
     common = ci_regression.validate([value for value, _ in parts.values()])
+    if common is None:
+        print("Verified the selected tests. None of them uses an ordinary compiler example.")
+        return
     # Rebuild this profile separately. The hosted compiler uses a different
     # maximum memory and region profile and cannot supply these receipts.
     cli = ci_compiler.cli
@@ -153,16 +197,38 @@ def main(args):
     if not __debug__:
         raise RuntimeError("Python assertions are disabled")
     if args == ["plan"]:
-        output("compiler", json.dumps(list(assignments("compiler"))))
+        output("compiler", json.dumps(list(jobs("compiler"))))
         # The runtime checks of the compiler's functions wait for the proofs.
-        names = list(assignments("regression"))
+        names = list(jobs("regression"))
         output("regression", json.dumps([name for name in names if not name.startswith(EXAMPLES)]))
         output("examples", json.dumps([name for name in names if name.startswith(EXAMPLES)]))
+        return
+    if args[0] == "verdicts":
+        # An example job looks up the proofs of its own functions.
+        number = int(args[1].rpartition("-")[2]) - 1
+        owners = "*" if ci_affected.selection() else str(number // ci_compiler.EXAMPLES + 1)
+        output("verdicts", "{memo,shared}-compiler-" + owners)
+        return
+    if args[0] == "covered":
+        # If the base did the same shard, its results are all this job needs.
+        shard = args[1]
+        folder = Path(os.environ["RUNNER_TEMP"]) / "base-shard" / (os.environ["CI_BASE_PREFIX"] + shard)
+        try:
+            old = json.loads((folder / "result.json").read_bytes())["binding"]["assignment"]
+        except FileNotFoundError:
+            return # A base from before these folders. The verdicts still help.
+        if old == json.loads(json.dumps(assignments("compiler" if shard.startswith("compiler-") else "regression")[shard])):
+            with open(os.environ["GITHUB_ENV"], "a") as stream:
+                print("CI_MEMO_REUSE=false", file=stream)
         return
     op, lane, *names = args
     if op == "run":
         name, = names
-        run(lane, name, Path(os.environ["RUNNER_TEMP"]) / "outgoing")
+        outgoing = Path(os.environ["RUNNER_TEMP"]) / "outgoing"
+        outgoing.mkdir()
+        for shard in jobs(lane)[name]:
+            with ci_affected.watch(roots(lane, shard)):
+                run(lane, shard, outgoing / (prefix() + shard))
     elif op == "check" and not names:
         pins = json.loads(os.environ["CI_SHARD_OUTPUTS"], object_pairs_hook=unique_keys)
         examples = json.loads(os.environ.get("CI_EXAMPLE_OUTPUTS", "{}"), object_pairs_hook=unique_keys)
@@ -170,7 +236,11 @@ def main(args):
             raise ValueError("duplicate shard outputs")
         pins.update(examples)
         parts = collect(lane, Path(os.environ["RUNNER_TEMP"]) / "incoming", pins)
-        {"regression": regression, "compiler": ci_compiler.check}[lane](parts)
+        if lane == "regression":
+            regression(parts)
+        else:
+            with ci_affected.watch([ci_affected.plan()["compiler"]]):
+                ci_compiler.check(parts)
     else:
         raise ValueError("unexpected gate operation")
 

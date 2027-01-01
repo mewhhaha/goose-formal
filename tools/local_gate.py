@@ -311,7 +311,7 @@ class Gate:
                           dict(self.binding, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output)))
         try:
             if passed:
-                publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
+                publish(self.results, f"{shard}.", tar([(temp / "outgoing" / f"1-1-{shard}", "outgoing"), (output, "output")]))
                 (self.results / f"{shard}.failed.log").unlink(missing_ok=True)
                 self.here += 1
             else:
@@ -508,7 +508,10 @@ def main():
         else:
             (args.cache / "store").mkdir(parents=True, exist_ok=True)
             (args.cache / "packs").mkdir(exist_ok=True)
-        gate = Gate(args, environment(), commit, tree)
+        env = environment()
+        if args.jobs > 1:
+            env["CI_WATCH"] = "false" # Several shards would mix up what they read.
+        gate = Gate(args, env, commit, tree)
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(number, gate.stop)
         try:

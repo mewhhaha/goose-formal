@@ -26,7 +26,8 @@ class Selection(unittest.TestCase):
 
     def test_only_complete_shards_can_avoid_the_large_verdict_download(self):
         plan = {"compiler-1": ["a", "b"], "compiler-2": ["c"]}
-        with patch.object(ci_compiler, "plan", return_value=plan):
+        with (patch.object(ci_compiler, "plan", return_value=plan),
+              patch.object(ci_compiler, "examples", return_value=list(plan.values()))):
             self.assertEqual(ci.whole_shards({"a", "c"}), ["compiler-2", "regression-examples-2"])
 
     def test_changed_leaf_invalidates_transitive_and_recursive_callers(self):
@@ -97,6 +98,29 @@ class Selection(unittest.TestCase):
                 ci.discover(dict(env, GITHUB_EVENT_NAME=event))
             find.assert_not_called()
 
+    def test_tests_and_documents_select_their_checks(self):
+        for path, expected in [("tests/after_walk.py", True), ("docs/contracts.md", True), ("README.md", True),
+                               ("tests/ci_gate.py", False), ("tests/ci_regression.py", False),
+                               ("examples/compiler.json", False), ("docs/compiler-migration.csv", False)]:
+            self.assertEqual(ci.test_input(path), expected)
+        env = dict(BASE="base", GITHUB_BASE_REF="main", GITHUB_EVENT_NAME="pull_request", GITHUB_REPOSITORY="owner/repo")
+        chosen = dict(compiler=False, regression=["regression-core"], examples=["a"])
+        nothing = dict(compiler=False, regression=[], examples=[])
+        for changed, source, expected in [
+                ([b"tests/one.py", b"README.md"], (8, 2), chosen), ([b"README.md"], (8, 2), nothing),
+                ([b"tests/one.py"], None, None), ([b"tests/one.py", b"proof_loops.py"], (8, 2), None),
+                ([b"tests/one.py", b"tests/ci_gate.py"], (8, 2), None)]:
+            with (self.subTest(changed=changed, source=source), tempfile.TemporaryDirectory() as work,
+                  patch.object(ci, "git", return_value=b"\0".join(changed) + b"\0"),
+                  patch.object(ci.ci_affected, "at"), patch.object(ci.ci_affected, "plan"),
+                  patch.object(ci.ci_affected, "select", return_value=chosen),
+                  patch.object(ci, "verified", return_value=source)):
+                output = Path(work) / "outputs"
+                output.touch()
+                ci.discover(dict(env, GITHUB_OUTPUT=str(output)))
+                found = output.read_text()
+                self.assertEqual(json.loads(found.partition("=")[2]) if found else None, expected)
+
 
 class Baseline(unittest.TestCase):
     def setUp(self):
@@ -122,7 +146,8 @@ class Baseline(unittest.TestCase):
             with (patch.object(ci, "git", side_effect=[b"examples/compiler.json\0", b"parent", b"tree"]),
                   patch.object(ci, "snapshot", side_effect=[dict(a=0, b=1, c=0), dict(a=0, b=2, c=0)]),
                   patch.object(ci, "baseline", return_value=(8, 2)),
-                  patch.object(ci_compiler, "plan", return_value={"compiler-1": ["a", "b"], "compiler-2": ["c"]})):
+                  patch.object(ci_compiler, "plan", return_value={"compiler-1": ["a", "b"], "compiler-2": ["c"]}),
+                  patch.object(ci_compiler, "examples", return_value=[["a", "b"], ["c"]])):
                 ci.discover(env)
             outputs = dict(row.split("=", 1) for row in (root / "outputs").read_text().splitlines())
             self.assertEqual(json.loads(outputs["same"]), ["c"])
@@ -156,8 +181,8 @@ class Baseline(unittest.TestCase):
                 CI_BASE_DOWNLOAD="failure", CI_BASE_PREFIX="7-1-", CI_UNCHANGED='["one"]', RUNNER_TEMP=work, BASE="base"):
             self.assertIsNone(ci.previous("compiler-1", "a" * 64))
             os.environ["CI_BASE_DOWNLOAD"] = "success"
-            target = Path(work) / "base-shard"
-            target.mkdir()
+            target = Path(work) / "base-shard/7-1-compiler-1"
+            target.mkdir(parents=True)
             binding = dict(attempt="7-1-", shard="compiler-1", tree="tree", toolchain="a" * 64,
                            plan=digest(b"plan"), assignment=["one"])
             with patch.object(ci, "git", side_effect=lambda op, *args: {"show": b"plan", "rev-parse": b"tree",

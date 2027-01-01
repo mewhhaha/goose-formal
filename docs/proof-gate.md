@@ -35,7 +35,10 @@ fails on drafts. A successful feedback job cannot authorize a merge.
 3. Check the latest attempt of that run. Require actual success for
    Readiness, all compiler, regression and example shards, Compiler,
    Regression and PR verification policy. Only draft feedback should be
-   skipped, along with the main-only **Already proven**. Missing, skipped, cancelled or failed proof jobs cannot count.
+   skipped, along with the main-only **Already proven**, and the jobs that
+   the policy log's `selection` leaves out after a change of [only tests or
+   documents](#a-change-of-only-tests-or-documents). Any other missing,
+   skipped, cancelled or failed proof job cannot count.
    Never substitute a job from another run or attempt. The only reuse
    inside a job is the checked base evidence and the identical tool
    verdicts described below.
@@ -47,8 +50,9 @@ fails on drafts. A successful feedback job cannot authorize a merge.
 
 ## Work and evidence
 
-The standard Ubuntu 24.04 jobs use four local proof workers each. A run has
-three waves, since at most 20 jobs run at once:
+The standard Ubuntu 24.04 jobs use four local proof workers each. At most 20
+jobs run at once, for all runs together. The nightly run has 38 jobs in three
+waves:
 
 1. Readiness checks the plan and publishes the tools. It takes no proof
    work, because every other job waits for it.
@@ -62,6 +66,13 @@ three waves, since at most 20 jobs run at once:
    of the planned functions. Each example shard has the functions of one
    compiler shard and can download its verdicts. If a function needs a
    fresh check and its verdict is missing, the example job proves it again.
+
+PRs and pushes prove with the fast servers, so most of a small job would be its
+setup, about a minute, and the wait for a free runner. They do the same work
+in 18 jobs (`CI_JOBS=few`): three compiler shards, two example shards for each
+of them, and five regression jobs that do several shards one after the other
+(`JOBS` in [ci_gate.py](../tools/ci_gate.py)). Every shard still publishes its
+own result, and the final jobs require all of them.
 
 For partial proofs, [ci_agreed.py](../tools/ci_agreed.py) uses scheduling
 hints to put callers of the same full proof together. Only the two partial
@@ -83,7 +94,7 @@ tests. Check whole-job wall time before accepting a scheduling change.
 One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
 It balances two rough costs, of the proofs and of the runtime checks, and
 assigns the most expensive functions first. A new function gets the lowest
-cost. The costs are only scheduling hints. After it adds many functions, a PR
+cost. The costs are only scheduling hints. They fit the jobs of a PR. After it adds many functions, a PR
 should read the times in the job logs (`case-ns`) and correct them.
 Both final jobs derive their expected assignments from the checked plan.
 
@@ -152,11 +163,39 @@ certification of unproved declarations or of an unreviewed workflow.
 ## Incremental checks on a ready PR
 
 Readiness compares the proposed merge to its exact base on main. The
-[selector](../tools/ci_incremental.py) accepts changes to example data
-and Markdown documentation. A change to proof search, the interpreter,
-tests, the verifier, the workflow, or any other shared input runs the
-whole suite. Pushes, local runs, manual runs and nightlies never use
-this selection.
+[selector](../tools/ci_incremental.py) accepts changes of only tests and
+Markdown documents, or of only example data and documents. A change to proof
+search, the interpreter, the verifier, the workflow, the files `tests/ci_*`,
+or any other shared input runs the whole suite. Pushes, local runs, manual
+runs and nightlies never use this selection.
+
+### A change of only tests or documents
+
+[ci_affected.py](../tools/ci_affected.py) finds the checks that can read a
+changed file, and only their jobs start. Most tests belong to a few functions,
+so such a change often needs one example job. It starts at the functions of
+`tests/check.py` that a check calls and follows imports, file names in the
+text and, inside `tests/check.py`, the functions that a function names. In
+`compiler_runtime` it follows only the branches that the planned function can
+take. Everything found in the old or the new tree counts as an input. A change
+of a document starts no proof job.
+
+This needs a successful run on the exact base, as below. Without one, everything
+runs. The selection is in the summary of Readiness, in the policy log and in
+the results of the jobs, whose final checks require exactly the selected work.
+
+Some files of `tests/` belong to no check of CI. A change of them starts no
+job. But a changed part of `tests/check.py` that the search finds for no check
+runs everything.
+
+A test could name a file in a way that the search misses. So each
+shard looks at which files of `tests/` were read while it ran, and fails if the
+search finds one of them for none of the shard's checks. Then write the file's
+name in full in the test that uses it. This comparison is per shard. It misses a
+file that the search finds only for another function of the same shard. The
+nightly run is the last check. New files and new functions need no list.
+
+### A change of only example data
 
 For each entry in `examples/compiler.json`, Readiness compares the complete
 request, its contracts and the entire proof file or directory. A shared
@@ -186,6 +225,10 @@ checks everything.
   mutation checks together. The final Regression job still checks the
   complete assignment against a fresh compilation. The ten other
   regression shards run in full.
+
+The nightly run has other shards than a PR. After a base that only the nightly
+run checked, a shard finds the results of some of its functions and checks the
+others.
 
 Every shard emits a new result bound to this run and attempt. The job
 summary reports the number reused and checked. A failed fresh check

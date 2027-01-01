@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import ci_members, ci_proven
+from tools import ci_affected, ci_members, ci_proven
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -51,9 +51,17 @@ def baseline(get, repo, base, parent, tree):
     return None
 
 
+def document(path):
+    return path.endswith(".md") and ("/" not in path or path.startswith("docs/"))
+
+
 def local_input(path):
-    return (path.startswith("examples/") and path.endswith((".bend", ".json", ".goose", ".md")) or
-            (path.endswith(".md") and ("/" not in path or path.startswith("docs/"))))
+    return path.startswith("examples/") and path.endswith((".bend", ".json", ".goose", ".md")) or document(path)
+
+
+def test_input(path):
+    """Files of tests/ that single checks use. The others belong to CI itself."""
+    return path.startswith("tests/") and not path.startswith("tests/ci_") or document(path)
 
 
 def unaffected(before, after, graph):
@@ -77,19 +85,52 @@ def whole_shards(same):
     """Only a download hint. Each worker still validates the actual artifact."""
     from tools import ci_compiler
 
-    result = []
-    for shard, names in ci_compiler.plan().items():
-        if same.issuperset(names):
-            result.extend([shard, shard.replace("compiler-", "regression-examples-")])
-    return result
+    shards = ci_compiler.plan()
+    names = [name for group in shards.values() for name in group]
+    shards.update((f"regression-examples-{i}", group) for i, group in enumerate(ci_compiler.examples(names), 1))
+    return [shard for shard, group in shards.items() if same.issuperset(group)]
+
+
+def select_tests(env, paths, base):
+    """Select the checks for a change that only touches tests and documents.
+
+    Everything else is as it was on the base, whose run passed. That run may
+    itself have selected checks for a change of the base before.
+    """
+    tests = [path for path in paths if path.startswith("tests/")]
+    if tests:
+        # A new plan may have other checks. Then this runs too much.
+        chosen = ci_affected.select(ci_affected.at(base, git), ci_affected.at("HEAD", git), ci_affected.plan())
+    else:
+        chosen = dict(compiler=False, regression=[], examples=[])
+    if not (source := verified(env, base)):
+        report("No successful run for the exact base. Running every check.")
+        return
+    run, attempt = source
+    report(f"Only tests and documents changed since base `{base}`, which passed in run {run}, attempt {attempt}.")
+    shown = ", ".join(chosen["examples"][:20]) + (" and others" if len(chosen["examples"]) > 20 else "")
+    report(f"Checks that can read a changed file: compiler {'yes' if chosen['compiler'] else 'no'}, "
+           f"regression parts: {', '.join(chosen['regression']) or 'none'}, "
+           f"functions: {len(chosen['examples'])}{' (' + shown + ')' if shown else ''}. Nothing else runs.")
+    with open(env["GITHUB_OUTPUT"], "a") as output:
+        print("selection=" + json.dumps(chosen, separators=(",", ":")), file=output)
+
+
+def verified(env, base):
+    parent = git("rev-parse", base + "^1").decode().strip()
+    tree = git("rev-parse", base + "^{tree}").decode().strip()
+    return baseline(ci_proven.request, env["GITHUB_REPOSITORY"], base, parent, tree)
 
 
 def discover(env):
     if env.get("GITHUB_EVENT_NAME") != "pull_request" or env.get("GITHUB_BASE_REF") != "main":
         return
     base = env["BASE"]
-    changed = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").decode().split("\0")
-    if any(path and not local_input(path) for path in changed):
+    changed = [path for path in git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").decode().split("\0") if path]
+    if all(map(test_input, changed)):
+        select_tests(env, changed, base)
+        return
+    if not all(map(local_input, changed)):
         report("Shared inputs changed. Checking every compiler function.")
         return
     graph = json.loads((Path(env["RUNNER_TEMP"]) / "dependencies.json").read_bytes(),
@@ -100,9 +141,7 @@ def discover(env):
     if not same:
         report("Every compiler function is affected.")
         return
-    parent = git("rev-parse", base + "^1").decode().strip()
-    tree = git("rev-parse", base + "^{tree}").decode().strip()
-    source = baseline(ci_proven.request, env["GITHUB_REPOSITORY"], base, parent, tree)
+    source = verified(env, base)
     if source:
         report(f"{len(same)} of {len(after)} compiler functions have unchanged inputs and callees.")
         run, attempt = source
@@ -162,7 +201,7 @@ def previous(shard, tools):
             or os.environ.get("CI_BASE_DOWNLOAD") != "success"):
         return None
     ci_members._sha(tools)
-    directory = Path(os.environ["RUNNER_TEMP"]) / "base-shard"
+    directory = Path(os.environ["RUNNER_TEMP"]) / "base-shard" / (os.environ["CI_BASE_PREFIX"] + shard)
     base = os.environ["BASE"]
     with ci_members._directory(directory) as folder:
         record = json.loads(ci_members._read(folder, "result.json"), object_pairs_hook=unique_keys)
