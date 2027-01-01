@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = "tests/check.py"
@@ -229,6 +230,8 @@ def checks(groups, names):
 
 def plan():
     """The checks of this tree, from the regression plan that CI runs."""
+    if (folder := str(ROOT / "tests")) not in sys.path:
+        sys.path.insert(1, folder)
     import ci_regression # It imports this module.
     check = ci_regression.check
     groups = {shard: [fn.__name__ for fn in functions] for shard, functions in ci_regression.GROUPS.items()}

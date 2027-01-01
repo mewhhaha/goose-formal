@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import capture, kernel
 import record_image
-from receiver_tables import check_changes, links, reject_links
+from receiver_tables import check_changes, links, reject_links, replace
 
 CALLERS = ("cg_image_owner", "cg_region_value", "cg_named_array_mode")
 
