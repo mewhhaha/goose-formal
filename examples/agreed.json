@@ -3,7 +3,6 @@
   {"function": "lin_clear_empties", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_flow_set_full"]},
   {"function": "check_logical_apply", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_flow_set"]},
   {"function": "lin_release_scope_claims", "module": "checker.goose", "auto": true, "partial": true, "known": ["check_flow_set_full"]},
-  {"function": "cg_frame_tail_destination", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_destination", "cg_get", "cg_save", "wa_const", "wa_op"]},
   {"function": "cg_member_memory_offset", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_record_image", "cg_relative_type"]},
   {"function": "cc_empty_global_owner_init", "module": "codegen_c.goose", "auto": true, "partial": true, "known": ["cc_image_type", "cc_self_run", "cc_size_class"]}
 ]

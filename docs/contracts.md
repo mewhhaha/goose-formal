@@ -514,6 +514,13 @@ bytes of the memory copy instruction. Two more reads use the buffer
 with that prefix. Finally `cg_set` checks the current length after the
 addition opcode, which depends on the address width.
 
+[`cg_frame_tail_destination`](../examples/known/cg_frame_tail_destination.json)
+reads an existing parent destination and a field node. A negative
+construction asks for a fresh state. Any other construction must name
+an existing state. The header must fit a local read, and the save must
+fit after the read, the field offset and the addition have changed
+the code buffer. The parent’s lifetime and entry pass through unchanged.
+
 [`cg_sp_call_fix`](../examples/known/cg_sp_call_fix.json) checks each slot
 and the current code length just before each `cg_get`. A missing
 previous span (`was == -1`) emits zero. Other negative values of
@@ -3263,6 +3270,23 @@ separately. When `cg_sp_load64` calls the same function, it still uses
 the nested instruction sequence. Both readings produce the same Goose
 expression, including the two recorded events in their original order.
 
+### Calling a span operation
+
+[`cg_sp_call_2`](../examples/step_writers/cg_sp_call_2.json) takes the
+two possible call targets as parameters.
+[`cg_sp_call_delete`](../examples/step_writers/cg_sp_call_delete.json)
+reads them from the module. Both functions append the reads to the
+body in their original order. Checked calls add the read of slot 1
+immediately after slot 0 and end with the read of `at` before the call.
+
+The event recorder stores signed 32-bit slots and byte offsets.
+A read appends one opcode and at most ten bytes of unsigned LEB128.
+Before the last possible event, the two-operand version has made at
+most four reads and the delete version at most five. Their conditions
+therefore leave room for 44 and 55 bytes respectively before that
+event. The final call has no event of its own. Its target can use the
+full 64-bit encoding.
+
 ### Updating compiler tables
 
 The [parameter-use entry](../examples/step_writers/cg_push_parameter_use.json)
@@ -3394,6 +3418,21 @@ the two walks despite their different local slots. The
 [tests](../tests/image_owner.py) check all four answers and every
 resulting table, including cases with a bad link behind a successful
 test.
+
+### Emitting a leaf of a simple while condition
+
+[`cc_emit_simple_while_leaf`](../examples/known/cc_emit_simple_while_leaf.json)
+requires a valid node index. A name prints `g_s` and the signed symbol
+number. Any other node prints a cast to `g_t` followed by its signed
+type ID, then wraps the integer's 64 bits in `UINT64_C(...)`. For
+example, an integer of −1 prints as `18446744073709551615`.
+
+The two column reads sign-extend from i32 to i64. The integer takes a
+different path through an explicit wrapping conversion to u64.
+[The tests](../tests/channel_entries.py) use a separate answer map for
+each decimal writer and check the prefix and number at every call.
+[The engine test](../tests/step_writers.mjs) runs the compiled writers,
+including both extremes of the signed 32-bit columns.
 
 ### Writing a channel target and leaving stages
 

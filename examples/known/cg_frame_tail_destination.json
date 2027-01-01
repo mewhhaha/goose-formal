@@ -1,0 +1,33 @@
+[
+  {"function": "cg_frame_tail_destination", "requires":
+    ["&&", ["<", "destination", ["len", ["field", "f", "construction_destinations"]]],
+      ["&&", ["<", "field", ["len", ["field", "p", "nodes"]]],
+        ["&&",
+          ["||",
+            ["negative", ["cell", ["field", "f", "construction_destinations"], "destination", "construction"]],
+            ["<", ["cell", ["field", "f", "construction_destinations"], "destination", "construction"],
+              ["len", ["field", "f", "constructions"]]]],
+          ["&&",
+            ["&&",
+              ["fits-i32", ["len", ["field", "f", "code"]]],
+              ["fits-i32", ["cell", ["field", "f", "construction_destinations"], "destination", "header"]]],
+            ["after", ["cg_get", "f", ["cell", ["field", "f", "construction_destinations"], "destination", "header"]],
+              ["after", ["wa_const", ["field", "f", "code"], ["cell", ["field", "p", "nodes"], "field", "integer"]],
+                ["after", ["wa_op", ["field", "f", "code"], 106],
+                  ["&&",
+                    ["add-safe", ["field", "f", "params"], ["len", ["field", "f", "locals"]]],
+                    ["&&",
+                      ["fits-i32", ["len", ["field", "f", "code"]]],
+                      ["fits-i32",
+                        ["i64.add", ["field", "f", "params"], ["len", ["field", "f", "locals"]]]]]]]]]]]]]},
+  {"function": "cg_get", "requires":
+    ["&&", ["fits-i32", ["len", ["field", "f", "code"]]], ["fits-i32", "slot"]]},
+  {"function": "cg_save", "requires":
+    ["&&",
+      ["add-safe", ["field", "f", "params"], ["len", ["field", "f", "locals"]]],
+      ["&&",
+        ["fits-i32", ["len", ["field", "f", "code"]]],
+        ["fits-i32", ["i64.add", ["field", "f", "params"], ["len", ["field", "f", "locals"]]]]]]},
+  {"function": "cg_destination", "requires":
+    ["||", ["negative", "construction"], ["<", "construction", ["len", ["field", "f", "constructions"]]]]}
+]
