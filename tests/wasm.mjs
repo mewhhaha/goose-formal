@@ -74,9 +74,11 @@ import { fixedWriter, fixedWriters } from "./fixed_writers.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
 
 // Node 24 can wait forever when it exits after a failed check. A background
-// Maglev job wants a garbage collection from the main thread, which waits for
-// that job to end. Changed code has to fail here, so CI meets this often.
+// Maglev or Sparkplug job wants a garbage collection from the main thread,
+// which waits for that job to end. Changed code has to fail here, so CI meets
+// this often.
 setFlagsFromString("--no-maglev");
+setFlagsFromString("--no-concurrent-sparkplug");
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
 // could quiet a signaling NaN or change its payload. The tiny adapter
