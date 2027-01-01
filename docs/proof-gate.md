@@ -200,7 +200,9 @@ programs that stay up:
   `bendtt.lean`. It keeps equal terms once, so it does the same work on them
   once, and it doesn't check an unchanged definition again.
 
-They can only confirm a proof. If they refuse, crash, take too long or get a
+They can only confirm a proof. (Tests that break a proof on purpose also take
+the checker's refusal, through `ci_fast.refusal`. At night BendTT refuses
+them.) If they refuse, crash, take too long or get a
 request with an unusual setting, the official tools decide, and every refusal
 shown is theirs. A mistake in `checker.cpp` could let a wrong proof onto main
 until the next night. **The nightly run takes no verdict from these programs.**

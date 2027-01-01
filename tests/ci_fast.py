@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -299,6 +300,21 @@ class FastServers(unittest.TestCase):
                 refused = self.bend(Verify=text, only=False)
                 self.assertEqual(refused.returncode, 1, refused.stdout)
                 self.assertNotIn("ALL PROOFS CHECK", refused.stdout)
+
+    def test_refusals_for_tests(self):
+        # Tests that break a proof ask where it fails. Only a wrong type counts.
+        path = self.folder / "refused.bendtt"
+        wanted = {GOOD["computed equality"]: None, BAD["a false equation"]: "t", BAD["a case with another type"]: "t",
+                  BAD["two uses of one"]: None, BAD["a name twice"]: None, "t : Nat =": None}
+        for text, name in wanted.items():
+            path.write_text(book(text))
+            with patch.dict(os.environ, CI_FAST=str(self.fast)):
+                self.assertEqual(ci_fast.refusal(path), name, text)
+            official = subprocess.run([real(os.environ["BENDTT"]), path], capture_output=True, text=True).stdout
+            self.assertEqual("\nexpected: " in official and "\nobserved: " in official, name is not None, text)
+            # The nightly run has no fast servers, so the kernel has to answer.
+            with patch.dict(os.environ, CI_FAST=""):
+                self.assertIsNone(ci_fast.refusal(path))
 
     def test_a_server_that_ends(self):
         self.assertEqual(self.bend().returncode, 0)

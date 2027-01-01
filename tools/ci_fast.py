@@ -21,6 +21,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import shutil
 import signal
@@ -157,7 +158,7 @@ def stop(folder):
 
 
 def ask(folder, settings, kind, request, large=False):
-    """Return whether a server confirms the request."""
+    """Return the answer of a server. Only "ok" confirms the request."""
     names = [kind] if kind == "checker" else ["bend0"] if large or room() == 1 else ["bend1", "bend0"]
     command, env = commands(folder, settings)[kind]
     with reserve(folder, names) as name:
@@ -168,17 +169,34 @@ def ask(folder, settings, kind, request, large=False):
                 answer = b""
                 while part := link.recv(4096):
                     answer += part
-            return answer == b"ok\n"
+            return answer.decode(errors="replace").removesuffix("\n")
         except TimeoutError:
             end(folder, name)
-            return False
+            return "unsure of anything in this time"
+
+
+def refusal(book):
+    """Name the definition of a book whose type the fast checker finds wrong, or return None.
+
+    Only for tests that break a proof on purpose. What it says about a book is
+    no evidence for a proof, and the nightly run asks the official kernel.
+    """
+    if not os.environ.get("CI_FAST"):
+        return None
+    folder = Path(os.environ["CI_FAST"])
+    try:
+        answer = ask(folder, json.loads((folder / "settings.json").read_text()), "checker", str(Path(book).resolve()))
+    except OSError:
+        return None
+    found = re.fullmatch(r"no In (\S+): expected (?:a type that fits|equal sides)", answer)
+    return found and found[1]
 
 
 def settle(folder, kind, args, cwd, env, output):
     """Answer a request that tools/ci_memo.py recognized, or return None."""
     settings = json.loads((folder / "settings.json").read_text())
     if kind == "bendtt":
-        return (0, VERDICT, b"") if ask(folder, settings, "checker", str(cwd / args[0])) else None
+        return (0, VERDICT, b"") if ask(folder, settings, "checker", str(cwd / args[0])) == "ok" else None
     # Unknown adapters and kernels are there to test something.
     adapted = args[1:] == ["--verdict"] and output is not None
     if Path(env["GOOXEDO_KERNEL"] if adapted else env["BENDTT"]).resolve() != Path(settings["kernel"]):
@@ -190,8 +208,8 @@ def settle(folder, kind, args, cwd, env, output):
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         book = Path(temp) / "book"
         large = sum(path.stat().st_size for path in cwd.glob("*.bend")) > LARGE
-        if not (ask(folder, settings, "bend", json.dumps([str(cwd / args[0]), str(book)]), large)
-                and ask(folder, settings, "checker", str(book))):
+        if not (ask(folder, settings, "bend", json.dumps([str(cwd / args[0]), str(book)]), large) == "ok"
+                and ask(folder, settings, "checker", str(book)) == "ok"):
             return None
         if output is not None:
             # The recording adapters never replace a book.
