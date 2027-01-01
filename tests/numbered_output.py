@@ -94,6 +94,9 @@ def parameters():
         return args, buffer(REPLY) if valid else None
 
     yield case([node()], 0)
+    # The witness takes the empty walk at the signed 32-bit minimum.
+    # A cyclic successor cannot be observed when the first link is negative.
+    yield case([node(-(1 << 31), next_id=0)], 0)
     for symbol in (-2147483648, -1, 0, 2147483647):
         nodes = [node(2), node(symbol=symbol), node(next_id=1, symbol=17)]
         yield case(nodes, 0, 17)

@@ -3619,7 +3619,7 @@ class Plan:
         # known functions make the parts of a statement so large that the kernel runs out of time without it.
         self.narrow = False
         self.several_records = False
-        self.checked_lookup = False
+        self.checked_lookup = self.writer_walk = False
         self.linked_calls = False
         self.shared_edits = False
         self.separate_walks = False
@@ -4340,7 +4340,7 @@ def expand(plan, name, params, tree, inputs, expanded, show, *, shared=None):
         env = plan.normal(inputs)
         text.show_bindings(env, show(env))
         show = text.show
-    if plan.mixed_tables:
+    if plan.mixed_tables or plan.writer_walk:
         # Every binding in a guard mentions the whole remaining tree.
         # Share closed subtrees, keeping every environment and loop count visible.
         text = Rounds({}, "", "")
@@ -5566,7 +5566,7 @@ class Opened:
         types = {**{v.name[1:]: "G.Expr" for v in self.loops.values()}, **self.params}
         # A checked answer can occur again at several uses of a record.
         # Run the two trees once each before comparing the paths.
-        share = entry is None and not nested and (Rounds.share_bound or plan.checked_lookup)
+        share = entry is None and not nested and (Rounds.share_bound or plan.checked_lookup or plan.writer_walk)
         spelling = ()
         if entry is not None:
             out, bridge, decide, spelling = self.ranked(types, closed, entry, show)
@@ -5721,9 +5721,10 @@ def guards(plan, params, source, present, allowed):
     # case first prove agreement with the loops as variables.
     plain_tree = Term("Capture_3a_tree")
     # A single loop inside a callee can run in two environments with
-    # the same inputs. Keep its body visible so that proving the call
-    # condition cannot assign two independent answers to that scan.
-    abstract = (plan.several_records or (plan.several and not plan.one_call_loop)
+    # the same inputs. Keep its body visible unless a writer and its
+    # callee check the same entry walk. In that case the shared run
+    # can use one variable for each distinct prepared loop.
+    abstract = (plan.several_records or plan.writer_walk or (plan.several and not plan.one_call_loop)
                 or any(map(literal_product, terms(plan.normal(plain_tree)))))
     opened = abstract and not plan.guarded_scan and Opened(plan, "closed", params, (tree, plain_tree), inputs, exact)
     program = plan.normal(opened.programs[0] if opened else checked)
@@ -5994,7 +5995,12 @@ def witness(plan, capture, condition):
     # contains every symbolic boundary, prove the short case for any
     # body. Otherwise conversion also reduces each untaken helper call.
     skipped = abstract = None
-    if edges and endings:
+    if plan.writer_walk and not edges:
+        # A writer whose only query scans the argument table can satisfy
+        # its entry with a negative first link, independent of the suffix.
+        head = pack([pack([var("low")] * width)])
+        endings.extend([*first[:i], head, *first[i + 1:]] for i, c in enumerate(choices) if c is rows)
+    if endings and (edges or plan.writer_walk):
         for t in terms(tree):
             if t.name == ".Goose_3a_LimitedRows" and t.args[2].name == ".Goose_3a_If":
                 body = t.args[2].args[1]
@@ -6015,7 +6021,7 @@ def witness(plan, capture, condition):
         if not hide:
             tried.add(sample)
         entry = abstract if hide else tree
-        if not edges:
+        if not edges and not hide:
             entry = Term("Requires_3a_entry")
         term = Term("Goose_3a_eval", (entry, Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
         inputs = {"skipped": "G.Expr"} if hide else {edge.name[1:]: "Nat" for edge in edges.values()}
@@ -6054,8 +6060,8 @@ def witness(plan, capture, condition):
         met = [f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
   {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
   {proof}"""]
-        if edges:
-            # Then the constants of this condition, which are only compared as trees.
+        if edges or hide:
+            # Instantiate symbolic boundaries or the skipped body as trees.
             def concrete(part):
                 text = show(part)
                 for bits, edge in edges.items():
@@ -6280,6 +6286,11 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     checks_answer = bool(plan.narrow and condition and contracts.calls and asks_answer(plan.normal(requirement)))
     borrowed = plan.narrow and len(capture.records) > 1
     plan.checked_lookup = borrowed and checks_answer and not capture.emission
+    # A writer can use one table scan as an argument to a known writer.
+    # Its guard and the caller's entry walk then repeat the same lookup.
+    if Rounds.printing and plan.one_call_loop and condition and contracts.calls:
+        calls = contracts.scope["calls"]
+        plan.writer_walk = len(calls) == 1 and calls[0]["requires"] == condition
     plan.several_records = borrowed and (capture.predicate or plan.checked_lookup or repeated_index(plan.normal(tree)))
     # The call check and the original program unfold the same integer
     # scan under several record bindings. Compare with the loop as a
