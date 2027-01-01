@@ -3998,6 +3998,15 @@ def entered_walk(plan, params, label, call, reached, show):
     ]
 
 
+def keyed_lookup(capture, loops):
+    """A lookup can update the receiver's cache without writing table rows."""
+    # An empty key list means only scalar fields may change. A missing
+    # list has no such guarantee. Keep table writers on their own path
+    # so their execution lemmas still use the captured code directly.
+    return bool(loops and capture.keyed == [] and capture.receiver is not None
+                and capture.results and len(capture.records) > 1)
+
+
 def scans_separate_tables(condition):
     """Does the entry walk more than one table, including on fallback paths?"""
     def tables(expr):
@@ -6558,7 +6567,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         total = Term(UNLESS, (present, Term("Bool.not", (allowed,))))
     result = "Maybe<&2,Bool>" if capture.predicate else "S.Value"
     answer = Term("Semantics_3a_predicate", (source(exact),)) if capture.predicate else source(exact)
-    plan.keyed_walk = bool(loops and capture.keyed is not None and len(capture.records) > 1)
+    plan.keyed_walk = keyed_lookup(capture, loops)
     plan.separate_tables = (capture.evidence.get("general", False) and not (capture.known or capture.emission)
                             and scans_separate_tables(condition))
     plan.mixed_tables = (bool(capture.tables) and len(capture.integer_slices) > 1

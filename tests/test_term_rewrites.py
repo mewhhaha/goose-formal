@@ -214,6 +214,23 @@ class TermRewrites(unittest.TestCase):
                 self.assertIs(left, value)
                 self.assertIs(right, value)
 
+    def test_keyed_lookup_excludes_table_writers(self):
+        from types import SimpleNamespace
+        from proof_loops import keyed_lookup
+
+        def lookup(keys, results, receiver=0, records=2, loops=True):
+            capture = SimpleNamespace(keyed=keys, results=results, receiver=receiver, records=range(records))
+            return keyed_lookup(capture, loops)
+
+        self.assertTrue(lookup([], [5]))
+        self.assertFalse(lookup(None, [5]))
+        self.assertFalse(lookup([], [5], receiver=None))
+        self.assertFalse(lookup([], [5], records=1))
+        self.assertFalse(lookup([], [5], loops=False))
+        self.assertFalse(lookup([], []))
+        self.assertFalse(lookup([0], [5]))
+        self.assertFalse(lookup([0, 1], []))
+
     def test_keyed_answer_supplies_trips_after_opening(self):
         from proof_loops import Loop, LoopBook, Plan
 
