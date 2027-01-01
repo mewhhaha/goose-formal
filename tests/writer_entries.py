@@ -1170,6 +1170,12 @@ def check(folder):
         ],
     }
     staged = {"cg_sp_resolve_params", "cg_sp_call_fix", "cg_message_bytes",
-              "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity", "cg_copy_frame_prefix"}
+              "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity",
+              "cg_set_array_anchor", "cg_copy_frame_prefix"}
     goal = "BACKEND.same" if name in staged else "BACKEND.ran"
-    reject_wasm(folder, receipt, changes[name], goal=goal)
+    edits = changes[name]
+    # Each quotation of the anchor includes all six dispatch branches.
+    # Elaborate at most eight edits alongside the original at a time.
+    batch = 8 if name == "cg_set_array_anchor" else len(edits)
+    for start in range(0, len(edits), batch):
+        reject_wasm(folder, receipt, edits[start:start + batch], goal=goal)

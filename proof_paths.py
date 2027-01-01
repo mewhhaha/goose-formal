@@ -2099,7 +2099,7 @@ PRESERVED = """def preserved(+tree: G.Expr, +env: G.Env, +m: Nat, +a: S.Atom,
     R.returned(tree,env,m,a,Equal.sym(S.Value,S.Good{a},G.eval(tree,env,S.Exact{}),p)))"""
 
 
-def execution(book, capture, wasm, target, *, compact=False, share_updates=False, inline_row=False):
+def execution(book, capture, wasm, target, *, compact=False, share_updates=False, inline_row=False, stride=1):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -2165,7 +2165,10 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
     # Splitting the run at every call would repeat the branch tree.
     if stepwise(capture) and not share_updates and proof_answers.applies(source_value):
         return answered(book, capture, wasm, machine, vs, source_value)
-    stages = Sections(book, machine.params, machine if reuse else None, share_leaves=share_updates) if compact else None
+    stages = None
+    if compact:
+        stages = Sections(book, machine.params, machine if reuse else None, share_leaves=share_updates)
+        stages.stride = stride
     if reuse:
         def term(result):
             return machine.obligation("Target.execution", stages.expand(result), source_value)
@@ -2364,7 +2367,7 @@ import ./Assume.bend as U
     flag_stores = remember and copies_flags(capture)
     # Several branches can pass the same bytes through a long series
     # of calls even without a literal push. Share the buffer in both
-    # proofs. Keep a single execution comparison for a call-only chain.
+    # proofs. The execution proof also needs to split the chain.
     pushes = requires.count('"after-push"')
     many_calls = stepwise(capture) and not stores and not pushes and requires.count('"after"') >= 8
     share_updates = many_calls or (stepwise(capture) and pushes > 0)
@@ -2525,8 +2528,13 @@ import ./Assume.bend as U
     # intermediate frame and the two appends in separate lemmas.
     nested_push = (stepwise(capture) and capture.results and target and wasm["procedure"]["depth"]
                    and len(capture.emission.get("pushes", ())) > 1 and capture.emission.get("revises"))
-    backend = execution(book, capture, wasm, target, compact=bool(staged_updates or staged_flags or nested_push),
-                        share_updates=repeated or many_calls, inline_row=inline_row) if target else None
+    # Evaluating all the calls at once expands the buffer once per
+    # use in every arm. Group up to 32 turns in a lemma to share the
+    # intermediate answers without repeating the code at each call.
+    staged = staged_updates or staged_flags or nested_push or many_calls
+    backend = execution(book, capture, wasm, target, compact=bool(staged),
+                        share_updates=repeated or many_calls, inline_row=inline_row,
+                        stride=32 if many_calls else 1) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     source = "\n\n".join(dict.fromkeys(script)) + "\n"
     return (named_numbers(source, None) if pushing else source), backend
