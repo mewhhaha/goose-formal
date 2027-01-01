@@ -1,6 +1,7 @@
 """Whole-table snapshots used by a procedure that clears, fills and probes."""
 import json
 from pathlib import Path
+import re
 import runpy
 import sys
 import tempfile
@@ -121,6 +122,30 @@ MUTATIONS = [
 ]
 
 
+PAIR_MUTATIONS = [
+    ("doubling comparison", "42017c7e57450d01", "42017c7e53450d01"),
+    ("doubling shift", "20024201862102", "20024202862102"),
+    ("local header", "200a220d210e2303", "200b220d210e2303"),
+    ("byte count", "200ead420c7e2104", "200ead42087e2104"),
+    ("copy source", "20112003a7200e", "20112004a7200e"),
+    ("copy stride", "200e410c6cfc0a", "200e41086cfc0a"),
+    ("saved cursor", "20102012360200200d", "20102011360200200d"),
+    ("published length", "200d200f360204200d", "200d2010360204200d"),
+    ("clear length", "4100210e200d200e360204", "4101210e200d200e360204"),
+    ("overlapping draft", "200841246a220e", "200841186a220e"),
+    ("fill marker", "200841246a220e210f427f", "200841246a220e210f427e"),
+    ("skip negative", "41004e0d00200a2403", "41004a0d00200a2403"),
+    ("sign extension", "280200ac21062002", "280200ad21062002"),
+    ("key product", "4295f8a9fa97b7de9b9e7f7e", "4294f8a9fa97b7de9b9e7f7e"),
+    ("mix shift", "2003421d88852203", "2003421e88852203"),
+    ("slot mask", "20078321010c00", "20078521010c00"),
+    ("probe increment", "200342017c200283", "200342027c200283"),
+    ("replace row width", "410cfc0a00000b2004", "4108fc0a00000b2004"),
+    ("channel restoration", "2009240320082400", "2008240320082400"),
+    ("frame restoration", "2009240320082400", "20092403200a2400"),
+]
+
+
 def scope(folder, receipt):
     # The forwarding list and the channel for the copy have separate obligations.
     target = receipt["wasm"]
@@ -189,7 +214,8 @@ def bounds(book, enabled, disabled, mask, field):
 def examples(book, field, minimum):
     mask = (1 << 64) - 1
     summary = field == 35
-    empty = (mask, (1 << 32) - 1, (1 << 32) - 1 if summary else 0)
+    word = (1 << 32) - 1
+    empty = (word, word, word) if field in (210, 189) else (mask, word, word if summary else 0)
     enabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("True")))
     disabled = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap("False")))
     fuel, nodes, limit = book.fuel, book.nodes, sys.getrecursionlimit()
@@ -204,8 +230,17 @@ def examples(book, field, minimum):
             args = table(*([()] * n)), count
             got = outcome(book, args, "Requires_3a_entry")
             assert got == book.quote(enabled if admitted else disabled), (n, count)
-        last, wrapped = (minimum - 1, 0, 19), (2 * minimum - 1, 7, 23)
-        skip = (0, 1 << 31, 31)
+        # Each trio starts at the last slot. The pairs exercise
+        # sign extension of both inputs to the two wrapping products.
+        if field == 210:
+            last, wrapped, third = (0, word - 131, 19), (1, word - 27, 23), ((1 << 31) - 1, word - 86, 100)
+            skip = (1 << 31, 0, 31)
+        elif field == 189:
+            last, wrapped, third = (1 << 31, word - 441, 19), (word, word - 266, 23), (0, word - 65, 100)
+            skip = (0, 31, 1 << 31)
+        else:
+            last, wrapped, third = (minimum - 1, 0, 19), (2 * minimum - 1, 7, 23), (mask, 9, 100)
+            skip = (0, 1 << 31, 31)
         # A too-large original table can still fit if the excess rows
         # are vacant. The summary guard allows any occupancy, as the
         # length comparison ensures enough space on the rebuild path.
@@ -214,8 +249,8 @@ def examples(book, field, minimum):
             book.fuel, book.nodes = fuel, nodes
             got = outcome(book, (table(*rows), 0), "Requires_3a_entry")
             assert got == book.quote(enabled if admitted else disabled), (len(rows), admitted)
-        cases = [([], 0, []), ([skip], 0, []), ([last, skip, wrapped, (mask, 9, 100)], 3,
-                  [(minimum - 1, last), (0, wrapped), (1, (mask, 9, 100))])]
+        cases = [([], 0, []), ([skip], 0, []), ([last, skip, wrapped, third], 3,
+                  [(minimum - 1, last), (0, wrapped), (1, third)])]
         if summary:
             # At the exact threshold the table grows. The extra row
             # makes room for insertion without reserving any new slots.
@@ -246,17 +281,28 @@ def examples(book, field, minimum):
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     full(receipt)
-    summary = receipt["function"] == "life_summary_reserve"
-    field, minimum = (35, 2048) if summary else (57, 1024)
+    # Field ordinal, minimum size and number of checked operand edits.
+    field, minimum, edits = {
+        "life_list_rehash": (57, 1024, 40),
+        "life_summary_reserve": (35, 2048, 45),
+        "life_span_rehash": (210, 256, 44),
+        "life_typed_rehash": (189, 128, 44),
+    }[receipt["function"]]
     # The closed evaluator constructs each concrete row twice, once from
     # the model and once from the source. Summary tables start at 2,048.
     budget = 8 if minimum == 2048 else 4
     examples(ClosedBook((folder / "Proof.bendtt").read_text(), budget=budget), field, minimum)
     scope(folder, receipt)
-    if not summary:
+    if field == 57:
         readers()
+    if field in (210, 189):
+        # Both ordinals are named inside the proof and exposed again in
+        # the public runner, without unfolding the concrete rebuild.
+        runner = (folder / "BACKEND.bend").read_text().split("def T.execution(", 1)[1]
+        ordinals = re.findall(r"%Unfold\.same_number\(piece\d+\(\), (\d+)n,", runner)
+        assert sorted(map(int, ordinals)) == [field, field + 1]
     controls(folder, receipt["wasm"], field)
-    reject_body_uses(folder, 45 if summary else 40)
+    reject_body_uses(folder, edits)
     reject_result(folder, "ListCopy_3a_fresh", "ListCopy_3a_rebuilt", [
         ("snapshot length", "(Semantics_3a_rows x1)", "(.Zero, ())"),
         ("mask", "(Signed_3a_mask x0)", "x0"),
@@ -264,5 +310,6 @@ def check(folder):
     extra = [
         ("reservation threshold", "42017c7e55450d00", "42017c7e59450d00"),
         ("initial capacity", "42801021110240", "42800821110240"),
-    ] if summary else []
-    reject_wasm(folder, receipt, MUTATIONS + extra, "BACKEND.runs_started")
+    ] if field == 35 else []
+    changes = PAIR_MUTATIONS if field in (210, 189) else MUTATIONS + extra
+    reject_wasm(folder, receipt, changes, "BACKEND.runs_started")

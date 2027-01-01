@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bounds.bend as A
 import ./ListVacancy.bend as V
 import ./ListWindow.bend as W
@@ -9,7 +10,7 @@ import ./TypeLinkResult.bend as L
 import ./TypeSyncResult.bend as R
 
 def negative(row: List<&2,Nat>) -> Bool:
-  Cmp.is_lt(Z.compare32(S.cell(row,1n),0n))
+  Cmp.is_lt(Z.compare32(S.cell(row,Site.marker()),0n))
 
 def marker(x: Nat, b: Bool) -> {Cmp.is_lt(Z.order(b,False{},x,0n)) == b : Bool}:
   match x b:
@@ -38,14 +39,14 @@ def balance(+n: Nat, +used: Nat, +empty: Nat, dropped: Bool, count_ok: {Nat.add(
       %count_ok : {Nat.add(empty,1n+used) == 1n+_ : Nat}
       A.right_succ(empty,used)
 
-def total(xs: W.Rows()) -> {Nat.add(S.negative_rows(xs,1n),live(xs)) == S.rows(xs) : Nat}:
+def total(xs: W.Rows()) -> {Nat.add(S.negative_rows(xs,Site.marker()),live(xs)) == S.rows(xs) : Nat}:
   match xs:
     case Nil{}: {==}
     case +row <> +rest:
-      +x = S.cell(row,1n)
+      +x = S.cell(row,Site.marker())
       %Equal.sym(Bool,negative(row),Z.high(31n,x),marker(x,Z.high(31n,x))) :
-        {Nat.add(S.negative_rows(row <> rest,1n),count(_,live(rest))) == 1n+S.rows(rest) : Nat}
-      balance(S.rows(rest),live(rest),S.negative_rows(rest,1n),Z.high(31n,x),total(rest))
+        {Nat.add(S.negative_rows(row <> rest,Site.marker()),count(_,live(rest))) == 1n+S.rows(rest) : Nat}
+      balance(S.rows(rest),live(rest),S.negative_rows(rest,Site.marker()),Z.high(31n,x),total(rest))
 
 def strip(+n: Nat, +a: Nat, +b: Nat) -> {Nat.is_le(Nat.add(n,a),Nat.add(n,b)) == Nat.is_le(a,b) : Bool}:
   match n:
@@ -53,9 +54,9 @@ def strip(+n: Nat, +a: Nat, +b: Nat) -> {Nat.is_le(Nat.add(n,a),Nat.add(n,b)) ==
     case 1n+k: strip(k,a,b)
 
 def reduce(+old: W.Rows(), +n: Nat) ->
-  {Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,1n),n)) == Nat.is_le(live(old),n) : Bool}:
-  %total(old) : {Nat.is_le(_,Nat.add(S.negative_rows(old,1n),n)) == Nat.is_le(live(old),n) : Bool}
-  strip(S.negative_rows(old,1n),live(old),n)
+  {Nat.is_le(S.rows(old),Nat.add(S.negative_rows(old,Site.marker()),n)) == Nat.is_le(live(old),n) : Bool}:
+  %total(old) : {Nat.is_le(_,Nat.add(S.negative_rows(old,Site.marker()),n)) == Nat.is_le(live(old),n) : Bool}
+  strip(S.negative_rows(old,Site.marker()),live(old),n)
 
 def left(xs: W.Rows(), i: Nat) -> Nat:
   match xs i:

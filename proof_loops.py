@@ -6084,6 +6084,19 @@ def {name}_same(n: Nat) -> {{{shown.show(root)} == {name}(n) : {kind}}}:
 """
 
 
+def literal_pieces(machine, value, pieces):
+    """Expose the named field ordinals one at a time at the public runner."""
+    goal = f"{{{machine} == {value} : S.Value}}"
+    proof = ""
+    for term, (call, definition) in pieces.items():
+        if term.name != "#" or not definition or call not in goal:
+            continue
+        literal = f"{term.args[0]}n"
+        proof = f"%Unfold.same_number({call}, {literal}, {{==}}) :\n    {goal.replace(call, '_')}\n  " + proof
+        goal = goal.replace(call, literal)
+    return proof
+
+
 def used_numbers(machine, value):
     """Align the runner arguments without normalizing an entire run at the final join."""
     goal = f"{{{machine} == {value} : S.Value}}"
@@ -6525,7 +6538,7 @@ import ./Capture.bend as C
         Rounds.saved = None
     here = ", ".join(inputs_)
     parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("Unfolding", "Unfold"), ("TextPart", "Part"), ("TextPartCode", "PartCode"), ("KnownNumber", "Literal"), ("SignedAnswer", "Sent"), ("DecimalAgreement", "Dec"), ("SymbolThreshold", "Threshold"), *proof_digits.MODULES)
-                    if f"{name}." in runs or (ranked or plan.mixed_tables) and name == "Unfold")
+                    if f"{name}." in runs or (ranked or plan.mixed_tables or plan.filling) and name == "Unfold")
     rewrites = ""
     if opening or execution:
         measure = show(literal.args[0])
@@ -6544,6 +6557,11 @@ import ./Capture.bend as C
         # Keep identical initial runs at every internal join. The public
         # law still spells the literal keys and width from Target.bend.
         rewrites += used_numbers(show(machine), show(modulo))
+    elif plan.filling and Rounds.pieces:
+        # A fill can name its key ordinals as pieces. If the final
+        # equality sees different keys it tries to normalize the entire
+        # concrete run, including the newly allocated table.
+        rewrites += literal_pieces(show(machine), show(modulo), Rounds.pieces)
     final = f"""{runs}
 
 def T.execution({here}):

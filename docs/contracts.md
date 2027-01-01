@@ -3731,6 +3731,24 @@ first `j + 1` probes. This also fits the original scan's loop budget.
 The [result](../examples/lifetimes/list-rehash/LAWS.bend) gives the
 entire table and preserves the saved count.
 
+### Rebuilding lifetime span and typed slots
+
+[`life_span_rehash`](../examples/lifetimes/span-rehash/conditions.json)
+and [`life_typed_rehash`](../examples/lifetimes/typed-rehash/conditions.json)
+use the same count and length bounds as the list rebuild. They start
+with 256 and 128 slots respectively. The marker is `start` for span
+rows and `root` for typed rows. The number of rows with a nonnegative
+marker must be at most the larger of that initial size and twice the
+incremented count. The old count need not match that number.
+
+The [probe](../src/ListProbe.bend) sign-extends each of the first two
+i32 fields, mixes their products with the two hash constants, then masks
+the result. The [call proof](../src/ListCalls.bend) derives the signed
+range of every hash mask from the final table size and follows its
+binding through the whole scan. All three fields of an unused row are
+all ones. The result specifies each row in scan and linear probe order,
+including colliding keys and the saved count.
+
 ### Reserving lifetime summary slots
 
 For [`life_summary_reserve`](../examples/lifetimes/summary-reserve/conditions.json),

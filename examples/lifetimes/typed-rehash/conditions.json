@@ -1,0 +1,18 @@
+[
+  {
+    "function": "life_typed_rehash",
+    "requires": ["&&",
+      ["<", ["+", 1, ["field", "l", "typed_count"]], 1073741824],
+      ["&&",
+        ["<", ["len", ["field", "l", "typed_slots"]], 4294967296],
+        ["&&",
+          ["<=", ["field", "l", "typed_count"], ["len", ["field", "l", "typed_slots"]]],
+          ["||",
+            ["<=", ["len", ["field", "l", "typed_slots"]],
+              ["+", ["negatives", ["field", "l", "typed_slots"], "root"], 128]],
+            ["<=", ["len", ["field", "l", "typed_slots"]],
+              ["+", ["negatives", ["field", "l", "typed_slots"], "root"],
+                ["+", ["+", 1, ["field", "l", "typed_count"]], ["+", 1, ["field", "l", "typed_count"]]]]]]]]]
+  },
+  {"function": "life_typed_hash", "requires": ["<=", "mask", 9223372036854775807]}
+]

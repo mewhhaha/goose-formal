@@ -173,7 +173,9 @@ class PartialProofs(unittest.TestCase):
     def test_rehash_uses_full_plan(self):
         cases = [("life_reads_rehash", "read_rehash.check"),
                  ("life_list_rehash", "list_rehash.check"),
-                 ("life_summary_reserve", "list_rehash.check")]
+                 ("life_summary_reserve", "list_rehash.check"),
+                 ("life_span_rehash", "list_rehash.check"),
+                 ("life_typed_rehash", "list_rehash.check")]
         for name, function in cases:
             with self.subTest(name=name), patch(function) as rebuilt, patch.object(check, "run") as node:
                 row = self.compiler[name]

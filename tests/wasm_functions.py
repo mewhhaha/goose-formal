@@ -313,7 +313,8 @@ def report(kind, results, silent_share):
     # Keep the frame queries, token walk, whole-row returns, known event writer and rehashes covered.
     covered = {"cc_root_component_size", "cc_frame_size", "life_fpw_field_ord",
                "check_binding_at", "check_interval_at", "cg_emit_in_span",
-               "life_reads_rehash", "life_list_rehash", "life_summary_reserve"}
+               "life_reads_rehash", "life_list_rehash", "life_summary_reserve",
+               "life_span_rehash", "life_typed_rehash"}
     missing = {name for name, why in unknown} & covered
     assert not missing, f"lost interpreter input support for {sorted(missing)}"
     assert len(unknown) <= total["functions"] / 50, "teach tests/wasm_functions.mjs these new kinds of input"

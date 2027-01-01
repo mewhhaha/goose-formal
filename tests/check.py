@@ -1892,7 +1892,7 @@ def compiler_runtime(name, folder):
         elif name == "life_reads_rehash":
             import read_rehash
             read_rehash.check(folder)
-        elif name in ("life_list_rehash", "life_summary_reserve"):
+        elif name in ("life_list_rehash", "life_summary_reserve", "life_span_rehash", "life_typed_rehash"):
             import list_rehash
             list_rehash.check(folder)
         elif name == "life_nearest_recursive_slow":

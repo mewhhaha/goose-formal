@@ -13,7 +13,7 @@ def cell(xs: S.Value, j: S.Value, col: Nat, v: S.Value) -> S.Value:
   S.apply(~S.revise,xs,S.apply(~S.pair,j,S.apply(~S.pair,S.word(col),v)))
 
 # The captured assignment revises three fields, then replaces one
-# field of the outer record. Keep the saved list_count unchanged.
+# field of the outer record. Keep the saved count unchanged.
 def three(xs: S.Value, +j: S.Value, +r: S.Value) -> S.Value:
   cell(cell(cell(xs,j,0n,S.member(r,0n)),j,1n,S.member(r,1n)),j,2n,S.member(r,2n))
 
@@ -50,17 +50,17 @@ def find(+n: Nat, +m: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +r: 
 
 def install(+n: Nat, +k: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +r: List<&2,Nat>, +j: Nat,
             width: {S.rows(xs) == Z.weight(k) : Nat}, +cap: W.Less(k,63n),
-            free: P.Free(Z.mask(k),xs,j,P.loop(1n+S.rows(old),Z.mask(k),xs,old,c,i,r,S.word(B.low(k,S.cell(r,0n)))))) ->
-  {find(n,Z.mask(k),xs,old,c,i,r,S.binary(S.BitAnd{64n},S.Exact{},S.word(S.cell(r,0n)),S.word(Z.mask(k)))) ==
+            free: P.Free(Z.mask(k),xs,j,P.loop(1n+S.rows(old),Z.mask(k),xs,old,c,i,r,S.word(B.low(k,P.key(r)))))) ->
+  {find(n,Z.mask(k),xs,old,c,i,r,P.initial(item(r),Z.mask(k))) ==
    scan(n,Z.mask(k),P.record(W.update(xs,j,r),c),old,c,bumped(i)) : S.Value}:
   (p,vacant,found) = free
   +m = Z.mask(k)
-  +key = S.cell(r,0n)
+  +key = P.key(r)
   +at = S.word(B.low(k,key))
   +v = P.record(xs,c)
   +ys = W.update(xs,j,r)
   +result = scan(n,m,P.record(ys,c),old,c,bumped(i))
-  %Equal.sym(S.Value,S.binary(S.BitAnd{64n},S.Exact{},S.word(key),S.word(m)),at,P.home(k,key,cap)) :
+  %Equal.sym(S.Value,P.initial(item(r),m),at,P.home_row(k,r,cap)) :
     {find(n,m,xs,old,c,i,r,_) == result : S.Value}
   %Equal.sym(S.Value,P.loop(1n+S.rows(old),m,xs,old,c,i,r,at),S.word(j),found) :
     {S.chain(_,+p => after(n,m,v,old,c,i,r,p)) == result : S.Value}

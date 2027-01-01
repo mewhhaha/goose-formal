@@ -390,6 +390,8 @@ const EMPTY_REHASH = new Map([
   ['life_reads_rehash', { p0: list([]), p1: list([]) }],
   ['life_list_rehash', { p0: list([]), p1: 0n }],
   ['life_summary_reserve', { p0: list([]), p1: 0n }],
+  ['life_span_rehash', { p0: list([]), p1: 0n }],
+  ['life_typed_rehash', { p0: list([]), p1: 0n }],
 ])
 
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
