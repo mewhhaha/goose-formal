@@ -384,6 +384,16 @@ def offer(delta, log, output):
     return count
 
 
+def share(store, offered, output):
+    """Copy the records that this run read from main, for the next job of the same run only."""
+    output.mkdir(exist_ok=True)
+    names = (offered / USED).read_text().split() if (offered / USED).exists() else []
+    for key in names:
+        # A failed job names its own bad rejections too. They aren't in the store.
+        if (store / key).exists():
+            shutil.copyfile(store / key, output / key)
+
+
 def select(new, output, failed):
     """Keep new records. A failed job may have recorded a bad rejection."""
     output.mkdir(exist_ok=True)
@@ -423,6 +433,7 @@ def main(mode, *args):
         failed = status != "success"
         select(folder / "new", folder / "offer", failed)
         offer(folder / "delta", folder / "log", folder / "offer")
+        share(folder / "store", folder / "offer", folder / "shared")
         count = select(folder / "new", folder / "delta", failed)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print(f"new={count}", file=output)

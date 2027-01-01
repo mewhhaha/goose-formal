@@ -299,6 +299,16 @@ jobs:
           retention-days: 7
           compression-level: 0
           overwrite: true
+      # The example shard of the same functions reads no other compiler store.
+      - name: Share the verdicts read from main with the example shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-${{ matrix.shard }}
+          path: ${{ runner.temp }}/memo/shared
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
       - &transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -419,7 +429,7 @@ jobs:
         id: proofs
         env:
           SHARD: ${{ matrix.shard }}
-        run: echo "verdicts=memo-compiler-${SHARD##*-}" >> "$GITHUB_OUTPUT"
+        run: echo "verdicts={memo,shared}-compiler-${SHARD##*-}" >> "$GITHUB_OUTPUT"
       - id: setup
         uses: ./goose-formal/.github/actions/proof-setup
         with:

@@ -254,7 +254,8 @@ push to the same PR with the same workflow and launcher. The compiler shards,
 the example shards and the other regression jobs each have a store of their
 own, and a job downloads only its own. A store keeps the records used last, up
 to a limit somewhat above what one full run needs (`GROUPS` in `ci_memo.py`).
-The nightly records replace the stores.
+The nightly records replace the stores. An example shard gets the records that
+its compiler shard read from main through an artifact of the same run.
 Changing `ci_memo.py` starts empty stores. Receipts name the launcher's
 digest, which pins the real tools, so hosted and local tool digests differ.
 A wrong record could last until the next successful nightly run. Treat a

@@ -350,6 +350,21 @@ def settle(folder, kind, args, cwd, env, output):
         self.assertEqual(sorted(p.name for p in output.iterdir()), ["mine", "used"])
         self.assertEqual((output / "used").read_text(), "elsewhere\n")
 
+    def test_an_example_shard_gets_what_its_compiler_shard_read_from_main(self):
+        folder, output = self.root / "memo", self.root / "output"
+        for name in ("new", "store", "delta"):
+            (folder / name).mkdir(parents=True)
+        old, new, unused = (f"{number:064x}" for number in (1, 2, 3))
+        for name, key in (("store", old), ("store", unused), ("new", new)):
+            (folder / name / key).write_bytes(memo.pack(key, 0, b"", b"", None, self.root))
+        (folder / "log").write_text(f"bend {old}\nbend {new}\n")
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+            memo.main("select", folder, "success")
+        self.assertEqual(sorted(p.name for p in (folder / "offer").iterdir()), [new, "used"])
+        self.assertEqual([p.name for p in (folder / "shared").iterdir()], [old])
+        # The example shard downloads both artifacts into one folder.
+        self.assertEqual(memo.merge([folder / "offer", folder / "shared"], self.root / "examples"), 2)
+
     def test_main_keeps_the_records_used_last_in_each_group(self):
         groups = {"compiler-3": "compiler", "compiler": "compiler", "Compiler": "compiler", "regression-examples-12": "examples",
                   "regression-core": "regression", "regression": "regression"}
