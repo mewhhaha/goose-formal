@@ -179,6 +179,7 @@ class Term:
         for ns, short in [
             ("Semantics", "S"),
             ("Goose", "G"),
+            ("Model", "M"),
             ("Bits", "B"),
             ("Signed", "Z"),
             ("Wasm", "W"),

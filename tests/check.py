@@ -1910,6 +1910,9 @@ def compiler_runtime(name, folder):
         elif name in ("life_summary_insert", "life_depth_note"):
             import lifetime_entries
             lifetime_entries.check(folder)
+        elif name == "cg_bundled_host_param":
+            import node_origins
+            node_origins.bundled_host(folder)
         elif name == "library_node":
             import node_origins
             node_origins.declared_receiver(folder)
