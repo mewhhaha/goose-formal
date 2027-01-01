@@ -380,7 +380,8 @@ class Facts(dict):
 
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False, *, share_records=False,
-                 probe=False, flag_stores=False, share_updates=False, share_stages=False):
+                 probe=False, flag_stores=False, share_updates=False, share_stages=False, question_flags=None):
+        self.question_flags = question_flags or {}
         self.probe = probe
         self.flag_stores = flag_stores
         # A chain of ranked calls repeats the previous answers inside
@@ -563,6 +564,26 @@ class Search:
             self.reduced[t] = result
         return self.reduced[t]
 
+    def specialize(self, term, pivot, value):
+        """Keep a known call's argument independent of the branch on that flag.
+
+        A local branch need not specialize the last bit of an argument
+        record. Holding it fixed keeps the questions of all later reads
+        identical on both arms. Applying the lemma to the original flag
+        restores the actual branch and the actual argument together.
+        """
+        if pivot not in self.question_flags:
+            return replace(term, pivot, value)
+        argument = self.question_flags[pivot]
+
+        def keep(part):
+            if part == argument:
+                return part
+            if part == pivot:
+                return value
+
+        return rebuilt(term, stop=keep)
+
     def pivot(self, data):
         # A Boolean comparison can guard many later reads. Splitting on
         # its result once avoids redoing the same paths for both pairs
@@ -620,6 +641,8 @@ class Search:
                 ):
                     return t, "Bool", ["True", "False"]
                 if t.name.startswith("$") and self.params.get(t.name[1:]) == "Bool":
+                    if t in self.question_flags and t in self.decided:
+                        continue
                     if not self.sizes or t in chosen:
                         return t, "Bool", ["True", "False"]
                     flag = flag or t
@@ -1500,7 +1523,8 @@ class Search:
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.
-            pivot = next((t for x in data for t in terms(x) if t in self.decided), None) if self.remember else None
+            pivot = next((t for x in data for t in terms(x)
+                          if t in self.decided and t not in self.question_flags), None) if self.remember else None
             try:
                 pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
             except Unsupported:
@@ -1570,7 +1594,7 @@ class Search:
             )
             return name, args, []
         else:
-            goal = [self.render(replace(x, pivot, abstract("decision")), decision=kind) for x in data]
+            goal = [self.render(self.specialize(x, pivot, abstract("decision")), decision=kind) for x in data]
             body = []
             kept = pivot in self.repeated
             fact = f"f{len(self.facts)}"
@@ -1584,7 +1608,7 @@ class Search:
                 cases = [c for c in cases if c != "LT"]
             for ctor in cases:
                 specialized = tuple(
-                    self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
+                    self.simplify(self.specialize(x, pivot, Term("." + ctor))) for x in data
                 )
                 self.path.append(f"{pivot.brief()[:160]} = {ctor}")
                 self.decided[pivot] = ctor
@@ -2116,6 +2140,13 @@ def keep_entry_tests(book, contracts, *, ranks=None):
         book.opaque.update(term for term in tests if ranks is None or term in ranks)
 
 
+def argument_flags(guard):
+    """Terminal Boolean fields of known calls' argument records."""
+    return {t.args[0].args[0]: t for t in terms(guard)
+            if t.name == ".Semantics_3a_Pair" and t.args[1] == Term(".Semantics_3a_EmptyRecord")
+            and t.args[0].name == ".Semantics_3a_Bit" and t.args[0].args[0].name.startswith("$")}
+
+
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -2197,8 +2228,11 @@ import ./Assume.bend as U
     # accumulated buffer at each subsequent use. Prove the entry once
     # per binding and check the compiled run one section at a time.
     staged_updates = repeated and requires.count('"after"') >= 4
-    total = Search(book, params, "total", capture.predicate, remember, probe=probe,
-                   flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing)
+    # On a long conditional writer, specializing a mode flag inside the
+    # callee's question duplicates the prefix at every subsequent call.
+    flags = argument_flags(book.quote(guard)) if staged_updates and requires.count('"after"') >= 32 else {}
+    total = Search(book, params, "total", capture.predicate, remember, probe=probe, flag_stores=flag_stores,
+                   share_updates=share_updates, share_stages=pushing, question_flags=flags)
     partial = stores or '"defined"' in requires
     direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
     if direct:
@@ -2216,9 +2250,15 @@ import ./Assume.bend as U
     # The caller and its guarded calls need the same long sequence of
     # updates. Relate its reduced guard to the actual entry just once.
     entry_steps = []
+    common = {}
     if staged_updates or many_calls or (sample is not None and capture.evidence["function"] == "operation_reject_if"):
         reduced = total.render(book.quote(guard))
-        entry_steps = proof_builders.guarded_builder(book, params, reduced)
+        if flags:
+            # Give each repeated entry expression one name across all
+            # three proofs. Locals of a split belong to that split alone.
+            common = {term: name for term, name in total.shared.items()
+                      if name.name.startswith("totalExpr") and free_names(name) <= params.keys()}
+        entry_steps = proof_builders.guarded_builder(book, params, reduced, common)
         total.used_guards.add("unfold")
         repeat += (f"  allowed = Equal.trans(S.Value,{reduced},{condition},S.bit(True{{}}),\n"
                    f"    Equal.sym(S.Value,{condition},{reduced},entered_builder({args})),allowed)\n")
@@ -2250,8 +2290,9 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls", remember=remember, probe=probe,
-                       flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing)
+        check = Search(book, params, "calls", remember=remember, probe=probe, flag_stores=flag_stores,
+                       share_updates=share_updates, share_stages=pushing, question_flags=flags)
+        check.shared.update(common)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"

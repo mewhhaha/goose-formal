@@ -4,11 +4,29 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from proof_paths import replace
+from proof_paths import Search, argument_flags, replace
 from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
 class TermRewrites(unittest.TestCase):
+    def test_mode_case_keeps_the_callee_argument(self):
+        flag, decision = Term("$wide"), Term("$decision")
+        bit = Term(".Semantics_3a_Bit", (flag,))
+        last = Term(".Semantics_3a_Pair", (bit, Term(".Semantics_3a_EmptyRecord")))
+        answer = Term("Semantics_3a_recall", (Term("$answers"), last))
+        guard = Term("Semantics_3a_choose", (Term(".Semantics_3a_Good", (bit,)), answer, answer))
+        flags = argument_flags(guard)
+        self.assertEqual(flags, {flag: last})
+        params = {"wide": "Bool", "answers": "S.Atom"}
+        proof = Search(Book(""), params, "calls", question_flags=flags)
+        split = proof.specialize(guard, flag, decision)
+        self.assertEqual(split.args[0], replace(guard.args[0], flag, decision))
+        self.assertIs(split.args[1], answer)
+        self.assertIs(split.args[2], answer)
+        self.assertEqual(replace(split, decision, flag), guard)
+        ordinary = Search(Book(""), params, "calls")
+        self.assertEqual(ordinary.specialize(guard, flag, decision), replace(guard, flag, decision))
+
     def test_numeric_target(self):
         zero, one, x = Term("#", (0,)), Term("#", (1,)), Term("$x")
         target = Term("#", (0,))
