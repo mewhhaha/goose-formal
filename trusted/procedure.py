@@ -474,7 +474,10 @@ class Planner:
                 (self.computed.add if last == "Add32" else self.computed.discard)(node[1][1])
             last = node[1][0] if node[0] == "Step" else node[0]
             draft = FRAME in parts and node[0] == "Step" and node[1][0].startswith("Store")
-            copying = node == ["Step", ["Copy"]] and BYTES in parts
+            # A copy from a parameter has no draft in the frame. Only
+            # redirect a frame that was filled before the buffer copy.
+            fresh, _ = row
+            copying = fresh and node == ["Step", ["Copy"]] and BYTES in parts
             found.append({"height": height, "parts": parts, "draft": draft, "buffer_copy": copying,
                           "uses": uses, "inside": inside, "arms": arms, "lent": lent,
                           "headers": headers, "rows": rows, "tables": rows - self.computed, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node)),
