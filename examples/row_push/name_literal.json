@@ -1,0 +1,8 @@
+[
+  {"function": "check_name_literal", "requires":
+    ["&&", ["<", "token", ["len", ["field", "p", "tokens"]]],
+      ["&&", ["defined", ["i32.sub", ["cell", ["field", "p", "tokens"], "token", "end"],
+                                      ["cell", ["field", "p", "tokens"], "token", "start"]]],
+        ["fits-i32", ["len", ["field", "p", "tokens"]]]]]},
+  {"function": "new_node", "requires": ["&&", ["fits-i32", "kind"], ["fits-i32", "token"]]}
+]

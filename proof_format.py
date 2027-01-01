@@ -314,7 +314,7 @@ class Number:
 
 
 def fields(target, body, stage):
-    """Recognize the two register layouts of the straight-line writers.
+    """Recognize the register layouts of the straight-line writers.
 
     Each append of a literal occupies 14 operations. A number starts with
     a parameter load (or an access through the stage record), followed by
@@ -378,6 +378,7 @@ class Writer:
     xs: str
     numbers: str
     arity: int
+    views: int = 6
 
     def load(self, number):
         k, a = number.parameter, number.offset
@@ -386,8 +387,10 @@ class Writer:
             return f"Load.marks({getter},{a}n)", f"""+ls => +st => +policy => arg => frame =>
         Load.marks_at({getter},record,{a}n,p{k},ls,st,policy,access(),
           +ns => +state => +mode => {{==}},arg,frame)"""
-        return f"Load.parameter({k}n,{a}n)", f"""+ls => +st => +policy => args => frame =>
-        Load.parameter_at({k}n,{a}n,p{k},ls,st,policy,+ns => +state => +mode => {{==}},choose{k}(base,ls,args),frame)"""
+        number_arg = "args" if self.arity == 2 else f"choose{k}(base,ls,args)"
+        return f"Load.parameter({self.shape},{k}n,{a}n)", f"""+ls => +st => +policy => args => frame =>
+        Load.parameter_at({self.shape},{k}n,{a}n,p{k},ls,st,policy,
+          +ns => +state => +mode => {{==}},{number_arg},frame,{{==}})"""
 
     def script(self, items, append):
         """Compose the proof of each field with that of the remaining body."""
@@ -446,6 +449,9 @@ def access() -> Load.Access(Target.{forward}()):
   +ls => +st => +ptr => +x => +m => +tail => {{==}}
 """
             initial = "({==},{==},{==},{==})"
+        elif self.arity == 2:
+            access = ""
+            initial = "({==},{==},{==},{==})"
         else:
             access = "".join(f"""
 def choose{k}(+base: W.Locals,+ls: W.Locals,args: H.Inputs(H.Thread{{}},base,ls)) ->
@@ -463,9 +469,10 @@ def choose{k}(+base: W.Locals,+ls: W.Locals,args: H.Inputs(H.Thread{{}},base,ls)
 
         params = ",".join(args[:self.arity])
         types = ",".join(f"+{p}: " + ("List<&2,Nat>" if p == xs else "Nat") for p in args)
-        args.extend(f"image{i}" for i in range(6))
+        images = [f"image{i}" for i in range(self.views)]
+        args.extend(images)
         inputs = ",".join(args)
-        types += ",\n          +image0: Nat,+image1: Nat,+image2: Nat,+image3: Nat,+image4: Nat,+image5: Nat,+m: Nat"
+        types += ",\n          " + ",".join(f"+{name}: Nat" for name in images) + ",+m: Nat"
         intro = "\n".join(f"  +{n} = {n}" for n in [*args, "m"])
         return access + output + parts + f"""
 def opened(tail: W.Code) -> W.Code:
@@ -517,13 +524,17 @@ def Target.execution({inputs},m):
 def formatted(capture, target):
     """Try a straight-line block of static and signed decimal appends."""
     meta = target.metadata
-    if not capture.writer or capture.results or meta.get("optimization") != 2 or len(meta.get("static_views", [])) != 6:
+    if not capture.writer or capture.results or meta.get("optimization") != 2:
         return None
     if capture.parameters == [12, 5, 5, 5]:
         writer = Writer(False, "H.Thread{}", 4, 5, 405, 160, "ptr0", "p0", "p1,p2,p3", 4)
+    elif capture.parameters == [12, 5]:
+        writer = Writer(False, "H.Declarations{}", 2, 3, 582, 160, "ptr0", "p0", "p1", 2, views=10)
     elif capture.parameters == [5, 12] and capture.writer.get("position") == 1:
         writer = Writer(True, "H.Stage{}", 2, 3, 542, 64, "ptr1", "p1", "p0", 2)
     else:
+        return None
+    if len(meta.get("static_views", [])) != writer.views:
         return None
     if meta.get("spare_bytes") != writer.cap or meta.get("scratch_bytes") != writer.top:
         return None
@@ -532,8 +543,9 @@ def formatted(capture, target):
         helper = Helper.from_target(target)
         items = fields(target, body, writer.stage)
         calls = sites(body.instructions, helper.append)
-        if (len(calls) != (2 if writer.stage else 5) or len(items) != len(calls) + 6
+        if (len(calls) != (2 if writer.stage else 5) or len(items) != len(calls) + writer.views
                 or sum(isinstance(f, Number) for f in items) != len(calls)
+                or any(f.parameter >= writer.arity for f in items if isinstance(f, Number))
                 or not all(call.wire == calls[0].wire for call in calls)):
             return None
         # The same theorem for an arbitrary tail covers every use of

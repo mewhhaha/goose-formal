@@ -2194,6 +2194,7 @@ def given_cell(w: Width, value: Slot) -> List<&2,S.Cell>:
   match w value:
     case Word{} Long{x}: [S.Scalar{x}]
     case Dword{} Full32{x}: [S.Scalar{x}]
+    case Unsigned16{} Half{x}: [S.Scalar{x}]
     case Byte{} Small{x}: [S.Scalar{x}]
     case Boolean{} Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
     # Minus one, which a row kept on the frame can hold.
@@ -11088,6 +11089,8 @@ def kept_size(v: Slot) -> Nat:
     case Limit{True{},0n}: 8n
     case Full32{x}: 4n
     case AllOnes32{}: 4n
+    case Half{x}: 2n
+    case Small{x}: 1n
     case Flag{b}: 1n
     case _: 0n
 
@@ -11131,8 +11134,35 @@ def kept_store(+to: Nat, +size: Nat, +v: Slot, state: State, ls: Locals, s: Stac
         Run{ls,s,Copying{sp,top,Cell{at,RowData{width,kept_change(data,off,v)},Unknown{}}}},Trap{}}
     case _: Trap{}
 
+# The copy with the offsets of the frame.
+def held_cells(data: Slot, +at: Nat) -> Slot:
+  match data:
+    case Cell{off,value,rest}: Cell{Nat.add(at,off),value,held_cells(rest,at)}
+    case _: Unknown{}
+
+# Only a complete four-byte column of the copy supplies a word. Addresses
+# before the row must not become offset zero by natural subtraction.
+def held32(+at: Nat, +base: Nat, stride: Nat, data: Slot) -> Slot:
+  +offset = Nat.sub(at,base)
+  +value = field(data,offset)
+  fits = Bool.and(Nat.is_le(base,at),Nat.is_le(Nat.add(offset,4n),stride))
+  Bool.pick(Slot,Bool.and(fits,Nat.is_eq(kept_size(value),4n)),value,Unknown{})
+
+# A numeric byte can replace an existing byte of the copy. It cannot
+# create a new column or turn part of a wider column into a byte.
+def held_byte(old: Slot, x: Nat) -> Slot:
+  match old:
+    case Small{_}: Small{B.low(8n,x)}
+    case _: Unknown{}
+
 def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match i s state:
+    case Load32{off} Push{Frame{at},t} Copying{sp,top,Cell{+base,RowData{+stride,+data},Unknown{}}}:
+      current : State = Copying{sp,top,Cell{base,RowData{stride,data},Unknown{}}}
+      push(held32(Nat.add(at,off),base,stride,data),ls,t,current)
+    case StoreByte{} Push{Small{x},Push{Frame{+at},t}} Copying{sp,top,Cell{+base,RowData{stride,+data},Unknown{}}}:
+      current : State = Copying{sp,top,Cell{base,RowData{stride,data},Unknown{}}}
+      kept_store(at,1n,held_byte(field(data,Nat.sub(at,base)),x),current,ls,t)
     case Store64{} Push{v,Push{Frame{at},t}} state: kept_store(at,8n,kept_number(v,8n),state,ls,t)
     case Store32{off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,off),4n,kept_number(v,4n),state,ls,t)
     case StoreByte{} Push{v,Push{Frame{at},t}} state: kept_store(at,1n,kept_number(v,1n),state,ls,t)
@@ -11153,15 +11183,14 @@ def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
       hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
     case Copy{} Push{Large{n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
+    # A packed record copied just after the row's first i64. The saved
+    # frame holds exactly that word. Check all remaining bytes together.
+    case Copy{} Push{Small{1n+n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{8n},t}}} Copying{Saved{},top,Cell{0n,RowData{8n,Cell{0n,Long{x},Unknown{}}},Unknown{}}}:
+      hold_row(0n,Nat.add(8n,1n+n),Nat.add(8n,packed_size(data,0n)),
+        Cell{0n,Long{x},held_cells(data,8n)},ls,t,Saved{},top)
     case CopyEight{} Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}} Copying{sp,top,Unknown{}}:
       hold_row(at,8n,stride,data,ls,t,sp,top)
     case i s state: advance_step(i,s,ls,state,m,budget)
-
-# The copy with the offsets of the frame.
-def held_cells(data: Slot, +at: Nat) -> Slot:
-  match data:
-    case Cell{off,value,rest}: Cell{Nat.add(at,off),value,held_cells(rest,at)}
-    case _: Unknown{}
 
 # An address into the frame that isn't above the copy becomes one that only
 # reads the copy, and it keeps the place where the copy ends. Nothing lowers

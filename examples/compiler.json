@@ -73,6 +73,7 @@
   {"function": "life_par_set_wl_r2s", "module": "checker_lifetimes.goose", "proofs": "lifetimes/root-source", "contracts": "lifetimes/root-source/conditions.json"},
   {"function": "parse_coro_state_field", "module": "parser.goose", "proofs": "row_push/state_field", "contracts": "row_push/state_field/conditions.json"},
   {"function": "check_expansion_fixed", "module": "checker.goose", "proofs": "row_push/expansion", "contracts": "row_push/expansion/conditions.json"},
+  {"function": "check_name_literal", "module": "checker.goose", "auto": true, "contracts": "row_push/name_literal.json"},
   {"function": "operation_index", "module": "checker_operations.goose", "proofs": "row_push/index", "contracts": "row_push/index/conditions.json"},
   {"function": "operation_member", "module": "checker_operations.goose", "proofs": "row_push/member", "contracts": "row_push/member/conditions.json"},
   {"function": "operation_integer", "module": "checker_operations.goose", "proofs": "row_push/integer", "contracts": "row_push/integer/conditions.json"},
@@ -101,6 +102,8 @@
   {"function": "cg_sp_dropnode", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_dropnode.json"},
   {"function": "cg_restore_publications", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_restore_publications.json"},
   {"function": "cg_sp_call_newnode", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_newnode.json"},
+  {"function": "cg_sp_call_2", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_2.json"},
+  {"function": "cg_sp_call_delete", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_delete.json"},
   {"function": "cg_sp_node_ptr", "module": "codegen.goose", "proofs": "events/node", "contracts": "events/node/conditions.json"},
   {"function": "cg_save", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_save.json"},
   {"function": "cg_tee", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_tee.json"},
@@ -363,6 +366,7 @@
   {"function": "cc_stage_caught", "module": "codegen_c.goose", "auto": true},
   {"function": "ci_array_args", "module": "codegen_c_images.goose", "proofs": "emission/array-args", "contracts": "emission/array-args/conditions.json"},
   {"function": "cc_thread_emit_image", "module": "codegen_c_threads.goose", "auto": true},
+  {"function": "ci_emit_type_decls", "module": "codegen_c_images.goose", "auto": true},
   {"function": "cache_append_int_field", "module": "cache.goose", "auto": true},
   {"function": "cache_append_field", "module": "cache.goose", "auto": true},
   {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},
@@ -2483,6 +2487,7 @@
   {"function": "check_interval_push", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_interval_push.json"},
   {"function": "opt_add_bits", "module": "optimizer.goose", "proofs": "loops/carry-addition", "general": true},
   {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_watch_dependency.json"},
+  {"function": "check_push_function", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_function.json"},
   {"function": "check_push_type_chain", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_push_type_chain.json"},
   {"function": "check_note_literal_use", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_note_literal_use.json"},
   {"function": "cg_ws_push_ext_line", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_ws_push_ext_line.json"},
@@ -2550,6 +2555,7 @@
   {"function": "cc_bounded_relative_image", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_self_relative_image", "cc_size_class"], "contracts": "known/cc_bounded_relative_image.json"},
   {"function": "cc_flat_image_reference", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_self_relative_image", "cc_size_class"], "contracts": "known/cc_flat_image_reference.json"},
   {"function": "cc_tuple_channels", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_frame_size"], "contracts": "known/cc_tuple_channels.json"},
+  {"function": "cc_emit_simple_while_leaf", "module": "codegen_c.goose", "auto": true, "known": ["cc_number", "cc_u64"], "contracts": "known/cc_emit_simple_while_leaf.json"},
   {"function": "cc_stage_leave", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_stage_leave.json"},
   {"function": "cc_channel_target", "module": "codegen_c.goose", "auto": true, "known": ["cc_number"], "contracts": "known/cc_channel_target.json"},
   {"function": "check_flow_set", "module": "checker.goose", "auto": true, "contracts": "known/check_flow_set.json"},
@@ -2576,5 +2582,6 @@
   {"function": "cg_message_bytes", "module": "codegen.goose", "auto": true, "known": ["cg_get", "cg_set", "wa_op"], "contracts": "known/cg_message_bytes.json"},
   {"function": "wchk_set_replay_key", "module": "checker.goose", "contracts": "step_writers/wchk_set_replay_key.json", "proofs": "checker/replay-key"},
   {"function": "check_flow_set_full", "module": "checker.goose", "auto": true, "contracts": "known/check_flow_set_full.json"},
-  {"function": "lin_set", "module": "checker.goose", "auto": true, "known": ["check_flow_set_full"], "contracts": "known/lin_set.json"}
+  {"function": "lin_set", "module": "checker.goose", "auto": true, "known": ["check_flow_set_full"], "contracts": "known/lin_set.json"},
+  {"function": "cg_frame_tail_destination", "module": "codegen.goose", "auto": true, "known": ["cg_destination", "cg_get", "cg_save", "wa_const", "wa_op"], "contracts": "known/cg_frame_tail_destination.json"}
 ]

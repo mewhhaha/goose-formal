@@ -14360,8 +14360,12 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
         } else {
             let ty = given.ty;
             // An i32 or a shorter unsigned number can stand for the i64 with the same value.
-            let widens = !bytes && widens_argument(ty) && formal.ty == I64 && given.coerced < 0;
-            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_input(ty)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
+            // A procedure may print a signed i32 column through an i64
+            // writer, or pass an explicitly converted u64 to its writer.
+            let field = bytes && ir.steps && work.procedure;
+            let widens = (!bytes || field && ty == I32) && widens_argument(ty) && formal.ty == I64 && given.coerced < 0;
+            let scalar = ir.steps && !bytes && step_input(ty) || field && ty == U64;
+            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !scalar && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }

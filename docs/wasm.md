@@ -723,6 +723,11 @@ and 542 free output bytes, respectively, and 160 and 64 stack bytes.
 Each number uses its own 32-byte slot. The literal bytes must keep
 their original values throughout the call.
 
+`ci_emit_type_decls` writes five C declarations for the size, skip, write,
+unpack and read functions of one type. It prints the same signed type ID
+five times, each time between a different pair of literals. The proof
+requires 582 free output bytes and five 32-byte stack slots.
+
 [`cc_storage_type`](../examples/emission/storage-type) first checks the
 type ID against the signed length of the type table. Negative and past
 IDs, other type kinds and negative storage lengths all produce `g_t`
@@ -765,7 +770,7 @@ body of the selected function.
 
 The [runtime test](../tests/inline_digits.mjs) compares the whole memory,
 including the scratch bytes, on 702 tagged writes, 234 calls to each of
-the thread and stage writers and 478 type names. The type cases also
+the thread, stage and declaration writers, and 478 type names. The type cases also
 check how the machine wraps products outside the source condition.
 The [array test](../tests/array_args.mjs)
 checks 320 calls, including the copied row and all three scratch slots,
@@ -776,8 +781,8 @@ Each must fail at the link between the quoted code and the writer.
 
 Run `python3 tests/inline_digits.py` to check the individual fragments
 in `cache_append_int_field`, `cache_append_field`, `cc_stage_caught`, `cc_storage_type`,
-`ci_array_args` and
-`cc_thread_emit_image`. The 13 sites use the same proof with different
+`ci_array_args`, `ci_emit_type_decls` and
+`cc_thread_emit_image`. The 19 sites use the same proof with different
 local numbers and source lines. This test keeps the byte encodings in
 sync with deliberate changes to the quotient, remainder and position.
 The kernel must reject each change at the loop itself. A fragment proof

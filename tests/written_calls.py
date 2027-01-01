@@ -54,9 +54,90 @@ def written(evidence, target):
             raise AssertionError(f"accepted {effect.get('written')} for the written record")
 
 
+def span_inputs(book, name):
+    """Check each bounded slot and the complete event and byte prefixes."""
+    from proof_terms import wrap
+    from stack_scan import table
+    from step_entries import outcome, rows
+
+    limit = sys.getrecursionlimit()
+    fuel, nodes = book.fuel, book.nodes
+    delete = name == "cg_sp_call_delete"
+    before = (99, 7, 33)
+
+    def evaluate(args, expression):
+        book.fuel, book.nodes = fuel, nodes
+        return outcome(book, args, expression)
+
+    def allowed(args, yes):
+        actual = evaluate(args, "Requires_3a_entry")
+        expected = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap(str(yes))))
+        assert actual == book.quote(expected), (name, args, actual.pretty())
+
+    def arguments(checked):
+        body = table(before), wrap("True"), rows(65, 4), 2
+        end = wrap(str(checked)), 6
+        # The module has both targets for the delete operation.
+        # The other caller gets those targets as scalar arguments.
+        return ((127, 128, *body, 1, 128, 4, *end) if delete else
+                (*body, 1, 128, 127, 128, *end))
+
+    try:
+        sys.setrecursionlimit(max(limit, 40_000))
+        for checked in (False, True):
+            args = arguments(checked)
+            allowed(args, True)
+
+            # The first two slots are parameters. Both instructions
+            # still advance the position recorded for a later local.
+            code = [65, 4, 32, 0]
+            if checked:
+                code.extend((32, 1))
+            code.extend((32, 1))
+            events = [before, (len(code), 128, 32)]
+            code.extend((32, 128, 1))
+            if delete:
+                events.append((len(code), 4, 32))
+                code.extend((32, 4))
+            if checked:
+                events.append((len(code), 6, 32))
+                code.extend((32, 6, 16, 128, 1))
+            else:
+                code.extend((16, 127))
+
+            fields = ((0, wrap("Semantics_3a_Table", table(*events))),
+                      (1, wrap("Semantics_3a_Bit", wrap("True"))),
+                      (2, wrap("Semantics_3a_Buffer", rows(*code), rows())),
+                      (25, wrap("Semantics_3a_Word", 2)))
+            record = wrap("Semantics_3a_EmptyRecord")
+            for key, value in reversed(fields):
+                record = wrap("Semantics_3a_Field", key, value, record)
+            actual = evaluate(args, "Capture_3a_tree")
+            assert actual == book.quote(wrap("Semantics_3a_Good", record)), (name, checked, actual.pretty())
+
+        # At each local read vary only its slot. The call target itself
+        # can exceed the signed 32-bit limit.
+        args = arguments(True)
+        for place in ((6, 7, 8, 10) if delete else (4, 5, 9)):
+            for value in (-(1 << 31) - 1, -(1 << 31), (1 << 31) - 1, 1 << 31):
+                trial = (*args[:place], value % (1 << 64), *args[place + 1:])
+                allowed(trial, -(1 << 31) <= value < 1 << 31)
+        for checked in (False, True):
+            args = arguments(checked)
+            target = int(checked) + (0 if delete else 6)
+            allowed((*args[:target], (1 << 64) - 1, *args[target + 1:]), True)
+        # Both contracts require at to fit even on the unchecked path.
+        allowed((*arguments(False)[:-1], 1 << 31), False)
+    finally:
+        sys.setrecursionlimit(limit)
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     assert {"translation", "total", "satisfiable", "calls", "execution", "compiled"} <= receipt["checks"].keys()
+    if receipt["function"] in ("cg_sp_call_delete", "cg_sp_call_2"):
+        from closed_terms import ClosedBook
+        span_inputs(ClosedBook((folder / "Proof.bendtt").read_text()), receipt["function"])
     ir, root, body = checked_rows(folder)
     nodes, fields, emission = ir["nodes"], body.records[body.written]["fields"], body.emission
     assert emission["procedure"] and not emission["stores"]

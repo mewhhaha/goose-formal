@@ -1729,7 +1729,8 @@ def compiler_runtime(name, folder):
     elif name == "cg_mark_publications":
         import procedures
         procedures.beside(folder)
-    elif name in ("cache_append_int_field", "cache_append_field", "cc_thread_emit_image", "cc_stage_caught", "cc_storage_type", "ci_array_args"):
+    elif name in ("cache_append_int_field", "cache_append_field", "cc_thread_emit_image", "cc_stage_caught",
+                  "cc_storage_type", "ci_array_args", "ci_emit_type_decls"):
         import inline_digits
         inline_digits.check_writer(folder)
     elif name in decimal_compiled.CASES:
@@ -1757,6 +1758,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "check_name_literal":
+        import name_literal
+        name_literal.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "driver_daemon_sock":
         import daemon_sock
         daemon_sock.check(folder)
@@ -1832,7 +1837,8 @@ def compiler_runtime(name, folder):
             record_entries.check(folder)
         elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
                       "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
-                      "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes"):
+                      "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes",
+                      "cg_frame_tail_destination"):
             import writer_entries
             writer_entries.check(folder)
         elif name in ("cg_record_prefix", "cg_byte_record_bound", "cg_sroa_has_padding"):
@@ -1915,7 +1921,7 @@ def compiler_runtime(name, folder):
         elif name == "cc_flat_image_reference":
             import reference_entries
             reference_entries.check(folder)
-        elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target"):
+        elif name in ("cc_tuple_channels", "cc_stage_leave", "cc_channel_target", "cc_emit_simple_while_leaf"):
             import channel_entries
             channel_entries.check(folder)
         elif name in ("cg_image_owner", "cg_region_value"):
@@ -1924,6 +1930,9 @@ def compiler_runtime(name, folder):
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
+        elif name == "check_push_function":
+            import push_function
+            push_function.check(folder)
         elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)

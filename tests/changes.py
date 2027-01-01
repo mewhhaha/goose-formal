@@ -90,7 +90,7 @@ def reject_stale_source(folder, ir, root, original, changes, *, reading=None, fu
         assert prior != wrong
         node[key] = wrong
         try:
-            other = capture.capture_root(ir, root, general=general)
+            other = capture.capture_root(ir, root, general=general, known=dict(original.order))
             assert other.reading == expected and other.modules()["Capture.bend"] != saved
             try:
                 syntax.check_syntax(other.evidence, other.checked_rows, data)

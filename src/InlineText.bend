@@ -21,56 +21,66 @@ import ./Store.bend as Store
 import ./Wasm.bend as W
 
 
-# Both formatters alternate literal views with signed decimal fields.
+# These formatters append literal views and signed decimal fields.
 # Only their register allocation, capacity, and field source differ.
 type Layout is Data:
   Thread{}
   Stage{}
+  Declarations{}
 
 def frame(h: Layout) -> Nat:
   match h:
     case Thread{}: 4n
     case Stage{}: 2n
+    case Declarations{}: 2n
 
 def dest(h: Layout) -> Nat:
   match h:
     case Thread{}: 5n
     case Stage{}: 3n
+    case Declarations{}: 3n
 
 def cursor(h: Layout) -> Nat:
   match h:
     case Thread{}: 8n
     case Stage{}: 6n
+    case Declarations{}: 6n
 
 def digit(h: Layout) -> Nat:
   match h:
     case Thread{}: 9n
     case Stage{}: 7n
+    case Declarations{}: 7n
 
 def sign(h: Layout) -> Nat:
   match h:
     case Thread{}: 7n
     case Stage{}: 5n
+    case Declarations{}: 5n
 
 def end_slot(h: Layout) -> Nat:
   match h:
     case Thread{}: 6n
     case Stage{}: 4n
+    case Declarations{}: 4n
 
 def cap(h: Layout) -> Nat:
   match h:
     case Thread{}: 405n
     case Stage{}: 542n
+    case Declarations{}: 582n
 
 def top(h: Layout) -> Nat:
   match h:
     case Thread{}: 160n
     case Stage{}: 64n
+    case Declarations{}: 160n
 
 def wide(h: Layout) -> Bool:
   match h:
     case Thread{}: True{}
     case Stage{}: False{}
+    case Declarations{}: True{}
 
 def site(+h: Layout) -> D.Site:
   D.Site{0n,Nat.sub(top(h),21n),top(h)}
@@ -86,6 +96,8 @@ def place(h: Layout) -> V.Site:
     case Thread{}: V.At{5n,9n,6n,7n,W.Small32{105n},W.Small{105n},W.Groups{126n,23n}}
     case Stage{}:
       V.At{3n,7n,4n,5n,W.Large32{W.Groups{4n,4n}},W.Large{W.number(W.Groups{4n,4n})},W.Groups{126n,23n}}
+    case Declarations{}:
+      V.At{3n,7n,4n,5n,W.Large32{W.Groups{1n,2n}},W.Large{W.number(W.Groups{1n,2n})},W.Groups{126n,23n}}
 
 def buffer(+h: Layout,xs: List<&2,Nat>,ys: List<&2,Nat>,mem: W.Locals) -> W.State:
   A.complete(W.Saved{},xs,ys,cap(h),top(h),mem)
@@ -105,6 +117,7 @@ def Inputs(h: Layout,+base: W.Locals,+ls: W.Locals) -> Type:
       {W.get(ls,2n) == W.get(base,2n) : W.Slot} &
       {W.get(ls,3n) == W.get(base,3n) : W.Slot}
     case Stage{}: {W.get(ls,0n) == W.get(base,0n) : W.Slot}
+    case Declarations{}: {W.get(ls,1n) == W.get(base,1n) : W.Slot}
 
 def Stable(+h: Layout,+base: W.Locals,ptr: Nat,xs: List<&2,Nat>,+ls: W.Locals) -> Type:
   {W.shared(ls) == W.shared(base) : W.Locals} &
@@ -122,6 +135,9 @@ def twice(+h: Layout,+base: W.Locals,+ls: W.Locals,input: Inputs(h,base,ls)) ->
     case Stage{}:
       +zero : {W.get(ls,0n) == W.get(base,0n) : W.Slot} = input
       (zero,zero)
+    case Declarations{}:
+      +one : {W.get(ls,1n) == W.get(base,1n) : W.Slot} = input
+      (one,one)
 
 # Each continuation can start with any scratch contents. It sees the
 # actual bytes appended by the preceding field and a bound on their count.
@@ -134,6 +150,7 @@ def inside(+h: Layout) -> {Nat.is_le(0n,top(h)) == True{} : Bool}:
   match h:
     case Thread{}: {==}
     case Stage{}: {==}
+    case Declarations{}: {==}
 
 def closer(+h: Layout,+ls: W.Locals,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+mem: W.Locals,+m: Nat,
            saved_frame: {W.get(ls,frame(h)) == W.Frame{0n} : W.Slot}) ->
@@ -184,6 +201,7 @@ def unpacked(+h: Layout,+base: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+ls: W.Local
   match h:
     case Thread{}: stable
     case Stage{}: stable
+    case Declarations{}: stable
 
 def receiver(+h: Layout,+p: D.Site,+ls: W.Locals,+ptr: Nat,+m: Nat,+sp: W.Slot,
              +xs: List<&2,Nat>,+ys: List<&2,Nat>,+mem: W.Locals,+addr: Nat,+data: List<&2,Nat>) ->
@@ -191,6 +209,7 @@ def receiver(+h: Layout,+p: D.Site,+ls: W.Locals,+ptr: Nat,+m: Nat,+sp: W.Slot,
   match h:
     case Thread{}: {==}
     case Stage{}: {==}
+    case Declarations{}: {==}
 
 def literal_at(+h: Layout,+base: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+n: Nat,+tail: W.Code,
             +m: Nat,+zs: List<&2,Nat>,+body: W.Code,+a: Nat,+b: Nat,+c: Nat,+addr: Nat,+data: List<&2,Nat>,
@@ -289,6 +308,11 @@ def held_inputs(+h: Layout,+base: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+ls: W.Lo
        held(Stage{},0n,a,x,W.get(base,0n),ls,ns,track,{==},{==},{==},{==},inputs),
        held(Stage{},2n,a,x,W.Frame{0n},ls,ns,track,{==},{==},{==},{==},base_frame),
        held(Stage{},3n,a,x,A.out(ptr,xs,542n),ls,ns,track,{==},{==},{==},{==},out))
+    case Declarations{}:
+      (memory,
+       held(Declarations{},1n,a,x,W.get(base,1n),ls,ns,track,{==},{==},{==},{==},inputs),
+       held(Declarations{},2n,a,x,W.Frame{0n},ls,ns,track,{==},{==},{==},{==},base_frame),
+       held(Declarations{},3n,a,x,A.out(ptr,xs,582n),ls,ns,track,{==},{==},{==},{==},out))
 
 def kept(+h: Layout,+base: W.Locals,+ptr: Nat,+xs: List<&2,Nat>,+ls: W.Locals,+ns: W.Locals,+a: Nat,+x: Nat,
          +track: I.tracked(wide(h),cursor(h),digit(h),begun(h,ls,a,x),ns),stable: Stable(h,base,ptr,xs,ls)) ->

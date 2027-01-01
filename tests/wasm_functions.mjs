@@ -990,7 +990,21 @@ function fieldAnswer(records, value) {
   return build('S.Field', BigInt(fields[0].ordinal), value, build('S.EmptyRecord'))
 }
 
+// A number in an answer map must be a Word, even inside a returned
+// record. Expand the same compact literals as S.decoded before S.shaped
+// reads the answer. S.answer_number gives other shapes zero, which would
+// turn a failed search into a hit.
+function answerWords(value) {
+  switch (value.$) {
+    case 'Limit': case 'Power': case 'Flags': return build('S.Word', bitsOf(value))
+    case 'Pair': return build('S.Pair', answerWords(value.first), answerWords(value.second))
+    case 'Field': return build('S.Field', value.ordinal, answerWords(value.value), answerWords(value.rest))
+    default: return value
+  }
+}
+
 function knownAnswer(callee, value) {
+  value = answerWords(value)
   if (callee.eventFields) return emissionAnswer(value, callee.eventFields)
   if (/^W\.field_pairs\(/.test(callee.call)) {
     assert.equal(value.$, 'Buffer')
@@ -1002,6 +1016,20 @@ function knownAnswer(callee, value) {
     return build('S.Pair', value.first, fieldAnswer(callee.records, value.second))
   }
   return value
+}
+
+// Test the signed and unsigned boundaries, both alone and in a record.
+// Boolean answers must stay Boolean.
+{
+  const number = atom => knownAnswer({}, atom)
+  const word = n => build('S.Word', n)
+  assert.deepStrictEqual(number(build('S.Limit', true, 0n)), word(0xffffffffffffffffn))
+  assert.deepStrictEqual(number(build('S.Limit', false, 32n)), word(0xffffffffn))
+  assert.deepStrictEqual(number(build('S.Power', 63n)), word(1n << 63n))
+  assert.deepStrictEqual(number(build('S.Flags', list([true, true, false, true]))), word(11n))
+  assert.deepStrictEqual(number(build('S.Bit', true)), build('S.Bit', true))
+  const nested = x => build('S.Pair', build('S.Bit', false), build('S.Field', 6n, x, build('S.EmptyRecord')))
+  assert.deepStrictEqual(number(nested(build('S.Limit', true, 1n))), nested(word(0xfffffffffffffffen)))
 }
 
 class Unanswered extends Error {}
@@ -1131,6 +1159,16 @@ if (own.length > 50) {
   assert(seen.size >= own.length / 4, `noticed changes of only ${seen.size} functions`)
 }
 for (let i = 0; i < changed; i++) for (const f of own) change(f)
+// The linked walk visits rows 0 and 2, but life_find searches the
+// consecutive rows 0 and 1. Its second answer is the compact literal -1.
+// Run this after the seeded changes so the extra inputs don't change them.
+for (const f of own) if (f.name === 'life_root_relation') {
+  const alt = (root, next) => list([root, 0n, 0n, 0n, next])
+  const p0 = list([list([0n, 2n])])
+  const p1 = list([alt(1n, 2n), alt(1n, 0xffffffffn), alt(29n, 0xffffffffn)])
+  const env = { ...f.env, p0, p1, p2: 0n, p3: 0n }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', 'a missing root must not count as a match')
+}
 for (const text of failures.slice(0, 20)) console.log(text)
 assert.equal(failures.length, 0, `${failures.length} answers differ from the engine`)
 console.log(JSON.stringify({ functions: own.length, silent, unknown, ...counts }))

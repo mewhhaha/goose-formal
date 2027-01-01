@@ -29,7 +29,7 @@ SHARDS = 12
 # kernel busy on multi-megabyte scripts. Unknown names take the base cost.
 VERY_SLOW = {
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
-    "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
+    "ci_emit_type_decls", "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
     "validation_c_nested_ref",
     "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
     "lex_float_integer",
@@ -37,7 +37,7 @@ VERY_SLOW = {
     "life_class_slot", "life_target_activation",
 }
 SLOW = {
-    "coro_path_pop",
+    "cc_emit_simple_while_leaf", "check_name_literal", "check_push_function", "coro_path_pop",
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
@@ -61,8 +61,11 @@ IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
 # Seconds of a runtime check whose changed bodies need new verdicts.
 RUNTIME_SECONDS = {
+    "ci_emit_type_decls": 240,
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
-    "check_storage_type": 200, "opt_len_target_into": 190, "check_float_constant_tree": 180,
+    "check_storage_type": 200, "check_push_function": 190, "opt_len_target_into": 190,
+    "check_name_literal": 190, "cc_emit_simple_while_leaf": 180,
+    "check_float_constant_tree": 180,
     "check_float_literal_tree": 180, "check_resolve_component": 180, "cc_relative_tail_struct": 170,
     "validation_c_nested_ref": 150,
     "lex_float_integer": 180,
