@@ -13,8 +13,8 @@ from trusted.layout import Reader
 
 # The characters of changed bodies that Bend elaborates in one run.
 BODIES = 2_000_000
-# Smaller prefixes fit comfortably beside their variants.
-SHARE_AT = 256_000
+# Shorter declarations of callees stay beside their variants.
+SHARE_AT = 2_000
 
 
 def shaped_model(ir, name, root):
@@ -163,15 +163,21 @@ def callee_prefix(text):
 
 
 def share_callees(case, prefixes):
-    """Keep long, byte-identical callee declarations in a single module."""
-    if len(prefixes) < 2:
-        return prefixes
+    """Keep long, byte-identical callee declarations in a single module.
+
+    The fast servers know it again in later requests for the same function,
+    unless it imports files that are written for each request.
+    """
     shared = callee_prefix(prefixes[0])
     if not shared or not all(text.startswith(shared) for text in prefixes):
         return prefixes
     names = set(re.findall(r"^def (\w+)\(", shared, re.M))
     imports = "".join(line for line in shared.splitlines(keepends=True) if line.startswith("import "))
-    (case / "SharedQuote.bend").write_text(shared)
+    declared = "".join(line for line in shared.splitlines(keepends=True) if not line.startswith("import "))
+    used = set(re.findall(r"(?<![.\w])(\w+)\.", declared))
+    needed = "".join(line for line in imports.splitlines(keepends=True)
+                     if not (alias := re.search(r" as (\w+)$", line.rstrip())) or alias[1] in used)
+    (case / "SharedQuote.bend").write_text(needed + declared)
 
     def qualify(match):
         name = match[1]

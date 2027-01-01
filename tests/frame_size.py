@@ -329,12 +329,22 @@ def quote_controls(folder):
     with tempfile.TemporaryDirectory() as tmp:
         case = Path(tmp)
         changed = source.replace("def queries(", "def other_queries(", 1)
-        for group in ([source], [source, changed], ["def code()", "def code()"]):
+        for group in ([source, changed], ["def code()", "def code()"]):
             assert share_callees(case, group) == group
             assert not (case / "SharedQuote.bend").exists()
         first, second = share_callees(case, [source, source])
-        assert (case / "SharedQuote.bend").read_text() == prefix
+        # Only imports that no declaration uses may be missing.
+        lines = prefix.splitlines()
+        kept = (case / "SharedQuote.bend").read_text().splitlines()
+        assert [x for x in kept if not x.startswith("import ")] == [x for x in lines if not x.startswith("import ")]
+        dropped = [x for x in lines if x.startswith("import ") and x not in kept]
+        assert set(kept) <= set(lines)
+        for line in dropped:
+            alias = line.rpartition(" as ")[2]
+            assert alias != line and not any(f"{alias}." in x for x in kept if not x.startswith("import ")), line
         assert first == second and "SharedQuote.callee" in first
+        # One body is shared alike, for later requests of the same function.
+        assert share_callees(case, [source]) == [first]
         assert "def code" in first and "def encoding" in first
 
 
