@@ -500,6 +500,14 @@ type and the space it occupies, then threads the current frame and byte
 buffer through the address and save calls. The saved slot includes the
 parameters and the existing locals.
 
+[`cg_copy_frame_prefix`](../examples/known/cg_copy_frame_prefix.json)
+first checks the type walk required by `cg_frame_prefix`, including every
+tail index and offset addition. A zero answer leaves the body untouched.
+Otherwise each `cg_get` must accept its local and the code length at the
+point of that read. The second length follows the destination read and
+the first address conversion. The final buffer includes both address
+conversions, the byte count and the four bytes of `memory.copy`.
+
 [`cg_wire_add_i64`](../examples/known/cg_wire_add_i64.json) checks the
 length used by `cg_set` after the get, the constant and the add opcode.
 Small constants append two bytes directly. Larger ones take the buffer
