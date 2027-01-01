@@ -66,6 +66,7 @@ LARGE = {
     "life_root_relation": 4,
     "life_same_path": 7,
     "opt_add_bits": 4,
+    "opt_mul_bits": 4,
     "cc_channel_target": 4,
     "cc_stage_leave": 4,
     "cc_helper_indirect": 5,

@@ -51,7 +51,7 @@ SLOW = {
     "lin_in_trusted", "lin_real_fn",
     "driver_daemon_sock",
     "life_prep_ev",
-    "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
+    "opt_add_bits", "opt_mul_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
@@ -90,7 +90,7 @@ RUNTIME_SECONDS = {
     "validation_contains_binding": 110, "cg_result_types": 100, "cg_save": 100, "cg_set": 100, "life_find": 100,
     "coro_path_pop": 90,
     "cc_emit_local_field_store": 90, "cc_fixed": 90, "check_add_root": 90, "opt_collect_fact": 90,
-    "opt_add_bits": 90, "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "wchk_add_mdep": 90,
+    "opt_add_bits": 90, "opt_mul_bits": 90, "opt_has_len_min_raw": 90, "parse_find_ns_alias": 90, "wchk_add_mdep": 90,
     "cache_sip_round": 80, "cache_sp_i64": 80,
     "cc_channels_address": 80, "cc_fixed_storage": 80, "cc_region_width": 80, "cc_split_match": 80,
     "cg_decl_diverges": 80, "cg_tee": 80, "check_numeric_value_type": 80, "check_tail_contains": 80,

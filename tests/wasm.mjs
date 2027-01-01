@@ -1233,6 +1233,45 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   codegenQuery(name, call, programTables);
 } else if (name === "cg_hoist_array_types_disjoint") {
   arrayDisjoint(call, programTables, signature.globals[0].address);
+} else if (name === "opt_mul_bits") {
+  let trials = 0;
+  function multiply(a, b) {
+    assert.equal(BigInt.asUintN(64, call(a, b)), BigInt.asUintN(64, a * b));
+    trials++;
+  }
+  // Exercise every factor and multiplier bit, including cases where
+  // every product bit is shifted away, and long carry chains.
+  for (let bit = 0n; bit < 64n; bit++) {
+    const power = 1n << bit;
+    for (let other = 0n; other < 64n; other++) multiply(power, 1n << other);
+    for (const mask of [0n, 1n, power - 1n, power, power + 1n, (1n << 64n) - 1n]) {
+      multiply(power - 1n, mask);
+      multiply(mask, power - 1n);
+    }
+  }
+  let seed = 0x89371df5n;
+  const word = () => (seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1442695040888963407n));
+  for (let i = 0; i < 20000; i++) multiply(word(), word());
+  console.log(name, trials, "wrapped products");
+
+} else if (name === "opt_isqrt_lt") {
+  let trials = 0;
+  function expect(upper, answer) {
+    assert.equal(call(upper), answer);
+    trials++;
+  }
+  // Sweep the compiler's entire stated range. The expected answer
+  // changes only when the upper bound crosses a perfect square.
+  let s = 0;
+  for (let upper = 1; upper <= 1048577; upper++) {
+    if ((s + 1) ** 2 < upper) s++;
+    expect(BigInt(upper), BigInt(s));
+  }
+  for (const upper of [-(1n << 63n), -1n, 0n]) expect(upper, 0n);
+  expect(1025n ** 2n, 1024n);
+  expect(1025n ** 2n + 1n, 1025n);
+  expect((1n << 63n) - 1n, 1025n);
+  console.log(name, trials, "strict square roots");
 } else if (name === "opt_add_bits") {
   let trials = 0;
   function add(x, y) {

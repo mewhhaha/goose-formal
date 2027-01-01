@@ -42,6 +42,18 @@ def number_read() ->
   {value([W.Variable32{24n,8n,0n},W.Load64{}]) == S.Good{S.Word{7n}} : S.Value}:
   {==}
 
+# Repeated shifts truncate the first result before applying the second.
+# Their counts are masked separately. A total of 64 can lose every bit.
+def twice_shifted(left: Nat,right: Nat) -> S.Value:
+  value([W.Variable32{24n,8n,0n},W.Load64{},W.Const64{left},W.Shl64{},W.Const64{right},W.Shl64{}])
+
+def masked_counts() -> {twice_shifted(65n,66n) == S.word(56n) : S.Value}:
+  {==}
+
+def second_shift(+x: Nat,+a: Nat,+b: Nat) ->
+  {W.shl64(W.Shifted64{x,a},b) == W.Shifted64{W.shifted_value(x,a),b} : W.Slot}:
+  {==}
+
 def length_read() ->
   {value([W.Variable32{0n,8n,0n},W.Load64{},W.Count64{},W.Shr64{}]) == S.Good{S.Word{2n}} : S.Value}:
   {==}
