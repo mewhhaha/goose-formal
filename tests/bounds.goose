@@ -571,7 +571,7 @@ fn named_number(a: const i64[:], spot: Spot) -> i64 {
 }
 fn shared_fields(a: const i64[:], s: const Spot&, i: i64) -> i64 {
     if s.x < 0 || s.x >= a.len { return 0; }
-    return a[s.x]; // no
+    return a[s.x]; // yes
 }
 fn closed_fields(a: const i64[:], spot: Spot) -> i64 {
     var s = spot;
@@ -785,4 +785,312 @@ fn three_results(c: i64) -> i64, First, i64 {
         First { first: 200, xs: [9] },
         r.xs[2]; } // no
     return 1, r, 1;
+}
+// Numbers in a record behind a reference, and what can change them.
+enum Shape { Dot { spot: Spot }, Empty }
+struct Chain { next: i64 }
+struct Count { total: i64, x: i64 }
+var chain: Chain = Chain { next: 0 };
+fn set_number(x: i64&) { x = 900; }
+fn set_count(c: Count&) { c.x = 900; c.total += 1; }
+fn set_spot(s: Spot&) { s = Spot { x: 900, small: 1, at: s.at }; }
+recursive fn shift_later(s: Spot&, n: i64) { if n > 0 { shift_later(s, n - 1); } else { shift(s); } }
+fn held_other_field(a: const i64[:], s: Spot&, c: Count&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    s.small = 9; s.small += 1; c.x = 900; c.total += 1; set_count(c);
+    return a[s.x]; // yes
+}
+fn held_grown(a: i64[>..]&, out: i64[>..]&, s: const Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    out.push(s.x); a.push(1);
+    return a[s.x]; // yes
+}
+fn held_read(a: const i64[:], s: const Spot&) -> i64 {
+    var t = 0;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    for i in 0..3 { t += read(s) + a[s.x]; } // yes
+    let at = s.x; t += a[at]; // yes
+    return t;
+}
+fn held_checked(a: const i64[:], s: const Spot&) -> i64 {
+    var t = a[s.x]; // kept
+    t += a[s.x]; // yes
+    return t;
+}
+fn held_store(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    s.x = 900;
+    return a[s.x]; // no
+}
+fn held_step(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    s.x += 1;
+    return a[s.x]; // no
+}
+fn held_count(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    s.x++;
+    return a[s.x]; // no
+}
+fn held_alias(a: const i64[:], s: const Spot&, t: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    t.x = 900;
+    return a[s.x]; // no
+}
+fn held_alias_step(a: const i64[:], s: const Spot&, t: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    t.x--;
+    return a[s.x]; // no
+}
+fn held_alias_whole(a: const i64[:], s: const Spot&, t: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    t = Spot { x: 900, small: 1, at: t.at };
+    return a[s.x]; // no
+}
+fn held_outer(a: const i64[:], s: const Spot&, p: Pair&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    p = Pair { z: 1, spot: Spot { x: 900, small: 1, at: p.spot.at } };
+    return a[s.x]; // no
+}
+fn held_outer_field(a: const i64[:], s: const Spot&, p: Pair&, t: const Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    p.z = 900;
+    let before = a[s.x]; // yes
+    p.spot = t;
+    return before + a[s.x]; // no
+}
+fn held_number(a: const i64[:], s: const Spot&, x: i64&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    x = 900;
+    return a[s.x]; // no
+}
+fn held_number_step(a: const i64[:], s: const Spot&, x: i64&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    x += 900;
+    return a[s.x]; // no
+}
+fn held_small(a: const i64[:], s: const Spot&, x: i32&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    x = 900;
+    return a[s.x]; // yes
+}
+fn held_in_array(a: const i64[:], spots: Spot[:], s: const Spot&, t: const Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len || spots.len < 1 { return 0; }
+    spots[0] = t; // yes
+    return a[s.x]; // no
+}
+fn held_called(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    shift(s);
+    return a[s.x]; // no
+}
+fn held_called_deep(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    shift_later(s, 3);
+    return a[s.x]; // no
+}
+fn held_called_whole(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    set_spot(s);
+    return a[s.x]; // no
+}
+fn held_called_number(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    set_number(s.x);
+    return a[s.x]; // no
+}
+fn held_unknown<F>(a: const i64[:], s: const Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    F();
+    return a[s.x]; // no
+}
+fn use_unknown(a: const i64[:], s: Spot&) -> i64 {
+    return held_unknown(a, s) { s.x = 900; };
+}
+fn held_moved(a: const i64[:], s: const Spot&, t: const Spot&) -> i64 {
+    var r: const Spot& = s;
+    if r.x < 0 || r.x >= a.len { return 0; }
+    r .= t;
+    return a[r.x]; // no
+}
+fn held_turns(a: const i64[:], s: Spot&) -> i64 {
+    var t = 0;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    for i in 0..3 {
+        t += a[s.x]; // no
+        s.x += 1;
+    }
+    return t;
+}
+fn held_index(a: const i64[:], spots: const Spot[:]) -> i64 {
+    var t = 0;
+    for &s in spots {
+        if s.x < 0 || s.x >= a.len { continue; }
+        t += a[s.x]; // yes
+    }
+    return t;
+}
+fn held_building(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    s = Spot { x: 900, small: a[s.x] as i32, at: s.at }; // no
+    return 0;
+}
+fn held_late(a: const i64[:], s: Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    return a[s.x + ({ s.x = 900; 0 })]; // no
+}
+fn held_global(a: const i64[:], c: const Chain&) -> i64 {
+    if c.next < 0 || c.next >= a.len { return 0; }
+    chain.next = 900;
+    return a[c.next]; // no
+}
+fn held_shape(a: const i64[:], e: Shape&, s: const Spot&, t: const Spot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    e = Shape.Dot { spot: t };
+    return a[s.x]; // no
+}
+// The result of a function can lie where its argument points.
+fn held_result(a: const i64[:], s: const Spot&) -> Spot {
+    if s.x < 0 || s.x >= a.len { return s; }
+    return Spot { x: 900, small: a[s.x] as i32, at: s.at }; // no
+}
+fn held_result_apart(a: const i64[:], s: const Spot&) -> Count {
+    if s.x < 0 || s.x >= a.len { return Count { total: 0, x: 0 }; }
+    return Count { total: 900, x: a[s.x] }; // yes
+}
+// An index masked by the length less one, as in a hash table.
+fn bucket(table: const i64[:], hash: u64) -> i64 {
+    if table.len == 0 { return -1; }
+    let at = (hash & ((table.len - 1) as! u64)) as i64;
+    return table[at]; // yes
+}
+fn bucket_past(table: const i64[:], hash: u64) -> i64 {
+    if table.len == 0 { return -1; }
+    let at = (hash & (table.len as! u64)) as i64;
+    return table[at]; // no
+}
+fn bucket_empty(table: const i64[:], hash: u64) -> i64 {
+    let at = (hash & ((table.len - 1) as! u64)) as! i64;
+    return table[at]; // no
+}
+fn bucket_either(table: const i64[:], hash: u64) -> i64 {
+    if table.len == 0 { return -1; }
+    let at = (hash | ((table.len - 1) as! u64)) as! i64;
+    return table[at]; // no
+}
+fn hex(word: u32, shift: u32) -> i64 {
+    let digits = "0123456789abcdef"; let fewer = "0123456789\n\"";
+    var t = digits[((word >> shift) & 15) as i64] as i64; // yes
+    t += digits[((word >> shift) & 16) as i64] as i64; // no
+    t += fewer[((word >> shift) & 15) as i64] as i64; // no
+    t += fewer[11] as i64; // yes
+    t += fewer[12] as i64; // no
+    return t;
+}
+fn listed(n: i64) -> i64 {
+    var sums: i64[>..] = [0];
+    for i in 0..n { sums.push(sums[sums.len - 1] + i); } // yes
+    var none: i64[>..] = [];
+    return none[none.len - 1]; // no
+}
+// Searches from the end of the last part.
+fn parts(s: const u8[:]) -> i64 {
+    var split: i64 = -1; var t = 0;
+    for i in 0..s.len { if s[i] == 10 { split = i; break; } } // yes
+    if split < 0 { return 0; }
+    t += s[split]; // yes
+    var pos = split + 1;
+    while pos <= s.len {
+        var end = pos;
+        while end < s.len && s[end] != 10 { end += 1; } // yes
+        t += end - pos; pos = end + 1;
+    }
+    return t;
+}
+fn parts_below(s: const u8[:], from: i64) -> i64 {
+    var pos = from;
+    while pos < s.len && s[pos] != 10 { pos += 1; } // no
+    return pos;
+}
+fn split_twice(s: const u8[:], t: const u8[:]) -> i64 {
+    var split: i64 = -1;
+    for i in 0..s.len { if s[i] == 10 { split = i; break; } } // yes
+    if split < 0 { return 0; }
+    return t[split]; // no
+}
+fn counted_length(s: const i64[:]) -> i64 {
+    let n = s.len; var t = 0;
+    if n >= 4 { t += s[3]; } // yes
+    if n >= 4 { t += s[4]; } // no
+    if n > 0 { t += s[0]; } // yes
+    if n == 2 { t += s[1]; } // yes
+    if n <= 4 { t += s[0]; } // no
+    return t;
+}
+struct Dot { x: i64, small: i32 }
+struct Dots { z: i64, dot: Dot }
+// A part of a new value is there when the rest jumps out or looks.
+fn held_jump(a: const i64[:], s: Dot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    loop { s = Dot { x: 900, small: ({ if a.len > 2 { break; } 1 }) }; return 1; }
+    return a[s.x]; // no
+}
+fn held_relearned(a: const i64[:], s: Dot&) -> i64 {
+    s = Dot { x: 900, small: ({ if s.x < 0 || s.x >= a.len { return 0; } a[s.x] as i32 }) }; // no
+    return 0;
+}
+fn held_part(a: const i64[:], s: const Dot&, p: Dots&, t: const Dot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    p.dot = t;
+    return a[s.x]; // no
+}
+struct Lot { spots: Spot[2] }
+fn held_lot(a: const i64[:], s: const Spot&, l: Lot&, m: const Lot&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    l = m;
+    return a[s.x]; // no
+}
+fn held_lots(a: const i64[:], s: const Spot&, l: Lot[:], m: const Lot[:]) -> i64 {
+    if s.x < 0 || s.x >= a.len || l.len != m.len { return 0; }
+    l.move_from(m);
+    return a[s.x]; // no
+}
+fn held_moved_numbers(a: const i64[:], s: const Spot&, b: i64[:], c: i64[:]) -> i64 {
+    if s.x < 0 || s.x >= a.len || b.len != c.len { return 0; }
+    b.move_from(c);
+    return a[s.x]; // no
+}
+fn move_lots(l: Lot[:], m: const Lot[:]) { if l.len == m.len { l.move_from(m); } }
+fn held_called_move(a: const i64[:], s: const Spot&, l: Lot[:], m: const Lot[:]) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    move_lots(l, m);
+    return a[s.x]; // no
+}
+fn held_popped(a: const i64[:], s: const Spot&, l: Spot[>..]&) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    if l.len > 1 { l.pop(); }
+    return a[s.x]; // no
+}
+fn minus_nothing(s: const u8[:]) -> i64 {
+    var split: i64 = -0;
+    for i in 0..s.len { if s[i] == 10 { split = i; break; } } // yes
+    return s[split]; // no
+}
+fn minus_two(s: const u8[:]) -> i64 {
+    var split: i64 = -2; var t = 0;
+    for i in 0..s.len { if s[i] == 10 { split = i; break; } } // yes
+    if split >= 0 { t = s[split]; } // yes
+    return t;
+}
+fn not_four(s: const i64[:]) -> i64 {
+    let n = s.len;
+    if n != 4 { return s[0]; } // no
+    return s[3]; // yes
+}
+fn copied_limit(a: const i64[:], i: i64) -> i64 {
+    let n = a.len;
+    if i < 0 || i > n { return 0; }
+    let j = i;
+    if j < n { return a[j]; } // yes
+    return a[j]; // no
 }
