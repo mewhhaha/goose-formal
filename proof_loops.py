@@ -260,7 +260,9 @@ class Types:
         if term.name.startswith(RUN):
             return ["W.Code", "W.Flow", "Nat", "Nat", "Nat", "Nat"]
         known = self.fields if term.name.startswith(".") else self.params
-        found = known.get(term.name, [])
+        # A specialized application such as S.apply:pair still
+        # consumes the same two arguments as the original.
+        found = known.get(term.name.partition(":")[0], [])
         return found if len(found) == len(term.args) else [None] * len(term.args)
 
 
@@ -271,6 +273,7 @@ class Rounds(Text):
     spelled = False
     saved = None
     local_inputs = False
+    share_sizes = False
     prefix_limit = None
     scan_budget = None
     entry_rounds = entry_loops = None
@@ -407,6 +410,11 @@ class Rounds(Text):
         if self.saved and self.initial_env is not None and term.name == proof_unfolding.BIND and term != self.initial_env:
             # The same environment may already have been printed elsewhere in the proof.
             self.saved.visible.add(text)
+        if (self.share_sizes and self.saved and term.name in ("Goose_3a_execute", "Semantics_3a_update", "Semantics_3a_seq")
+                and 220 < len(text) <= 250000 and text not in self.saved.parts and variables(term) <= self.inputs.keys()):
+            # A table bound in a later walk can depend on a returned record.
+            # Name the computation of that record, keeping Bind visible.
+            self.saved.record(text, "S.Value", self.inputs)
         if self.saved and 110 < len(text) <= 2200 and term.name in self.fixed and text not in self.saved.parts:
             # The same row lookup can depend on a loop-local value.
             # Pass that value explicitly, leaving the environment visible.
@@ -487,7 +495,7 @@ def answering(table):
     return table.args[0] if table.name == "Semantics_3a_recall" else None
 
 
-def generalise(types, lemma, new, fresh, taken=frozenset()):
+def generalise(types, lemma, new, fresh, taken=frozenset(), *, nested=False):
     """The most specific sides that cover a statement and a new goal, the new variables, the
     tables whose number of rows they keep, and the variable for each pair of values."""
     pairs, kinds, kept, stays = {}, {}, {}, set()
@@ -524,6 +532,9 @@ def generalise(types, lemma, new, fresh, taken=frozenset()):
         if ty == TABLE and answering(a) != answering(b):
             # Two paths called other functions, which both left a new table.
             return opened(a, b, ty)
+        if a.name == b.name == "Semantics_3a_visits":
+            # Keep the second budget linked to the rows it counts.
+            return Term(a.name, (visit(*a.args, *b.args, types.arguments(a, ty)[0]),))
         if a.name == b.name == "Semantics_3a_count":
             # The length of a text that a round changes stays the length of that text.
             return Term(a.name, (visit(*a.args, *b.args, types.arguments(a, ty)[0]),))
@@ -532,9 +543,12 @@ def generalise(types, lemma, new, fresh, taken=frozenset()):
         # A continuation can copy its argument into the same slot twice.
         # Passing the second binding as an environment to the induction
         # hypothesis would take h0 (or a deeper argument) out of scope.
-        if (shadowed and a.name == ".Goose_3a_Bind" and a.args[:2] == b.args[:2]
-                and re.fullmatch(r"\$h\d+", a.args[1].name)):
-            shadowed = False
+        if shadowed and a.name == ".Goose_3a_Bind" and a.args[:2] == b.args[:2]:
+            # A nested scan can also bind a projection of a local.
+            # Keep the environment open through every such binding.
+            if (re.fullmatch(r"\$h\d+", a.args[1].name)
+                    or nested and any(re.fullmatch(r"h\d+", p) for p in unbound(a))):
+                shadowed = False
         if (a.name != b.name or len(a.args) != len(b.args) or a.name == "#" or a.name.startswith("$")
                 or not a.args or ty == "Nat" or chain and (a.args[0] != b.args[0] or shadowed)):
             return opened(a, b, ty)
@@ -549,7 +563,7 @@ def generalise(types, lemma, new, fresh, taken=frozenset()):
     sides = tuple(visit(a, b, None) for a, b in zip(lemma.sides, new))
     if clash := stays & set(kinds):
         # A variable that stays in one place and changes in another needs two names.
-        return generalise(types, lemma, new, fresh, taken | clash)
+        return generalise(types, lemma, new, fresh, taken | clash, nested=nested)
     return sides, kinds, kept, pairs
 
 
@@ -631,13 +645,21 @@ def numbered(term):
     return visit(term, 0) if any(t.name == FUNCTION for t in terms(term)) else term
 
 
-def start_loops(term, loops):
+def start_loops(term, loops, nested=False):
     """Name the rounds that these loops have left, but not in the body of another loop."""
     done = {}
 
     def visit(t):
         if t in loops:
             return Term(t.name, (FUEL, *t.args[1:]))
+        if nested and t.name == "Goose_3a_descend":
+            # The next scan can ask for the length of a record left
+            # by this one. Its body still belongs to the inner loop.
+            count, *rest = t.args
+            if count.name == "Semantics_3a_visits":
+                return Term(t.name, (visit(count), *rest))
+            if count.name == ".Succ" and Term(t.name, (count.args[0], *rest)) in loops:
+                return Term(t.name, (Term(".Succ", (FUEL,)), *rest))
         if not t.args or t.name == "#" or t.name in EXPANDED:
             return t
         if t not in done:
@@ -1598,6 +1620,20 @@ class Loop(Search):
         lemma = self.helper(self.binders(values, facts), self.goal(*open_), proof)
         return call(lemma, *(self.text.show(number) if v == name else v for v in values), *(n for n, _ in facts))
 
+    def before_next_scan(self, term, test, value):
+        """Decide this test without advancing a later inlined comparison."""
+        if not (self.plan.forwarded and self.prefix.startswith("runs")):
+            return replace(term, test, value)
+
+        def stop(t):
+            if t == test:
+                return value
+            if t.name == "Semantics_3a_binary__with" and t.args[0].name == ".Semantics_3a_Or":
+                op, policy, first, rest = t.args
+                if any(x.name == "Goose_3a_descend" for x in terms(rest)):
+                    return Term(t.name, (op, policy, rebuilt(first, stop=stop), rest))
+        return rebuilt(term, stop=stop)
+
     def rewrite(self, left, right, before, after, lemma):
         kind = HOLES.get(before.name)
         if before.name == "Semantics_3a_fetch" and (self.text.share_bound or self.plan.comparison_width
@@ -1613,16 +1649,19 @@ class Loop(Search):
                 kind = "Nat"
         if (self.plan.filling or self.plan.shared_edits) and before.name == "Semantics_3a_rows":
             kind = "Nat"
-        if self.text.light and not kind:
+        delayed = self.plan.forwarded and self.prefix.startswith("runs")
+        if (self.text.light or delayed) and not kind:
             kind = "Cmp" if before.name in COMPARE else "Bool" if before.name.startswith("Cmp.is__") or self.is_test(before) else None
-        if not (self.text.more or self.text.light) or not kind:
+        if delayed and before.name == "Nat.sub":
+            kind = "Nat"
+        if not (self.text.more or self.text.light or delayed) or not kind:
             return super().rewrite(left, right, before, after, lemma)
         # The parts around the change are named too, with the change as a parameter.
         self.text.count(left)
         self.text.count(right)
         goal = self.goal(left, right)
-        motive = self.around_hole(kind, *(replace(x, before, var("hole")) for x in (left, right)))
-        sides = [replace(x, before, after) for x in (left, right)]
+        motive = self.around_hole(kind, *(self.before_next_scan(x, before, var("hole")) for x in (left, right)))
+        sides = [self.before_next_scan(x, before, after) for x in (left, right)]
         simple = [self.simplify(x) for x in sides]
         rest = self.prove(*simple)
         if before.name == "Wasm_3a_stack__use":
@@ -1722,7 +1761,7 @@ class Loop(Search):
 
     def entry_trips(self, term):
         """A scan whose first turn must stay closed while evaluating its callers."""
-        if ((term.name == "Wasm_3a_looped" and self.plan.guarded_scan
+        if ((term.name == "Wasm_3a_looped" and (self.plan.guarded_scan or self.plan.forwarded)
              or term.name == "Wasm_3a_looped__answer" and self.plan.keyed_walk)
                 and term.args[-2].name == ".Wasm_3a_Trip"):
             return term.args[-2].args[0]
@@ -2410,12 +2449,16 @@ class Loop(Search):
             if known.name != "Cmp.is__eq" or value != "True" or known.args[0].name != "Nat.cmp":
                 continue
             diff, n = known.args[0].args
-            if diff.name != "Nat.sub" or diff.args[1] != lo or n != size:
+            if diff.name != "Nat.sub" or diff.args[1] != lo:
+                continue
+            if n != size and (n.name != "#" or n.args[0] not in self.plan.forwarded):
+                continue
+            if offset.args[0] >= n.args[0]:
                 continue
             hi = diff.args[0]
             bound = Term("Cmp.is__le", (Term("Nat.cmp", (hi, count)),))
             if (end := self.seen.get(bound)) and end[1] == "True":
-                return call("literal_byte", *map(self.text.show, (lo, hi, count, offset, size)),
+                return call("literal_byte", *map(self.text.show, (lo, hi, count, offset, n)),
                             end[0], length, "Unit{}")
 
     def split(self, left, right, test, kind, cases):
@@ -2426,7 +2469,8 @@ class Loop(Search):
             # Later comparisons put this length on the right, behind byte loads.
             if test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp":
                 value, size = test.args[0].args
-                if value.name == "Nat.sub" and size == Term("#", (self.plan.comparison_width,)):
+                if (value.name == "Nat.sub" and size.name == "#"
+                        and (size.args[0] == self.plan.comparison_width or size.args[0] in self.plan.forwarded)):
                     return self.replaced(left, right, test, value, size)
         if (not self.around and kind == "Bool"
                 and (index := self.repeated_probe(right)) and index.name == "Semantics_3a_choose"
@@ -2455,7 +2499,8 @@ class Loop(Search):
                 return self.signed(left, right, order)
         if self.plan.alone and not self.around and kind == "Bool" and self.kind == "S.Value":
             return self.stepwise(left, right, test)
-        if self.plan.guarded_scan and self.prefix == "calls_start" and "turns" not in self.params:
+        if ((self.plan.guarded_scan or self.plan.forwarded)
+                and self.prefix == "calls_start" and "turns" not in self.params):
             # At the first branch even one extra turn would unfold both
             # table reads. Supply their common row budget after the split.
             scans = {t for s in (left, right) for t in terms(s)
@@ -2497,6 +2542,9 @@ class Loop(Search):
         if self.book.closed and (number := next((
                 t for side in (left, right) for t in terms(side) if t.name == "Bits_3a_fill" and t.args[0] == test), None)):
             return self.signed_split(left, right, test, number)
+        if self.plan.forwarded and self.prefix.startswith("runs"):
+            return super().split(left, right, test, kind, cases,
+                                 right_case=lambda v: self.before_next_scan(right, test, v))
         return super().split(left, right, test, kind, cases)
 
     def signed_split(self, left, right, test, number):
@@ -2967,7 +3015,7 @@ class Loop(Search):
         """Whether a loop runs between the test of a sign and the read of the row."""
         if not any(is_loop(t) for side in (left, right) for t in terms(side)):
             return False
-        ahead = self.difference(*(self.simplify(replace(t, low, Term(".GT"))) for t in (left, right)))
+        ahead = self.difference(*(self.simplify(self.before_next_scan(t, low, Term(".GT"))) for t in (left, right)))
         return not any(t in (high, inside) for side in ahead for t in self.chain(side))
 
     def signed(self, left, right, test):
@@ -3098,18 +3146,23 @@ class Loop(Search):
         # An unsigned check of the same index can stand beside the read.
         order = Term("Nat.cmp", tests[2].args)
         # The fallback image rank can need the unsigned bound again after the first read.
-        ordered = ("Semantics_3a_image" in self.book.opaque
-                   or any(order in terms(replace(side, tests[0], var("inside"))) for side in (left, right)))
+        repeated = self.plan.forwarded and self.prefix.startswith("runs")
+        ordered = ("Semantics_3a_image" in self.book.opaque or repeated
+                   or any(order in terms(self.before_next_scan(side, tests[0], var("inside")))
+                          for side in (left, right)))
         if ordered:
             tests = order, *tests[1:]
         sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
         # A later read of the same row can ask for the order again.
         row = f"row{len(self.there) + len(self.outside)}" if ordered and order not in self.there and order not in self.outside else None
+        # The next comparison fetches this token again. Retain the
+        # signed upper bound as well as the unsigned table check.
+        upper = f"upper{len(self.outside)}" if repeated and tests[2] not in self.outside else None
 
         def put(values):
             sides = left, right
             for test, value in zip(tests, values):
-                sides = tuple(replace(x, test, value) for x in sides)
+                sides = tuple(self.before_next_scan(x, test, value) for x in sides)
             return sides
 
         goal = self.goal(*put(map(var, names)), inside="Cmp" if ordered else "Bool", lo="Cmp", hi="Cmp")
@@ -3142,7 +3195,12 @@ class Loop(Search):
                     self.there[order] = row
                 elif row:
                     self.outside[order] = row, case[0]
+                if upper:
+                    self.outside[tests[2]] = upper, case[2]
                 proof = self.decided_case(*sides)
+                if upper:
+                    self.outside.pop(tests[2])
+                    self.memo = {key: text for key, text in self.memo.items() if not text or not re.search(rf"\b{upper}\b", text)}
                 if entries is not None:
                     entries.append((case, proof))
                 if row and (self.there.pop(order, None) or self.outside.pop(order, None)):
@@ -3162,6 +3220,8 @@ class Loop(Search):
         first, inside = ("+inside: Cmp", "Cmp.is_lt(inside)") if ordered else ("+inside: Bool", "inside")
         given = [*values, *(n for n, _ in facts)]
         again = [f"+{row}: {{{show(order)} == inside : Cmp}}"] if row and re.search(rf"\b{row}\b", body) else []
+        if upper and re.search(rf"\b{upper}\b", body):
+            again.append(f"+{upper}: {{{show(tests[2])} == hi : Cmp}}")
         if known:
             name = self.helper([*self.binders(values, facts), first, "+hi: Cmp",
                                 f"valid: H.Covered({inside},GT{{}},hi)", *again], goal, body)
@@ -3180,6 +3240,21 @@ class Loop(Search):
 
     def arrive(self, left, right, loops):
         """Use the statement about the loop that both sides run next."""
+        # For a forwarded text comparison the loop budget includes one
+        # final test. Specialize its view only after the length test has
+        # supplied a proof, without fixing any other view to this size.
+        if (self.plan.forwarded and self.prefix.startswith("runs") and len(loops) == 2
+                and (size := self.plan.forwarded_length(loops[0].args[0])) is not None):
+            current = next((t for t in terms(right) if t.name == "Goose_3a_execute" and t.args[0] == loops[1]), None)
+            for view in terms(current.args[1]) if current else ():
+                if view.name == ".Semantics_3a_View" and view.args[1].name == "Nat.sub":
+                    width = view.args[1]
+                    test = Term("Cmp.is__eq", (Term("Nat.cmp", (width, size)),))
+                    known = self.seen.get(test)
+                    if known and known[1] == "True" and self.before_next_scan(right, width, size) != right:
+                        a, b = map(self.text.show, (width, size))
+                        fact = f"Count.equal({a},{b},Equal.sym(Bool,True{{}},Nat.is_eq({a},{b}),{known[0]}))"
+                        return self.rewrite(left, right, width, size, fact)
         for side in (left, right):
             for t in terms(side):
                 # An arm can leave an empty block behind the next round. All
@@ -3202,7 +3277,7 @@ class Loop(Search):
             sides = (numbered(start_loops(left, set(loops))),
                      numbered(Term(right.name, (start_loops(condition, set(loops)), yes, no))))
         else:
-            sides = tuple(numbered(start_loops(t, set(loops))) for t in (left, right))
+            sides = tuple(numbered(start_loops(t, set(loops), self.plan.joined_scan)) for t in (left, right))
         if rounds.name == ".Succ" and any(t.name == ".Semantics_3a_Limit" for loop in loops for t in terms(loop)):
             # A search that starts from -1 ends in its first round.
             ended = [self.plan.normal(substitute(t, {FUEL.name[1:]: Term(".Succ", (FUEL,))})) for t in sides]
@@ -3301,13 +3376,31 @@ class Loop(Search):
             found = {part: None for part in found if re.search(rf"\bloop{loop_number(self.text.closing, part)}\b", goal)}
         if first:
             # The kernel runs a round of two programs that differ in the name of a part, but not for a variable number of rounds.
-            left, right = (replace(side, self.arriving, var("rounds")) for side in (left, right))
+            # Only the pending descent has a variable budget. A loop
+            # already expanded in its body keeps the original bound,
+            # even if it happens to be the same successor expression.
+            def varying(t):
+                if t.name == ".Goose_3a_Expanded":
+                    return t
+                # The next copy of the machine scan has not started yet.
+                if self.plan.forwarded and t.name == ".Wasm_3a_Loop":
+                    return t
+                if t == self.arriving:
+                    return var("rounds")
+            left, right = (rebuilt(side, stop=varying) for side in (left, right))
             proof = proof.replace(first, "rounds")
         body, put = "", {}
         for part in found:
-            sides = [replace(side, part, var("hole")) for side in (left, right)]
-            for other, name in put.items():
-                sides = [replace(side, other, var(name)) for side in sides]
+            # A previous substitution has already supplied the whole
+            # outer body, including copies of this inner loop. Substitute
+            # only the occurrences still named in the current goal.
+            def close(t):
+                if body := loop_body(t):
+                    if body in put or body == part:
+                        value = var(put[body]) if body in put else var("hole")
+                        return Term(t.name, (*t.args[:2], value))
+                    return t
+            sides = [rebuilt(side, stop=close) for side in (left, right)]
             motive = re.sub(r"\bhole\b", "_", self.around_hole("G.Expr", *sides))
             for other, name in put.items():
                 motive = re.sub(rf"\b{name}\b", lambda _: self.whole(other), motive)
@@ -3453,7 +3546,7 @@ class Loop(Search):
 
     def covers(self, lemma, sides, begins):
         """Whether one statement can hold for both, or what follows the loop differs."""
-        merged, kinds, _, pairs = generalise(self.plan.types, lemma, sides, count(10**6))
+        merged, kinds, _, pairs = generalise(self.plan.types, lemma, sides, count(10**6), nested=self.plan.joined_scan)
         # What a known function left has one form, whatever it was given.
         left = {x.name[1:] for (a, b), x in pairs.items() if not a.name.startswith(".") and not b.name.startswith(".")}
         kinds = {x: ty for x, ty in kinds.items() if ty != "S.Atom" or x not in left}
@@ -3740,6 +3833,7 @@ class Plan:
         self.checked_lookup = self.writer_walk = False
         self.linked_calls = False
         self.shared_edits = False
+        self.joined_scan = False
         self.revising_scan = False
         self.separate_walks = False
         self.answered_entry = None
@@ -3749,6 +3843,8 @@ class Plan:
         self.masked_digits = False
         self.literal_scan = False
         self.comparison_width = 0
+        self.forwarded = set()
+        self.scan_limits = {}
         self.comparison_limit = None
         self.guarded_scan = False
         self.keyed_walk = False
@@ -3766,6 +3862,34 @@ class Plan:
 
     def normal(self, term):
         return self.book.quote(self.book.unquote(term))
+
+    def forwarded_length(self, turns):
+        """A scan runs once per byte and then tests for the end."""
+        limit = self.scan_limits.get(turns, turns)
+        if limit.name == "#" and limit.args[0] - 1 in self.forwarded:
+            return Term("#", (limit.args[0] - 1,))
+
+    def general_scans(self, sides):
+        """Keep the kernel from running every byte of a later comparison at every step."""
+        tables = {}
+
+        def abstract(term):
+            if term.name not in ("Goose_3a_descend", "Wasm_3a_rounds__left"):
+                return term
+            count = term.args[0]
+            if count.name == "#" and self.forwarded_length(count) is not None:
+                bound = var(f"rounds_for_{count.args[0]}")
+            elif count.name == ".Succ" and count.args[0].name == "Semantics_3a_rows":
+                # A second table scan may start in either exit of the first.
+                # Keep its full budget separate from the current remainder.
+                bound = tables.setdefault(count, var(f"table_rounds_{len(tables)}"))
+            else:
+                return term
+            self.scan_limits[bound] = count
+            return Term(term.name, (bound, *term.args[1:]))
+
+        # Register the new expressions as blocked on the same tests as the originals.
+        return tuple(self.normal(rebuilt(t, change=abstract)) for t in sides)
 
     @property
     def explicit_turns(self):
@@ -3824,6 +3948,12 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
         params = {**params, **{x.name[1:]: "W.Code" if plan.is_code(x) else "G.Expr" for x in plan.hidden}}
         Rounds.inputs = params
         plan.given = {**given, **{Term("fact", (plan.known_programs(x),)): Loop.known_as(x) for x in plan.hidden}}
+    bounds = {}
+    if name == "runs" and plan.forwarded and not (query or plan.hidden):
+        left, right = plan.general_scans(ends)
+        bounds = {x.name[1:]: n for x, n in plan.scan_limits.items()}
+        params = {**params, **dict.fromkeys(bounds, "Nat")}
+        Rounds.inputs = params
     facts = [t for t in plan.given if t.name != "fact"] if not plan.callee else []
     lemmas, texts, fresh, numbers = {}, {}, count(), count()
     branched, beyond = Branched.before_loops(plan, params, left, source) if plan.alone and source == whole[1] else None, False
@@ -3865,13 +3995,16 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
             texts.clear()
         except Widen as widen:
             key, sides, known, size = widen.args
+            # A nonrecursive step need not appear in its own list of
+            # dependencies. Generalizing its inputs invalidates it too.
+            texts.pop(key, None)
             old = lemmas.get(key)
             if old is None:
                 index = next(numbers)
                 sides, kinds = set_apart(sides, size, known, fresh)
                 lemmas[key] = Lemma(index, f"{name}_loop{index}", sides, known, kinds, size, given=facts)
             else:
-                merged, kinds, same, pairs = generalise(plan.types, old, sides, fresh)
+                merged, kinds, same, pairs = generalise(plan.types, old, sides, fresh, nested=plan.joined_scan)
                 kinds = {**{x: old.params[x] for x in old.open if any(x in variables(s) for s in merged)}, **kinds}
                 counter = old.counter
                 if counter and old.way != "falls":
@@ -3913,6 +4046,14 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
             forget(lemmas, lemma.index)
     else:
         raise Unsupported(f"{name}: no statement covers every round")
+    if bounds:
+        # Only the inner lemmas quantify over rounds. The entry proof must use
+        # the exact captured counts, including the final failed test.
+        for bound, limit in bounds.items():
+            proof = re.sub(rf"\b{bound}\b", search.text.show(limit), proof)
+        left, right = ends
+        params = Rounds.inputs = outer
+        search.base = list(outer)
     formal = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"{n}: {t}" for n, t in granted(plan.given).items())])
     reached = None
     if (plan.explicit_turns or plan.delegated_writer) and not plan.given and len(search.used) == 1 and not search.direct:
@@ -3973,7 +4114,11 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
     elif source:
         # A cache lookup reaches the same loop through many branches.
         # Prove the machine prefix once for an arbitrary trip count.
-        if search.text.closing is not None or plan.keyed_walk and search.entry_trips(whole[0]) is not None:
+        if (bounds and search.text.closing is not None and whole[0].name == "Wasm_3a_looped"
+                and whole[0].args[-2].name == ".Wasm_3a_Trip"
+                and (limit := whole[0].args[-2].args[0]) in bounds.values() and limit.name == ".Succ"):
+            proof = start_table_scan(search, params, formal, whole[0], right, left, limit, proof)
+        elif search.text.closing is not None or plan.keyed_walk and search.entry_trips(whole[0]) is not None:
             proof = search.by_side((whole[0], right), (left, right), proof)
         if search.text.closing is not None:
             goal, before, proof = begun(plan, name, params, whole, right, kind, source, proof, search)
@@ -3991,12 +4136,31 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
             # The first machine state includes every continuation of
             # the repeated call. Check it independently of the loops.
             entry = left if search.text.share_bound and whole[0].name == "Wasm_3a_run__looped" and not first else None
+            facing = None
+            if plan.joined_scan and whole[0].name == "Wasm_3a_run__joined__looped":
+                # Separate the scheduled code from the first traversal.
+                # A conversion between two joined runs can otherwise
+                # consume the entire budget before comparing a later store.
+                sizes, *args = whole[0].args
+                inner = Term("Wasm_3a_run__looped", tuple(args))
+                if pending := search.first_state(inner):
+                    state, started = pending
+                    show = search.text.show
+                    facing = f"W.split_records({show(sizes)},{show(state)})"
             goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first,
-                                         origin=search.text, machine=entry, reached=reached)
+                                         origin=search.text, machine=entry, reached=reached, facing=facing)
+            if facing:
+                section = name + "_scheduled"
+                before.append(f"def {section}({formal}) ->\n  {search.goal(inner, state)}:\n  {started}")
+                scheduled = call(section, *params, *granted(plan.given))
+                proof = (f"%Equal.sym(S.Value,{show(inner)},{show(state)},{scheduled}) :\n"
+                         f"    {{W.split_records({show(sizes)},_) == {show(whole[1])} : S.Value}}\n  {proof}")
+                goal = search.goal(*whole)
             if helper:
                 before.append(helper)
-    if (name == "calls" and (plan.linked_calls or plan.guarded_scan or plan.revising_scan or plan.shared_condition)
-            and whole[1].name == proof_guards.DECIDE):
+    if (name == "calls" and whole[1].name == proof_guards.DECIDE
+            and (plan.linked_calls or plan.guarded_scan or plan.revising_scan
+                 or plan.shared_condition or plan.separate_walks)):
         goal, before, proof = same_checked(plan, params, search, formal, whole, ends, goal, proof)
     if checked_runs is not None:
         # Keep the names already used for the normalized executions.
@@ -4319,6 +4483,50 @@ def with_loops(loops, definitions, helpers, proof):
     return done[:len(definitions)], done[len(definitions):], put(proof)
 
 
+def start_table_scan(search, params, formal, machine, right, left, limit, proof):
+    """Match the first scan to its induction before specializing the table length."""
+    # The prefix and induction spell the same scan differently.
+    # Compare the spellings before running its first round.
+    before, after, middle = (replace(t, limit, var("trips")) for t in (machine, right, left))
+    shown = search.text.show(limit)
+    entry = search.ran_to(machine, left).replace(shown, "trips")
+    loops = search.text.closing
+    goal = search.goal(before, after, trips="Nat")
+    a, b, c = map(search.text.show, (before, after, middle))
+    # Instantiating a fixed inner limit can close an extra body.
+    # Put those bodies back before applying the general induction.
+    motive, rewrite = goal, ""
+    # A nested helper can carry a loop through its implicit
+    # parameters. Recover those uses before restoring any bodies.
+    _, _, applied = with_loops(loops, search.text.definitions, search.helpers, proof)
+    for tree, index in list(loops.items()):
+        pattern = rf"\bloop{index}\b"
+        if not re.search(pattern, b) or re.search(pattern, applied):
+            continue
+        # A newly closed body may contain several already named
+        # loops. Rewrite the children while the body is still a tree.
+        nested = Rounds({}, "", "")
+        nested.closing = loops
+        concrete = nested.show(tree)
+        base = f"{{{concrete} == loop{index} : G.Expr}}"
+        expand, at = "", base
+        for part, inner in list(loops.items()):
+            child = rf"\bloop{inner}\b"
+            if inner != index and re.search(child, at):
+                expand += f"  %begun{inner} : {re.sub(child, '_', at)}\n"
+                at = re.sub(child, lambda _: search.whole(part), at)
+        witness = f"begun{index}"
+        if expand:
+            lemma = search.helper([], base, f"{expand}  {witness}\n")
+            witness = call(lemma)
+        rewrite += f"  %{witness} : {re.sub(pattern, '_', motive)}\n"
+        motive = re.sub(pattern, lambda _: concrete, motive)
+        b = re.sub(pattern, lambda _: concrete, b)
+    step = call("Unfold.evaluated_sides", a, b, c, b, entry, "{==}", proof.replace(shown, "trips"))
+    join = search.helper([formal, "+trips: Nat"], goal, f"{rewrite}  {step}\n")
+    return call(join, *params, shown)
+
+
 def begun(plan, name, params, whole, right, kind, source, proof, search):
     """The same as `opened`, for steps before the loops that only know the names of the loops."""
     loops = search.text.closing
@@ -4560,13 +4768,17 @@ def started_loop(params, machine, first, proof, origin, show, nested=False):
 
 def expand(plan, name, params, tree, inputs, expanded, show, *, shared=None):
     """Match the explicit local in Unfold.let_scope at every use of its premise."""
-    if Rounds.share_bound or plan.keyed_walk or plan.comparison_limit or "Semantics_3a_image" in plan.book.opaque:
-        # The input environment can keep its name. If a later binding gets
-        # a name, converting a call of the premise to its type unfolds the
-        # entire rest of both programs to compare the two environments.
+    bindings = Rounds.share_bound or plan.keyed_walk or plan.comparison_limit or "Semantics_3a_image" in plan.book.opaque
+    if bindings or plan.joined_scan:
         text = Rounds({}, "", "")
-        env = plan.normal(inputs)
-        text.show_bindings(env, show(inputs if plan.keyed_walk else env))
+        # A joined scan can share the size of the next walk while still
+        # passing an explicit G.Bind to every Unfold.let_scope premise.
+        text.share_sizes = plan.joined_scan
+        if bindings:
+            # Only the input environment can keep its name. Naming a
+            # later binding forces conversion to unfold both continuations.
+            env = plan.normal(inputs)
+            text.show_bindings(env, show(inputs if plan.keyed_walk else env))
         show = text.show
     if plan.mixed_tables or plan.writer_walk:
         # Every binding in a guard mentions the whole remaining tree.
@@ -5617,6 +5829,29 @@ def forwarded_integer_scan(capture):
     return False
 
 
+def forwarded_widths(capture):
+    """The small literal lengths of a repeated inlined comparison."""
+    root, *helpers = capture.evidence["functions"]
+    calls = [x for x in root.get("loops", ()) if "literal" in x]
+    if not calls:
+        return set()
+    functions = {f["root"]: f for f in helpers}
+    lengths = {x["literal"] for x in calls}
+    # The first call supplies the shared scan's limit. Only later
+    # calls with a different length carry an explicit override.
+    for key in {x["callee"] for x in calls}:
+        for step in functions[key]["loops"]:
+            for scan in functions[step["callee"]]["loops"]:
+                match scan.get("bound"):
+                    case ["sum", ["literal", size], ["literal", 1]]:
+                        lengths.add(size)
+                    case _:
+                        return set()
+    # The totality proof expands each byte separately. Use the
+    # ordinary loop induction for larger strings.
+    return lengths if max(lengths) <= 9 else set()
+
+
 def comparison_width(capture):
     """Find a common small literal width forwarded through a record writer's helper.
 
@@ -5873,7 +6108,8 @@ class Opened:
             out, bridge, decide, spelling = self.ranked(types, closed, entry, show)
         else:
             bridge = name + "_open"
-            out = [proof_guards.compare(plan, types, asked, *closed, name=bridge, nested=nested, share=share)]
+            out = [proof_guards.compare(plan, types, asked, *closed, name=bridge, nested=nested,
+                                        share=share, spell=plan.joined_scan)]
             there = show(Term("reached", (wanted,)))
             decide = lambda a, b: f"{{decide({there},{a},{b}) == {b} : S.Value}}"
         checked, plain = (f"G.eval({show(tree)},{show(self.inputs)},{show(self.policy)})" for tree in self.trees)
@@ -5882,7 +6118,7 @@ class Opened:
         prior = plan.expansions.get((tuple(self.params.items()), self.trees[1], self.inputs, self.policy, self.expanded[1]))
         laws = []
         for i, (tree, expanded) in enumerate(zip(self.trees, self.expanded)):
-            if plan.several_records and not share:
+            if plan.several_records and not plan.joined_scan and not share:
                 # Check G.prepare in one equality. Expanding one binding at
                 # a time would repeat every table in the guarded call.
                 laws.append(f"Unfold.evaluated({show(tree)},{show(self.inputs)},{show(self.policy)},{show(expanded)},{{==}})")
@@ -5896,7 +6132,7 @@ class Opened:
             laws.append(f"Unfold.evaluated({show(tree)},{show(self.inputs)},{show(self.policy)},{show(expanded)},{lemma}({given}))")
         first, second = map(show, self.programs)
         formal = ", ".join(f"+{p}: {t}" for p, t in self.params.items())
-        if share:
+        if share or (entry is None and plan.joined_scan):
             spelling = (show(wanted), *map(show, self.expanded), "{==}", "{==}", "{==}")
         out.append(f"def {name}({formal}) ->\n  {decide(checked, plain)}:\n"
                    f"  %Equal.sym(S.Value,{checked},{first},{laws[0]}) :\n    {decide('_', plain)}\n"
@@ -5996,20 +6232,26 @@ def calls_in_walk(plan, params, allowed, checked, plain):
     # Keep the program first so that a link in its original width and
     # the widened link in the entry walk share an induction variable.
     decision = Term(proof_guards.DECIDE, (allowed, checked, plain))
-    narrow, plan.narrow = plan.narrow, plan.guarded_scan or plan.shared_condition
+    narrow, separate = plan.narrow, plan.separate_walks
+    # Each forwarded comparison uses the same scan with a different
+    # byte limit. Prove the entry guard and both executions separately
+    # so converting one result does not run the remaining scans.
+    forwarded = bool(plan.forwarded)
+    plan.narrow = plan.guarded_scan or plan.shared_condition or forwarded
+    plan.separate_walks = separate or forwarded
     try:
         if (Rounds.saved and plan.comparison_width) or (plan.revising_scan and allowed.name == "flag"):
             same = comparison_entry(plan, params, allowed, checked, plain)
             if same is None:
                 same = induct(plan, "calls", params, plain, decision, "S.Value")
-        elif Rounds.saved:
+        elif Rounds.saved and not plan.forwarded:
             tree, inputs, policy = checked.args
             opened = Opened(plan, "calls", params, (tree, plain.args[0]), inputs, policy)
             same = opened.compare(None, entry=allowed)[0]
         else:
             same = induct(plan, "calls", params, plain, decision, "S.Value")
     finally:
-        plan.narrow = narrow
+        plan.narrow, plan.separate_walks = narrow, separate
     names, show = ", ".join(params), Rounds({}, "", "").show
     repeat = "".join(f"  +{n} = {n}\n" for n in params)
     result = (f"def Safety.calls({names}, ok):\n{repeat}"
@@ -6041,6 +6283,9 @@ def guards(plan, params, source, present, allowed):
     # path by comparing the guarded and plain programs in the same walk.
     layout = plan.narrow and "Semantics_3a_layout" in plan.book.opaque
     if allowed and not opened and (layout or any(t.name == ".Goose_3a_Abort" for t in terms(program))):
+        return calls_in_walk(plan, params, allowed, checked, plain)
+    if allowed and plan.forwarded:
+        # Keep each call beside its own slice and length test.
         return calls_in_walk(plan, params, allowed, checked, plain)
     # A guard can check the callee's walk before a condition on
     # its result. The two walks have different local slot numbers.
@@ -6552,6 +6797,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         keep_entry_tests(book, contracts, ranks=ranks)
     loops = capture.evidence["functions"][0].get("loops", ())
     plan.one_call_loop = len(loops) == 1 and "callee" in loops[0]
+    # A procedure can append to one record and then call a scan over
+    # a slice in the other. The guard follows the same nested walk.
+    effects = capture.evidence["functions"][0].get("emission") or {}
+    plan.joined_scan = bool(effects.get("joined") and effects.get("pushes") and any("callee" in x for x in loops))
     plan.filling = any("fill" in item for item in loops)
     plan.nested_fill = plan.filling and any(item.get("loops") for item in loops)
     plan.rebuilding = plan.nested_fill and "W.Rebuilding{" in target_text
@@ -6638,6 +6887,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     plan.alone = plan.long
     if condition and contracts.calls and not partial:
         plan.comparison_width = comparison_width(capture)
+        if not plan.comparison_width:
+            plan.forwarded = forwarded_widths(capture)
         if plan.comparison_width:
             plan.comparison_limit = Term("#", (plan.comparison_width + 1,))
     plan.literal_scan = any(loop.get("bound", [])[:1] == ["literal"]
@@ -6747,14 +6998,16 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         not (callee or capture.emission or plan.narrow or plan.filling)
         and any(limit != row_scans[0] for limit in row_scans[1:]))
     ranked = plan.narrow and "Semantics_3a_layout" in book.opaque
+    shared_scan = bool(plan.forwarded or plan.joined_scan)
+    ranked = ranked or shared_scan
     if ranked or plan.comparison_width:
         # Layout guards and nested comparisons repeat closed expression trees.
         closed = ()
-        if plan.comparison_width or "Semantics_3a_image" in book.opaque:
+        if plan.comparison_width or shared_scan or "Semantics_3a_image" in book.opaque:
             closed = {f".Goose_3a_{name}" for name in
                       ("Let", "If", "LimitedRows", "Binary", "Share", "Block", "Update", "Known", "Column", "Return")}
         Rounds.saved = proof_unfolding.Shared("source", closed=closed)
-        if plan.comparison_width:
+        if plan.comparison_width or shared_scan:
             # The same input references and loop cursors appear on both sides.
             Rounds.inputs, Rounds.local_inputs = params, True
     if plan.narrow or repeated:
@@ -6804,6 +7057,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     # expand these small loops for totality, where abstracting the cursor
     # away from its offset and length would lose the bounds on the reads.
     previous = book.known
+    if plan.forwarded:
+        plan.comparison_width = max(plan.forwarded)
     if plan.comparison_width:
         book.known = True
     # Without the total statement nothing says when the source has an answer.
@@ -6817,6 +7072,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     finally:
         if plan.comparison_width:
             book.known = previous
+            if plan.forwarded:
+                plan.comparison_width = 0
     if repeated:
         same = Rounds.written() + "\n\n" + same
         Rounds.pieces = None
@@ -6883,7 +7140,7 @@ import ./Trailing.bend as Trailing
 import ./Model.bend as M
 import ./Capture.bend as C
 """ + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked or plan.guarded_fill or guarded_writer else "")
-        + (LITERAL_BYTES if plan.comparison_width else "")
+        + (LITERAL_BYTES if plan.comparison_width or plan.forwarded else "")
         + ("\n" + WRITTEN_FLAG + "\n" if any("written_flag(" in part for part in (same, *checked, answers)) else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),
         *([opening] if opening else []), *([premise] if premise else []), same, *checked, answers, f"""
@@ -6907,6 +7164,12 @@ import ./Capture.bend as C
     if ranked or plan.comparison_width:
         last = "def translation(" if partial else f"def {law}("
         start = script.index(last)
+        if plan.joined_scan:
+            # Unfold.let_scope passes the new environment to its premise
+            # as a constructor. Keep the corresponding bindings visible.
+            expansions = "\n".join(line for line in script[:start].splitlines() if "Unfold.unfold(" in line)
+            Rounds.saved.visible.update(text for text, (kind, _) in Rounds.saved.parts.items()
+                                        if kind == "G.Env" and text in expansions)
         script = named_numbers(Rounds.saved.compact(script[:start]) + script[start:], last, minimum=4)
         Rounds.saved = None
         Rounds.local_inputs = False
@@ -6949,11 +7212,15 @@ import ./Capture.bend as C
         machine = replace(machine, Term("Target_3a_code"), code)
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""
+    # Keep both the row scan and the inlined cursor refresh shared.
+    if plan.joined_scan:
+        Rounds.share_bound = True
+        book.shared_quotes = {}
     if byte_scan and machine.name == "Wasm_3a_looped" and machine.args[4].name == ".Wasm_3a_Trip":
         budget = machine.args[4].args[0]
         if budget.name == ".Succ" and budget.args[0].name == "Semantics_3a_count":
             Rounds.scan_budget = budget
-    Rounds.whole = byte_scan or (bool(plan.long or plan.several or plan.mixed_tables) and not plan.narrow)
+    Rounds.whole = byte_scan or plan.joined_scan or (bool(plan.long or plan.several or plan.mixed_tables) and not plan.narrow)
     # Share the large record offsets as well as the instruction tree.
     Rounds.pieces, Rounds.inputs = {} if Rounds.whole or plan.narrow or repeated else None, inputs_
     if plan.mixed_tables:
@@ -6965,7 +7232,7 @@ import ./Capture.bend as C
     # A nested comparison carries the same row and bindings through the scan.
     nested_call = capture.emission and any("callee" in part for loop in loops for part in loop.get("loops", ()))
     if Rounds.share_bound or nested_call:
-        Rounds.more = LINKS if byte_scan else WRITTEN
+        Rounds.more = LINKS if byte_scan or plan.joined_scan else WRITTEN
     if writer:
         book.writers = {book.quote(book.invoke(f"Target_3a_callee{writer[1]}", ())): writer[1]}
         book.opaque.add(proof_digits.ENCODED)

@@ -9,6 +9,140 @@ from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
 class TermRewrites(unittest.TestCase):
+    def test_forwarded_lengths_only_abstract_scan_limits(self):
+        from proof_loops import LoopBook, Plan
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        five, six, seven = (Term("#", (n,)) for n in (5, 6, 7))
+        source = Term("Goose_3a_descend", (five, seven, Term("Goose_3a_descend", (seven, five, six))))
+        other = Term("Wasm_3a_rounds__left", (six, five))
+        machine = Term("Wasm_3a_rounds__left", (five, other))
+        left, right = plan.general_scans((source, machine))
+        a, b = left.args[0], left.args[2].args[0]
+        self.assertNotEqual(a, b)
+        self.assertEqual(right.args, (a, other))
+        self.assertEqual(left.args[1], seven)
+        self.assertEqual(plan.scan_limits, {a: five, b: seven})
+        self.assertEqual(plan.forwarded_length(a), Term("#", (4,)))
+        self.assertEqual(plan.forwarded_length(b), six)
+        self.assertIsNone(plan.forwarded_length(six))
+        self.assertIsNone(plan.forwarded_length(Term("$unrelated")))
+        self.assertEqual(tuple(rebuilt(x, stop=plan.scan_limits.get) for x in (left, right)), (source, machine))
+
+    def test_forwarded_table_limits_keep_their_own_budget(self):
+        from proof_loops import LoopBook, Plan
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4}
+        plan.book.opaque.add("Semantics_3a_rows")
+        first, second = (Term(".Succ", (Term("Semantics_3a_rows", (Term(name),)),)) for name in ("$xs", "$ys"))
+        five = Term("#", (5,))
+        later = Term("Goose_3a_descend", (second, five, first))
+        source = Term("Goose_3a_descend", (first, five, later))
+        machine = Term("Wasm_3a_rounds__left", (first, Term("Wasm_3a_rounds__left", (five, second))))
+        left, right = plan.general_scans((source, machine))
+        a, b, c = left.args[0], left.args[2].args[0], right.args[1].args[0]
+        self.assertEqual(right.args[0], a)
+        self.assertEqual(plan.scan_limits, {a: first, b: second, c: five})
+        self.assertIsNone(plan.forwarded_length(a))
+        self.assertEqual(plan.forwarded_length(c), Term("#", (4,)))
+        self.assertEqual(left.args[2].args[2], first)
+        self.assertEqual(right.args[1].args[1], second)
+        self.assertEqual(tuple(rebuilt(x, stop=plan.scan_limits.get) for x in (left, right)), (source, machine))
+
+    def test_forwarded_call_split_delays_only_a_shared_outer_count(self):
+        from unittest.mock import patch
+        from proof_loops import Loop, LoopBook, Plan
+        from proof_recursion import Search as Recursion
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        search = Loop(plan, {"rows": "Nat"}, "calls_start", "S.Value", {})
+        zero, test = Term("#", (0,)), Term("$guard")
+        limit = Term(".Succ", (Term("$rows"),))
+        fixed = Term("Goose_3a_descend", (Term("#", (5,)), zero, Term("$body")))
+
+        def scan(n):
+            return Term("Goose_3a_descend", (n, zero, fixed))
+
+        with patch.object(Recursion, "split", return_value="next(turns)") as split:
+            outer = scan(limit)
+            args = test, "Bool", (".True", ".False")
+            self.assertEqual(search.split(outer, outer, *args), "next(1n+rows)")
+            self.assertEqual(split.call_args.args[:2], (scan(Term("$turns")),) * 2)
+            self.assertNotIn("turns", search.params)
+            other = scan(Term(".Succ", (zero,)))
+            search.split(outer, other, *args)
+            self.assertEqual(split.call_args.args[:2], (outer, other))
+
+    def test_forwarded_calls_split_the_guard_and_each_round(self):
+        from unittest.mock import patch
+        import proof_loops as loops
+
+        plan = loops.Plan(loops.LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        entry, checked, plain = (Term("$" + name) for name in ("entry", "checked", "plain"))
+        allowed = Term("flag", (entry,))
+        steps = []
+
+        def observe(current, name, params, left, right, kind):
+            steps.append((name, current.narrow, current.separate_walks, left, right.args))
+            raise Unsupported("stop at induction")
+
+        with patch.object(loops, "induct", observe), self.assertRaisesRegex(Unsupported, "stop at induction"):
+            loops.calls_in_walk(plan, {}, allowed, checked, plain)
+        self.assertEqual(steps, [("calls", True, True, plain, (allowed, checked, plain))])
+        self.assertFalse(plan.narrow)
+        self.assertFalse(plan.separate_walks)
+
+    def test_following_literal_scan_keeps_the_full_budget(self):
+        from proof_loops import Loop, LoopBook, Plan
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        search = Loop(plan, {"rows": "Nat"}, "runs_start", "W.Code", {})
+        search.text.closing = {}
+        search.arriving = Term(".Succ", (Term("$rows"),))
+        end = Term(".Wasm_3a_End")
+        scan = Term("Wasm_3a_rounds__left", (search.arriving, Term("#", (0,)), end))
+        later = Term(".Wasm_3a_Loop", (end, scan))
+        bound = search.text.show(search.arriving)
+        search.put_in(scan, later, f"runs_loop0({bound})", bound)
+        helper, = search.helpers
+        self.assertIn("W.rounds_left(rounds,", helper)
+        self.assertIn(f"W.Loop{{W.End{{}}, W.rounds_left({bound},", helper)
+
+    def test_expanded_comparison_keeps_its_own_loop_bound(self):
+        from proof_loops import Loop, LoopBook, Plan, with_loops
+
+        plan = Plan(LoopBook(""), {})
+        plan.literal_scan = True
+        search = Loop(plan, {}, "same_start", "S.Value", {})
+        search.text.closing = {}
+        zero = Term("#", (0,))
+        rounds = Term(".Succ", (zero,))
+        search.arriving = rounds
+
+        def descend(body):
+            return Term("Goose_3a_descend", (rounds, zero, body))
+
+        def execute(body):
+            return Term("Goose_3a_execute", (body, Term(".Goose_3a_EmptyEnv"), Term(".Semantics_3a_Exact")))
+
+        inner = Term(".Goose_3a_Boolean", (Term(".True"),))
+        expanded = Term(".Goose_3a_Expanded", (descend(inner),))
+        depth = search.text.show(rounds)
+        proof = search.put_in(execute(descend(expanded)), execute(expanded), f"same_loop0({depth})", first=depth)
+        _, (helper,), result = with_loops(search.text.closing, search.text.definitions, search.helpers, proof)
+        self.assertEqual(result, f"same_start0(loop0, loop1, begun0, begun1, {depth})")
+        self.assertIn("G.descend(rounds, 0n, loop0)", helper)
+        self.assertNotIn("G.Expanded{G.descend(rounds,", helper)
+        first, second = [line for line in helper.splitlines() if "%begun" in line]
+        self.assertIn("G.descend(rounds, 0n, _)", first)
+        self.assertIn(f"G.Expanded{{G.descend({depth}, 0n, _)}}", second)
+        self.assertEqual(second.count("0n, _)"), 1)
+
     def test_mode_case_keeps_the_callee_argument(self):
         flag, decision = Term("$wide"), Term("$decision")
         bit = Term(".Semantics_3a_Bit", (flag,))
@@ -72,6 +206,32 @@ class TermRewrites(unittest.TestCase):
         self.assertEqual(replace(opened, Term("$rounds"), bound), body)
         self.assertIsNone(comparison_body(test, {update}))
         self.assertEqual(comparison_body(test, {update}, allow_fixed=True), test)
+
+    def test_joined_scan_keeps_the_local_binding_visible(self):
+        from unittest.mock import patch
+        from proof_loops import LoopBook, Plan, Rounds, expand
+        from proof_unfolding import BIND, LET
+
+        plan = Plan(LoopBook(""), {})
+        plan.joined_scan = True
+        plan.book.opaque.update(("Goose_3a_needs__expansion", "Semantics_3a_visits"))
+        zero, one = Term("#", (0,)), Term("#", (1,))
+        table = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("$rows"),)),))
+        inputs = Term(BIND, (zero, table, Term(".Goose_3a_EmptyEnv")))
+        local = Term(BIND, (one, table, inputs))
+        name = Term(".Goose_3a_Name", (zero,))
+        walk = Term(".Goose_3a_Across", (one, name))
+        size = Term("Semantics_3a_visits", (table,))
+        after = Term(".Goose_3a_Expanded", (Term("Goose_3a_descend", (size, zero, name)),))
+        tree, opened = (Term(LET, (one, name, body)) for body in (walk, after))
+        # Both environments have names, but only the inputs can use theirs in the premise.
+        aliases = {inputs: ("inputs(rows)", None), local: ("hidden(rows)", None)}
+        params = {"rows": "List<&2,List<&2,Nat>>"}
+        with patch.multiple(Rounds, share_bound=True, pieces=aliases, more={BIND: "G.Env"}, inputs=params):
+            proof = "\n".join(expand(plan, "probe", params, tree, inputs, opened, Rounds({}, "", "").show))
+        self.assertIn("Unfold.let_scope(", proof)
+        self.assertIn("G.Bind{1n, S.Good{S.Table{rows}}, inputs(rows)}", proof)
+        self.assertNotIn("hidden(rows)", proof)
 
     def test_repeated_record_is_rewritten_once(self):
         from proof_loops import Rounds, stated_record
@@ -433,6 +593,51 @@ class TermRewrites(unittest.TestCase):
         self.assertEqual(seen, [pair, add, zero])
         self.assertIs(left, right)
         self.assertEqual(left, Term("Nat.add", (x, x)))
+
+    def test_shared_guard_distinguishes_non_boolean_answers(self):
+        from types import SimpleNamespace
+        from proof_guards import ATOMS, Closed, FAULT, TRUE
+
+        book = Book("")
+        book.opaque.update(("Semantics_3a_choose", "decide", "reached"))
+        plan = SimpleNamespace(book=book, shown={}, joined_scan=True)
+        proof = Closed(plan, {"input": "S.Value"}, "probe")
+        test = Term("Semantics_3a_first", (Term("$input"),))
+        branch = Term("Semantics_3a_choose", (test, TRUE, FAULT))
+        guard = Term("reached", (branch,))
+        book.blocked[guard] = branch
+        use = Term("decide", (guard, branch, FAULT))
+        self.assertIsNone(proof.common_branch(use, test))
+        self.assertIsNotNone(proof.common_branch(use, use))
+        helper, = proof.helpers
+        self.assertIn("case S.Fault{}:", helper)
+        self.assertIn("case S.Good{S.Bit{True{}}}:", helper)
+        self.assertIn("case S.Good{S.Bit{False{}}}:", helper)
+        for tag in ATOMS:
+            self.assertIn("case S.Good{S." + tag + "{", helper)
+        self.assertNotIn("case _:", helper)
+
+    def test_projected_local_stays_inside_the_cursor_continuation(self):
+        from itertools import count
+        from proof_loops import Lemma, Types, generalise
+
+        types = Types({})
+        types.fields[".Goose_3a_Bind"] = ["Nat", "S.Value", "G.Env"]
+        slot = Term("#", (20,))
+        local = Term("$h0")
+        column = Term("Semantics_3a_member", (local, Term("#", (3,))))
+        left, right = Term("$before"), Term("$after")
+
+        def arm(env):
+            previous = Term(".Goose_3a_Bind", (slot, column, env))
+            return Term(FUNCTION, (local, Term(".Goose_3a_Bind", (slot, Term("$next"), previous))))
+
+        lemma = Lemma(0, "walk", (arm(left),), {}, {})
+        sides, kinds, _, pairs = generalise(types, lemma, (arm(right),), count(), nested=True)
+        # Only the outer environment is available at the call site.
+        self.assertEqual(kinds, {"x0": "G.Env"})
+        self.assertEqual(set(pairs), {(left, right)})
+        self.assertEqual(sides, (arm(Term("$x0")),))
 
     def test_unmatched_number_stays_a_leaf(self):
         one = Term("#", (1,))

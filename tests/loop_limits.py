@@ -76,6 +76,11 @@ fn compare(x: const u8[:], text: const u8[:]) -> bool {
     values = {"blank": "", "encoded": r"α\n", "last": "x" * loops.LITERAL, "longer": "x" * (loops.LITERAL + 1)}
     for name, value in values.items():
         source += f'fn {name}(x: const u8[:]) -> bool {{ return compare(x, "{value}"); }}\n'
+    source += r"""
+fn varied(x: const u8[:]) -> bool {
+    return compare(x, "inline") || compare(x, "checkfree") || compare(x, "trusted") || compare(x, "coro");
+}
+"""
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "forward.goose"
         path.write_text(source)
@@ -95,6 +100,37 @@ fn compare(x: const u8[:], text: const u8[:]) -> bool {
     for name, n in (("blank", 0), ("encoded", 3), ("last", loops.LITERAL)):
         assert limits(name) == [(("sum", ("literal", n), ("literal", 1)), [])]
     assert limits("compare") == [(("bytes", 1), [])]
+
+    # Repeated calls into the same wrapper have one checked body.
+    # Copies take the length at each call and get a final exit test.
+    wrapper = lookup.select("compare", None, 0)["id"]
+    funcs = lookup.capture("varied", general=True).evidence["functions"]
+    def write(copied):
+        return loops.write_limits(
+            {"width": 1, "callees": [], "copied": copied}, *capture.query_loops(funcs),
+            call=lambda name, *args: (name, *args), number=lambda n, term: n,
+            plus=lambda a, b: a + b)[1]
+    expected = ("W.NoTrips",)
+    for length in (4, 7, 9, 6):
+        expected = ("W.Trip", length + 1, ("W.NoTrips",), expected)
+    assert write([(wrapper, 1), (equal, 1)]) == expected
+    assert write([]) == ("W.NoTrips",)
+    for bad in (-1, True, loops.LITERAL + 1):
+        changed = copy.deepcopy(funcs)
+        changed[0]["loops"][1]["literal"] = bad
+        try:
+            capture.query_loops(changed)
+        except ValueError as exc:
+            assert "invalid literal" in str(exc), exc
+        else:
+            raise AssertionError("accepted an invalid call width")
+    try:
+        write([(wrapper, 2), (equal, 1)])
+    except ValueError as exc:
+        assert "expected copied text scans" in str(exc), exc
+    else:
+        raise AssertionError("accepted a different number of copied loops")
+
     try:
         limits("longer")
     except ValueError as exc:

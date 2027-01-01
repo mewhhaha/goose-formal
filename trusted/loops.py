@@ -6,6 +6,8 @@ into its caller:
 
     "loops": [{"limit": LIMIT, "loops": [...]}, {"callee": ROOT}, ...]
 
+A call can also specify "literal", the byte length at that call when
+the callee forwards one literal to several inlined comparisons.
 A limit depends only on the inputs. It is one of
     ["rows", slot, field]   one more than the rows of a table in a record
     ["length", parameter]   one more than the length of a slice
@@ -130,6 +132,11 @@ def loop_limits(functions, observed, lengths, texts=()):
                         "invalid fill loop")
                 out.append(("fill", item["fill"]))
                 continue
+            if isinstance(item, dict) and set(item) == {"callee", "literal"}:
+                require(own is None and natural(item["callee"]) and item["callee"] in roots, "expected a literal call in the root")
+                width = limit(["literal", item["literal"]], None)
+                out.append(("literal-call", (item["callee"], width)))
+                continue
             if isinstance(item, dict) and set(item) == {"callee"}:
                 require(item["callee"] in roots, "unknown callee")
                 out.append(("callee", item["callee"]))
@@ -233,6 +240,18 @@ def write_limits(target, limits, callees, *, call, number, plus):
         (count, inside), *rest = items
         if count == "fill":
             return call("W.Kept", trips(rest))
+        if count == "literal-call":
+            root, width = inside
+            if root not in copied:
+                return trips(rest)
+            # Each copied comparison consumes one flat loop in the
+            # original order. A non-inlined call keeps its shared limit.
+            scans = callees.get(root)
+            require(scans and len(scans) == copied[root] and all(
+                    tag == "callee" and copied.get(child) == 1 and len(callees.get(child, [])) == 1
+                    and not callees[child][0][1] for tag, child in scans), "expected copied text scans")
+            budget = ("sum", width, ("literal", 1))
+            return trips([(budget, []) for _ in scans] + rest)
         if count == "callee":
             if inside not in copied:
                 return trips(rest)

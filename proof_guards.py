@@ -9,7 +9,7 @@ if that value is there, then the conditions hold and the programs agree.
 """
 
 import proof_unfolding
-from proof_paths import replace, terms
+from proof_paths import replace, row_edit, terms
 from proof_recursion import Search, call, unbound, var
 from proof_terms import Term, Unsupported, rebuilt
 
@@ -523,10 +523,56 @@ class Closed(Search):
              "Semantics_3a_answer__bit",
              "Semantics_3a_frame__allowed")
 
+    def common_branch(self, left, right):
+        """Decide a shared condition once, before expanding the writes in its arms."""
+        if left.name != DECIDE or left.args[0].name != "reached":
+            return None
+        used = set(terms(left.args[1])) | set(terms(right))
+        choose = "Semantics_3a_choose"
+        for part in self.chain(left.args[0]):
+            if part.name != choose:
+                continue
+            test = part.args[0]
+            if test == right or test not in used or test.name.startswith((".", "$")):
+                continue
+            # Only the test of S.choose can treat a fault and every
+            # non-Boolean answer alike. Check all uses in both programs.
+            if any(test in t.args and (t.name != choose or test in t.args[1:])
+                   for side in (left, right) for t in terms(side)):
+                continue
+            for side in (left, right):
+                self.text.count(side)
+            goal = self.goal(*(replace(side, test, var("test")) for side in (left, right)), test="S.Value")
+            body = "  match test:\n"
+            off = replace(TRUE, Term(".True"), Term(".False"))
+            # A catch-all after the two bit cases leaves the atom tag
+            # abstract. S.choose needs a concrete tag to reduce to Fault.
+            # All non-bit outcomes have the same continuation here.
+            failed = ["S.Fault{}"]
+            for shape, fields in ATOMS.items():
+                if shape != "Bit":
+                    args = ",".join("_" for _ in fields)
+                    failed.append(f"S.Good{{S.{shape}{{{args}}}}}")
+            for patterns, value in ((["S.Good{S.Bit{True{}}}"], TRUE), (["S.Good{S.Bit{False{}}}"], off), (failed, FAULT)):
+                proof = self.prove(*(self.simplify(replace(side, test, value)) for side in (left, right)))
+                body += "".join(f"    case {pattern}: {proof}\n" for pattern in patterns)
+            values, facts = self.scope((left, right), body)
+            name = self.helper([*self.binders(values, facts), "+test: S.Value"], goal, body)
+            return call(name, *values, *(n for n, _ in facts), self.text.show(test))
+        return None
+
     def step(self, left, right):
+        if self.plan.joined_scan and (proof := self.common_branch(left, right)):
+            return proof
         for side in self.difference(left, right):
             chain = self.chain(side)
             last = chain[-1]
+            if self.plan.joined_scan and (last.name == "Nat.cmp" or last.name.startswith("$")
+                    and self.params.get(last.name[1:], "").replace(" ", "") == "List<&2,List<&2,Nat>>"):
+                for t in reversed(chain):
+                    if t.name in ("Semantics_3a_set__row", "Semantics_3a_rows", "Nat.cmp") and (edit := row_edit(self.book, t)):
+                        after, lemma, args, facts = edit
+                        return self.rewrite(left, right, t, after, call(lemma, *map(self.text.show, args), *facts))
             if last.name in self.TESTS:
                 # Expanding a record can expose the same Boolean reply a
                 # second time, after it was already decided on this path.
@@ -551,7 +597,7 @@ class Closed(Search):
     def cases(self, left, right, value, kind):
         for side in (left, right):
             self.text.count(side)
-        goal = self.goal(*(replace(side, value, var("test")) for side in (left, right)))
+        goal = self.goal(*(replace(side, value, var("test")) for side in (left, right)), test=kind)
         shapes = {"Fault": [], "Good": ["S.Atom"]} if kind == "S.Value" else ATOMS
         body = "  match test:\n"
         for shape, types in shapes.items():
@@ -588,7 +634,7 @@ def spelled(checked, plain, wanted, show, formal, proof):
     return formal, goal("guard", "left", "right"), proof
 
 
-def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False, share=False):
+def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False, share=False, spell=False):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
     if plan.leading_walk:
@@ -612,6 +658,13 @@ def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False
                 "Semantics_3a_seq": "S.Value", "Semantics_3a_choose": "S.Value",
                 "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
             })
+    if plan.joined_scan:
+        search.text.heavy.update({
+            "Semantics_3a_choose": "S.Value", "Semantics_3a_seq": "S.Value", "Semantics_3a_chain": "S.Value",
+            "Semantics_3a_binary__with": "S.Value", "Semantics_3a_update": "S.Value", "decide": "S.Value",
+            "Semantics_3a_replaced": "List<&2,List<&2,Nat>>", "Semantics_3a_extend__cells": "List<&2,List<&2,Nat>>",
+        })
+        search.text.sharing = True
     if share:
         # A guard on a repeated call copies both continuations of the
         # caller. Give a shared name to the value and what waits for it.
@@ -641,6 +694,9 @@ def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False
                  f"  %Equal.sym(S.Value,{show(plain)},{b},{name}_plain({names})) :\n"
                  f"    {decided(a, '_')}\n  {proof}")
         search.helpers.extend(evaluated)
+    if share or spell:
+        # Keep the caller's scans abstract while comparing the two
+        # spellings. Replaying a joined scan for every branch is too costly.
         formal, goal, proof = spelled(checked, plain, wanted, show, formal, proof)
     else:
         goal = f"{{{show(whole)} == {show(plain)} : S.Value}}"

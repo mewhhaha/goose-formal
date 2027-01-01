@@ -840,7 +840,7 @@ class GeneralLoops:
         data, layout = self.table(base, scope, visited=True)
         return data, layout, slot
 
-    def list_callee(self, call, target, caller):
+    def list_callee(self, call, target, caller, args):
         """Name a callee with loops where its call stands, since the compiler may copy it there.
 
         In a caller without loops of its own, a call that ends several paths
@@ -852,7 +852,17 @@ class GeneralLoops:
         if caller["root"] not in self.looping:
             self.placed.add(key)
         loops = caller.setdefault("loops", [])
-        self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+        item = {"callee": target["root"]}
+        # A wrapper can be copied at several calls, each with a different
+        # byte string. The copied comparisons need the width of that call.
+        if not caller["index"] and target["root"] in self.literal_calls:
+            index, first = self.literal_calls[target["root"]]
+            arg = args[index]
+            if arg["kind"] == 14 and self.is_bytes(arg["type_id"]):
+                width = self.literal_length(arg)
+                if width != first and width <= LITERAL:
+                    item["literal"] = width
+        self.open_loops.get(caller["root"], loops).append(item)
 
     def returns_unread(self, arg):
         """Whether an argument is a text from a function that no call has read yet."""
@@ -863,7 +873,7 @@ class GeneralLoops:
     def bound_from_call(self, target, args, caller, scope):
         """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
 
-        The first call decides for all. A limit that is too small only loses
+        A shared body uses the first call. A limit that is too small only loses
         the proof, so nothing depends on this choice being right.
         """
         root = next(iter(self.functions.values()))
@@ -940,7 +950,20 @@ class GeneralLoops:
 
     def settle_bounds(self, target, args, caller, root):
         """Name the input behind each limit that `target` only knows as its own parameter."""
-        for item, slot in self.unsettled.pop(target["root"], ()):
+        pending = self.unsettled.pop(target["root"], ())
+        # Recognize a wrapper consisting only of calls with one flat
+        # scan each, all bounded by the same forwarded parameter.
+        if pending and caller is root and len({slot for _, slot in pending}) == 1:
+            inner = [self.functions[loop["callee"]].get("loops", []) for loop in target.get("loops", ())
+                     if set(loop) == {"callee"}]
+            if (len(inner) == len(target["loops"]) == len(pending)
+                    and all(len(steps) == 1 and not steps[0].get("loops") and steps[0] is item
+                            for steps, (item, _) in zip(inner, pending))):
+                index = target["slots"].index(pending[0][1])
+                arg = args[index]
+                if arg["kind"] == 14 and self.is_bytes(arg["type_id"]):
+                    self.literal_calls[target["root"]] = index, self.literal_length(arg)
+        for item, slot in pending:
             arg = args[target["slots"].index(slot)]
             if arg["kind"] == 14 and self.is_bytes(arg["type_id"]):
                 # The outer call can pass a fixed text through its helper.
@@ -1032,4 +1055,5 @@ class GeneralLoops:
         if slot is not None and slot in entry["slots"]:
             return ["length", entry["slots"].index(slot)], f"G.Across{{{slot}n, "
         record, field = self.table_source(entry, layout)
-        return ["rows", record, field], f"G.LimitedRows{{{start if start is not None and record == written else record}n, {field}n, "
+        source = start if start is not None and record == written else self.slice_bound(entry, layout, record)
+        return ["rows", record, field], f"G.LimitedRows{{{source}n, {field}n, "

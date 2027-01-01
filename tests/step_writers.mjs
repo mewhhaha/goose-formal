@@ -923,6 +923,34 @@ const UPDATES = {
   },
   parse_refresh([c]) { refresh(c); },
   parse_next([c]) { return advance(c); },
+  parse_defer_body([p, c], paths) {
+    const open = c.at;
+    let depth = 0, pos = open;
+    for (; pos < c.end; pos++) {
+      const kind = at(p.tokens, pos).kind;
+      if (kind === 9n || kind === 101n) {
+        if (kind === 101n) paths.add("lazy");
+        if (++depth === 2) paths.add("nested");
+      } else if (kind === 10n) {
+        if (--depth === 0) break;
+      } else if (kind === T_EOF) {
+        paths.add("eof");
+        return -1n;
+      }
+    }
+    if (pos === c.end) {
+      paths.add("end");
+      return -1n;
+    }
+    const body = BigInt(p.nodes.length);
+    p.nodes.push({integer: open + 1n, flags: 1n << 42n, kind: N_BLOCK, token: open,
+                  first: -1n, last: -1n, next: -1n, left: c.namespace_token, right: -1n, third: -1n,
+                  type_id: -1n, symbol: -1n, scope: -1n, aux: -1n});
+    c.at = pos;
+    advance(c);
+    paths.add(pos === c.at ? "last" : c.at === pos + 1n ? "next" : "skipped");
+    return body;
+  },
   parse_rewind([p], count) {
     for (let i = count; i < BigInt(p.nodes.length); i++) {
       Object.assign(at(p.nodes, i), {
@@ -1893,6 +1921,7 @@ const COMMON = {
   parse_refresh: TOKENS,
   parse_next: TOKENS,
   parse_rewind: {rows: 7, arguments: [-1n, 0n, 0n, 1n, 2n, 3n, 7n, 8n, (1n << 63n) - 1n]},
+  parse_defer_body: {rows: 7, kind: [9n, 9n, 101n, 10n, 10n, 1n, 0n, 255n, 255n]},
   parse_accept: TOKENS,
   parse_error: {...TOKENS, tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
   parse_angle_end: {...TOKENS, kind: [0n, 40n, 44n, 44n, 255n], tentative: [1n, 1n, 0n], flags: [0n, 1n, 1n]},
@@ -2027,6 +2056,12 @@ const ALIKE = {
     c.narrowed_count = BigInt(pick(ids.length + 1));
     for (let i = 0; i < ids.length; i++) ids[i] = BigInt(pick(c.variables.length));
     list.last = pick(2) ? -1n : BigInt(pick(c.integer_work.length));
+  },
+  parse_defer_body([p, c], pick) {
+    p.nodes.length = pick(p.nodes.length + 1);
+    c.at = BigInt(pick(4));
+    c.end = c.at + BigInt(pick(8 - Number(c.at)));
+    c.namespace_token = BigInt.asIntN(32, c.namespace_token);
   },
   // An empty array as the initial value of a global that owns a growing array.
   cc_empty_global_owner_init([p], symbol, pick) {
@@ -2539,7 +2574,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     }
     let answer, fault = false;
     try {
-      answer = name === "opt_collect_name" || name === "check_logical_capture"
+      answer = name === "opt_collect_name" || name === "check_logical_capture" || name === "parse_defer_body"
         ? UPDATES[name](model, ...args, outcomes) : UPDATES[name](model, ...args);
     } catch (error) {
       if (example || flatEntry) throw error; // Each selected case must run through the oracle.
@@ -2697,6 +2732,10 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (name === "opt_collect_dep_val" || name === "opt_collect_name_owner") {
     assert.equal(outcomes.size, name === "opt_collect_dep_val" ? 4 : 5, [...outcomes].join(", "));
     assert(counts.faults > 0);
+  }
+  if (name === "parse_defer_body") {
+    assert.equal(counts.returns, 20000);
+    assert.deepEqual(outcomes, new Set(["lazy", "nested", "eof", "end", "last", "next", "skipped"]));
   }
   if (name === "opt_collect_name") {
     assert.equal(outcomes.size, 7, [...outcomes].join(", "));

@@ -1953,6 +1953,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.revising = set()
         self.signed_ranges = set()
         self.first_versions = {}  # The slots of written records as they were at the start.
+        self.slice_bounds = {}  # The original records supplying fixed slice lengths to nested calls.
         self.scalar_exits = set()
         self.components = {}
         self.projection = {}
@@ -1968,6 +1969,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.placed = set()
         # Loops whose limit is a parameter of their function's caller, by the root of that caller.
         self.unsettled = {}
+        self.literal_calls = {}  # Position and first width of a forwarded literal.
         self.unsettled_rows = {}  # The same for the tables of a record that is not the first input.
         self.definitions = []
         self.append_counts = {}
@@ -5089,6 +5091,9 @@ class Projection(KnownCalls, GeneralLoops):
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
         if frozen:
             tree = f"G.Let{{{start}n, G.Name{{{initial}n}}, {tree}}}"
+        if entry is root:
+            for slot, saved in self.slice_bounds.items():
+                tree = f"G.Let{{{saved}n, G.Name{{{slot}n}}, {tree}}}"
         self.lifted, self.spent = outer
         for key in STEP_EFFECTS:
             if key in effect:
@@ -11197,6 +11202,24 @@ class Projection(KnownCalls, GeneralLoops):
         entry["traversal"] = True
         return source
 
+    def slice_bound(self, entry, table, record):
+        """Keep a borrowed slice's length independent of an earlier loop."""
+        root = next(iter(self.functions.values()))
+        if (not self.steps or not entry["index"] or not joined_records(root)
+                or table.get("mode") != "slice"):
+            return record
+        # The table descriptor itself must come from the second written
+        # record. Its scalars can change but the slice cannot grow.
+        second = joined_records(root)[1]
+        layout = projected_records(root)[second]
+        if not any(f.get("table") is table for f in layout["observed"]):
+            return record
+        slot, _ = self.table_source(root, table)
+        if slot not in self.slice_bounds:
+            fn = row(self.nodes, root["root"])
+            self.slice_bounds[slot] = self.hidden_slot(fn, -1 - fn["id"], fn)
+        return self.slice_bounds[slot]
+
     @staticmethod
     def table_source(entry, table):
         # The actual load determines the input that supplies the budget.
@@ -13231,7 +13254,7 @@ class Projection(KnownCalls, GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
-        self.list_callee(n, target, self.functions[self.active[-1]])
+        self.list_callee(n, target, self.functions[self.active[-1]], args)
         # A text that a callee returns is known only after that callee was read.
         unread = any(self.returns_unread(a) for a in args)
         if not unread:
