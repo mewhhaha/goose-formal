@@ -3141,6 +3141,21 @@ returned value, the proof states that the result is defined and that the
 compiled function returns the same record. The [example](../examples/built_records/plan.json)
 has both kinds.
 
+A local copy can keep scalar bindings between record updates.
+[`parse_rebase_node`](../examples/paths/parse_rebase_node.json) keeps
+two signed 32-bit bases and four flags. Its eight calls of
+`parse_rebase_index` preserve negative sentinels. An arithmetic shift
+by 31 propagates the sign bit, so `base & ~(index >> 31)` contributes
+zero for a negative index. Each call checks both the callee's entry
+condition and the exact sum with this mask.
+
+The `token` and `scope` fields use the token base. The child and
+sibling links use the node base, except that `left` holds a token
+for imports and deferred blocks. The entry checks overflow of
+`integer` and `aux` only on paths that update them. The compiled
+proof covers the complete record. The runtime test compares all 64
+bytes, including the fields that keep their original values.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.
@@ -3609,6 +3624,22 @@ The compiled result carries an offset and a length. The
 [tests](../tests/source_path.py) check the offset, the length and the
 backing text, including a zero-length slice of a nonempty buffer.
 
+### Skipping the body of a declaration
+
+[`lex_skip_body`](../examples/loops/skip-body) starts just after the
+opening brace. Its [entry condition](../examples/loops/skip-body/conditions.json)
+requires `start <= end <= p.text.len` as unsigned values, a nonnegative
+signed end and room to add three. This covers lookahead, the steps past
+a quote or escape, and the increases in brace and comment depth.
+
+The [proof](../examples/loops/skip-body/PROOF.bend) carries the cursor
+and depth bounds through the outer loop and each inner scan. Every
+continuing step advances the cursor. A short string, a trailing escape,
+an unclosed comment or a missing closing brace can return `-1` under
+the same condition as a successful scan. The [runtime tests](../tests/skip_body.mjs)
+vary the end independently of the size of the backing text so a byte just
+outside the interval cannot complete a comment or a quotation.
+
 ### Finding a token's column
 
 [`token_column`](../examples/loops/token_column.json) first needs the token
@@ -4055,6 +4086,8 @@ a parameter or a JSON array with the operation first.
 | `["u64.add", x, y]` | The low 64 bits of an unsigned sum |
 | `["u64.mul", x, n]` | The low 64 bits of the product of an unsigned word and a constant from 1 to 2^64 − 1, as a hash multiplies. `signed` also accepts this product, such a sum, a cast and the shifts of an unsigned word |
 | `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
+| `["i32.shr", x, count]` | Arithmetic right shift of an i32 with a literal count from 0 through 31 |
+| `["i32.not", x]`, `["i32.and", x, y]` | Bitwise complement or intersection of signed 32-bit values |
 | `["i32.add", x, y]`, `["i32.sub", x, y]`, `["i32.mul", x, y]` | Signed i32 sum, difference or product, checked for overflow under the exact policy. One operand may be a nonnegative literal |
 | `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |

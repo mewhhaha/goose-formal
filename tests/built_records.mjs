@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 // A returned record arrives as the last argument, the address to fill.
 // These layouts are written out here, independently of the captured ones.
 const examples = ["make", "either", "merge", "settle"];
-const names = [...examples, "life_isl_make_alt", "life_merged", "life_isl_shift_val"];
+const names = [...examples, "life_isl_make_alt", "life_merged", "life_isl_shift_val", "parse_rebase_node"];
 const i32 = [0, 1, -1, 2, 77, -78, 2147483647, -2147483648];
 const layouts = {
+  Node: {integer: [0, 8], flags: [8, 8], kind: [16, 4], token: [20, 4], first: [24, 4], last: [28, 4],
+         next: [32, 4], left: [36, 4], right: [40, 4], third: [44, 4], type_id: [48, 4], symbol: [52, 4],
+         scope: [56, 4], aux: [60, 4]},
   Span: {from: [0, 4], size: [4, 4], tag: [8, 8], open: [16, 1], last: [17, 1]},
   LifeAlt: {root: [0, 4], from: [4, 4], target_type: [8, 4], bound: [12, 4], next: [16, 4], component: [20, 4],
             exact: [24, 1], slotread: [25, 1], byteview: [26, 1]},
@@ -26,8 +29,8 @@ export function builtRecords(name, call, memory, stack, scratch = 0) {
   const a = base + 11, b = base + 111, dest = base + 211;
   const [result, input] = examples.includes(name) ? ["Span", "Span"] : {
     life_isl_make_alt: ["LifeAlt", "LifeIslAlt"], life_merged: ["LifeAlt", "LifeAlt"],
-    life_isl_shift_val: ["LifeIslVal", "LifeIslVal"]}[name];
-  const local = ["merge", "settle", "life_merged", "life_isl_shift_val"].includes(name);
+    life_isl_shift_val: ["LifeIslVal", "LifeIslVal"], parse_rebase_node: ["Node", "Node"]}[name];
+  const local = ["merge", "settle", "life_merged", "life_isl_shift_val", "parse_rebase_node"].includes(name);
   // The receipt names the frame, and the test exports where it starts.
   assert(!local || stack && scratch >= size(layouts[result]));
   const top = stack?.value;
@@ -111,6 +114,28 @@ export function builtRecords(name, call, memory, stack, scratch = 0) {
       if (x.tuple_count > 0) out.tuple_first = x.tuple_first + tup;
       check({records: [[a, x]], values: [a, ty, set, tup]}, out);
     }
+  }
+  if (name === "parse_rebase_node") {
+    // Name nodes use the integer as a qualifier only when aux is present.
+    // A block with a deferred body stores a token index in its left field.
+    const rebase = (i, by) => i < 0 ? i : i + by;
+    const offsets = [[0, 0], [17, 91], [-39, 13], [2147483600, -2147483648]];
+    for (const kind of [1, 3, 11, 13, 17, 38, 0, -1]) for (const aux of [-1, 30])
+      for (const flags of [1n << 41n, (1n << 42n) + 1n]) for (const integer of [-1n, (1n << 60n) + 3n])
+        for (const [tb, nb] of offsets) {
+          const index = i => [-2147483648, -9, -1, 0, 37, 1][(i + calls) % 6];
+          const x = {integer, flags, kind, token: index(0), first: index(1), last: index(2), next: index(3),
+                     left: index(4), right: index(5), third: index(0), type_id: 2147483647, symbol: -14, scope: index(2), aux};
+          const token = kind === 1 || (kind === 11 && Boolean(flags & (1n << 42n)));
+          const qualified = (kind === 17 || kind === 38) && aux >= 0;
+          const out = {...x};
+          for (const f of ["token", "scope"]) out[f] = rebase(x[f], tb);
+          for (const f of ["first", "last", "next", "right", "third"]) out[f] = rebase(x[f], nb);
+          out.left = rebase(x.left, token ? tb : nb);
+          if (token || qualified || (kind === 3 && integer >= 0n)) out.integer += BigInt(tb);
+          if (kind === 1 || ((kind === 3 || kind === 13) && aux >= 0)) out.aux += tb;
+          check({records: [[a, x]], values: [a, BigInt(tb), BigInt(nb)]}, out);
+        }
   }
   assert(calls);
   assert.equal(framed, local);

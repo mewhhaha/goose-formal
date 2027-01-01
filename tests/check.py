@@ -1297,6 +1297,10 @@ def compiler_runtime(name, folder):
 
     if name in bitmap.SCANS:
         bitmap.check_member(folder, name)
+    elif name == "parse_rebase_node":
+        import rebased_nodes
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        rebased_nodes.check(folder)
     elif name == "life_is_holder_cell":
         import holder_cell
         from changes import checked_rows
@@ -1791,6 +1795,10 @@ def compiler_runtime(name, folder):
     elif name == "lex_float_integer":
         import float_integer
         float_integer.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "lex_skip_body":
+        import skip_body
+        skip_body.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "token_column":
         import token_column

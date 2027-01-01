@@ -936,6 +936,16 @@ def condition(expr, args):
         if op == "u64.shl":
             return "word", ("G.Binary", ("S.ShiftLeft", 64), terms[0], count)
         return "word", ("G.Shr", terms[0], count)
+    if op == "i32.shr":
+        require(kinds == ["i32", "word"] and type(expr[2]) is int and 0 <= expr[2] < 32,
+                "i32.shr expects a signed i32 and a constant count from 0 to 31")
+        return "i32", ("G.Narrow", 32, ("G.SignedShr", ("G.Widen32", terms[0]), terms[1]))
+    if op == "i32.not":
+        require(kinds == ["i32"], "i32.not expects a signed i32")
+        return "i32", ("G.Binary", ("S.BitXor", 32), terms[0], ("G.Literal32", leb((1 << 32) - 1)))
+    if op == "i32.and":
+        require(kinds == ["i32", "i32"], "i32.and expects two signed i32 operands")
+        return "i32", ("G.Binary", ("S.BitAnd", 32), *terms)
     if op in ("i64.shr", "i64.shl"):
         require(kinds == ["i64", "word"] and type(expr[2]) is int and 0 <= expr[2] < 64,
                 f"{op} expects a signed i64 and a constant count from 0 to 63")
@@ -1103,7 +1113,7 @@ def describe(expr):
     if op in ("fnv1a32", "u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
               "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed", "unsigned", "u64.cast", "i64.cast",
-              "counted-prefix", "guarded-rows", "search-via", "via"):
+              "counted-prefix", "guarded-rows", "search-via", "via", "i32.shr", "i32.and", "i32.not"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
               "i32.add", "i32.sub", "i32.mul", "u64.add", "u64.mul"):

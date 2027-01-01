@@ -272,6 +272,7 @@ class Rounds(Text):
     saved = None
     local_inputs = False
     prefix_limit = None
+    scan_budget = None
     entry_rounds = entry_loops = None
     fixed = {**SHARED, **PIECES, **LINKS, "Semantics_3a_answer__rows": TABLE,
              "Semantics_3a_recall": "S.Atom", "Semantics_3a_rows": "Nat"}
@@ -372,6 +373,19 @@ class Rounds(Text):
                 # A name for the whole proof cannot use the names of this text.
                 Rounds.apart.show(term)
             elif term not in self.pieces and free <= set(inputs):
+                # Give both sides of the join the same pieces, with the
+                # nested scan's initial count supplied as an argument.
+                if self.scan_budget is not None and "trips" not in free and variables(self.scan_budget) <= free:
+                    open_term = replace(term, self.scan_budget, var("trips"))
+                    if open_term != term:
+                        outer, self.holes = self.holes, {**self.holes, "trips": "Nat"}
+                        try:
+                            opened = self.show(open_term)
+                        finally:
+                            self.holes = outer
+                        text = re.sub(r"\btrips\b", self.unnamed(self.scan_budget), opened)
+                        self.names[term] = text
+                        return text
                 text = super().show(term)
                 if self.prefix and re.search(rf"\b{self.prefix}_part\d", text):
                     # A name for the whole proof stands before the names of this text.
@@ -1895,6 +1909,20 @@ class Loop(Search):
             goal = self.goal(before, after, trips="Nat")
             binders = [*binders, "+trips: Nat"]
             arguments.append(show(limit))
+        elif self.plan.byte_scan and term.name == "Wasm_3a_observe" and body == "  {==}\n":
+            # The next inner scan begins with the full byte count. Leave
+            # this budget abstract when proving one outer iteration.
+            limits = {t.args[0] for t in terms(term)
+                      if t.name == "Wasm_3a_rounds__left" and t.args[0].name == ".Succ"
+                      and t.args[0].args[0].name == "Semantics_3a_count"}
+            if len(limits) == 1:
+                limit, = limits
+                before, after = (replace(t, limit, var("trips")) for t in (term, end))
+                goal = self.goal(before, after, trips="Nat")
+                binders = [*binders, "+trips: Nat"]
+                arguments.append(show(limit))
+            else:
+                goal = self.goal(term, end)
         else:
             goal = self.goal(term, end)
         name = self.helper(binders, goal, body)
@@ -3726,6 +3754,7 @@ class Plan:
         self.keyed_walk = False
         self.shared_condition = False
         # Whether the loops of a writer have values of their own.
+        self.byte_scan = False
         self.several = self.one_call_loop = False
         self.delegated_writer = False
         self.filling = self.nested_fill = self.rebuilding = self.guarded_fill = False
@@ -4477,7 +4506,7 @@ def {name}_entered({formal}) ->
     return search, helper, call(name + "_entered", *params, show(trip.args[0]))
 
 
-def started_loop(params, machine, first, proof, origin, show):
+def started_loop(params, machine, first, proof, origin, show, nested=False):
     """Connect the machine prefix to the induction at a symbolic budget.
 
     This avoids running a hash probe or repeating a nested byte comparison
@@ -4495,6 +4524,12 @@ def started_loop(params, machine, first, proof, origin, show):
     compared = joined or (lemma.source_form and machine.name == "Wasm_3a_run__looped")
     if compared:
         trips = machine.args[-2]
+        if trips.name != ".Wasm_3a_Trip" or trips.args[0] != limit:
+            return None
+    elif nested and machine.name == "Wasm_3a_looped":
+        # Only the outer trip is symbolic. Keep all inner scans at the
+        # original bound so the induction hypothesis can use them unchanged.
+        trips = machine.args[4]
         if trips.name != ".Wasm_3a_Trip" or trips.args[0] != limit:
             return None
     elif origin.product and machine.name == "Wasm_3a_looped":
@@ -4604,7 +4639,7 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     elif first:
         lemma, args = first
         reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
-        if staged := started_loop(params, whole[0], first, proof, origin, show):
+        if staged := started_loop(params, whole[0], first, proof, origin, show, plan.byte_scan):
             step, proof = staged
             before.append(step)
     elif named:
@@ -5376,7 +5411,8 @@ def turn(plan, lemmas, key, kind):
     # at each place that the next guard reads a field.
     # The delegated callee also projects the result of the same walk
     # more than once. Reduce each program separately in the round step.
-    if plan.hidden or plan.narrow or plan.delegated_writer or record:
+    if (plan.hidden or plan.narrow or plan.delegated_writer or record
+            or (plan.byte_scan and not lemma.outer and name.startswith("runs_"))):
         proof = search.by_side(begun, list(map(plan.normal, begun)), proof)
         if record and begun[0].name == LOOPED:
             proof = stated_record(search.text, *begun, proof)
@@ -5681,6 +5717,23 @@ def runs({formal}) ->
   {{{show(machine)} == {show(modulo)} : S.Value}}:
   %word_limit({show(bound.args[0])}) : {{{written} == {show(modulo)} : S.Value}}
   word_steps({", ".join(params)}, {show(bound)})"""
+
+
+def nested_byte_scan(capture):
+    """Nested bounds over the same byte field of a read-only record."""
+    entry = capture.evidence["functions"][0]
+    loops = entry.get("loops", ())
+    fields = (entry.get("projected") or {}).get("observed", ())
+    if (len(loops) != 1 or not loops[0].get("loops") or len(fields) != 1
+            or not capture.evidence.get("general") or entry.get("emission") or capture.known
+            or entry["results"] != [5]):
+        return False
+    field = fields[0]
+    table = field.get("table") or {}
+    bound = ["rows", 0, field["ordinal"]]
+    return (table.get("row") == 6 and table.get("stride") == 1
+            and loops[0].get("limit") == bound
+            and all(child.get("limit") == bound for child in loops[0]["loops"]))
 def whole_revision(capture):
     """The writer delegates its loop to a callee returning the whole record."""
     functions = capture.evidence["functions"]
@@ -5719,6 +5772,7 @@ def requests_agreement(capture, source):
     # Agreement still uses the original source, model and machine code.
     scan = (capture.evidence.get("general") and not writer and not capture.known
             and entry.get("params", [])[:1] == [12] and entry["results"] == [5])
+    scan = scan or nested_byte_scan(capture)
     return (eligible(capture) and (local or table or keyed or scan or bounded_word_scan(capture))
             and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
@@ -6507,6 +6561,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     Rounds.printing = bool(capture.writer and capture.known and not capture.emission)
     Rounds.stepped, Rounds.pieces, Rounds.whole, Rounds.more = bool(capture.emission), None, False, {}
     Rounds.apart = None
+    Rounds.scan_budget = None
     Rounds.saved = None
     Rounds.local_inputs = False
     Rounds.seeing = frozenset(name for name, body in book.raw.items()
@@ -6634,6 +6689,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         and len(loops) > 1 and "callee" in loops[0] and all(loop == loops[0] for loop in loops)
         and any(fn["root"] == loops[0]["callee"] and any("callee" in step for step in fn.get("loops", ()))
                 for fn in capture.evidence["functions"][1:]))
+    # Each nested scan uses the same view and carries the outer cursor.
+    # Name the common subterms on both sides of the translation.
+    plan.byte_scan = byte_scan = agreement_only and nested_byte_scan(capture)
+    Rounds.share_bound = Rounds.share_bound or byte_scan
     # Even a single delegated walk repeats the caller's bindings at
     # every branch of both passes. Name those terms in their scope.
     plan.delegated_writer = agreement_only and whole_revision(capture)
@@ -6642,7 +6701,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     if Rounds.share_bound:
         book.shared_quotes = {}
         Rounds.whole = True
-        Rounds.inputs, Rounds.pieces, Rounds.more = params, {}, WRITTEN
+        Rounds.inputs, Rounds.pieces, Rounds.more = params, {}, LINKS if byte_scan else WRITTEN
     if plan.filling:
         # Keep the whole scan out of each statement about a value
         # on the way from the sizing loop to that scan.
@@ -6882,12 +6941,19 @@ import ./Capture.bend as C
             runner = "Wasm_3a_listing" if Rounds.listed else "Wasm_3a_looped"
         machine = Term(runner, (
             Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
-    code, execution = loop_literal(plan, literal, Term("Target_3a_code"), "initial_code", True, share_code=plan.keyed_walk)
+    # Prove the decoded code once. A change to a nested scan can first
+    # surface in any of the lemmas that start a loop.
+    code, execution = loop_literal(plan, literal, Term("Target_3a_code"), "initial_code", True,
+                                   share_code=plan.keyed_walk or byte_scan)
     if execution:
         machine = replace(machine, Term("Target_3a_code"), code)
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""
-    Rounds.whole = bool(plan.long or plan.several or plan.mixed_tables) and not plan.narrow
+    if byte_scan and machine.name == "Wasm_3a_looped" and machine.args[4].name == ".Wasm_3a_Trip":
+        budget = machine.args[4].args[0]
+        if budget.name == ".Succ" and budget.args[0].name == "Semantics_3a_count":
+            Rounds.scan_budget = budget
+    Rounds.whole = byte_scan or (bool(plan.long or plan.several or plan.mixed_tables) and not plan.narrow)
     # Share the large record offsets as well as the instruction tree.
     Rounds.pieces, Rounds.inputs = {} if Rounds.whole or plan.narrow or repeated else None, inputs_
     if plan.mixed_tables:
@@ -6899,7 +6965,7 @@ import ./Capture.bend as C
     # A nested comparison carries the same row and bindings through the scan.
     nested_call = capture.emission and any("callee" in part for loop in loops for part in loop.get("loops", ()))
     if Rounds.share_bound or nested_call:
-        Rounds.more = WRITTEN
+        Rounds.more = LINKS if byte_scan else WRITTEN
     if writer:
         book.writers = {book.quote(book.invoke(f"Target_3a_callee{writer[1]}", ())): writer[1]}
         book.opaque.add(proof_digits.ENCODED)

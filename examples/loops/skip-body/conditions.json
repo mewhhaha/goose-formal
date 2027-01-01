@@ -1,0 +1,6 @@
+[
+  {"function": "lex_skip_body", "requires":
+    ["&&", ["<=", "start", "end"],
+      ["&&", ["<=", "end", ["len", ["field", "p", "text"]]],
+        ["&&", ["signed>=", "end", 0], ["add-safe", "end", 3]]]]}
+]

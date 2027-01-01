@@ -3432,6 +3432,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.masked(32n,x,mask)}, s}, state}
+    case And32{} Push{Pattern{xs}, Push{Offset{x}, s}}:
+      Run{ls,Push{Full32{B.value(B.intersect(B.digits(32n,B.low(32n,x)),B.truncate(32n,xs)))},s},state}
     case And32{} Push{Pattern{xs}, Push{Full32{x}, s}}:
       Run{ls,Push{Pattern{B.intersect(B.digits(32n,x),B.truncate(32n,xs))},s},state}
     case And32{} Push{Flag{b}, Push{Flag{a},s}}:
@@ -3633,6 +3635,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n))},s},state}
     case Mul32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Pattern{B.digits(32n,S.by_literal(32n,x,ys))}, s}, state}
+    case Add32{} Push{Offset{y}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,x,B.low(32n,y))}, s}, state}
     case Add32{} Push{Full32{y}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{S.sum(32n,x,y)}, s}, state}
     case Mul32{} Push{Full32{y}, Push{Full32{x}, s}}:
