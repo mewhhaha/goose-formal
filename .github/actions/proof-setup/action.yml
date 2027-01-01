@@ -92,16 +92,24 @@ runs:
         test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
         sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
 
-    # Main keeps one store that every branch can read. A PR adds its own small
+    - name: Name the store with the verdicts of this kind of job
+      id: store
+      shell: bash
+      working-directory: goose-formal
+      env:
+        JOB: ${{ inputs.job }}
+      run: echo "group=$(python3 tools/ci_memo.py group "$JOB")" >> "$GITHUB_OUTPUT"
+
+    # Main keeps stores that every branch can read. A PR adds its own small
     # set per job, which GitHub shows to no other PR. Nightly reads neither,
     # only the verdicts that this very run has recorded.
     - name: Restore the verdicts recorded on main
       if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/memo/store
-        key: memo-main-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-${{ github.run_id }}
-        restore-keys: memo-main-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-
+        path: ${{ runner.temp }}/memo/main/${{ steps.store.outputs.group }}
+        key: memo-main-${{ steps.store.outputs.group }}-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-${{ github.run_id }}
+        restore-keys: memo-main-${{ steps.store.outputs.group }}-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-
 
     - name: Restore the verdicts recorded by earlier runs of this PR
       if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true' && github.event_name == 'pull_request'
@@ -125,9 +133,12 @@ runs:
       if: env.CI_TOOLS_SHA256 != ''
       shell: bash
       working-directory: goose-formal
+      env:
+        GROUP: ${{ steps.store.outputs.group }}
       run: |
         set -euo pipefail
         memo="$RUNNER_TEMP/memo"
+        if [[ -d "$memo/main/$GROUP" ]]; then mv -T "$memo/main/$GROUP" "$memo/store"; fi
         mkdir -p "$memo/new" "$memo/store" "$memo/delta" "$memo/proofs"
         python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" "$memo/proofs" | tee -a "$GITHUB_STEP_SUMMARY"
         python3 tools/ci_memo.py install "$RUNNER_TEMP"
