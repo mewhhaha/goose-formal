@@ -72,7 +72,9 @@ setup, about a minute, and the wait for a free runner. They do the same work
 in 18 jobs (`CI_JOBS=few`): three compiler shards, two example shards for each
 of them, and five regression jobs that do several shards one after the other
 (`JOBS` in [ci_gate.py](../tools/ci_gate.py)). Every shard still publishes its
-own result, and the final jobs require all of them.
+own result, and the final jobs require all of them. On 2027-01-01 such a run
+took 161 machine minutes, 21 of them for setup, instead of 187 and 42. With 8
+machines that is 30 minutes.
 
 For partial proofs, [ci_agreed.py](../tools/ci_agreed.py) uses scheduling
 hints to put callers of the same full proof together. Only the two partial

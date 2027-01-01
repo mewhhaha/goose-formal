@@ -3,10 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
-
-from branch_walks import check_examples
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "examples/optimizer/has-length-min/conditions.json"
