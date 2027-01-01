@@ -718,6 +718,74 @@ def given_size_honest() -> {W.packed_size(kept_cells(0n,8n),0n) == 12n : Nat}:
 def given_size_gap_refused() -> {W.packed_size(kept_cells(0n,12n),0n) == 0n : Nat}:
   {==}
 
+# A whole packed record follows a single i64 in a new row.
+def suffix_case(src: W.Slot, to: Nat, n: W.Slot, first: W.Slot, top: Nat) -> W.Flow:
+  W.hold_advance(W.Copy{},W.Push{n,W.Push{src,W.Push{W.Frame{to},W.EmptyStack{}}}},
+    W.BaseLocals{},W.Copying{W.Saved{},top,W.Cell{0n,first,W.Unknown{}}},0n,20n)
+
+def first_word() -> W.Slot:
+  W.RowData{8n,W.Cell{0n,W.Long{9n},W.Unknown{}}}
+
+def packed_arg() -> W.Slot:
+  W.Record{2000n,0n,W.ReadOnly{kept_cells(0n,8n)}}
+
+def suffix_ok() ->
+  {suffix_case(packed_arg(),8n,W.Small{12n},first_word(),20n) ==
+    W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},W.Copying{W.Saved{},20n,
+      W.Cell{0n,W.RowData{20n,W.Cell{0n,W.Long{9n},kept_cells(8n,16n)}},W.Unknown{}}}},W.Trap{}} : W.Flow}:
+  {==}
+
+def denied(f: W.Flow) -> Bool:
+  match f:
+    case W.Trap{}: True{}
+    case W.Fork{False{},yes,W.Trap{}}: True{}
+    case _: False{}
+
+def suffix_fails(to: Nat, n: Nat, top: Nat) -> Bool:
+  denied(suffix_case(packed_arg(),to,W.Small{n},first_word(),top))
+
+def suffix_overlaps() -> {suffix_fails(7n,12n,20n) == True{} : Bool}:
+  {==}
+
+def suffix_after_gap() -> {suffix_fails(9n,12n,21n) == True{} : Bool}:
+  {==}
+
+def suffix_short() -> {suffix_fails(8n,8n,20n) == True{} : Bool}:
+  {==}
+
+def suffix_long() -> {suffix_fails(8n,16n,24n) == True{} : Bool}:
+  {==}
+
+def suffix_beyond_frame() -> {suffix_fails(8n,12n,19n) == True{} : Bool}:
+  {==}
+
+def suffix_wrong_first() ->
+  {denied(suffix_case(packed_arg(),8n,W.Small{12n},
+     W.RowData{8n,W.Cell{0n,W.Full32{9n},W.Unknown{}}},20n)) == True{} : Bool}:
+  {==}
+
+def suffix_start(sp: W.Slot, rest: W.Slot) -> Bool:
+  denied(W.hold_advance(W.Copy{},W.Push{W.Small{12n},W.Push{packed_arg(),W.Push{W.Frame{8n},W.EmptyStack{}}}},
+    W.BaseLocals{},W.Copying{sp,32n,W.Cell{0n,first_word(),rest}},0n,20n))
+
+def suffix_unsaved() -> {suffix_start(W.Unknown{},W.Unknown{}) == True{} : Bool}:
+  {==}
+
+def suffix_extra() -> {suffix_start(W.Saved{},W.Cell{20n,first_word(),W.Unknown{}}) == True{} : Bool}:
+  {==}
+
+def suffix_source(offset: Nat, data: W.Slot, size: Nat) -> Bool:
+  denied(suffix_case(W.Record{2000n,offset,W.ReadOnly{data}},8n,W.Small{size},first_word(),20n))
+
+def suffix_inside_record() -> {suffix_source(4n,kept_cells(0n,8n),12n) == True{} : Bool}:
+  {==}
+
+def suffix_with_gap() -> {suffix_source(0n,kept_cells(0n,12n),12n) == True{} : Bool}:
+  {==}
+
+def suffix_empty() -> {suffix_source(0n,W.Unknown{},0n) == True{} : Bool}:
+  {==}
+
 # The copy takes one whole row, from the start of a row.
 def held_copy(source: List<&2,W.Instr>, size: Nat, count: Nat) -> S.Value:
   start : List<&2,W.Instr> = [W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n}]

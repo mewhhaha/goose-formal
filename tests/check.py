@@ -1757,6 +1757,10 @@ def compiler_runtime(name, folder):
         lookahead.verify(name, folder)
     elif name in keywords.NAMES:
         keywords.check(folder)
+    elif name == "check_name_literal":
+        import name_literal
+        name_literal.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "driver_daemon_sock":
         import daemon_sock
         daemon_sock.check(folder)
@@ -1924,6 +1928,9 @@ def compiler_runtime(name, folder):
         elif name == "check_mark_literal_binding":
             import literal_binding
             literal_binding.check(folder)
+        elif name == "check_push_function":
+            import push_function
+            push_function.check(folder)
         elif name == "coro_path_pop":
             import coro_pop
             coro_pop.check(folder)
