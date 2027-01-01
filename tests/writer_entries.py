@@ -31,7 +31,7 @@ class Body:
     """Give each call a unique answer, keyed by its actual input fields."""
 
     def __init__(self, *, params=2, locals_=False, frame=None, used=3):
-        self.events = table((11, 12))
+        self.event_rows = [(11, 12, 13)]
         self.data = b"\0\xff"
         self.locals = table((13,)) if locals_ else None
         self.params = params
@@ -42,6 +42,10 @@ class Body:
         self.replies = {}
         self.allowed = True
         self.initial = self.inputs()
+
+    @property
+    def events(self):
+        return table(*self.event_rows)
 
     def inputs(self):
         parts = [self.events, flag(True), rows(*self.data)]
@@ -73,7 +77,7 @@ class Body:
         self.serial += 1
         self.data = bytes((0x80 + self.serial, 0, self.serial))
         if 0 in columns:
-            self.events = table((self.serial, 9), (12, 13))
+            self.event_rows = [(self.serial, 9, 8), (12, 13, 14)]
         if 3 in columns:
             self.locals = table((72,), (74,))
         if 35 in columns:
@@ -329,7 +333,193 @@ def tail_destinations():
             yield case(wide, params=params)
 
 
-def examples(book, name):
+def cursor_slots():
+    for wide in (False, True):
+        for dynamic in (False, True):
+            for header, params, middle in [
+                *((h, 2, 37) for h in SLOTS),
+                (5, (1 << 31) - 2, 123),  # Only the second save would overflow.
+                (5, (1 << 31) - 1, 123),
+                (5, 2, 1 << 31),  # Only the dynamic path reads the first result.
+                (5, 2, -(1 << 31)),
+            ]:
+                b = Body(locals_=True, params=params)
+                def save(slot, length):
+                    b.allowed &= fits(params + length)
+                    args = b.record(0, 1, 2, 3, 25, borrowed=True), word(126 if wide else 127)
+                    b.write("save", args, (0, 2, 3), result=slot)
+
+                def emit(name, value):
+                    b.write(name, (buffer(b.data), word(value), bit(wide)), ())
+
+                b.access(header)
+                emit("load", 2)
+                save(middle, 1)
+                if dynamic:
+                    b.access(header)
+                    emit("const", 24 if wide else 12)
+                    emit("op", 106)
+                    b.access(middle)
+                    b.access(middle)
+                    emit("const", 1)
+                    emit("op", 113)
+                    b.data += b"\x50\x45\x1b" if wide else b"\x1b"
+                    save(53, 2)
+                args, result = b.case([header & MINUS_ONE], ["save", "get", "const", "op", "load"],
+                                      wide=wide, returned=53 if dynamic else middle)
+                yield (*args, flag(dynamic)), result
+
+
+class Publishing(Body):
+    def __init__(self, serial, *, wide, missing, recording=True):
+        self.recording = recording
+        self.counter = serial
+        self.labels = [3]
+        self.wide = wide
+        self.missing = missing
+        super().__init__()
+
+    def inputs(self):
+        return [self.events, flag(self.recording), rows(*self.data), table(*[(label,) for label in self.labels]),
+                self.params, self.counter & MINUS_ONE]
+
+    def record(self, *columns, borrowed=False):
+        data = {0: atom("Table", self.events), 1: bit(self.recording), 2: buffer(self.data), 25: word(self.params),
+                6: atom("Table", table(*[(label,) for label in self.labels])), 26: word(self.counter)}
+        if borrowed:
+            data[2] = atom("View", 0, len(self.data), rows(*self.data))
+        return fields([(k, data[k]) for k in columns or sorted(data)])
+
+    def emit(self, name, value):
+        self.write(name, (buffer(self.data), word(value), bit(self.wide)), ())
+
+    def begin(self, result_type=64):
+        self.allowed &= self.counter < (1 << 63) - 1
+        args = self.record(0, 1, 2, 6, 26, borrowed=True), word(4), word(result_type)
+        self.counter += 1
+        self.labels.append(self.counter)
+        if self.missing == "begin":
+            self.labels.clear()
+        self.write("begin", args, (0, 2, 6, 26), result=99)
+
+    def end(self):
+        self.allowed &= bool(self.labels)
+        args = self.record(0, 1, 2, 6, borrowed=True),
+        if self.labels:
+            self.labels.pop()
+        if self.missing == "end":
+            self.labels.clear()
+        self.write("end", args, (0, 2, 6))
+
+
+def publish_at():
+    for stats in (False, True):
+        for dynamic in (False, True):
+            for wide in (False, True):
+                for slot, top, serial, missing in [
+                    (5, 6, 17, None), (-1, 8, 3, None), (1 << 31, 8, 3, None), (5, -(1 << 31) - 1, 3, None),
+                    (7, 9, (1 << 63) - 1, None), (7, 9, (1 << 63) - 2, None),
+                    (7, 9, 2, "begin"), (7, 9, 2, "end"),
+                ]:
+                    b = Publishing(serial, wide=wide, missing=missing)
+                    b.access(slot)
+                    b.access(top)
+                    b.emit("store", 0)
+                    if stats:
+                        if dynamic:
+                            b.access(slot)
+                            b.data += b"\x23\x0a"
+                            b.emit("op", 79)
+                            b.begin()
+                        b.access(top)
+                        b.access(slot)
+                        b.emit("load", 24 if wide else 12)
+                        b.emit("op", 75)
+                        b.begin()
+                        b.access(slot)
+                        b.access(top)
+                        b.emit("store", 24 if wide else 12)
+                        b.end()
+                        if dynamic:
+                            b.end()
+                    args, result = b.case([slot & MINUS_ONE, top & MINUS_ONE],
+                                          ["get", "op", "load", "store", "begin", "end"], wide=wide)
+                    yield (*args, flag(stats), flag(dynamic)), result
+
+
+def capacities():
+    for ordinary in (False, True):
+        for wide in (False, True):
+            for recording in (False, True):
+                for header, serial, missing in [
+                    (2, 5, None), (1 << 31, 5, None), (-(1 << 31), (1 << 63) - 2, None),
+                    (7, (1 << 63) - 1, None), (7, 5, "begin"),
+                ]:
+                    b = Publishing(serial, wide=wide, missing=missing, recording=recording)
+                    if not ordinary:
+                        b.access(header)
+                        b.emit("load", 5)
+                        b.emit("const", 5)
+                        b.emit("op", 70)
+                        b.begin(126 if wide else 127)
+                        b.access(header)
+                        b.emit("load", 4)
+                        b.data += bytes((41 if wide else 40, 0, 0))
+                        # The next get must see both the row recorded before
+                        # the else byte and the buffer including that byte.
+                        if recording:
+                            b.event_rows.append((len(b.data), 0, 5))
+                        b.data += b"\x05"
+                    b.access(header)
+                    b.emit("load", 3)
+                    if not ordinary:
+                        b.end()
+                    yield b.case([header & MINUS_ONE], ["get", "const", "op", "load", "begin", "end"],
+                                 prefix=(flag(ordinary),), wide=wide)
+
+
+def array_anchors():
+    # Keep the second row distinct so indexing the first one cannot pass.
+    def row(kind, width):
+        return rows(*([0] * 9 + [kind, 0, width & MINUS_ONE] + [0] * 12))
+
+    for wide in (False, True):
+        for kind, width, header, anchor, index in [
+            *((kind, width, 3, 5, 1) for kind, width in (
+                (1, 0), (2, 1), (2, 0), (0, 1), (1, 2), (0, 4), (0, 0), (1, -1), (0, 1 << 32))),
+            *((1, 0, slot, 5, 1) for slot in SLOTS),
+            *((2, 4, 3, slot, 1) for slot in SLOTS),
+            (0, 2, 3, 5, 0), (0, 2, 3, 5, 2), (1, 0, 3, 5, -1),
+        ]:
+            b = Body()
+            types = rows(row(0, 8), row(kind, width))
+            b.allowed = 0 <= index < 2
+            if index == 0:
+                kind, width = 0, 8
+            if kind == 1 and width == 0:
+                mode, width = 6, 1
+            elif kind == 2:
+                mode, width = 5, 16 if wide else 8
+            else:
+                mode = {1: 1, 2: 2, 4: 3}.get(width, 4)
+
+            def emit(name, value):
+                b.write(name, (buffer(b.data), word(value), bit(wide)), ())
+
+            for offset, value in [(4, None), (5, mode), (0, width), (1, 0), (3, int(mode == 6))]:
+                b.access(header)
+                if offset in (4, 0):
+                    b.access(anchor)
+                if value is not None:
+                    emit("const", value)
+                if offset == 0:
+                    emit("op", 106)
+                emit("store", offset)
+            yield b.case([header & MINUS_ONE, anchor & MINUS_ONE, index & MINUS_ONE],
+                         ("get", "const", "op", "store"), prefix=(types,), wide=wide)
+
+
+def examples(book, name, evidence=None):
     cases = {
         "cg_index_add_scaled": scaled,
         "cg_publish_header": headers,
@@ -341,16 +531,25 @@ def examples(book, name):
         "cg_sp_call_fix": fixes,
         "cg_message_bytes": messages,
         "cg_frame_tail_destination": tail_destinations,
+        "cg_region_cursor_slot": cursor_slots,
+        "cg_region_publish_at": publish_at,
+        "cg_owner_read_capacity": capacities,
+        "cg_set_array_anchor": array_anchors,
     }[name]
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
         sys.setrecursionlimit(max(limit, 50000))
+        if name == "cg_owner_read_capacity":
+            row_conditions(book, evidence)
         for count, (args, expected) in enumerate(cases(), 1):
             book.fuel, book.nodes = fuel, size
             good = outcome(book, args, "Requires_3a_entry")
             assert (good == book.quote(atom("Good", bit(True)))) == (expected is not None), (count, good.pretty())
             if expected is not None:
                 for checked in (False, True):
+                    if name == "cg_set_array_anchor":
+                        # Each complete computation checks five writes and their guards.
+                        book.fuel, book.nodes = fuel, size
                     got = outcome(book, args, "Capture_3a_tree", guard=checked)
                     want = book.quote(atom("Good", expected))
                     assert got == want, (count, checked, got.pretty(), want.pretty())
@@ -402,21 +601,223 @@ def buffer_conditions(evidence):
     assert "G.Settle{" in parse(step).program()
 
 
+def row_conditions(book, evidence):
+    """Only a complete, in-order, typed row can extend an appendable table."""
+    import copy
+    from trusted import capture, contracts
+
+    name = "cg_owner_read_capacity"
+    code, events = ["field", "f", "code"], ["field", "f", "events"]
+    cells = [["start", ["len", code]], ["operand", 0], ["opcode", 5]]
+
+    def parse(expr, source=evidence):
+        return contracts.parse_contracts(json.dumps([{"function": name, "requires": expr}]).encode(), source)
+
+    def push(row=cells, test=True, field=events):
+        return ["after-row-push", field, row, test]
+
+    for invalid in (
+        ["after-row-push", events, cells],
+        push([]),
+        push(cells[:-1]),
+        push(cells + [cells[0]]),
+        push([cells[0], cells[0], cells[2]]),
+        push(cells[::-1]),
+        push([["missing", 0], *cells[1:]]),
+        push([["start", True], *cells[1:]]),
+        push([["start", ["unsigned", "header"]], *cells[1:]]),
+        push([*cells[:2], ["opcode", "header"]]),
+        push([*cells[:2], ["opcode", 256]]),
+        push([*cells[:2], ["opcode"]]),
+        push(field=["field", "f", "labels"]),
+        push(field=["field", "m", "events"]),
+        push(field=code),
+        push(test=0),
+    ):
+        try:
+            parse(invalid)
+        except ValueError as exc:
+            assert str(exc).startswith("contract:"), exc
+        else:
+            raise AssertionError(f"accepted malformed row update {invalid!r}")
+    for edit in ("hidden", "reordered", "read only", "other record", "unwritten", "fixed", "wider"):
+        source = copy.deepcopy(evidence)
+        body, = (r for r in capture.projected_records(source["functions"][0]) if r["name"] == "CgBody&")
+        table, = (f["table"] for f in body["observed"] if f["name"] == "events")
+        if edit == "hidden":
+            table["columns"].pop()
+        elif edit == "reordered":
+            table["columns"].reverse()
+        elif edit == "read only":
+            del table["append"]
+        elif edit == "other record":
+            source["functions"][0]["emission"]["written"] = 1
+        elif edit == "unwritten":
+            source["functions"][0]["emission"]["pushes"].remove(0)
+        elif edit == "fixed":
+            table["mode"] = "slice"
+        else:
+            table["columns"][0]["type"] = 5
+        try:
+            parse(push(), source)
+        except ValueError as exc:
+            assert str(exc).startswith("contract:"), exc
+        else:
+            raise AssertionError(f"accepted a row against a {edit} projection")
+    assert "f.events.push(" in contracts.describe(push())
+
+    def evaluate(expr, args):
+        value = contracts.render(parse(expr).entry, (lambda n: n, wrap))
+        env = book.invoke("Capture_3a_inputs", args)
+        return book.quote(book.invoke("Goose_3a_eval", (value, env, wrap("Semantics_3a_Exact"))))
+
+    # Substitute the new cells into the postcondition. Reading the
+    # appended row should agree with that expression without a row update, and
+    # leave both the old rows and neighboring fields intact.
+    args, _ = next(capacities())
+    for opcode in (5, 6):
+        def check(size, start, operand, actual):
+            return ["&&", ["==", ["len", events], size],
+                    ["&&", ["==", ["cell", events, 0, "start"], 11],
+                     ["&&", ["==", start, ["len", code]],
+                      ["&&", ["==", operand, 0], ["==", actual, opcode]]]]]
+
+        post = check(2, *[["cell", events, 1, col] for col, _ in cells])
+        equivalent = check(1, *[v for _, v in cells])
+        want = book.quote(atom("Good", bit(opcode == 5)))
+        assert evaluate(push(test=post), args) == evaluate(equivalent, args) == want
+
+    # Computed cells are narrowed with checks, including when a later
+    # condition might not need their value.
+    for index, value, lo, hi in [(0, "header", -(1 << 31), 1 << 31), (2, ["unsigned", "header"], 0, 256)]:
+        row = cells.copy()
+        row[index] = [cells[index][0], value]
+        update = push(row, ["==", ["len", events], 2])
+        for number in (lo - 1, lo, hi - 1, hi):
+            changed = (*args[:7], number & MINUS_ONE, *args[8:])
+            want = atom("Good", bit(True)) if lo <= number < hi else atom("Fault")
+            assert evaluate(update, changed) == book.quote(want)
+
+
+def changed_rows(folder):
+    """The replay audit must bind every cell to the checked entry definition."""
+    from trusted import contracts, kernel
+
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    proof = (folder / "Proof.bendtt").read_text()
+    raw = (folder / "contracts.json").read_bytes()
+
+    def audit(data):
+        contracts.parse_contracts(data, evidence).audit(proof, kernel.contract_nat, kernel.constructor)
+
+    def rows_in(expr):
+        if type(expr) is list:
+            if expr[0] == "after-row-push":
+                yield expr[2]
+            for part in expr[1:]:
+                yield from rows_in(part)
+
+    audit(raw)
+    rules = json.loads(raw)
+    entry, = (r["requires"] for r in rules if r["function"] == "cg_owner_read_capacity")
+    found = list(rows_in(entry))
+    assert len(found) == 2  # both widths
+    for cells in found:
+        for cell, wrong in zip(cells, (0, 1, 6), strict=True):
+            original = cell[1]
+            assert original != wrong
+            cell[1] = wrong
+            try:
+                audit(json.dumps(rules).encode())
+            except ValueError as exc:
+                assert "unexpected entry definition" in str(exc), exc
+            else:
+                raise AssertionError(f"accepted changed event cell {cell[0]}")
+            cell[1] = original
+
+
+def frame_copies():
+    """Only a buffer copy takes the preceding draft from the next row append."""
+    from trusted import procedure as p
+
+    for instruction in ("Copy", "Fill"):
+        plan = p.Planner({0: "rows", 5: "code"}, {}, 0, rows=True)
+        frame = ("frame",)
+        # Stack operands in reverse instruction order. The three-byte
+        # literal and the nine-byte event use the same scratch frame.
+        plan.trace.stack = [
+            ("at", 0, False, "cursor"), frame, ("number", 9),
+            frame, None,
+            ("at", 5, False, "cursor"), None, None,
+            frame, frame, ("number", 3),
+        ]
+        items = plan.items([["Step", [op]] for op in ("Copy", instruction, "StoreByte", "Copy")])
+        growth = ("Growing", 0)
+        assert [x["parts"] for x in items] == [[p.FRAME], [p.BYTES], [p.FRAME], [growth]]
+        plan.place_frame(items, None)
+        first = p.BYTES if instruction == "Copy" else growth
+        assert [x["parts"] for x in items] == [[first], [p.BYTES], [growth], [growth]]
+
+
 def shared_prefixes():
     """A later key uses both the earlier result and its buffer."""
     import proof_paths as paths
+    import proof_stages
     from proof_terms import Term
 
     literal = paths.constant_bits(255, 64)
     prefix = Term("Bits_3a_truncate", (Term("#", (64,)), literal))
+    short = Term("$short")
+    original = prefix
     for _ in range(12):
         prefix = Term(".Semantics_3a_Pair", (prefix, prefix))
     normal = paths.full_width(prefix)
-    for _ in range(12):
-        left, right = normal.args
-        assert left is right
-        normal = left
-    assert normal == literal
+    named = proof_stages.replaced(prefix, {original: short, literal: Term("$unused")})
+    for term, leaf in [(normal, literal), (named, short)]:
+        for _ in range(12):
+            left, right = term.args
+            assert left is right
+            term = left
+        assert term == leaf
+
+    # Each new question includes the previous buffer twice. The
+    # assumption for this path should use the same name as its test.
+    search = paths.Search(paths.Book(""), {"answers": "S.Atom", "xs": "List<&2,Nat>"},
+                          "calls", remember=True, share_updates=True)
+    data = Term("$xs")
+    for _ in range(10):
+        arg = Term(".Semantics_3a_Buffer", (data,))
+        tail = Term(".Semantics_3a_Pair", (arg, Term(".Semantics_3a_EmptyRecord")))
+        key = Term(".Semantics_3a_Pair", (arg, tail))
+        response = Term("Semantics_3a_recall", (Term("$answers"), key))
+        data = Term("Semantics_3a_answer__bytes", (response,))
+    test = Term("Nat.cmp", (Term("Semantics_3a_count", (data,)), Term("#", (0,))))
+    search.facts[test] = ("fact", "EQ", "Cmp")
+    search.facts.open(everything=True)
+    try:
+        given, = search.known()
+        assert "callsExpr" in given
+        assert given == f"+fact: {{EQ{{}} == {search.spell(test)} : Cmp}}"
+    finally:
+        search.facts.close()
+
+    # The body emits two literal groups. Only realign a length test
+    # when the same bytes occur in one group elsewhere in the goal.
+    def append(xs, *values):
+        part = paths.proof_callees.listed([Term("#", (n,)) for n in values])
+        return Term("Semantics_3a_concat", (xs, part))
+
+    xs = Term("$xs")
+    split = append(append(xs, 80, 69), 27)
+    merged = append(xs, 80, 69, 27)
+    wrong = append(xs, 80, 69, 26)
+    assert search.joined_bytes((split,), other=(wrong,)) is None
+    assert "bytes" not in search.used_guards
+    length = Term("Semantics_3a_count", (merged,))
+    before, after, lemma = search.joined_bytes((split,), other=(length,))
+    assert before == split and after == merged and "Parts.assoc(" in lemma
+    assert "bytes" in search.used_guards
+
 
 def literal_image(folder, receipt):
     """The quoted frame bytes must still agree with the module's active segments."""
@@ -490,6 +891,10 @@ def check(folder):
         "wB_slice_repoint": (37, {"cg_get", "wb_signed_op", "wb_u"}),
         "cg_sp_call_fix": (51, {"cg_get", "wb_signed_op", "wb_u"}),
         "cg_message_bytes": (35, {"cg_get", "wa_op", "cg_set"}),
+        "cg_region_cursor_slot": (66, {"cg_get", "cg_save", "wa_const", "wa_op", "wc_load"}),
+        "cg_owner_read_capacity": (62, {"cg_begin", "cg_end", "cg_get", "wa_const", "wa_op", "wc_load"}),
+        "cg_region_publish_at": (71, {"cg_begin", "cg_end", "cg_get", "wa_load", "wa_op", "wa_store"}),
+        "cg_set_array_anchor": (103, {"cg_get", "wa_const", "wa_op", "wc_store"}),
     }[name]
     assert set(receipt["known"]) == known
     # Match the preconditions of the fully checked callees, including
@@ -499,20 +904,40 @@ def check(folder):
     rules = {r["function"]: r["requires"] for r in receipt["contracts"]["calls"]}
     required = {n for n in known if "contracts" in compiler[n]
                 and any(r["function"] == n for r in json.loads((root / compiler[n]["contracts"]).read_bytes()))}
+    if name in ("cg_region_cursor_slot", "cg_region_publish_at", "cg_set_array_anchor"):
+        # The word offset is computed in the body. Its arithmetic
+        # condition applies even though ww needs no answer table.
+        required.add("ww")
+    if name == "cg_owner_read_capacity":
+        # Inline control reaches the event recorder.
+        required.update(("cg_control", "cg_record"))
     assert set(rules) == required
     for callee, condition in rules.items():
         spec = json.loads((root / compiler[callee]["contracts"]).read_bytes())
         assert [r["requires"] for r in spec if r["function"] == callee] == [condition]
     if name == "cg_wire_add_i64":
         buffer_conditions(json.loads((folder / "capture.json").read_bytes()))
-    if name == "cg_sp_call_fix":
+    if name == "cg_region_publish_at":
+        # cg_begin appends a label and cg_end removes it. The composed
+        # effect includes both, even when the final length is unchanged.
+        effect = receipt["signature"]["emission"]
+        assert 6 in effect["pushes"] and effect["pops"] == [6] and not effect["revises"]
+        release = next(r for r in json.loads((folder / "capture.json").read_bytes())["functions"]
+                       if r["function"] == "cg_end")
+        assert release["emission"]["pops"] == [6] and not release["emission"]["revises"]
+    if name in ("cg_sp_call_fix", "cg_region_cursor_slot", "cg_region_publish_at"):
         shared_prefixes()
     reject_body_uses(folder, count)
     book = ClosedBook((folder / "Proof.bendtt").read_text())
     if name == "cg_message_bytes":
         literal_image(folder, receipt)
         private_copy(book)
-    examples(book, name)
+    if name == "cg_owner_read_capacity":
+        changed_rows(folder)
+        frame_copies()
+        examples(book, name, json.loads((folder / "capture.json").read_bytes()))
+    else:
+        examples(book, name)
     changes = {
         "cg_frame_tail_destination": [
             ("use the destination as the node index", "2003a7410674", "2002a7410674"),
@@ -520,6 +945,98 @@ def check(folder):
             ("allocate a narrow local on the wide path", "42fe002105", "42ff002105"),
             ("reuse the parent lifetime as the entry", "41336a4108", "41106a4108"),
             ("pass the parent entry as the construction", "411b6a4108", "41336a4108"),
+        ],
+        "cg_owner_read_capacity": [
+            ("inspect a neighboring option", "2001419d0610fd1741e902", "2001419d0610fd1741ea02"),
+            ("load the capacity instead of the mode", "420510ef0e", "420310ef0e"),
+            ("compare with a different mode", "420510ea0e", "420410ea0e"),
+            ("test for inequality", "42c60010eb0e", "42c70010eb0e"),
+            ("result of the wrong width", "42fe00", "42ff00"),
+            ("load a different image base", "420410ef0e", "420210ef0e"),
+            ("record a nonzero operand", "21084100210c20084104", "21084101210c20084104"),
+            ("record a different opcode", "21084105210c20084101", "21084106210c20084101"),
+            ("emit a different opcode", "2107410521082007280214", "2107410621082007280214"),
+            ("load a different capacity", "420310ef0e200210810f", "420210ef0e200210810f"),
+        ],
+        "cg_set_array_anchor": [
+            ("load array kind as storage width", "41d8006a", "41c8006a"),
+            ("initialize mode six", "42042108", "42062108"),
+            ("identify the variable array as limited", "2903004201", "2903004202"),
+            ("test for a single-byte variable array", "20074200", "20074201"),
+            ("use two bytes for an empty variable array", "42012107", "42022107"),
+            ("tag an empty variable array as limited", "42062108", "42052108"),
+            ("skip dispatch for the default mode", "4206510d00", "4204510d00"),
+            ("recognize a variable array as limited", "2903004202", "2903004201"),
+            ("invert the limited-kind comparison", "290300420251450d00", "290300420252450d00"),
+            ("reserve three words for the limited width", "42021a024042020240", "42021a024042030240"),
+            ("use a four-byte word in wide mode", "42082106", "42042106"),
+            ("use an eight-byte word in narrow mode", "42042106", "42082106"),
+            ("leave the limited tag at its default", "42052108", "42042108"),
+            ("give one-byte storage the two-byte tag", "42012108", "42022108"),
+            ("give two-byte storage the one-byte tag", "42022108", "42012108"),
+            ("give four-byte storage the default tag", "42032108", "42042108"),
+            ("emit the anchor first", "0b20012002", "0b20012003"),
+            ("copy the header into the anchor field", "0b2001200210e50e20012003", "0b2001200210e50e20012002"),
+            ("write the anchor at word three", "420410f00e", "420310f00e"),
+            ("emit the width as the tag", "200810ea0e", "200710ea0e"),
+            ("overwrite the anchor with the tag", "420510f00e", "420410f00e"),
+            ("add the width to the header", "10f00e2001200210e50e20012003", "10f00e2001200210e50e20012002"),
+            ("emit the tag as the width", "200710ea0e", "200810ea0e"),
+            ("subtract the width", "42ea0010eb0e", "42eb0010eb0e"),
+            ("store the data address at word one", "420010f00e", "420110f00e"),
+            ("start the length at one", "420010ea0e2001", "420110ea0e2001"),
+            ("overwrite the data address with the length", "420110f00e", "420010f00e"),
+            ("invert the variable flag", "520d002001", "510d002001"),
+            ("clear the variable flag", "420110ea0e", "420010ea0e"),
+            ("mark every fixed array variable", "420010ea0e0b", "420110ea0e0b"),
+            ("store the variable flag at word two", "420310f00e", "420210f00e"),
+        ],
+        "cg_region_cursor_slot": [
+            ("lose the fixed header", "0d0020002001", "0d0020004200"),
+            ("load the first fixed word",
+             "420210ef0e20000240024041ceb401410110fd172d0000450d0042fe002103",
+             "420110ef0e20000240024041ceb401410110fd172d0000450d0042fe002103"),
+            ("save the fixed wide cursor as i32", "42fe002103", "42ff002103"),
+            ("save the fixed narrow cursor as i64", "42ff002103", "42fe002103"),
+            ("load another dynamic word",
+             "420210ef0e20000240024041ceb401410110fd172d0000450d0042fe002104",
+             "420310ef0e20000240024041ceb401410110fd172d0000450d0042fe002104"),
+            ("use the cursor as the header", "210320002001", "210320002003"),
+            ("add two words", "42030240", "42020240"),
+            ("use the narrow stride in wide mode", "42082106", "42042106"),
+            ("subtract the header offset", "42ea0010eb0e", "42eb0010eb0e"),
+            ("read the header instead of the cursor", "0b20002003", "0b20002001"),
+            ("test bit one", "420110ea0e", "420210ea0e"),
+            ("use a union instead of a mask", "42f10010eb0e", "42f20010eb0e"),
+            ("replace the wide zero test", "41d000210b", "41d100210b"),
+            ("replace the narrow zero test", "41c500210a", "41c600210a"),
+            ("drop instead of selecting", "411b2109", "411a2109"),
+            ("save the selected narrow cursor as i64", "42ff002107", "42fe002107"),
+            ("return the header", "0b20020b", "0b20010b"),
+        ],
+        "cg_region_publish_at": [
+            ("write through top", "024020002001", "024020002002"),
+            ("write the slot value", "02402000200110e50e20002002", "02402000200110e50e20002001"),
+            ("write to an adjacent word", "420010ee0e", "420810ee0e"),
+            ("collect statistics on the heap flag", "41cfb401", "41d0b401"),
+            ("test top in place of the cursor", "0d0020002001", "0d0020002002"),
+            ("set instead of reading the global", "41232110", "41242110"),
+            ("use the next global", "410a2110", "410b2110"),
+            ("change the global comparison", "42cf0010eb0e", "42ce0010eb0e"),
+            ("start a loop in place of a condition", "42cf0010eb0e20004204", "42cf0010eb0e20004203"),
+            ("change the result type of the outer condition", "42c00010800f1a0b", "42c10010800f1a0b"),
+            ("compare the cursor to itself", "0b20002002", "0b20002001"),
+            ("load the second word",
+             "42030240024041ceb401410110fd172d0000450d0042082104",
+             "42020240024041ceb401410110fd172d0000450d0042082104"),
+            ("use the short stride when loading a wide address", "42082104", "42042104"),
+            ("change the maximum test", "42cb0010eb0e", "42cc0010eb0e"),
+            ("write the maximum through top", "1a20002001", "1a20002002"),
+            ("store the maximum in the first word",
+             "42030240024041ceb401410110fd172d0000450d0042082106",
+             "42010240024041ceb401410110fd172d0000450d0042082106"),
+            ("use the long stride when storing a short address", "42042106", "42082106"),
+            ("close the outer block whenever statistics are enabled", "10810f024041d0b401", "10810f024041cfb401"),
         ],
         "cg_message_bytes": [
             ("write the initial cursor", "02402000200110e50e", "02402000200110e60e"),
@@ -610,5 +1127,7 @@ def check(folder):
             ("use the checked helper for an unchecked call", "41fc036a", "41d4046a"),
         ],
     }
-    goal = "BACKEND.same" if name in ("cg_sp_resolve_params", "cg_sp_call_fix", "cg_message_bytes") else "BACKEND.ran"
+    staged = {"cg_sp_resolve_params", "cg_sp_call_fix", "cg_message_bytes",
+              "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity"}
+    goal = "BACKEND.same" if name in staged else "BACKEND.ran"
     reject_wasm(folder, receipt, changes[name], goal=goal)

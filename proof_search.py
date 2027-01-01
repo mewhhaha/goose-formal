@@ -236,7 +236,8 @@ def witness(capture, names, requires, fill=None):
             choices.append(sample)
     if fill:
         fitting = next(filter(None, map(fill, choices)), None)
-        choices += [fitting] if fitting else []
+        if fitting and fitting not in choices:
+            choices.append(fitting)
 
     fields = [f"{n}: {capture.param_type(i)}" for i, n in enumerate(names)]
     args = ", ".join(names)

@@ -514,6 +514,35 @@ def shape_term(text):
     return value(next(tokens))
 
 
+def after_row_push(expr, args):
+    """Check a condition after appending one complete row in declaration order."""
+    require(len(expr) == 4 and type(expr[2]) is list, "after-row-push expects a table, named cells and a condition")
+    _, table, cells, check = expr
+    kind, member = condition(table, args)
+    require(kind == "table" and member[0] == "G.Member" and type(table) is list and table[0] == "field",
+            "after-row-push expects a table field")
+    columns = args.get(("", "append", *table[1:]))
+    require(columns and len(columns) == len(cells), "expected a complete row of an appendable table")
+    row = ("G.EmptyRow",)
+    for (name, ty), cell in zip(reversed(columns), reversed(cells), strict=True):
+        require(type(cell) is list and len(cell) == 2 and cell[0] == name,
+                "after-row-push expects named cells in declaration order")
+        domain, value = condition(cell[1], args)
+        if ty == 4:
+            require(domain == "i64" or type(cell[1]) is int and 0 <= cell[1] < 1 << 31,
+                    "expected an i64 value for an i32 column")
+            value = ("G.Cast32", value)
+        else:
+            require(ty == 6 and domain == "word" and (type(cell[1]) is not int or 0 <= cell[1] < 256),
+                    "expected an unsigned byte for a u8 column")
+            value = ("G.CheckedNarrow", 8, value)
+        row = ("G.RowCell", value, row)
+    domain, result = condition(check, args)
+    require(domain == "bit", "after-row-push expects a Boolean condition")
+    update = ("G.Update", *member[1:], ("G.PushRow", member, row))
+    return "bit", ("G.Let", member[1], ("G.Share", update), result)
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -685,6 +714,8 @@ def condition(expr, args):
         more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
         return "bit", rebind(firsts, (*rounds, (
             "G.If", going[1], more, end[1])))
+    if op == "after-row-push":
+        return after_row_push(expr, args)
     if op == "after-push":
         require(len(expr) >= 4, "after-push expects a buffer, at least one byte and a condition")
         domain, buf = condition(expr[1], args)
@@ -1052,6 +1083,9 @@ def describe(expr):
             other, more = expr[-1]
             return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)}; from {describe(other)}: {paths(more)})"
         return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)})"
+    if op == "after-row-push":
+        fields = ", ".join(f"{key} = {describe(value)}" for key, value in expr[2])
+        return f"after({describe(expr[1])}.push({{{fields}}}), {describe(expr[3])})"
     if op in ("answer", "after"):
         name, *given = expr[1]
         call = f"{name}({', '.join(describe(e) for e in given)})"
@@ -1214,6 +1248,14 @@ def argument_types(fn, params, capture):
                 if "table" in field:
                     # A record with a word column is not a scalar u64 array.
                     args[(*member, None)] = field["table"]["row"]
+                    layout = field["table"]
+                    effect = fn.get("emission") or {}
+                    if (layout.get("append") is True and layout.get("fields") and layout.get("mode") == "dynamic"
+                            and field["ordinal"] in effect.get("pushes", ())
+                            and tuple(records).index(position) == effect.get("written", 0)):
+                        columns = layout["columns"]
+                        if [col["ordinal"] for col in columns] == list(range(len(layout["fields"]))):
+                            args["", "append", *member] = [(col["name"], col["type"]) for col in columns]
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")

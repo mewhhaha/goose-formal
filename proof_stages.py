@@ -11,7 +11,7 @@ Nothing here is trusted. A wrong state only makes a lemma fail.
 
 from functools import reduce
 
-from proof_terms import Term, Unsupported, natural, wrap
+from proof_terms import Term, Unsupported, natural, rebuilt, wrap
 
 RUN = "Wasm_3a_procedure__run"
 STARTING = ".Wasm_3a_Starting"
@@ -20,11 +20,9 @@ CODES = {f".Wasm_3a_{x}" for x in ("Step", "Block", "Loop", "If32", "If64", "IfV
 
 def replaced(term, names):
     """Give every listed subterm its name."""
-    if term in names:
-        return names[term]
-    if term.name == "#" or not term.args:
-        return term
-    return Term(term.name, tuple(replaced(x, names) for x in term.args))
+    # Each call can repeat the buffer and the record returned by its
+    # predecessor. Keep these shared at every turn of the runner.
+    return rebuilt(term, stop=names.get)
 
 
 def called(state, spelled):

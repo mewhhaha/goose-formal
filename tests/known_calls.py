@@ -39,7 +39,8 @@ COMPILER = ENGINE | {"cg_resolve_pointer", "cg_vector_memory", "opt_collect_name
                      "cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
                      "cg_resolve_location", "cg_temporary", "cg_wire_add_i64",
                      "wB_slice_repoint", "cg_sp_call_fix", "cg_message_bytes",
-                     "cg_frame_tail_destination", "cc_export_c_type", "cc_param"}
+                     "cg_frame_tail_destination", "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity",
+                     "cg_set_array_anchor", "cc_export_c_type", "cc_param"}
 
 
 def command(*args):
