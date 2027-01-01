@@ -270,21 +270,20 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 are literal
-indices within fixed arrays. The 6,645 flags at `-O2` split into eleven groups.
+indices within fixed arrays. The 6,645 flags at `-O2` split into ten groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
 | Whole slice | 650 | Both endpoints omitted, no relative bounds |
 | Repeated index | 1,356 | Earlier unmarked check with the same receiver and index |
-| Repeated across writes | 2 | Conditional on preserving the guard across the listed stores |
 | Signed range | 998 | An earlier guard exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
 | Counted loops | 257 | `for i in 0..a.len` over an array whose length stays put |
-| Control flow | 2,642 | Facts about local numbers and lengths that hold on every path to the access |
-| Unmatched | 26 | 25 indices and one slice |
+| Control flow | 2,668 | Facts about local numbers and lengths that hold on every path to the access |
+| Unmatched | 2 | Two indices in `byte_set` |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
 reaches the read only after both comparisons succeed. The checker
@@ -322,9 +321,22 @@ conditions, assertions, assignments, `for` loops, pushes and accesses
 that kept their check or were already shown to be in bounds. A number
 in a field of a local record counts as a local integer. An array can be
 a local, a global variable or one of its fields, or have a fixed length.
-A slice variable set to a whole array has its length. The rule also
+A slice variable set to a whole array has its length, and one set to a
+text or a list has as many elements as that. The rule also
 reads sums, products, masks, remainders and right shifts, when they
-cannot wrap. Masking works in unsigned 64 bits too.
+cannot wrap. Masking works in unsigned 64 bits too, so `h & (a.len - 1)`
+is an index of any `a` that is not empty. The rule takes for granted that
+no array has more than 2^62 elements. A Wasm32 length has 32 bits.
+
+A number in a record behind a local reference, such as `s.pos`, gets
+facts as well. Other references can lead to the same record, so the rule
+asks which fields a write could reach under any name. Assigning `t.pos`
+drops the facts about `pos` in every record behind a reference, and so
+does assigning a whole record with that field inside. Assigning an
+element of an array or the target of an `i64&` drops the facts about all
+fields of that type. A write of bytes drops them all. A call drops what
+the functions that it can reach might write. Facts also end when the
+reference is pointed at another record.
 
 A join keeps only facts that hold on both paths, and the weaker of two
 limits. A loop repeats until its entry facts survive the body, including
@@ -347,9 +359,10 @@ unsafe casts to or from anything but numbers are skipped.
 A slice `a[i..j]` needs `0 <= i <= j <= a.len`. The rule refuses ends
 that are counted from the back.
 
-Most of the 26 accesses left use a number behind a reference as the
-index. Others need a longer argument: an index counted up from an
-unknown start, a table as long as its mask, or a literal array.
+The two accesses left are in `byte_set` of the standard library. They
+index a fixed array with a counter that grows by at most one in each of
+256 turns. The rule checks that the counter is below 3, but not that it
+can never wrap around to a negative number.
 
 The [Bend law](../src/FactFlow.bend) covers runs of any length with any
 effects. If the facts hold at the start, each step keeps them, and they
@@ -405,7 +418,7 @@ A builtin length read on a simple place keeps the facts. Other calls,
 unknown operations and loop boundaries discard them. After a store,
 only an earlier access to the assigned element can survive, conditional
 on the listed assignments preserving its guard. If the control flow rule
-shows this too, the access counts there: 489 of 491 do. A new index binding
+shows this too, the access counts there, as all 491 do. A new index binding
 cannot reuse a check on the old binding. A signed range guard stays
 available for the same array and index until invalidated.
 

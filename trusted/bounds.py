@@ -13,7 +13,9 @@ proves its index, for as long as those facts last.
   ("most", x, n)        x is at most the number n
 
 Here x is a local that nothing borrows or captures, or ("field", root, f),
-a number inside a local record of that kind. h is ("limit", loop),
+a number inside a local record of that kind or behind a local reference to
+a record. Any write that could reach the field by another name drops the
+facts about it behind a reference. h is ("limit", loop),
 the value that an active loop counts to, and can stand for x as well. a
 is ("len", root, field), the length of an array or of one field of a
 record, in a local or a global variable. Workers have their own globals.
@@ -26,14 +28,14 @@ something about an operand only if everything that runs after it is pure.
 from functools import lru_cache
 from itertools import count
 
-from .capture import RELATIVE, chain, require, row
+from .capture import RELATIVE, chain, output_bytes, require, row
 from . import hoists
 from .hoists import (ADDRESS, ARRAY_TYPE, ASSIGN, BINDING, BUILTIN, CALL, CAPTURE, DISPATCH, FOR, FUNCTION,
                      FUNCTION_VALUE, GLOBAL, INDEX, INERT, LOOP_NODE, MEMBER, NAME, QUERIES, REBIND, REF_TYPE,
                      SHRINK, SLICE_TYPE, UNARY, UNSAFE, VARIABLE, WHILE, Place)
 
 BLOCK, INTEGER, PART, FILL, BINARY, IF, RETURN, BREAK, CONTINUE = 11, 12, 23, 25, 19, 27, 33, 34, 35
-CAST, RANGE, PATTERN, DEFER, YIELD = 45, 46, 52, 59, 62
+TEXT, LIST, CAST, RANGE, PATTERN, DEFER, YIELD = 14, 24, 45, 46, 52, 59, 62
 INCLUSIVE, DEFAULT, PROVEN = 1024, 1 << 24, 16384
 PLUS, MINUS, TIMES, REMAINDER, RIGHT, AND, NOT, BOTH, EITHER = 21, 22, 23, 25, 44, 49, 47, 52, 53
 EQ, NE, LT, GT, LE, GE = range(37, 43)
@@ -46,6 +48,8 @@ U64 = 9
 # Type kinds of truth values, integers and floating point numbers.
 NUMBERS = {2, 3, 4}
 VOID, RECORD, CALLABLE = 1, 8, 10
+# No array has more elements. Wasm32 keeps lengths in 32 bits.
+LONGEST = 1 << 62
 # Their operands run in order and they have no effect of their own.
 PLAIN = {12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26, 37, CAST, RANGE, 47}
 
@@ -60,6 +64,73 @@ def widens(source, target):
     if source not in BITS or target not in (4, 5):
         return False
     return BITS[source] < BITS[target]
+
+
+class Fields:
+    """Which numbers in records a write can change, whatever it is called.
+
+    A number in a record is known by its field. A write changes the field
+    that it names and every field inside the value, also those in arrays
+    that the value owns. An element of an array or the target of a
+    reference to a number can be a field too, of a number of its kind. A
+    byte can belong to any number. ANY stands for everything.
+    """
+
+    ANY = "any"
+
+    def __init__(self, checker):
+        self.c, self.store, self.known = checker, checker.store, {}
+
+    def kind(self, t):
+        t = row(self.store.types, t)
+        return t["kind"], t["count"]
+
+    def inside(self, t):
+        """Every field of a value of this type."""
+        if t not in self.known:
+            found, seen, pending = set(), set(), [t]
+            while pending:
+                t_ = pending.pop()
+                if t_ in seen:
+                    continue
+                seen.add(t_)
+                n = row(self.store.types, t_) if t_ >= 0 else None
+                k = n["kind"] if n else -1
+                if k == ARRAY_TYPE:
+                    pending.append(n["element"])
+                elif k in (RECORD, 9, 13):
+                    for f in chain(self.c.nodes, n["first"]):
+                        found.add(f["id"])
+                        # Some variants of an enum hold nothing.
+                        if f["type_id"] >= 0:
+                            pending.append(f["type_id"])
+                elif k not in (*NUMBERS, SLICE_TYPE, REF_TYPE, CALLABLE, VOID):
+                    found.add(self.ANY)
+            self.known[t] = frozenset(found)
+        return self.known[t]
+
+    def value(self, t):
+        """What a write to an element or through a reference can change."""
+        t = self.store.strip(t)
+        return self.inside(t) | ({self.kind(t)} if self.store.kind(t) in NUMBERS else set())
+
+    def write(self, i, rebinds=False):
+        """What an assignment to this expression can change."""
+        n = row(self.c.nodes, i)
+        if rebinds:
+            return frozenset()
+        if n["kind"] == MEMBER and self.store.kind(n["type_id"]) != REF_TYPE:
+            if n["symbol"] < 0 or row(self.c.nodes, n["symbol"])["kind"] != 6:
+                return frozenset({self.ANY})
+            return self.inside(n["type_id"]) | {n["symbol"]}
+        if n["kind"] == NAME and n["symbol"] >= 0 and self.store.kind(
+                row(self.c.symbols, n["symbol"])["type_id"]) != REF_TYPE:
+            return self.inside(n["type_id"])
+        return self.value(n["type_id"])
+
+    def changes(self, touched, field):
+        t = row(self.c.nodes, field)["type_id"]
+        return bool(touched & {self.ANY, field, self.kind(t), (3, 8)})
 
 
 def cells(store, t):
@@ -83,7 +154,7 @@ def counts(facts):
     for f in facts:
         if f[0] == "size":
             found[f[1]] = max(f[2], found.get(f[1], 0))
-        elif f[0] == "below" and f[3] and ("least", f[1], 0) in facts:
+        elif f[0] == "below" and (("least", f[1], 1) in facts or f[3] and ("least", f[1], 0) in facts):
             found[f[2]] = max(1, found.get(f[2], 0))
     return found
 
@@ -99,23 +170,53 @@ def sized(a, n, facts):
     return frozenset(f for f in facts if f[:2] != ("size", a)) | {("size", a, n)}
 
 
+@lru_cache(1024)
+def highest(facts):
+    """What `most` found out for the same facts."""
+    return {}
+
+
 def most(x, facts, seen=()):
     """The largest value that a variable, limit or length can have."""
+    if not seen:
+        found = highest(facts)
+        if x not in found:
+            found[x] = search(x, facts, ())
+        return found[x]
+    return search(x, facts, seen)
+
+
+def search(x, facts, seen):
     known = []
     for f in upper(facts).get(x, ()):
         if f[0] == "most":
             known.append(f[2])
         elif f[2] not in seen:
             n = most(f[2], facts, (*seen, x))
+            if n is None and type(f[2]) is tuple and f[2][0] == "len":
+                n = LONGEST
             if n is not None:
                 known.append(n - f[3])
     return min(known, default=None)
 
 
+def reached(limits, facts):
+    """These limits and the lengths that they stay below in turn."""
+    found, pending = set(limits), list(limits)
+    while pending:
+        y, strict = pending.pop()
+        for f in upper(facts).get(y, ()):
+            if f[0] == "below" and (new := (f[2], strict or f[3])) not in found:
+                found.add(new)
+                pending.append(new)
+    return {(y, strict) for y, strict in found
+            if (y, strict) in limits or type(y) is tuple and y[0] == "len"}
+
+
 def capped(x, n, facts):
     """Facts with a new upper limit for a variable."""
-    old = most(x, facts)
-    if n is None or old is not None and old <= n:
+    # A limit that follows from others is kept as well, since it can outlive them.
+    if n is None or any(f[0] == "most" and f[2] <= n for f in upper(facts).get(x, ())):
         return facts
     return frozenset(f for f in facts if f[:2] != ("most", x)) | {("most", x, n)}
 
@@ -131,9 +232,12 @@ def join(states):
     # The weaker form of a fact can hold where the stronger one does not.
     caps = {f[1]: [most(f[1], s) for s in states] for s in states for f in s if f[0] == "most"}
     caps = {("most", x, max(limits)) for x, limits in caps.items() if None not in limits}
+    # A negative number is below every length.
+    lows = {f for s in states for f in s if f[0] == "below" and type(f[2]) is tuple and f[2][0] == "len"
+            and all(f in t or (*f[:3], True) in t or (most(f[1], t) or 0) < 0 for t in states)}
     rest = [{f for f in s if f[0] not in ("size", "most")} |
             {(*f[:-1], 0) for f in s if f[0] in ("least", "below")} for s in states]
-    return frozenset(set.intersection(*rest)) | {f for f in least if f[2]} | caps
+    return frozenset(set.intersection(*rest)) | {f for f in least if f[2]} | caps | lows
 
 
 def lengths(f):
@@ -144,7 +248,8 @@ def lengths(f):
 
 
 class Effects:
-    """Which kinds of descriptors a function may shrink, replace or grow.
+    """Which kinds of descriptors a function may shrink, replace or grow,
+    and which numbers in records it may change.
 
     None means that it may do anything. Writes to its own frame do not
     count, because its caller has no name for that storage.
@@ -152,6 +257,7 @@ class Effects:
 
     def __init__(self, checker):
         self.checker = checker
+        self.fields = Fields(checker)
         self.known = {}
         nodes = checker.nodes
         calls = {}
@@ -169,11 +275,11 @@ class Effects:
 
     @staticmethod
     def merge(a, b):
-        return None if a is None or b is None else (a[0] | b[0], a[1] | b[1])
+        return None if a is None or b is None else tuple(x | y for x, y in zip(a, b, strict=True))
 
     def local(self, function):
         c, store = self.checker, self.checker.store
-        lost, grown, calls = set(), set(), set()
+        lost, grown, touched, calls = set(), set(), set(), set()
 
         def own(place):
             if not place.direct or place.root is None:
@@ -200,6 +306,7 @@ class Effects:
                     if written is None:
                         return None, calls
                     lost |= written
+                    touched |= self.fields.write(left["id"], n["integer"] == REBIND)
             elif k == CALL:
                 effect = builtin(c, n)
                 if effect == "call":
@@ -218,13 +325,17 @@ class Effects:
                     if not own(place):
                         lost |= shrinks
                         grown |= grows
+                        touched |= changed(self.fields, c, n)
             elif k == UNARY and n["symbol"] != -1 or k == BINARY and n["symbol"] != -1:
                 return None, calls
+            elif k == UNARY and n["integer"] in (INCREMENT, DECREMENT):
+                if not own(c.pointee(n["left"])):
+                    touched |= self.fields.write(n["left"])
             elif (k == CAST and n["flags"] & UNSAFE and store.kind(n["type_id"]) == REF_TYPE or
                   k not in PLAIN and k not in (UNARY, BINARY, BLOCK, VARIABLE, IF, WHILE, FOR, LOOP_NODE,
                                                RETURN, BREAK, CONTINUE, BINDING, FUNCTION, FUNCTION_VALUE)):
                 return None, calls
-        return (frozenset(lost), frozenset(grown)), calls
+        return (frozenset(lost), frozenset(grown), frozenset(touched)), calls
 
 
 def builtin(c, n):
@@ -259,6 +370,15 @@ def builtin(c, n):
     return (place if not inner else Place(None)), None if inner is None else inner | {store.key(t)}, set()
 
 
+def changed(fields, c, n):
+    """Which numbers in records a builtin with an effect may change."""
+    args = list(chain(c.nodes, n["first"]))
+    t = row(c.store.types, c.store.strip(args[0]["type_id"]))["element"]
+    # A new element lies where no reference leads yet.
+    fresh = c.text(row(c.symbols, n["symbol"])["name_token"]) in ("push", "append", "format")
+    return fields.inside(t) if fresh else fields.value(t)
+
+
 class Flow:
     """Facts at every index and slice of one function."""
 
@@ -267,12 +387,16 @@ class Flow:
         self.nodes, self.symbols = checker.nodes, checker.symbols
         self.breaks, self.continues, self.arrays = {}, {}, {}
         self.borrowed, self.building = set(), []
+        self.fields = effects.fields
+        # Fields of the values that are being built, see `building`.
+        self.unsettled = []
         # The result is built where the caller wants it, which can be a
         # variable that this function also reaches by another name.
         t = row(self.nodes, function)["type_id"]
         t = row(checker.store.types, t)["element"] if checker.store.kind(t) == CALLABLE else -1
         if checker.store.kind(t) != VOID:
             self.building.append((Place(None), cells(checker.store, t)))
+            self.unsettled.append(self.fields.inside(t))
         pending = [(row(self.nodes, function)["right"], None)]
         while pending:
             i, parent = pending.pop()
@@ -298,13 +422,41 @@ class Flow:
         return (s["owner"] == self.f and s["id"] not in self.borrowed
                 and not s["flags"] & (GLOBAL | CAPTURE | BUILTIN | 1 | 16))
 
+    def type_of(self, s):
+        return row(self.symbols, s)["type_id"]
+
     def type(self, x):
         return row(self.nodes, x[2])["type_id"] if type(x) is tuple else row(self.symbols, x)["type_id"]
 
     def local(self, s):
         return s >= 0 and self.type(s) in BITS and self.own(s)
 
+    def held(self, n):
+        """A number in a record behind a local reference, or None."""
+        if n["kind"] != MEMBER or n["flags"] & RELATIVE or n["type_id"] not in BITS or n["symbol"] < 0:
+            return None
+        root = row(self.nodes, n["left"])
+        if root["kind"] == UNARY and root["integer"] == hoists.DEREF and root["coerced_type"] == -1:
+            root = row(self.nodes, root["left"])
+        field = row(self.nodes, n["symbol"])
+        if (root["kind"] != NAME or root["symbol"] < 0 or root["coerced_type"] != -1
+                or (field["kind"], field["type_id"]) != (6, n["type_id"])
+                or any(self.fields.changes(new, field["id"]) for new in self.unsettled)):
+            return None
+        s, store = row(self.symbols, root["symbol"]), self.c.store
+        # No reference to a reference exists, so only this function can
+        # point it somewhere else.
+        if (s["owner"] != self.f or s["flags"] & (GLOBAL | CAPTURE | BUILTIN | 1 | 16)
+                or store.kind(s["type_id"]) != REF_TYPE or store.kind(store.strip(s["type_id"])) != RECORD):
+            return None
+        return "field", root["symbol"], field["id"]
+
     def variable(self, n):
+        """The number that a node names, or None if no fact can hold it."""
+        x = self.owned(n)
+        return self.held(n) if x is None else x
+
+    def owned(self, n):
         """The number that a node names, or None if others can change it."""
         if n["kind"] == NAME and self.local(n["symbol"]):
             return n["symbol"]
@@ -383,7 +535,8 @@ class Flow:
         if n["coerced_type"] != -1 or n["type_id"] not in BITS:
             return False
         if n["kind"] == CAST:
-            return k == 0 and n["type_id"] == 5 and self.most(n["id"], facts) is not None
+            return k == 0 and n["type_id"] == 5 and (
+                self.most(n["id"], facts) is not None or bool(self.masked(n["left"], facts)))
         if n["kind"] == INTEGER:
             return n["integer"] >= k
         a = self.length(n["id"])
@@ -423,6 +576,12 @@ class Flow:
             return None
         if n["kind"] == INTEGER:
             return n["integer"] if ty != U64 or 0 <= n["integer"] < 1 << 63 else None
+        if n["kind"] == UNARY and n["integer"] == MINUS and n["symbol"] == -1 and ty == 5:
+            k = self.literal(n["left"])
+            return -k if k is not None and k >= 0 else None
+        if self.length(n["id"]):
+            known = most(self.length(n["id"]), facts)
+            return LONGEST if known is None else known
         if n["kind"] == CAST:
             wide = row(self.nodes, a)
             return self.most(a, facts) if ty == 5 and wide["type_id"] == U64 and wide["coerced_type"] == -1 else None
@@ -431,11 +590,12 @@ class Flow:
         if x is not None:
             known = most(x, facts)
             return min((x for x in (known, cap) if x is not None), default=None)
-        if n["kind"] != BINARY or n["symbol"] != -1 or ty not in (4, 5, U64) or not (self.pure(a) and self.pure(b)):
+        if (n["kind"] != BINARY or n["symbol"] != -1 or ty not in (4, 5, U64) and n["integer"] != AND
+                or not (self.pure(a) and self.pure(b))):
             return cap
         if n["integer"] == AND:
             sides = [(x, self.most(x, facts)) for x in (a, b) if row(self.nodes, x)["type_id"] == ty]
-            return min((m for x, m in sides if m is not None and (ty == U64 or self.least(x, 0, facts))), default=None)
+            return min((m for x, m in sides if m is not None and (ty == U64 or self.least(x, 0, facts))), default=cap)
         if ty == U64 or not self.least(a, 0, facts):
             return None
         k = self.literal(b)
@@ -478,6 +638,8 @@ class Flow:
         a = self.length(n["id"])
         if a:
             return {(a, False)}
+        if n["kind"] == CAST and n["type_id"] == 5:
+            return self.masked(n["left"], facts)
         if n["kind"] == BINARY and n["symbol"] == -1 and n["type_id"] in (4, 5) and (self.literal(n["right"]) or 0) > 0:
             if n["integer"] == PLUS and self.literal(n["right"]) == 1:
                 limits = self.above(n["left"], facts)
@@ -491,6 +653,20 @@ class Flow:
                 sides = {AND: (a, b), RIGHT: (a,), REMAINDER: (a,)}.get(n["integer"], ())
                 return {y for x in sides if row(self.nodes, x)["type_id"] == n["type_id"]
                         and self.least(x, 0, facts) for y in self.above(x, facts)}
+        return set()
+
+    def masked(self, i, facts):
+        """Limits of an unsigned 64-bit number that fits in a signed one."""
+        n = row(self.nodes, i)
+        if n["type_id"] != U64 or n["coerced_type"] != -1 or not self.pure(i):
+            return set()
+        if n["kind"] == CAST:
+            a = row(self.nodes, n["left"])
+            signed = a["type_id"] == 5 and a["coerced_type"] == -1 and self.least(a["id"], 0, facts)
+            return self.above(a["id"], facts) if signed else set()
+        if n["kind"] == BINARY and n["symbol"] == -1 and n["integer"] == AND:
+            # It never exceeds either side.
+            return self.masked(n["left"], facts) | self.masked(n["right"], facts)
         return set()
 
     def inside(self, i, facts):
@@ -565,6 +741,15 @@ class Flow:
             x in gone or not gone and type(x) is tuple and x[:2] == ("field", place.root)
             for x in f[1:3]))
 
+    def touch(self, touched, facts):
+        """Drop the numbers behind references that a write can change."""
+        def gone(x):
+            return (type(x) is tuple and x[0] == "field" and self.c.store.kind(self.type_of(x[1])) == REF_TYPE
+                    and self.fields.changes(touched, x[2]))
+        if facts is None or not touched:
+            return facts
+        return frozenset(f for f in facts if not any(map(gone, f[1:3])))
+
     def write(self, facts, place, lost, grown=frozenset()):
         def stays(key, kinds):
             return all(self.c.apart(self.f, cell, place, kinds) for cell in self.arrays[key])
@@ -575,7 +760,8 @@ class Flow:
             if key[2] < 0 and not row(self.symbols, key[1])["flags"] & GLOBAL and self.c.private(self.f, key[1]):
                 return True
             return effect is not None and not {kind for _, kind in self.arrays[key]} & set().union(*changed)
-        lost, grown = effect or ((), ())
+        lost, grown, touched = effect or ((), (), frozenset({Fields.ANY}))
+        facts = self.touch(touched, facts)
         return self.keep(facts, lambda key: stays(key, lost), lambda key: stays(key, lost, grown))
 
     @staticmethod
@@ -596,7 +782,7 @@ class Flow:
             return self.view(s, i, facts)
         if n["coerced_type"] == -1 and widens(n["type_id"], self.type(s)):
             new = {("least", s, k) for k in (0, 1) if self.least(i, k, facts)}
-            new |= {("below", s, *limit) for limit in self.above(i, facts)
+            new |= {("below", s, *limit) for limit in reached(self.above(i, facts), facts)
                     if limit[0] != s and not (type(limit[0]) is tuple and limit[0][1] == s)}
             return capped(s, self.most(i, facts), self.forget(s, facts) | new)
         return self.forget(s, facts)
@@ -607,11 +793,21 @@ class Flow:
         n, store = row(self.nodes, i), self.c.store
         while n["kind"] == PART and n["right"] == n["third"] == -1 and not n["flags"] & RELATIVE:
             i, n = n["left"], row(self.nodes, n["left"])
-        if store.kind(row(self.symbols, s)["type_id"]) != SLICE_TYPE:
+        t = row(self.symbols, s)["type_id"]
+        if store.kind(t) != SLICE_TYPE and not store.owner(t):
             return facts
         a = self.named(s)
         if a is None:
             return facts
+        if n["kind"] == LIST and n["type_id"] == t and n["coerced_type"] == -1:
+            return sized(a, len(list(chain(self.nodes, n["first"]))), facts)
+        if store.kind(t) != SLICE_TYPE:
+            return facts
+        if n["kind"] == TEXT and n["coerced_type"] == -1:
+            try:
+                return sized(a, len(output_bytes(self.c.text(n["token"]))), facts)
+            except ValueError:
+                return facts  # another kind of text
         if n["kind"] in (NAME, MEMBER, UNARY):
             seen = n["coerced_type"] if n["coerced_type"] >= 0 else n["type_id"]
             b = self.array(i) if store.kind(store.strip(seen)) in (SLICE_TYPE, ARRAY_TYPE) else None
@@ -658,6 +854,12 @@ class Flow:
                     new.add(("least", s, 0))
                 if self.least(other, 0 if op == LT else 1, facts):
                     new.add(("least", s, 1))
+            k = self.literal(other)
+            if k is not None and k > 0 and (n is y and op in (LT, LE) or op == EQ):
+                # An array that this number fits in is as long.
+                for f in upper(facts).get(s, ()):
+                    if f[0] == "below" and type(f[2]) is tuple and f[2][0] == "len":
+                        sizes[f[2]] = max(sizes.get(f[2], 0), k + (op == LT) + f[3])
             if op == NE and self.literal(other) == 0 and self.least(n["id"], 0, facts):
                 new.add(("least", s, 1))
         facts |= new
@@ -850,6 +1052,7 @@ class Flow:
                 return self.called(facts, known or None)
             if effect and effect[1] is not None:
                 facts = self.write(facts, effect[0], effect[1], effect[2])
+                facts = self.touch(changed(self.fields, self.c, n), facts)
                 a = self.array(n["first"])
                 if a and self.c.text(row(self.symbols, n["symbol"])["name_token"]) == "push":
                     facts = sized(a, size(a, facts) + 1, facts)
@@ -859,9 +1062,10 @@ class Flow:
     def step(self, target, op, k, facts):
         """Add or take a constant in place."""
         n = row(self.nodes, target)
-        s = self.variable(n)
+        s = self.owned(n)
+        facts = self.touch(self.fields.write(target), facts)
         if s is None:
-            return facts  # others can change this number, so no fact names it
+            return facts
         new = set()
         if k == 1:
             limits = {f[2:] for f in upper(facts).get(s, ()) if f[0] == "below"}
@@ -887,6 +1091,8 @@ class Flow:
             self.visit(n["right"], self.visit(n["left"], facts))
             return frozenset()
         facts = self.visit(n["left"], facts)
+        rebinds = n["integer"] == REBIND and store.kind(left["type_id"]) == REF_TYPE
+        touched = self.fields.write(left["id"], rebinds)
         if facts is not None and n["integer"] in (SET, REBIND):
             # An array or a record is built in place. If the right side jumps out, a
             # part of the new value is already there.
@@ -895,14 +1101,17 @@ class Flow:
             if left["type_id"] not in BITS:
                 facts = self.replaced(place, facts)
             facts = frozenset() if written is None else self.write(facts, place, written)
+            facts = self.touch(touched, facts)
         whole = left["type_id"] not in BITS
         if whole:
             # Each part is stored before the next one runs. Until all are
             # there, nothing learned about the old value counts.
             self.building.append((c.pointee(left["id"]), cells(store, left["type_id"])))
+            self.unsettled.append(touched)
         facts = self.visit(n["right"], facts)
         if whole:
             self.building.pop()
+            self.unsettled.pop()
         if facts is None:
             return None
         # The store follows the right side, which can shrink the array.
@@ -913,7 +1122,10 @@ class Flow:
                 self.ok[i["id"]] = self.ok[i["id"]] and again(i["id"], facts)
             i = row(self.nodes, i["left"])
         ty = left["type_id"]
-        s = self.variable(left)
+        facts = self.touch(touched, facts)
+        if rebinds and left["kind"] == NAME:
+            facts = self.forget(left["symbol"], facts)
+        s = self.owned(left)
         if s is not None:
             if n["integer"] == SET:
                 return self.store(s, n["right"], facts)
