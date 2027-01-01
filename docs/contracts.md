@@ -3639,6 +3639,14 @@ branches of the optimized search.
 
 ### Finding the nearest recursive frame
 
+[`life_nearest_recursive`](../examples/lifetimes/nearest/conditions.json)
+returns zero for a nonpositive start. A positive start first checks the
+recursive flag and then the cached epoch. Either hit leaves the table
+unchanged. A miss takes the same guarded walk as the slow helper.
+The [call proof](../src/NearestCalls.bend) transports the original
+condition to the helper's argument slots. The [shared proof](../src/Nearest.bend)
+checks each search and fill round with either a row or a borrowed index.
+
 [`life_nearest_recursive_slow`](../examples/loops/life_nearest_recursive_slow.json)
 starts at the supplied frame. Each positive index it reaches must name a
 row. The walk stops at a recursive call, at a cached answer for the current

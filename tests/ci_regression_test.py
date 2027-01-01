@@ -197,6 +197,17 @@ class PartialProofs(unittest.TestCase):
             fresh.assert_called_once_with(folder)
             node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
 
+    def test_nearest_frames_use_full_plan(self):
+        for name in ("life_nearest_recursive", "life_nearest_recursive_slow"):
+            with self.subTest(name=name), patch("nearest_frames.check") as frames, patch.object(check, "run") as node:
+                row = self.compiler[name]
+                self.assertTrue(row["proofs"] and row["contracts"])
+                self.assertNotIn("partial", row)
+                folder = Path(name)
+                check.compiler_runtime(name, folder)
+                frames.assert_called_once_with(folder)
+                node.assert_called_once_with("node", check.ROOT / "tests/wasm.mjs", folder)
+
     def test_writer_pair_uses_assembled_members(self):
         import compiler
         archive = {"functions": [{"function": "cc_number", "root": 3},

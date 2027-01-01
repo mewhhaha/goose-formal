@@ -1898,7 +1898,7 @@ def compiler_runtime(name, folder):
         elif name in ("life_list_rehash", "life_summary_reserve", "life_span_rehash", "life_typed_rehash"):
             import list_rehash
             list_rehash.check(folder)
-        elif name == "life_nearest_recursive_slow":
+        elif name in ("life_nearest_recursive", "life_nearest_recursive_slow"):
             import nearest_frames
             nearest_frames.check(folder)
         elif name == "cc_split_source_path":

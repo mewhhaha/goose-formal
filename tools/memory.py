@@ -75,6 +75,7 @@ LARGE = {
     "cc_param": 6,
     "token_column": 6,
     "life_nearest_recursive_slow": 4,
+    "life_nearest_recursive": 5,
     "ws_life_clear": 4,
     "watch_chk_end_build": 4,
     "watch_chk_save_replay_marks": 4,

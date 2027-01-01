@@ -2561,6 +2561,7 @@
   {"function": "token_column", "module": "model.goose", "auto": true, "general": true, "contracts": "loops/token_column.json"},
   {"function": "cc_split_source_path", "module": "codegen_c_split.goose", "auto": true, "contracts": "known/cc_split_source_path.json"},
   {"function": "life_nearest_recursive_slow", "module": "checker_lifetimes.goose", "contracts": "loops/life_nearest_recursive_slow.json", "proofs": "lifetimes/nearest-recursive"},
+  {"function": "life_nearest_recursive", "module": "checker_lifetimes.goose", "contracts": "lifetimes/nearest/conditions.json", "proofs": "lifetimes/nearest"},
   {"function": "cc_flat_relative_image", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_size_class"], "contracts": "known/cc_flat_relative_image.json"},
   {"function": "cc_bounded_relative_image", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_self_relative_image", "cc_size_class"], "contracts": "known/cc_bounded_relative_image.json"},
   {"function": "cc_flat_image_reference", "module": "codegen_c_storage.goose", "auto": true, "known": ["cc_fixed_storage", "cc_frame_size", "cc_image_type", "cc_region_width", "cc_self_relative_image", "cc_size_class"], "contracts": "known/cc_flat_image_reference.json"},

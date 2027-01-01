@@ -126,6 +126,9 @@ const UPDATES = {
       return;
     }
   },
+  life_nearest_recursive(l, frame) {
+    return UPDATES.life_nearest_recursive_slow(l, frame);
+  },
   life_nearest_recursive_slow(l, frame) {
     const chain = [];
     let answer = 0n, end = frame;
@@ -330,12 +333,13 @@ export function recordWriter(name, call, instance, signature, wasm) {
     tables += bytes + 61;
   }
   const checked = records.length > 1 ? records : records[0];
+  const nearest = name === "life_nearest_recursive" || name === "life_nearest_recursive_slow";
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
   let shared = 0, validPrefixes = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
-    const longChain = name === "life_nearest_recursive_slow" && run < 5;
+    const longChain = nearest && run < 5;
     let next = tables;
     memory.fill(0xa7, records[0] - 64, tables + 9000);
     const models = layouts.map(() => ({})), places = [];
@@ -435,7 +439,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
     assert(counts.returns >= 5000 && counts.faults && !counts.outside);
     assert.deepEqual(changed, new Set(["nodes.flags", "symbols.flags"]));
   }
-  if (name === "life_nearest_recursive_slow") {
+  if (nearest) {
     assert(counts.outside && counts.faults && counts.returns >= 5000);
     assert.deepEqual(changed, new Set(["frames.chain_epoch", "frames.chain_recursive"]));
   }

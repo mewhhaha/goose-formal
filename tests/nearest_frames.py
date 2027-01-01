@@ -87,26 +87,41 @@ def controls(folder):
     marker = "import ./LoopAgreement.bend as Agreement"
     assert marker in source and proof_loops.requests_agreement(original, source)
     assert not proof_loops.requests_agreement(original, source.replace(marker, "# " + marker))
-    for field in ("keyed", "receiver", "results", "loops"):
-        changed = dict(original.evidence["functions"][0])
-        del changed[field]
-        absent = SimpleNamespace(evidence={"functions": [changed]}, known={})
-        assert not proof_loops.requests_agreement(absent, source)
-    assert original.reading == "+"
-    entry, = original.evidence["functions"]
-    assert entry["receiver"] == 0 and entry["keyed"] == [9]
-    assert entry["loops"] == [{"limit": ["rows", 0, 9], "loops": []}] * 2
-    nodes = ir["nodes"].values()
+    entry = original.evidence["functions"][0]
+    fast = original.reading == "="
+    if fast:
+        writer = entry["emission"]
+        _, slow = original.evidence["functions"]
+        assert writer["revises"] == [9]
+        assert writer["calls"] == [{"function": 1, "kind": "whole", "fields": [9, 45]}]
+        assert entry["loops"] == [{"callee": slow["root"]}]
+        assert slow["loops"] == [{"limit": ["rows", 3, 9], "loops": []}] * 2
+        for changes in ({"procedure": False}, {"revises": []}, {"steps": []},
+                        {"calls": [{"function": 1, "kind": "part"}]},
+                        {"calls": [{"function": 0, "kind": "whole"}]},
+                        {"calls": [*writer["calls"], *writer["calls"]]}):
+            absent = SimpleNamespace(evidence={"functions": [{**entry, "emission": {**writer, **changes}}, slow]}, known={})
+            assert not proof_loops.requests_agreement(absent, source)
+    else:
+        for field in ("keyed", "receiver", "results", "loops"):
+            changed = dict(entry)
+            del changed[field]
+            absent = SimpleNamespace(evidence={"functions": [changed]}, known={})
+            assert not proof_loops.requests_agreement(absent, source)
+        assert original.reading == "+" and len(original.evidence["functions"]) == 1
+        assert entry["receiver"] == 0 and entry["keyed"] == [9]
+        assert entry["loops"] == [{"limit": ["rows", 0, 9], "loops": []}] * 2
+    nodes = [ir["nodes"][node["id"]] for node in original.evidence["nodes"]]
     edits = [(n, "integer", n["integer"] + 1) for n in nodes if n["kind"] in (12, 19)]
-    assert len(edits) == 8
+    assert len(edits) == (12 if fast else 8)
     tokens = ir["tokens"]
     fields = [n for n in nodes if n["kind"] == 21 and tokens[n["token"]]["text"] in
               ("parent", "recursive_call", "chain_epoch", "chain_recursive")]
-    assert len(fields) == 7
+    assert len(fields) == (10 if fast else 7)
     parent = next(n["symbol"] for n in fields if tokens[n["token"]]["text"] == "parent")
     epoch = next(n["symbol"] for n in fields if tokens[n["token"]]["text"] == "chain_epoch")
     edits += [(n, "symbol", epoch if n["symbol"] == parent else parent) for n in fields]
-    reject_ir(ir, root, edits, general=True)
+    reject_ir(ir, root, edits, general=not fast)
 
 
 def check(folder):
@@ -115,6 +130,23 @@ def check(folder):
     assert "preserves" in receipt["claims"] and "LoopAgreement.bend" in receipt["artifacts_sha256"]
     controls(folder)
     examples(ClosedBook((folder / "Proof.bendtt").read_text()))
+    if receipt["function"] == "life_nearest_recursive":
+        # Link the fresh code to the checked, expanded machine state.
+        # The induction on that state has no dependency on T.code().
+        reject_wasm(folder, receipt, [
+            ("include frame zero", "20014200550d00", "20014200590d00"),
+            ("ignore recursive stop", "2d0000450d0020012102", "2d0000450d0020042102"),
+            ("invert cache hit", "29030051450d002008", "29030052450d002008"),
+            ("return cached epoch", "200841c00510fd1741ae02", "200841c00510fd1741a602"),
+            ("ignore nested recursive stop", "2d0000450d0020052106", "2d0000450d0020042106"),
+            ("invert nested epoch test", "29030051450d00200b", "29030052450d00200b"),
+            ("follow wrong parent", "41086a410810fd17410810fd172903002105", "41106a410810fd17410810fd172903002105"),
+            ("stop on the wrong row", "20042005510d01", "20042005520d01"),
+            ("write epoch into answer", "41a6026a410810fd17210a", "41ae026a410810fd17210a"),
+            ("cache current frame", "20062107200a410810fd17", "20042107200a410810fd17"),
+            ("follow wrong parent during fill", "41086a410810fd17410810fd172903002104", "41106a410810fd17410810fd172903002104"),
+        ], goal="BACKEND.runs_compiled")
+        return
     reject_wasm(folder, receipt, [
         ("read another recursive flag", "41fd016a410110fd17", "41fc016a410110fd17"),
         ("invert the epoch test", "29030051450d00", "29030052450d00"),
