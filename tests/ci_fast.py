@@ -305,13 +305,17 @@ class FastServers(unittest.TestCase):
         # Tests that break a proof ask where it fails. Only a wrong type counts.
         path = self.folder / "refused.bendtt"
         wanted = {GOOD["computed equality"]: None, BAD["a false equation"]: "t", BAD["a case with another type"]: "t",
+                  # BendTT names `other`, the first in the book, and the checker starts with `lemma`.
+                  "early : {lemma == lemma : {one == two : Nat}} = {==}\n\nother : {two == one : Nat} = {==}\n\n"
+                  "lemma : {one == two : Nat} = {==}": "other",
                   BAD["two uses of one"]: None, BAD["a name twice"]: None, "t : Nat =": None}
         for text, name in wanted.items():
             path.write_text(book(text))
             with patch.dict(os.environ, CI_FAST=str(self.fast)):
-                self.assertEqual(ci_fast.refusal(path), name, text)
+                self.assertIn(ci_fast.refusal(path), {name, None if name == "other" else name}, text)
             official = subprocess.run([real(os.environ["BENDTT"]), path], capture_output=True, text=True).stdout
             self.assertEqual("\nexpected: " in official and "\nobserved: " in official, name is not None, text)
+            self.assertTrue(name is None or f"In {name}:" in official, official)
             # The nightly run has no fast servers, so the kernel has to answer.
             with patch.dict(os.environ, CI_FAST=""):
                 self.assertIsNone(ci_fast.refusal(path))

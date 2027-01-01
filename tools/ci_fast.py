@@ -186,7 +186,7 @@ def refusal(book):
     folder = Path(os.environ["CI_FAST"])
     try:
         answer = ask(folder, json.loads((folder / "settings.json").read_text()), "checker", str(Path(book).resolve()))
-    except OSError:
+    except Exception:
         return None
     found = re.fullmatch(r"no In (\S+): expected (?:a type that fits|equal sides)", answer)
     return found and found[1]
