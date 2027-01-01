@@ -474,7 +474,12 @@ class Planner:
                 (self.computed.add if last == "Add32" else self.computed.discard)(node[1][1])
             last = node[1][0] if node[0] == "Step" else node[0]
             draft = FRAME in parts and node[0] == "Step" and node[1][0].startswith("Store")
-            found.append({"height": height, "parts": parts, "draft": draft, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
+            # A copy from a parameter has no draft in the frame. Only
+            # redirect a frame that was filled before the buffer copy.
+            fresh, _ = row
+            copying = fresh and node == ["Step", ["Copy"]] and BYTES in parts
+            found.append({"height": height, "parts": parts, "draft": draft, "buffer_copy": copying,
+                          "uses": uses, "inside": inside, "arms": arms, "lent": lent,
                           "headers": headers, "rows": rows, "tables": rows - self.computed, "published": published, "loaded": loaded, "read": read, "stored": set(self.stored), "mentions": list(mentions(node)),
                           "turns": node[0] == "Loop" and inside is not None})
             if found[-1]["turns"]:
@@ -497,7 +502,14 @@ class Planner:
             if mode[0] == "Fitting" and not item.get("draft"):
                 mode = self.idle
             item["parts"] = list(dict.fromkeys(mode if p == FRAME else p for p in item["parts"]))
-            following = next((p for p in item["parts"] if p[0] in ("Growing", "Fitting", "Placing", "Reading", "Holding")), following)
+            # A literal copied into the code buffer can occupy the same
+            # scratch frame as an event recorded later. Give its draft
+            # to the byte writer before opening the event table.
+            if item.get("buffer_copy") and following and following[0] == "Growing":
+                following = BYTES
+            else:
+                following = next((p for p in item["parts"] if p[0] in (
+                    "Growing", "Fitting", "Placing", "Reading", "Holding")), following)
         return following
 
     @staticmethod

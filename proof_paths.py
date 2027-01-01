@@ -368,7 +368,8 @@ class Search:
         self.flag_stores = flag_stores
         # A chain of ranked calls repeats the previous answers inside
         # the tests and both continuations of every later call.
-        self.compact = probe or flag_stores or share_updates or share_stages or (
+        self.share_facts = probe or share_updates
+        self.compact = self.share_facts or flag_stores or share_stages or (
             prefix in ("total", "calls") and len(book.opaque.intersection(RANK_TESTS.values())) > 1)
         self.path = []
         self.share_records = share_records or share_stages
@@ -838,17 +839,21 @@ class Search:
                 return t, Term(".EQ"), f"Equal.sym(Cmp, {t.pretty()}, EQ{{}}, Appended.end({xs.pretty()}, {w.pretty()}))"
         return None
 
-    def joined_bytes(self, data):
+    def joined_bytes(self, data, *, other=()):
         """Two parts of literal bytes that one side wrote apart."""
         join = "Semantics_3a_concat"
         for t in dict.fromkeys(t for x in data for t in terms(x)):
             if t.name == join and t.args[0].name == join and all(map(proof_callees.literal, (t.args[0].args[1], t.args[1]))):
                 (xs, first), second = t.args[0].args, t.args[1]
                 parts = [*proof_callees.elements(first), *proof_callees.elements(second)]
-                self.used_guards.add("bytes")
                 after = Term(join, (xs, proof_callees.listed(parts)))
+                if other and not any(after in terms(x) for x in other):
+                    continue
+                self.used_guards.add("bytes")
                 lemma = f"Parts.assoc({self.spell(xs)}, {first.pretty()}, {second.pretty()})"
                 return t, after, f"Equal.sym(List<&2, Nat>, {self.spell(t)}, {self.spell(after)}, {lemma})"
+        if other:
+            return None
         for x in data:
             # The last byte of a longer part goes into a part of its own first.
             _, steps = proof_callees.separate(x)
@@ -1360,7 +1365,10 @@ class Search:
                                     f"{first}, {self.facts[upper][0]})")
 
     def known(self):
-        return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.probe else pivot.pretty()} : {kind}}}"
+        # Use the same names for shared answers in an assumption as
+        # in the test. Expanding each earlier call here can make a
+        # single parameter larger than the entire remaining proof.
+        return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.share_facts else pivot.pretty()} : {kind}}}"
                 for pivot, (name, ctor, kind) in self.facts.needed().items()]
 
     def probe_call(self, data):
@@ -1501,6 +1509,20 @@ class Search:
                         raise
             if pivot and pivot.name.startswith("$") and self.sizes:
                 aligned = self.small_number(data) or self.joined_bytes(data)
+            # A length test can see the same literal bytes appended in
+            # two steps in the body and in one step in the entry guard.
+            # Prove associativity early only when the goal actually
+            # contains both ways to group these bytes.
+            if pivot and pivot.name == "Nat.cmp" and pivot.args[1].name == "Semantics_3a_count":
+                data_bytes = pivot.args[1].args[0]
+                if (data_bytes.name == "Semantics_3a_concat"
+                        and data_bytes.args[0].name == "Semantics_3a_concat"
+                        and proof_callees.literal(data_bytes.args[0].args[1])
+                        and proof_callees.literal(data_bytes.args[1])):
+                    # The other grouping can already have been tested
+                    # and removed from both sides of this branch.
+                    related = (*data, *self.decided) if self.share_facts else data
+                    aligned = self.joined_bytes((data_bytes,), other=related)
             # A test that still holds a choice takes another form once the choice is made.
             choice = next((t.args[1] for t in terms(pivot) if t.name == "Bool.pick" and self.params.get(t.args[1].name[1:]) == "Bool"),
                           None) if pivot and self.remember else None
@@ -1932,7 +1954,7 @@ PRESERVED = """def preserved(+tree: G.Expr, +env: G.Env, +m: Nat, +a: S.Atom,
     R.returned(tree,env,m,a,Equal.sym(S.Value,S.Good{a},G.eval(tree,env,S.Exact{}),p)))"""
 
 
-def execution(book, capture, wasm, target, *, compact=False, share_updates=False):
+def execution(book, capture, wasm, target, *, compact=False, share_updates=False, inline_row=False):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -1957,7 +1979,7 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
-    if proof_callees.applies(capture, wasm):
+    if proof_callees.applies(capture, wasm) and not inline_row:
         return called(book, capture, wasm, target, machine, names, vs)
     blocks = BlockRuns.split(book, code, locals_, modulus) if pushing else None
     # The unjoined target's result is precisely the value at the end of
@@ -2094,10 +2116,15 @@ def keep_entry_tests(book, contracts, *, ranks=None):
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
-    if target and proof_callees.applies(capture, wasm) and contracts and contracts.entry and expected is None:
+    entry = contracts and contracts.entry
+    requires = json.dumps(contracts.scope["entry"]["requires"]) if entry else ""
+    inline_row = '"after-row-push"' in requires
+    # When a caller inlines an event append between known calls, the
+    # next key needs both the exact row and the updated byte prefix.
+    # Prove these effects together in the staged writer comparison.
+    if target and proof_callees.applies(capture, wasm) and entry and expected is None and not inline_row:
         return writer(book, capture, contracts, target, params, supplied_laws, wasm)
     args = ", ".join(names)
-    entry = contracts and contracts.entry
     imports = (
         IMPORTS
         + """import ./Safety.bend as Safety
@@ -2148,19 +2175,21 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    requires = json.dumps(contracts.scope["entry"]["requires"]) if entry else ""
     stores = '"after-i32-store"' in requires
     sample = proof_builders.example(capture) if stores and capture.known else None
     probe = vector_probe(capture.evidence) or sample is not None
     # An undo row copies the old flags before stores of the new ones.
     # Splitting on every encoding repeats the bounds and call proofs.
     flag_stores = remember and copies_flags(capture)
-    # Even a single literal copy can put the same buffer into several
-    # later calls. Share it in the source witness and the call guards.
-    share_updates = stepwise(capture) and '"after-push"' in requires
+    # Several branches can pass the same bytes through a long series
+    # of calls even without a literal push. Share the buffer in both
+    # proofs. Keep a single execution comparison for a call-only chain.
+    pushes = requires.count('"after-push"')
+    many_calls = stepwise(capture) and not stores and not pushes and requires.count('"after"') >= 8
+    share_updates = many_calls or (stepwise(capture) and pushes > 0)
     # With several pushes, the machine comparison also repeats the
     # prefix across branches that emit different constants.
-    repeated = share_updates and requires.count('"after-push"') > 1
+    repeated = share_updates and pushes > 1
     # Four or more calls interleaved with these pushes can copy the
     # accumulated buffer at each subsequent use. Prove the entry once
     # per binding and check the compiled run one section at a time.
@@ -2184,7 +2213,7 @@ import ./Assume.bend as U
     # The caller and its guarded calls need the same long sequence of
     # updates. Relate its reduced guard to the actual entry just once.
     entry_steps = []
-    if staged_updates or (sample is not None and capture.evidence["function"] == "operation_reject_if"):
+    if staged_updates or many_calls or (sample is not None and capture.evidence["function"] == "operation_reject_if"):
         reduced = total.render(book.quote(guard))
         entry_steps = proof_builders.guarded_builder(book, params, reduced)
         total.used_guards.add("unfold")
@@ -2289,7 +2318,7 @@ import ./Assume.bend as U
     nested_push = (stepwise(capture) and capture.results and target and wasm["procedure"]["depth"]
                    and len(capture.emission.get("pushes", ())) > 1 and capture.emission.get("revises"))
     backend = execution(book, capture, wasm, target, compact=bool(staged_updates or staged_flags or nested_push),
-                        share_updates=repeated) if target else None
+                        share_updates=repeated or many_calls, inline_row=inline_row) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     source = "\n\n".join(dict.fromkeys(script)) + "\n"
     return (named_numbers(source, None) if pushing else source), backend
@@ -2772,7 +2801,9 @@ def with_answers(book, capture, sample):
     finally:
         book.fuel, book.nodes = budget
     if not any(found.values()):
-        return None
+        # This sample already satisfies the guard independently of
+        # every answer. No later sample needs an answer table built.
+        return sample
     texts = [answers(name, Term(".Semantics_3a_EmptyRecord")).pretty() for name in lists]
     return (*sample[:start], *texts, *sample[start + len(texts):])
 

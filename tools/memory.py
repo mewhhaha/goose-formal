@@ -32,6 +32,8 @@ LARGE = {
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix cg_frame_tail_destination parse_rewind
         cg_sp_call_2 cg_sp_call_delete
+        cg_owner_read_capacity cg_set_array_anchor
+        cg_region_cursor_slot cg_region_publish_at
     """.split(), 8),
     **dict.fromkeys("""
         cc_relative_tail_struct cg_sp_load64 life_isl_clear_dec_tables life_set_contents life_set_live node_extra_index
