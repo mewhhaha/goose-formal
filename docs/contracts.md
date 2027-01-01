@@ -3892,6 +3892,31 @@ after the count has changed. Its comparison with the live count uses the
 new value. The [closed examples](../tests/step_entries.py) check all
 eleven fields on success and each of the four possible counter overflows.
 
+### Walking the variables of a checker
+
+[`lin_clear_empties`](../examples/loops/lin_clear_empties.json) returns
+immediately when no linear value has been used. Otherwise it clears
+nonzero masks for linear variables and borrows.
+[`lin_release_scope_claims`](../examples/loops/lin_release_scope_claims.json)
+consumes a claimed linear variable only if its claim matches this
+scope. Both loops take the end index from the initial table. The proof
+follows the setters through their actual writes. Each iteration
+preserves the number of variables, even when it also appends an undo
+row. The loop bound must fit a nonnegative signed word.
+
+[`check_logical_apply`](../examples/loops/check_logical_apply.json)
+visits a separate table of pending kills with the same bound on its
+length. A kill for another node or an absent symbol needs no variable.
+A nonnegative result of a lookup for this node must index a variable.
+The setter clears its narrowing, so it cannot add that variable to the
+list of newly narrowed variables. Repeating the same kill leaves the
+second update with nothing to log.
+
+The [tests](../tests/flow_scans.py) check every projected field after
+the scan, including the order of the undo rows and the original signed
+bytes. They also check an out-of-range lookup on a path that skips it
+and on one that reaches it.
+
 ### Appending a row
 
 [`check_note_literal_use`](../examples/step_writers/check_note_literal_use.json)

@@ -296,10 +296,11 @@ function pushOf(columns) {
 }
 
 /** The free rows that the inputs promise, or undefined if they promise none. */
-function freeRows(columns) {
+function freeRows(columns, rounds) {
+  if (!columns) return
   if (pushOf(columns)) return 1
   while (columns && columns.$ !== 'Reserved') columns = columns.rest ?? columns.columns
-  return columns && (columns.columns.$ === 'Batch' ? Number(columns.columns.count) : 1)
+  return columns && rounds * (columns.columns.$ === 'Batch' ? Number(columns.columns.count) : 1)
 }
 
 /** What each parameter of the inputs stands for, from its place in them. */
@@ -310,7 +311,7 @@ function rolesOf(f) {
     if (tag === 'W.Rows') {
       const columns = evaluate(p[2])
       const stride = Number(p[1].number)
-      roles[name(p[3])] = textSlices(columns) ? { texts: true, stride } : { rows: columnsOf(columns), stride, free: freeRows(columns) }
+      roles[name(p[3])] = textSlices(columns) ? { texts: true, stride } : { rows: columnsOf(columns), stride, columns }
     } else if (tag === 'W.Packed' || tag === 'W.DirectSlice') { if (name(p[2])) roles[name(p[2])] = { bytes: 8 }; else roles[name(p[1])] = { length: true } }
     else if (tag === 'W.Output') roles[name(p[1])] = { bytes: element }
     else if (tag === 'W.RowArgument') { roles[name(p[1])] = { row: true }; f.rowSize = Number(p[0].number) }
@@ -403,14 +404,17 @@ class Layout {
         return list([this.take(bytes.length, 1), ...bytes])
       }))
     }
+    this.rounds = this.promise(f.rowRounds, env) ?? 1
     this.spare = this.promise(f.spare, env)
     this.room = this.promise(f.room, env)
     for (const [name] of f.params) {
       if (name in env) continue
       const role = f.roles[name.replace(/^(data|ptr)/, 'p')], [kind] = /^[a-z]+/.exec(name)
       if (kind === 'header' || name === f.ownedAt) env[name] = this.take(24, 1)
-      else if (kind === 'data' || kind === 'ptr') env[name] = this.pool(role?.stride ?? 1, env[name.replace(kind, 'p')], role?.bytes ? this.room : role?.free)
-      else if (['record', 'inner', 'dest'].includes(kind)) env[name] = this.take(f.recordSize, 1)
+      else if (kind === 'data' || kind === 'ptr') {
+        const spare = role?.bytes ? this.room : freeRows(role?.columns, this.rounds)
+        env[name] = this.pool(role?.stride ?? 1, env[name.replace(kind, 'p')], spare)
+      } else if (['record', 'inner', 'dest'].includes(kind)) env[name] = this.take(f.recordSize, 1)
       else throw new Unknown(`no address for ${name}`)
     }
     if (f.owned) this.owned = this.pool(f.owned, env[f.ownedAt.replace('ptr', 'p')], this.spare)
@@ -508,7 +512,7 @@ class Layout {
     const t = this.slice(slot), end = this.ends.get(t.base), free = t.base + t.length * t.stride
     for (const [field, value] of [[0, t.base], [4, t.length], [20, 0]]) put(before, at + field, 4, BigInt(value))
     const push = slot.$ === 'Rows' && pushOf(slot.columns)
-    t.promised = t.bytes ? this.room : freeRows(slot.columns)
+    t.promised = t.bytes ? this.room : freeRows(slot.columns, this.rounds)
     if (push && !push.arena) {
       // This array has no control block, but its capacity in the header.
       const capacity = t.length + 1 + below(3), room = t.base + capacity * t.stride
@@ -1061,6 +1065,14 @@ function prepare(f) {
     assert.deepStrictEqual(trips, [parse('G.trips(C.tree(), C.inputs(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9))')])
     checkFieldTrips()
   }
+  // A Turns plan restores the reserved rows before each round. For one
+  // loop the Trip count bounds the total number of such reservations.
+  if (f.constants.plan?.includes('W.Turns{') && f.inputs.includes('W.Reserved{')) {
+    const trips = f.run.parts[constructors[f.run.call].indexOf('trips')]
+    if (trips?.tag === 'W.Trip' && trips.parts[1].tag === 'W.NoTrips' && trips.parts[2].tag === 'W.NoTrips') {
+      f.rowRounds = trips.parts[0]
+    }
+  }
   f.inputs = parse(f.inputs)
   f.params = f.params ? f.params.split(/, (?=\+?\w+: )/).map(p => p.replace(/^\+/, '').split(': ')) : [];
   [f.arguments, f.results] = signature(f.main)
@@ -1169,6 +1181,19 @@ for (const f of own) if (f.name === 'life_root_relation') {
   const p1 = list([alt(1n, 2n), alt(1n, 0xffffffffn), alt(29n, 0xffffffffn)])
   const env = { ...f.env, p0, p1, p2: 0n, p3: 0n }
   assert.strictEqual(compare(f, env, f.linked, ''), '', 'a missing root must not count as a match')
+}
+// Two variables predate this flow stamp. Clearing their masks appends an
+// undo row on each iteration. Keep this after the seeded comparisons.
+for (const f of own) if (f.name === 'lin_clear_empties') {
+  const variable = mask => {
+    const row = Array(21).fill(0n)
+    row[5] = 0xffffffffn // not narrowed
+    row[14] = 1n // linear
+    row[18] = mask
+    return list(row)
+  }
+  const env = { ...f.env, p0: list([variable(3n), variable(7n)]), p1: list([]), p2: list([]), p3: 1n, p4: 0n, p5: true }
+  assert.strictEqual(compare(f, env, f.linked, ''), '', 'clearing both masks must write two undo rows')
 }
 for (const text of failures.slice(0, 20)) console.log(text)
 assert.equal(failures.length, 0, `${failures.length} answers differ from the engine`)

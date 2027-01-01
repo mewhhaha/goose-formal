@@ -2592,5 +2592,8 @@
   {"function": "check_nonnegative_set", "module": "checker.goose", "proofs": "checker/nonnegative", "contracts": "checker/nonnegative/conditions.json"},
   {"function": "check_flow_set_full", "module": "checker.goose", "auto": true, "contracts": "known/check_flow_set_full.json"},
   {"function": "lin_set", "module": "checker.goose", "auto": true, "known": ["check_flow_set_full"], "contracts": "known/lin_set.json"},
-  {"function": "cg_frame_tail_destination", "module": "codegen.goose", "auto": true, "known": ["cg_destination", "cg_get", "cg_save", "wa_const", "wa_op"], "contracts": "known/cg_frame_tail_destination.json"}
+  {"function": "cg_frame_tail_destination", "module": "codegen.goose", "auto": true, "known": ["cg_destination", "cg_get", "cg_save", "wa_const", "wa_op"], "contracts": "known/cg_frame_tail_destination.json"},
+  {"function": "lin_clear_empties", "module": "checker.goose", "auto": true, "contracts": "loops/lin_clear_empties.json"},
+  {"function": "lin_release_scope_claims", "module": "checker.goose", "auto": true, "contracts": "loops/lin_release_scope_claims.json"},
+  {"function": "check_logical_apply", "module": "checker.goose", "auto": true, "contracts": "loops/check_logical_apply.json"}
 ]

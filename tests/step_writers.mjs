@@ -1913,7 +1913,7 @@ const COMMON = {
   check_flow_set: FLOWS,
   check_flow_set_full: FLOWS,
   lin_set: FLOWS,
-  lin_clear_empties: FLOWS,
+  lin_clear_empties: {...FLOWS, lin_empty: [0n, 1n, 2n, 0x80000000n, 0xffffffffn]},
   lin_release_scope_claims: {...FLOWS, linear: [0n, 1n, 1n], lin_state: [0n, 1n, 1n, 2n], lin_claim: [0n, 1n]},
   check_logical_apply: {...FLOWS, node: [0n, 1n], symbol: [-1n, 0n, 1n, 2n], variable_lookup: [-1n, 0n, 1n, 2n]},
   check_set_assigned: FLOWS,
@@ -2512,7 +2512,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   if (attaches || storage || decodeSymbols) assert(counts.cycles > 0 && counts.faults > 0);
   if (imageCaller || tupleCaller) assert(counts.unmodeled > 0);
   if (summary) assert(counts.cycles > 0 && counts.outside > 0);
-  const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed"].includes(name);
+  const flowWriter = ["check_flow_set", "check_set_assigned", "check_set_narrowed", "check_logical_apply"].includes(name);
   if (boundedCaller || referenceCaller) {
     const paths = ["short circuit", "self yes", "self no", "self miss"];
     if (referenceCaller) paths.push("negative", "other", "stored", "optional");
@@ -2545,7 +2545,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     assert(Object.values(search).every(n => n > 0), "expected an append and both early and late matches");
   }
   if (abort) assert(counts.outside > 0 && counts.returns >= 13000 && !counts.faults, "expected both sides of the base bound");
-  const total = ["check_note_literal_use", "cg_ws_push_ext_line", "check_push_type_chain", "cg_value_array_adaptation",
+  const total = ["lin_clear_empties", "lin_release_scope_claims",
+                 "check_note_literal_use", "cg_ws_push_ext_line", "check_push_type_chain", "cg_value_array_adaptation",
                  "cg_canonical_address", "cg_vector_memory", "cc_field_index", "cc_is_packed"].includes(name);
   if (total) assert.equal(counts.faults, 0, `${name} should handle every generated input`);
   if (widthCaller) {

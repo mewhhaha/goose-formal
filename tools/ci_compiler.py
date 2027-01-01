@@ -29,6 +29,7 @@ SHARDS = 12
 # slow proofs take at least five minutes. Two new writers also keep the
 # kernel busy on multi-megabyte scripts. Unknown names take the base cost.
 VERY_SLOW = {
+    "lin_clear_empties", "lin_release_scope_claims", "check_logical_apply",
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
     "ci_emit_type_decls", "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
     "validation_c_nested_ref",
@@ -65,6 +66,7 @@ RUNTIME_SECONDS = {
     "ci_emit_type_decls": 240,
     "life_summary_reserve": 420,
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
+    "lin_clear_empties": 210, "lin_release_scope_claims": 210, "check_logical_apply": 210,
     "check_storage_type": 200, "check_push_function": 190, "opt_len_target_into": 190,
     "check_name_literal": 190, "cc_emit_simple_while_leaf": 180,
     "check_float_constant_tree": 180,

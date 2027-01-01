@@ -28,8 +28,8 @@ import proof_unfolding
 import proof_guards
 import proof_search
 from proof_export import exported
-from proof_paths import (STORES, _reduction_lock, closed_value, constant_bits, copies_flags, keep_entry_tests,
-                         named_numbers, rank_tests, replace, revises_many, row_edit, terms)
+from proof_paths import (STORES, WRITTEN_FLAG, _reduction_lock, assigned_bit, closed_value, constant_bits, copies_flags,
+                         keep_entry_tests, named_numbers, rank_tests, replace, revises_many, row_edit, terms)
 from proof_recursion import ALIASES, COMPARE, IMPORTS, PRODUCT, RUN, SHARED, Search, Text, call, substitute, unbound, var, variables
 from trusted.capture import joined_sizes, query_loops
 from trusted.loops import write_limits
@@ -1183,6 +1183,10 @@ class Loop(Search):
         return None
 
     def step(self, left, right):
+        if self.plan.shared_edits and self.around and (assignment := assigned_bit((left, right))):
+            before, after, value = assignment
+            if unbound(before) <= self.params.keys():
+                return self.rewrite(left, right, before, after, call("written_flag", self.text.show(value)))
         if self.plan.guarded_scan and (proof := self.checked_tail(left, right)):
             return proof
         if self.plan.masked_digits and self.prefix.startswith("runs"):
@@ -1472,6 +1476,31 @@ class Loop(Search):
                     return Term(".False"), call("Unfold.above_nonnegative", show(left), show(word), low, seen)
         return None
 
+    def known_row(self, table, index):
+        """Has this scan established the index bound before writing other fields?"""
+        writes = []
+        while table.name in STORES:
+            writes.append(table)
+            table = table.args[0]
+        if not table.name.startswith("$"):
+            return None
+        name = table.name[1:]
+        length = Term("Semantics_3a_rows", (table,))
+        same = "{==}"
+        for i in self.around:
+            if initial := self.by_index[i].kept.get(name):
+                same = f"k{i}{name}"
+                length = Term(length.name, (initial,))
+                break
+        test = Term("Cmp.is__lt", (Term("Nat.cmp", (index, length)),))
+        if not (guard := self.seen.get(test)) or guard[1] != "True":
+            return None
+        # Each write preserves this equality, even if the value changes.
+        for write in reversed(writes):
+            lemma = "E.still_by" if write.name.endswith("__by") else "E.still"
+            same = call(lemma, *map(self.text.show, (*write.args, length)), same)
+        return length, same, guard[0]
+
     def stored(self, term):
         """An equal form of a store to a table row or of what depends on one, and the proof."""
         if self.kind == "Bool" and self.seen and term.name in ("Signed_3a_high", "Semantics_3a_safe"):
@@ -1498,6 +1527,10 @@ class Loop(Search):
             return term.args[1], call("E.low_again", *map(self.text.show, term.args[1].args))
         if edit := row_edit(self.book, term):
             after, lemma, args, facts = edit
+            if self.plan.shared_edits and self.around and lemma == "E.checked":
+                if known := self.known_row(*args[:2]):
+                    length, same, guard = known
+                    return after.args[1], call("E.in_range", *map(self.text.show, (*args, length)), same, guard)
             if lemma == "E.stored":
                 # A stored number can be too large to count out, so both sides are spelled as in the goal.
                 lemma, args, facts = "E.stored_as", (*args, after.args[0].args[0]), ("{==}",)
@@ -1536,6 +1569,12 @@ class Loop(Search):
             # A byte read can appear in both outcomes of every remaining
             # comparison. Give its hole a type so the motive shares them.
             kind = "S.Value"
+        if self.plan.shared_edits:
+            if before.name in ("Semantics_3a_set__row", "Semantics_3a_set__constant",
+                               "Semantics_3a_apply:revise", "Semantics_3a_choose"):
+                kind = "S.Value"
+            elif before.name == "Semantics_3a_cell":
+                kind = "Nat"
         if (self.plan.filling or self.plan.shared_edits) and before.name == "Semantics_3a_rows":
             kind = "Nat"
         if self.text.light and not kind:
@@ -6368,6 +6407,7 @@ import ./Model.bend as M
 import ./Capture.bend as C
 """ + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
         + (LITERAL_BYTES if plan.comparison_width else "")
+        + ("\n" + WRITTEN_FLAG + "\n" if any("written_flag(" in part for part in (same, *checked, answers)) else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),
         *([opening] if opening else []), *([premise] if premise else []), same, *checked, answers, f"""
 {"" if partial else laws}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
@@ -6512,6 +6552,8 @@ def T.execution({here}):
     if ranked or plan.mixed_tables:
         final = named_numbers(final, "def T.execution(", minimum=4)
     signs = PLACED_ROW + SIGNS if "placed_values(" in runs else SIGNS
+    if "written_flag(" in runs:
+        signs = WRITTEN_FLAG + "\n" + signs
     return script, IMPORTS + parts + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
