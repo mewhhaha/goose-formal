@@ -1921,6 +1921,9 @@ def compiler_runtime(name, folder):
         elif name in ("check_flow_set", "check_set_assigned", "check_set_narrowed", "check_flow_set_full", "lin_set"):
             import flow_entries
             flow_entries.check(folder)
+        elif name in ("lin_clear_empties", "lin_release_scope_claims", "check_logical_apply"):
+            import flow_scans
+            flow_scans.check(folder)
         elif name == "cc_flat_relative_image":
             import flat_entries
             flat_entries.check(folder)

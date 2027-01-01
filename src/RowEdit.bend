@@ -20,6 +20,16 @@ def present(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat, inside: {LT{}
   %inside : {S.table(S.replaced(xs,i,k,v)) == S.within(Cmp.is_lt(_),S.table(S.replaced(xs,i,k,v))) : S.Value}
   {==}
 
+# Within a scan, a guard on the initial length can justify several
+# writes to the same row. The length equality accounts for prior writes.
+def in_range(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat, +n: Nat,
+             size: {n == S.rows(xs) : Nat}, ok: {True{} == Nat.is_lt(i,n) : Bool}) ->
+  {S.table(S.replaced(xs,i,k,v)) == S.set_row(xs,i,k,v) : S.Value}:
+  %checked(xs,i,k,v) : {S.table(S.replaced(xs,i,k,v)) == _ : S.Value}
+  %size : {S.table(S.replaced(xs,i,k,v)) == S.within(Nat.is_lt(i,_),S.table(S.replaced(xs,i,k,v))) : S.Value}
+  %ok : {S.table(S.replaced(xs,i,k,v)) == S.within(_,S.table(S.replaced(xs,i,k,v))) : S.Value}
+  {==}
+
 # The new table when the store finds its row. Its value can still fault.
 def written(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: S.Value) -> S.Value:
   match v:

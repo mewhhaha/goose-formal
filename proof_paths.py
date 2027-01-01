@@ -266,6 +266,23 @@ def kept_length(table):
     return (*table.args, first), same
 
 
+def assigned_bit(data):
+    """Keep an assignment bit as one word instead of duplicating the remaining path."""
+    def word(n):
+        return Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (n,)),))
+
+    one, zero = Term("#", (1,)), Term("#", (0,))
+    encoded = word(one), word(zero)
+    for t in (t for arg in data for t in terms(arg)):
+        if t.name != "Semantics_3a_choose" or t.args[1:] != encoded:
+            continue
+        test = t.args[0]
+        if test.name == ".Semantics_3a_Good" and test.args[0].name == ".Semantics_3a_Bit":
+            value = test.args[0].args[0]
+            result = word(Term("Bool.pick", (Term("Nat"), value, one, zero)))
+            return t, result, value
+
+
 def row_edit(book, term):
     """An equal form of a store or of a table after it, and the lemma with its arguments.
 
@@ -641,24 +658,10 @@ class Search:
         return next((t for call, t in answers.items() if not any(other != call and other in terms(call) for other in answers)), None)
 
     def written_flag(self, data):
-        """Keep an assignment bit as one word instead of duplicating the remaining path."""
-        if not self.flag_stores:
-            return
-
-        def word(n):
-            return Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (n,)),))
-
-        one, zero = Term("#", (1,)), Term("#", (0,))
-        encoded = word(one), word(zero)
-        for t in (t for arg in data for t in terms(arg)):
-            if t.name != "Semantics_3a_choose" or t.args[1:] != encoded:
-                continue
-            test = t.args[0]
-            if test.name == ".Semantics_3a_Good" and test.args[0].name == ".Semantics_3a_Bit":
-                value = test.args[0].args[0]
-                self.used_guards.add("written-flag")
-                result = word(Term("Bool.pick", (Term("Nat"), value, one, zero)))
-                return t, result, f"written_flag({self.spell(value)})"
+        if self.flag_stores and (encoded := assigned_bit(data)):
+            self.used_guards.add("written-flag")
+            before, after, value = encoded
+            return before, after, f"written_flag({self.spell(value)})"
 
     def compared_flags(self, data):
         if self.prefix != "post":
