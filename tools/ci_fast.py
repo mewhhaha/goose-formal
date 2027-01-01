@@ -12,6 +12,7 @@ a request with any unusual setting the launcher runs the official tools, so
 every refusal and message is theirs. The nightly run never sets CI_FAST.
 
     python3 tools/ci_fast.py build TEMP     build them in TEMP/fast, after ci_memo.py install TEMP
+    python3 tools/ci_fast.py warm FAST      let Bend translate the shared files before the first proof
     python3 tools/ci_fast.py stop FAST      end the servers of this folder
 """
 
@@ -29,19 +30,22 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 VERDICT = b"ALL PROOFS CHECK\n"
 CHECKED = VERDICT + b"Use --verdict for mathematical validity.\n"
 # The program inside the pinned Bend 2.0.41, before and after the patch.
 PROGRAM = "38732e0072bd312eb4c513de5c49156cc2794a714d19d74a9c5393f064bca722"
-PATCHED = "01b6eea711342119d2c72d36c23038d4fbbe9b20ea0024d8758a8c0db214d75f"
+PATCHED = "dd38dd617d40ed90709f68aa720f5854058a98fc1a9afebd0522a6b1317bb856"
 START, LENGTH = 82481197, 357470
 # A server without work ends. The largest proof takes about 20 seconds.
 IDLE, PATIENCE = 120, 180
 STACK = 80 * 1024 * 1024
 # Bend needs up to 5 GB for more source than this. Only the first server gets it.
 LARGE = 2_000_000
+# What nearly every proof imports.
+SHARED = ("Semantics", "Goose", "Refine", "Wasm", "Encode", "Memory")
 
 
 def digest(data):
@@ -175,6 +179,23 @@ def ask(folder, settings, kind, request, large=False):
             return "unsure of anything in this time"
 
 
+def warm(folder):
+    """Give each Bend the files that every proof imports. It takes 12 seconds, while a job still reads its input."""
+    settings = json.loads((folder / "settings.json").read_text())
+    sources = Path(__file__).resolve().parents[1] / "src"
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        here = Path(temp).resolve()
+        for path in sources.glob("*.bend"):
+            shutil.copyfile(path, here / path.name)
+        (here / "Warm.bend").write_text("import Base\n" + "".join(f"import ./{name}.bend as {name}\n" for name in SHARED))
+        started = [threading.Thread(target=ask, args=(folder, settings, "bend", json.dumps([str(here / "Warm.bend"), str(here / f"book{i}")])))
+                   for i in range(room())]
+        for thread in started:
+            thread.start()
+        for thread in started:
+            thread.join()
+
+
 def refusal(book):
     """Name the definition of a book whose type the fast checker finds wrong, or return None.
 
@@ -223,6 +244,6 @@ def settle(folder, kind, args, cwd, env, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("build", "stop"):
-        raise SystemExit("usage: ci_fast.py build TEMP | stop FAST")
-    print({"build": build, "stop": stop}[sys.argv[1]](Path(sys.argv[2]).resolve()) or "")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("build", "warm", "stop"):
+        raise SystemExit("usage: ci_fast.py build TEMP | warm FAST | stop FAST")
+    print({"build": build, "warm": warm, "stop": stop}[sys.argv[1]](Path(sys.argv[2]).resolve()) or "")

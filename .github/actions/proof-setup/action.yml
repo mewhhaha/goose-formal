@@ -150,4 +150,9 @@ runs:
       if: env.CI_TOOLS_SHA256 != '' && (github.event_name == 'pull_request' || github.event_name == 'push')
       shell: bash
       working-directory: goose-formal
-      run: echo "CI_FAST=$(python3 tools/ci_fast.py build "$RUNNER_TEMP")" >> "$GITHUB_ENV"
+      run: |
+        set -euo pipefail
+        fast="$(python3 tools/ci_fast.py build "$RUNNER_TEMP")"
+        echo "CI_FAST=$fast" >> "$GITHUB_ENV"
+        # It goes on during the next step. Without it the first proofs take longer.
+        nohup python3 tools/ci_fast.py warm "$fast" > "$RUNNER_TEMP/warm.log" 2>&1 < /dev/null &
