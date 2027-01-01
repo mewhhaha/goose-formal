@@ -304,6 +304,60 @@ def changing_draft_refused() -> {copy_rows(8n,columns(4n),draft(4n),changed_draf
 def token(part: W.RebuildPart) -> W.Slot:
   W.Listed{W.Rebuild{part}}
 
+# Before opening the local list, a reserve can compare the old length
+# with the desired count and return the input unchanged.
+def reservation_fields() -> W.Slot:
+  data : W.Slot = W.Rows{30n,16n,W.Elastic{W.Column{0n,0n,W.Word{},W.Unknown{}}},[[9n],[10n]]}
+  W.Cell{8n,W.Inline{data},W.Cell{32n,W.Long{7n},W.Unknown{}}}
+
+def before_reserve(part: W.ListPart, at: Nat, frame: Nat) -> W.State:
+  receiver : W.Slot = W.Record{0n,at,reservation_fields()}
+  W.Stores{W.Editing{token(W.Opening{part}),receiver},W.Copying{W.Saved{},frame,W.Unknown{}}}
+
+def compared(at: Nat, n: Nat) -> W.Flow:
+  stack : W.Stack = W.Push{W.Long{n},W.Push{token(W.OriginalSize{}),W.EmptyStack{}}}
+  W.held_ordinary(W.GtS64{},stack,W.BaseLocals{},before_reserve(W.ListBefore{},at,56n),0n,56n)
+
+def reserve_spare() ->
+  {compared(8n,1n) == W.Run{W.BaseLocals{},W.Push{W.Flag{True{}},W.EmptyStack{}},
+    before_reserve(W.ListBefore{},8n,56n)} : W.Flow}:
+  {==}
+
+def reserve_equal() ->
+  {compared(8n,2n) == W.Run{W.BaseLocals{},W.Push{W.Flag{False{}},W.EmptyStack{}},
+    before_reserve(W.ListBefore{},8n,56n)} : W.Flow}:
+  {==}
+
+def reserve_scalar_refused() -> {compared(32n,0n) == W.Trap{} : W.Flow}:
+  {==}
+
+def skip_reserve(channel: W.Slot, part: W.ListPart, frame: Nat) -> W.Flow:
+  W.held_ordinary(W.WriteChannels{},W.Push{channel,W.EmptyStack{}},W.BaseLocals{},
+    before_reserve(part,8n,frame),0n,56n)
+
+def skipped_state(part: W.RebuildPart) -> W.State:
+  W.Stores{W.Editing{token(part),W.Unknown{}},W.Editing{W.Saved{},W.open_cells(reservation_fields())}}
+
+def unchanged_reserve() ->
+  {skip_reserve(W.Listed{W.ListChannels{}},W.ListBefore{},56n) ==
+   W.Run{W.BaseLocals{},W.EmptyStack{},skipped_state(W.Released{})} : W.Flow}:
+  {==}
+
+def reserve_missing_restore_refused() ->
+  {W.settle_part(W.Rebuilding{8n},skipped_state(W.Released{}),0n,0n) == W.Unsettled{} : W.Settled}:
+  {==}
+
+def reserve_live_channel_refused() -> {skip_reserve(token(W.LiveChannels{}),W.ListBefore{},56n) == W.Trap{} : W.Flow}:
+  {==}
+
+def reserve_short_frame_refused() ->
+  {skip_reserve(W.Listed{W.ListChannels{}},W.ListBefore{},55n) == W.Trap{} : W.Flow}:
+  {==}
+
+def reserve_open_channel_refused() ->
+  {skip_reserve(W.Listed{W.ListChannels{}},W.ListOpen{0n},56n) == W.Trap{} : W.Flow}:
+  {==}
+
 def taking(part: W.RebuildPart) -> W.State:
   W.Stores{W.Editing{token(part),W.Unknown{}},W.Copying{W.Saved{},56n,W.Unknown{}}}
 

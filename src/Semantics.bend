@@ -8,6 +8,7 @@ type Cell is Data:
   Scalar{value: Nat}
   Ones{width: Nat}
   PowerCell{bits: Nat}
+  NegativePower{bits: Nat}
 
 # Loaded words are unsigned magnitudes. A borrowed view keeps the original
 # buffer, an offset relative to its start, and a count of accessible bytes.
@@ -295,6 +296,7 @@ def materialize(cells: List<&2,Cell>) -> List<&2,Nat>:
     case Scalar{x} <> t: x <> materialize(t)
     case Ones{width} <> t: Z.mask(width) <> materialize(t)
     case PowerCell{bits} <> t: Z.weight(bits) <> materialize(t)
+    case NegativePower{bits} <> t: B.boundary(True{},bits) <> materialize(t)
 
 # Delay normalization of large constants until the insertion point.
 # RowPush.materialized proves this equals extending with the decoded row.
@@ -335,7 +337,8 @@ def row_cell(value: Atom, rest: Atom) -> Value:
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
     # Minus one is all ones.
     case Limit{True{},0n} PendingRow{xs}: Good{PendingRow{Ones{64n} <> xs}}
-    case Limit{True{},bits} PendingRow{xs}: Good{PendingRow{Scalar{B.boundary(True{},bits)} <> xs}}
+    # Keep other negative powers of two compact until the row is needed.
+    case Limit{True{},bits} PendingRow{xs}: Good{PendingRow{NegativePower{bits} <> xs}}
     case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}
 

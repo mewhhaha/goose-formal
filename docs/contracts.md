@@ -3434,6 +3434,26 @@ each decimal writer and check the prefix and number at every call.
 [The engine test](../tests/step_writers.mjs) runs the compiled writers,
 including both extremes of the signed 32-bit columns.
 
+### Printing an export type or parameter name
+
+[`cc_export_c_type`](../examples/known/cc_export_c_type.json) reads one
+type row. Its index must be in bounds. The row selects the spelling of
+an integer, float, slice, reference or another exported type. Both
+options for a slice matter. A return value uses a pointer even when
+the caller is writing a header.
+
+[`cc_param`](../examples/known/cc_param.json) uses the same node-chain
+condition as [its symbol lookup](../examples/loops/cc_param_symbol.json).
+It requires a valid function row and a bounded chain of valid parameter
+rows ending at a negative link. This condition checks the whole chain
+even when the lookup returns early. A missing ordinal prints `g_s-1`.
+
+Both functions append to an existing buffer. Each call to `cc_number`
+must use the prefix already written and the signed value computed by the
+caller. The [examples](../tests/numbered_output.py) check these arguments
+with a distinctive reply, then the [Wasm tests](../tests/numbered_output.mjs)
+run the actual decimal writer and compare memory.
+
 ### Writing a channel target and leaving stages
 
 The [target writer](../examples/known/cc_channel_target.json) needs one
@@ -3539,6 +3559,23 @@ inside the program text. An empty path can start at the end of the text.
 The compiled result carries an offset and a length. The
 [tests](../tests/source_path.py) check the offset, the length and the
 backing text, including a zero-length slice of a nonempty buffer.
+
+### Finding a token's column
+
+[`token_column`](../examples/loops/token_column.json) first needs the token
+and source rows and a signed sum for the end of the source. When the token
+ends beyond that boundary, a binary search checks the midpoint arithmetic
+and the rows it visits. A matching row supplies a signed column directly,
+even if the token's position is outside the text. The proof follows the
+comparisons on the given rows and needs no sortedness assumption.
+
+On a miss, or when the token ends within the source, the search starts at
+the token's first byte. For an EOF token it starts at the end instead.
+The backward scan stops at the source start or a newline. Each preceding
+byte read must be in bounds, including the newline that stops the scan.
+The final difference plus one must fit a signed 64-bit word. The
+[tests](../tests/token_column.py) cover both paths and check the optimized
+body against a [separate lookup](../tests/token_column.mjs).
 
 ### Locating a library token
 
@@ -3660,6 +3697,22 @@ by at most one. After `j` writes, the next live row finds room in its
 first `j + 1` probes. This also fits the original scan's loop budget.
 The [result](../examples/lifetimes/list-rehash/LAWS.bend) gives the
 entire table and preserves the saved count.
+
+### Reserving lifetime summary slots
+
+For [`life_summary_reserve`](../examples/lifetimes/summary-reserve/conditions.json),
+the original slot count `N` fits u32, the saved count `c` is at most `N`
+and `c + 1 < 2^30`. The [result](../examples/lifetimes/summary-reserve/LAWS.bend)
+distinguishes the two outcomes. If `N > 2 * (c + 1)`, the entire record
+is unchanged. At equality or below, the new array starts at 2,048 slots
+and doubles until it exceeds the threshold.
+
+The rebuild copies all rows with a nonnegative `index`, preserving their
+keys, indices and frames. Each probe starts at the masked key and wraps
+to the beginning on a collision at the end. Every empty row has three
+all-ones fields. The saved count stays unchanged. There is no separate
+occupancy condition because the rebuild branch has room for every row
+of the original table.
 
 ### Comparing two node paths
 

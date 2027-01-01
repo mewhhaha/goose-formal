@@ -2,7 +2,7 @@
 import json
 import sys
 
-from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm
+from changes import changed_steps, checked_rows, reject_body_uses, reject_ir, reject_stale_source, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
 from stack_scan import table
@@ -149,6 +149,26 @@ def symbols():
             yield args, True, record((29, data(a)), (30, data(b)))
 
 
+def nonnegative():
+    sentinel = MOD - 2
+    for initial in ([], [19], [9, sentinel, 0, 3]):
+        for node in (-1 - HIGH, -1, 0, 1, 2, 4, 6, (1 << 32) - 1, HIGH, MOD + 2):
+            for value in (0, (1 << 63), sentinel, MOD + 7, MOD + sentinel):
+                rows = [(x,) for x in initial]
+                # Pass oversized naturals through the ABI truncation in
+                # Capture.inputs, including a second spelling of -2.
+                args = table(*rows), node % MOD if node < 0 else node, value
+                i = node - MOD if node >= MOD else node
+                proof = value % MOD
+                if i < 0 or i >= (1 << 32) - 1 and proof != sentinel:
+                    yield args, False, atom("Fault")
+                    continue
+                if i < len(rows) or proof != sentinel:
+                    rows.extend([(sentinel,)] * (i + 1 - len(rows)))
+                    rows[i] = (proof,)
+                yield args, True, record((33, data(rows)))
+
+
 def replay_keys():
     sentinel = (1 << 32) - 1
     for initial in ([], [17], [9, sentinel, 0, 3]):
@@ -171,11 +191,12 @@ def examples(book, name):
         "cg_push_parameter_use": parameter_uses, "cg_region_call": region_calls,
         "life_summary_seen": seen, "life_summary_base_hash": base_hash,
         "wchk_commit_guses": undo, "wchk_set_fn_syms": symbols, "wchk_set_replay_key": replay_keys,
+        "check_nonnegative_set": nonnegative,
     }[name]
     fuel, size, limit = book.fuel, book.nodes, sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(limit, 20000))
-        if name in ("wchk_set_fn_syms", "wchk_set_replay_key"):
+        if name in ("wchk_set_fn_syms", "wchk_set_replay_key", "check_nonnegative_set"):
             # Check the last length that fits a u32 without materializing
             # billions of rows. The next node would need one row too many.
             for node, fits in [((1 << 32) - 2, True), ((1 << 32) - 1, False), (1 << 32, False)]:
@@ -198,6 +219,8 @@ def check_source(folder, name):
     ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     reached = [nodes[n["id"]] for n in original.evidence["nodes"]]
+    if name == "check_nonnegative_set":
+        reject_body_uses(folder, 14)
     if name == "wchk_commit_guses":
         # Drop the target of one resize and leave its receiver intact.
         receivers = [nodes[n["first"]] for n in reached if n["kind"] == 20]
@@ -216,6 +239,7 @@ def check_source(folder, name):
     assert len(changes) == {
         "cg_push_parameter_use": 4, "cg_region_call": 6, "life_summary_seen": 4,
         "life_summary_base_hash": 22, "wchk_set_fn_syms": 12, "wchk_set_replay_key": 7,
+        "check_nonnegative_set": 7,
     }[name]
     reject_ir(ir, root, changes)
 
@@ -254,6 +278,16 @@ CHANGES = {
         ("truncate the non-null table twice", "41eca401411810", "41d4a401411810"),
         ("refuse equality for the first table", "4b04404183", "4f04404183"),
     ],
+    "check_nonnegative_set": [
+        ("fail to grow at the old end", "42208859450d00", "42208855450d00"),
+        ("skip the wrong sentinel", "2002427e52", "2002427f52"),
+        ("add an extra row", "200142017c220c", "200142027c220c"),
+        ("fill gaps with minus one", "427e210d", "427f210d"),
+        ("halve the fill stride", "200a4103746a", "200a4102746a"),
+        ("halve the store stride", "2001a74103746a", "2001a74102746a"),
+        ("store the node instead of the proof", "2002210c", "2001210c"),
+        ("reject the largest valid length", "42ffffffff0f56", "42ffffffff0f5a"),
+    ],
     "wchk_set_replay_key": [
         ("skip function zero", "590d000c01", "550d000c01"),
         ("leave the first missing row unallocated", "57450d00", "53450d00"),
@@ -279,7 +313,11 @@ def check(folder):
     assert {"total", "satisfiable", "compiled"} <= set(receipt["checks"]) and "partial" not in receipt
     check_source(folder, name)
     examples(ClosedBook((folder / "Proof.bendtt").read_text()), name)
-    if name == "wchk_set_fn_syms":
+    if name == "check_nonnegative_set":
+        # The final edit is tested at the u32 bound above. A real table of
+        # that length cannot fit into the engine's 32-bit memory.
+        changed_steps(folder, receipt, CHANGES[name][:-1], allow_abort=True)
+    if name in ("wchk_set_fn_syms", "check_nonnegative_set"):
         # The proof splits this writer into pieces. Its execution lemma
         # first identifies their concatenation with the emitted body.
         goal = "BACKEND.same"

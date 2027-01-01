@@ -21,8 +21,9 @@ import { freshRemove } from "./fresh_remove.mjs";
 import { prepEvent } from "./prep_event.mjs";
 import { daemonSock } from "./daemon_sock.mjs";
 import { readRehash } from "./read_rehash.mjs";
-import { listRehash } from "./list_rehash.mjs";
+import { listRehash, listRebuilds } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
+import { tokenColumn } from "./token_column.mjs";
 import { formatHooks } from "./format_hooks.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
@@ -200,7 +201,7 @@ const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
-const listed = loopFunctions[name]?.list || name === "life_list_rehash" ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
+const listed = loopFunctions[name]?.list || listRebuilds.has(name) ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
 // The module of a small example has a fixed end of the stack in place of this variable.
 const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes && !["restart", "hand_over", "inner_mark", "inner_place"].includes(name)
   ? expose(listed, 10, 3, "l") : listed);
@@ -1871,6 +1872,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   recordWriter(name, call, instance, signature, wasm);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
+} else if (name === "token_column") {
+  tokenColumn(call, instance.exports.memory);
 } else if (name === "check_has_format_hooks") {
   formatHooks(call, instance.exports, wasm);
 } else if (name === "driver_daemon_sock") {
@@ -1881,8 +1884,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   nameLiteral(call, instance.exports);
 } else if (name === "lin_fresh_remove") {
   freshRemove(call, instance.exports.memory);
-} else if (name === "life_list_rehash") {
-  listRehash(call, instance.exports, wasm);
+} else if (listRebuilds.has(name)) {
+  listRehash(name, call, instance.exports, wasm);
 } else if (name === "life_reads_rehash") {
   readRehash(call, instance.exports.memory);
 } else if (stepWriters.includes(name)) {

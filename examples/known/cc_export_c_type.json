@@ -1,0 +1,4 @@
+[
+  {"function": "cc_export_c_type", "requires":
+    ["<", "type_id", ["len", ["field", "p", "types"]]]}
+]

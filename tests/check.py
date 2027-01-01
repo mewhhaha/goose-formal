@@ -1267,6 +1267,7 @@ def compiler_runtime(name, folder):
     import after_walk
     import bitmap
     import buffer_writers
+    import numbered_output
     import control_words
     import decimal_compiled
     import events
@@ -1735,6 +1736,8 @@ def compiler_runtime(name, folder):
         inline_digits.check_writer(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in numbered_output.CHANGES:
+        numbered_output.check(folder)
     elif name in buffer_writers.CASES:
         buffer_writers.check(folder)
     elif name in text_writers.CASES:
@@ -1786,6 +1789,10 @@ def compiler_runtime(name, folder):
         import float_integer
         float_integer.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "token_column":
+        import token_column
+        token_column.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "source_spmd_find_file":
         import path_lookup
         path_lookup.check(folder)
@@ -1832,7 +1839,8 @@ def compiler_runtime(name, folder):
             import layout_queries
             layout_queries.check(folder)
         elif name in ("cg_push_parameter_use", "cg_region_call", "life_summary_seen",
-                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms", "wchk_set_replay_key"):
+                      "life_summary_base_hash", "wchk_commit_guses", "wchk_set_fn_syms", "wchk_set_replay_key",
+                      "check_nonnegative_set"):
             import record_entries
             record_entries.check(folder)
         elif name in ("cg_index_add_scaled", "cg_publish_header", "cg_sp_resolve_params",
@@ -1883,7 +1891,7 @@ def compiler_runtime(name, folder):
         elif name == "life_reads_rehash":
             import read_rehash
             read_rehash.check(folder)
-        elif name == "life_list_rehash":
+        elif name in ("life_list_rehash", "life_summary_reserve"):
             import list_rehash
             list_rehash.check(folder)
         elif name == "life_nearest_recursive_slow":

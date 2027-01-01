@@ -1523,7 +1523,7 @@ def fresh_cell(width: Nat, value: Slot) -> List<&2,S.Cell>:
   match width value:
     case 8n Long{x}: [S.Scalar{x}]
     case 8n Limit{True{},0n}: [S.Ones{64n}]
-    case 8n Limit{True{},1n+k}: [S.Scalar{B.boundary(True{},1n+k)}]
+    case 8n Limit{True{},1n+k}: [S.NegativePower{1n+k}]
     case 4n Offset{x}: [S.Scalar{B.low(32n,x)}]
     case 4n Full32{x}: [S.Scalar{x}]
     case 4n Small{x}: [S.Scalar{B.low(32n,x)}]
@@ -7619,6 +7619,7 @@ def placed_row(cells: List<&2,S.Cell>, +i: Nat, +xs: List<&2,List<&2,Nat>>, +col
     # Large numbers wait for the table, as in a store of one column.
     case S.Ones{width} <> rest: placed_row(rest,i,S.replaced(xs,i,column,S.ones_in(xs,width)),1n+column)
     case S.PowerCell{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,Z.weight(bits)),1n+column)
+    case S.NegativePower{bits} <> rest: placed_row(rest,i,S.replaced(xs,i,column,B.boundary(True{},bits)),1n+column)
 
 # Placing immediately uses the updated rows. Keep a maximum in its
 # compressed form until the selected row is known. A regular writer
@@ -11470,12 +11471,33 @@ def rebuild_list(origin: Slot, f: Flow) -> Flow:
       Fork{b,rebuild_list(origin,yes),rebuild_list(origin,no)}
     case _: Trap{}
 
+# Only the high half of the inline header is a row count. The other
+# operand and the comparison itself use the ordinary i64 rules.
+def reserve_compare(header: Slot, right: Slot, t: Stack, ls: Locals,
+                   saved: State, base: State, m: Nat, budget: Nat) -> Flow:
+  match header:
+    case Inline{Rows{p,16n,Elastic{columns},rows}}:
+      beside(saved,advance_step(GtS64{},Push{right,Push{Long{S.rows(rows)},t}},ls,base,m,budget))
+    case _: Trap{}
+
 def snapshot_append(i: Instr, s: Stack, part: ListPart, +ls: Locals, +origin: Slot, +base: State,
                 m: Nat, budget: Nat, saved: State, st: State) -> Flow:
   match i s part:
     case ReadChannels{} t ListBefore{}: Run{ls,Push{Listed{ListChannels{}},t},st}
     case ReadChannels{} t _: Trap{}
+    # A reserve may return before opening the channel. The only possible
+    # stores so far were the frame prologue. Release the saved channel
+    # count, keep every original field and still require frame restoration.
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} ListBefore{}:
+      match origin base:
+        case Record{r,at,fields} Copying{Saved{},56n,Unknown{}}:
+          Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{Released{}}},Unknown{}},Editing{Saved{},open_cells(fields)}}}
+        case _ _: Trap{}
     case WriteChannels{} t _: Trap{}
+    case GtS64{} Push{right,Push{Listed{Rebuild{OriginalSize{}}},t}} ListBefore{}:
+      match origin:
+        case Record{r,at,fields}: reserve_compare(field(fields,at),right,t,ls,saved,base,m,budget)
+        case _: Trap{}
     case OpenList{copy,header,block,low,size,none,0n,line,a,b,c} EmptyStack{} ListBefore{}:
       match base:
         case Copying{Saved{},56n,Unknown{}}:
@@ -13576,3 +13598,76 @@ def listing(+code: Code, +ls: Locals, +m: Nat, width: Nat, trips: Trips, callees
   +callees = callees
   start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},prepare(ls,initial(get(ls,0n))))}
   Bool.pick(S.Value,work_shape(code,callees),observe_list(listed_within(with_trips(code,width,trips,callees),start,m,allowance(code))),S.Fault{})
+
+# One output buffer stands beside the read-only records. A proved byte
+# writer can change its length and allocation. It cannot change a record
+# or an input view. Forget addresses into the old buffer and its counters.
+def current_output(ls: Locals, +out: Slot) -> Locals:
+  match ls:
+    case SetAt{i,Output{_,_,_,_},old}: SetAt{i,out,current_output(old,out)}
+    case SetAt{i,v,old}: SetAt{i,lasting(v),current_output(old,out)}
+    case other: other
+
+def printed(result: S.Value, +h: Nat, +free: Nat, ls: Locals) -> Flow:
+  match result:
+    case S.Good{S.Buffer{+bytes,Nil{}}}:
+      +out : Slot = Output{h,bytes,free,Unknown{}}
+      Run{current_output(ls,out),EmptyStack{},initial(out)}
+    case _: Trap{}
+
+# A direct call takes exactly the output and a word. Read the actual
+# bytes at the call site, after the last inlined append has published
+# both counts. Charge the known callee's full reservation.
+def print_word(+ls: Locals, +h: Nat, x: Slot, places: Passed, slot: Nat, needs: Needs, state: State) -> Flow:
+  match needs state:
+    case Needed{Nil{},Nil{},Nil{},+k,_} Writing{Saved{},xs,+ys,i,j,+cap,Area{0n,BaseLocals{},Unknown{}}}:
+      +n = S.count(ys)
+      +end = Nat.add(n,k)
+      ok = Bool.and(Nat.is_eq(i,n),Bool.and(Nat.is_eq(j,n),Nat.is_le(end,cap)))
+      out : Slot = Output{h,S.joined(xs,ys),k,Unknown{}}
+      args : Locals = SetAt{1n,x,SetAt{0n,out,shared_inputs(ls)}}
+      Fork{ok,printed(known_result(places,S.Octets{},slot,args),h,Nat.sub(cap,end),ls),Trap{}}
+    case _ _: Trap{}
+
+def print_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match body arity stack:
+    case Step{Known{places,S.Octets{},slot,needs},End{}} 2n Push{Long{x},Push{Output{h,_,_,Unknown{}},EmptyStack{}}}:
+      print_word(ls,h,Long{x},places,slot,needs,state)
+    # The search returns a compact -1 when it reaches the end. Keep
+    # the same literal as the source in the argument to the writer.
+    case Step{Known{places,S.Octets{},slot,needs},End{}} 2n Push{Limit{True{},0n},Push{Output{h,_,_,Unknown{}},EmptyStack{}}}:
+      print_word(ls,h,Limit{True{},0n},places,slot,needs,state)
+    case Step{Known{_,_,_,_},End{}} _ _: Trap{}
+    case _ _ _: normal
+
+# A caller cannot save an operand across a call that moves the end
+# of the buffer. Calls in a conditional arm, loop or helper may only
+# run the ordinary machine, with no known byte writer inside them.
+def print_sites(code: Code, +inside: Bool) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{Known{_,_,_,_},_}: False{}
+    case Step{_,tail}: print_sites(tail,inside)
+    case Block{body,tail}: Bool.and(print_sites(body,inside),print_sites(tail,inside))
+    case Loop{body,tail}: Bool.and(print_sites(body,True{}),print_sites(tail,inside))
+    case Call{_,2n,Step{Known{_,S.Octets{},_,_},End{}},tail}:
+      Bool.and(Bool.not(inside),print_sites(tail,inside))
+    case Call{_,_,body,tail}: Bool.and(print_sites(body,True{}),print_sites(tail,inside))
+    case IfVoid{yes,tail}: Bool.and(print_sites(yes,True{}),print_sites(tail,inside))
+    case IfElse{yes,no,tail}: Bool.and(print_sites(yes,True{}),Bool.and(print_sites(no,True{}),print_sites(tail,inside)))
+    case If32{yes,no,tail}: Bool.and(print_sites(yes,True{}),Bool.and(print_sites(no,True{}),print_sites(tail,inside)))
+    case If64{yes,no,tail}: Bool.and(print_sites(yes,True{}),Bool.and(print_sites(no,True{}),print_sites(tail,inside)))
+
+def print_run(+code: Code, +ls: Locals, m: Nat, position: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},initial(get(ls,position))}
+  S.within(print_sites(code,False{}),
+    observe(dispatch_by(~field_block,~advance_step,~round_start,~print_call,code,start,m,10n,10n,reservation(code))))
+
+# The caller can compute the word with a bounded query before writing it.
+# Check the original sites before unrolling. A loop over a read-only
+# table cannot lend the byte buffer or save an address across such a call.
+def print_looped(+code: Code, +ls: Locals, m: Nat, position: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},initial(get(ls,position))}
+  copies = with_trips(code,width,trips,callees)
+  S.within(print_sites(code,False{}),
+    observe(dispatch_by(~field_block,~advance_step,~round_start,~print_call,copies,start,m,10n,10n,reservation(code))))
