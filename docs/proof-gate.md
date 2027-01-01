@@ -253,8 +253,8 @@ the PR run which proved its tree made or used. Some may come from an earlier
 push to the same PR with the same workflow and launcher. The compiler shards,
 the example shards and the other regression jobs each have a store of their
 own, and a job downloads only its own. A store keeps the records used last, up
-to 1.5 GB. One full run needs 0.8 to 1.4 GB. The nightly records replace the
-stores.
+to a limit somewhat above what one full run needs (`GROUPS` in `ci_memo.py`).
+The nightly records replace the stores.
 Changing `ci_memo.py` starts empty stores. Receipts name the launcher's
 digest, which pins the real tools, so hosted and local tool digests differ.
 A wrong record could last until the next successful nightly run. Treat a

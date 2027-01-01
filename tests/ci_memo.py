@@ -341,16 +341,14 @@ def settle(folder, kind, args, cwd, env, output):
         self.assertEqual(self.runs, ["bend"])
 
     def test_main_is_offered_only_records_this_run_used(self):
-        store, others, log, output = (self.root / name for name in ("pile", "others", "log", "offer"))
-        store.mkdir()
-        others.mkdir()
-        for name in ("used", "unused", "theirs"):
-            (store / name).touch()
-        # An example shard read this one from a compiler shard, which offers it.
-        (others / "theirs").touch()
-        log.write_text("bend used\nbend elsewhere\nbend theirs\n")
-        self.assertEqual(memo.offer(store, others, log, output), 1)
-        self.assertEqual([p.name for p in output.iterdir()], ["used"])
+        delta, log, output = self.root / "delta", self.root / "log", self.root / "offer"
+        delta.mkdir()
+        for name in ("mine", "unused"):
+            (delta / name).touch()
+        log.write_text("bend mine\nbend elsewhere\n")
+        self.assertEqual(memo.offer(delta, log, output), 1)
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["mine", "used"])
+        self.assertEqual((output / "used").read_text(), "elsewhere\n")
 
     def test_main_keeps_the_records_used_last_in_each_group(self):
         groups = {"compiler-3": "compiler", "compiler": "compiler", "Compiler": "compiler", "regression-examples-12": "examples",
@@ -359,30 +357,38 @@ def settle(folder, kind, args, cwd, env, output):
         self.assertEqual(set(groups.values()), set(memo.GROUPS))
         main, incoming = self.root / "main", self.root / "incoming"
 
-        def records(job, *numbers):
+        def records(job, *numbers, used=()):
             shutil.rmtree(incoming, ignore_errors=True)
             folder = incoming / f"memo-{job}"
             folder.mkdir(parents=True)
             for number in numbers:
                 key = f"{number:064x}"
                 (folder / key).write_bytes(memo.pack(key, 0, b"", b"", None, self.root))
+            (folder / "used").write_text("".join(f"{number:064x}\n" for number in used))
 
         def kept(name):
             return sorted(int(path.name, 16) for path in (main / name).iterdir())
 
         records("compiler-1", 1, 2, 3)
         size = (incoming / "memo-compiler-1" / f"{1:064x}").stat().st_size
-        memo.keep(incoming, main, 3 * size)
+        limits = dict.fromkeys(memo.GROUPS, 3 * size)
+        self.assertEqual(memo.keep(incoming, main, limits), ["compiler"])
         for age, number in enumerate((3, 2, 1)):
             os.utime(main / "compiler" / f"{number:064x}", (1000 - age, 1000 - age))
-        # Number 1 was unused for longest, but this run used it again.
-        records("compiler-2", 1, 4)
-        memo.keep(incoming, main, 3 * size)
+        # Number 1 was unused for longest, but this run read it from main. The
+        # nightly run has removed number 9, which must not come back.
+        records("compiler-2", 4, used=(1, 9))
+        self.assertEqual(memo.keep(incoming, main, limits), ["compiler"])
         self.assertEqual(kept("compiler"), [1, 3, 4])
         self.assertEqual((kept("examples"), kept("regression")), ([], []))
         records("regression-examples-1", 5)
-        memo.keep(incoming, main, 3 * size)
+        self.assertEqual(memo.keep(incoming, main, limits), ["examples"])
         self.assertEqual((kept("compiler"), kept("examples")), ([1, 3, 4], [5]))
+        records("compiler-2", 4)
+        self.assertEqual(memo.keep(incoming, main, limits), [])
+        (incoming / f"{6:064x}").touch()
+        with self.assertRaises(ValueError):
+            memo.keep(incoming, main, limits)
 
     def test_merge_rejects_unexpected_files(self):
         for name, data in (("notes", b"x"), ("0" * 64, b"x")):
