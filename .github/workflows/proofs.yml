@@ -273,7 +273,9 @@ jobs:
       - &omit_store
         name: Omit the verdict download for an unchanged shard
         if: steps.base.outcome == 'success' && contains(fromJSON(needs.readiness.outputs.whole || '[]'), matrix.shard)
-        run: echo "CI_MEMO_REUSE=false" >> "$GITHUB_ENV"
+        env:
+          CI_BASE_PREFIX: ${{ needs.readiness.outputs.base_run }}-${{ needs.readiness.outputs.base_attempt }}-
+        run: python3 tools/ci_gate.py covered "${{ matrix.shard }}"
       - *setup
       - name: Check the assigned compiler work
         id: shard

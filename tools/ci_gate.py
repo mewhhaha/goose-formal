@@ -209,6 +209,15 @@ def main(args):
         owners = "*" if ci_affected.selection() else str(number // ci_compiler.EXAMPLES + 1)
         output("verdicts", "{memo,shared}-compiler-" + owners)
         return
+    if args[0] == "covered":
+        # If the base did the same shard, its results are all this job needs.
+        shard = args[1]
+        folder = Path(os.environ["RUNNER_TEMP"]) / "base-shard" / (os.environ["CI_BASE_PREFIX"] + shard)
+        old = json.loads((folder / "result.json").read_bytes())["binding"]["assignment"]
+        if old == json.loads(json.dumps(assignments("compiler" if shard.startswith("compiler-") else "regression")[shard])):
+            with open(os.environ["GITHUB_ENV"], "a") as stream:
+                print("CI_MEMO_REUSE=false", file=stream)
+        return
     op, lane, *names = args
     if op == "run":
         name, = names

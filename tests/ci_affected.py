@@ -18,6 +18,11 @@ import json
 from pathlib import Path
 ROOT = Path(__file__)
 LIMIT = 3
+COMPILER_CASES = (
+    *((name, several, name) for name in ("two", "four")),
+    ("one", extra),
+    ("four", extra, 2),
+)
 
 
 def helper(path):
@@ -38,12 +43,30 @@ def compiler_runtime(name, folder):
         run("node", ROOT / "tests/engine.mjs")
 
 
+def configure(tool):
+    pass
+
+
+def compiler_examples(work, only=None):
+    for name in only:
+        compiler_runtime(name, work)
+    for name, check in COMPILER_CASES:
+        check(name)
+    if only is None:
+        import last
+
+
+def several(name):
+    import fourth
+
+
 def extra(work, folder):
     import third
 
 
 def group(work):
     helper(ROOT / "tests/cases")
+    helper("driver")
 
 
 def other(work):
@@ -61,12 +84,16 @@ if __name__ == "__main__":
     "tests/second.py": 'def f(kind):\n    return HERE / f"{kind}_second.mjs"',
     "tests/a_second.mjs": "import './engine.mjs'",
     "tests/engine.mjs": "",
-    "tests/third.py": "",
+    "tests/third.py": "HERE.with_suffix('.goose')",
+    "tests/third.goose": "",
+    "tests/fourth.py": "",
+    "tests/last.py": "",
+    "tests/driver.goose": "import module;",
+    "tests/module.goose": "",
     "tests/cases/One.bend": "",
     "tests/unused.py": "",
 }
-ROOTS = ci.checks({"regression-group": ["group"], "regression-other": ["other"]}, [("one", "extra")],
-                  ["one", "two", "four"])
+ROOTS = ci.checks({"regression-group": ["group"], "regression-other": ["other"]}, ["one", "two", "four"])
 
 
 def affected(**changes):
@@ -82,11 +109,16 @@ class Inputs(unittest.TestCase):
                 "tests/always.py": {"example one", "example two", "example four"},
                 "tests/first.py": {"example one"},
                 "tests/Deeper.bend": {"example one"},
-                "tests/third.py": {"example one"},
+                "tests/third.py": {"example one", "example four"},
+                "tests/third.goose": {"example one", "example four"},
+                "tests/fourth.py": {"example two", "example four"},
                 "tests/second.py": {"example two"},
                 "tests/a_second.mjs": {"example two"},
                 "tests/engine.mjs": {"example two", "example four"},
                 "tests/cases/One.bend": {"regression-group"},
+                "tests/driver.goose": {"regression-group"},
+                "tests/module.goose": {"regression-group"},
+                "tests/last.py": set(),
                 "tests/unused.py": set()}.items():
             with self.subTest(path):
                 self.assertEqual(affected(**{path: "1 # changed"}), expected)
@@ -106,10 +138,14 @@ class Inputs(unittest.TestCase):
 
         self.assertEqual(edit("first.check(", "first.test("), {"example one"})
         self.assertEqual(edit('"three")', '"three", "four")'), {"example four"})
-        self.assertEqual(edit("    else:\n", '    elif name == "new":\n        import unused\n    else:\n'), set())
+        self.assertEqual(edit("    else:\n", '    elif name == "new":\n        import first\n    else:\n'), set())
         self.assertEqual(edit("LIMIT = 3", "LIMIT = 4"), {"example one", "regression-group"})
-        self.assertEqual(edit("    pass", "    helper(0)"), {"regression-other"})
-        self.assertEqual(edit("    group(other)", "    group(None)"), set())
+        self.assertEqual(edit("def other(work):\n    pass", "def other(work):\n    helper(0)"), {"regression-other"})
+        self.assertEqual(edit("    for name in only", "    for name in sorted(only)"), {"example one", "example two", "example four"})
+        self.assertEqual(edit('("four", extra, 2)', '("four", extra, 3)'), {"example four"})
+        self.assertEqual(edit("def configure(tool):\n    pass", "def configure(tool):\n    return"), set(ROOTS) - {
+            "compiler", "regression-interfaces", "regression-machine"})
+        self.assertEqual(edit("    group(other)", "    group(None)"), set(ROOTS))
         self.assertEqual(len(edit("import json", "import json, os")), len(ROOTS))
 
     def test_every_check_of_this_tree_has_inputs(self):

@@ -184,10 +184,16 @@ This needs a successful run on the exact base, as below. Without one, everything
 runs. The selection is in the summary of Readiness, in the policy log and in
 the results of the jobs, whose final checks require exactly the selected work.
 
-A test could name a file in a way that this search misses. So each shard also
-looks at which files of `tests/` were read while it ran. It fails if the search
-doesn't know one of them, in the PR that adds it. Then write the file's name in
-full in the test that uses it. New files and new functions need no list.
+Some files of `tests/` belong to no check of CI. A change of them starts no
+job. But a changed part of `tests/check.py` that the search finds for no check
+runs everything.
+
+A test could name a file in a way that the search misses. So each
+shard looks at which files of `tests/` were read while it ran, and fails if the
+search finds one of them for none of the shard's checks. Then write the file's
+name in full in the test that uses it. This comparison is per shard. It misses a
+file that the search finds only for another function of the same shard. The
+nightly run is the last check. New files and new functions need no list.
 
 ### A change of only example data
 
