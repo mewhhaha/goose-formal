@@ -211,9 +211,10 @@ class Attempts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.proof = self.folder / "Proof.bendtt"
-        self.enterContext(mock.patch.dict(os.environ, GOOXEDO_JOBS="4"))
+        self.enterContext(mock.patch.dict(os.environ, GOOXEDO_JOBS="4", CI_FAST=""))
         self.enterContext(mock.patch.object(memory, "FOLDER", self.folder / "locks"))
         self.enterContext(mock.patch.object(memory, "budget", return_value=13))
+        self.modes = []
 
     def exclusive(self):
         # Open an independent descriptor as a competing ordinary job would.
@@ -233,10 +234,12 @@ class Attempts(unittest.TestCase):
         self.checks = []
 
         def run(command, *, cwd, env, pass_fds):
-            self.assertTrue(pass_fds)
+            only = bool(env.get("CI_FAST_ONLY"))
+            self.modes.append((bool(env.get("CI_FAST")), only))
+            self.assertEqual(bool(pass_fds), not only)
             output = Path(env["GOOXEDO_PROOF"])
             self.assertFalse(output.exists())
-            self.calls.append((self.exclusive(), output))
+            self.calls.append((not only and self.exclusive(), output))
             code = codes[len(self.calls) - 1]
             output.write_text("partial" if code else "complete")
             stdout = b"" if code else cli["VERDICT"].encode()
@@ -259,6 +262,18 @@ class Attempts(unittest.TestCase):
         self.assertEqual([alone for alone, path in self.calls], [False, True])
         self.assertNotEqual(self.calls[0][1], self.calls[1][1])
         self.assertEqual(self.checks, [True])
+        self.assertEqual(self.proof.read_text(), "complete")
+
+    def test_fast_servers_get_one_attempt_without_a_share(self):
+        with mock.patch.dict(os.environ, CI_FAST="servers"):
+            self.elaborate([0])
+            self.assertEqual(self.modes, [(True, True)])
+            self.proof.unlink()
+            self.modes.clear()
+            # They don't settle this one, so the official tools run as usual.
+            self.elaborate([75, 134, 0])
+        self.assertEqual(self.modes, [(True, True), (False, False), (False, False)])
+        self.assertEqual([alone for alone, path in self.calls], [False, False, True])
         self.assertEqual(self.proof.read_text(), "complete")
 
     def test_killed_kernel_gets_one_fresh_exclusive_attempt(self):

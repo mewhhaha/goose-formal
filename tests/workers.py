@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,18 @@ class Workers(unittest.TestCase):
         found = list(workers.ordered(lambda item: (item[0] ** 2, os.getpid()), ((i, lock) for i in range(20)), 3))
         self.assertEqual([value for value, _ in found], [i ** 2 for i in range(20)])
         self.assertNotIn(os.getpid(), {pid for _, pid in found})
+
+    def test_one_worker_reaches_every_item(self):
+        for cost in (lambda item: 0, lambda item: item % 2):
+            self.assertEqual(list(workers.ordered(str, range(5), 1, cost=cost)), list("01234"))
+
+    def test_expensive_items_start_early(self):
+        for shared in (False, True):
+            clock = time.monotonic
+            found = list(workers.ordered(lambda item: (item, clock()), [0, 3, 0, 5, 0, 0], 2, shared=shared, cost=lambda item: item))
+            self.assertEqual([item for item, _ in found], [0, 3, 0, 5, 0, 0])
+            started = [item for item, _ in sorted(found, key=lambda pair: pair[1])]
+            self.assertIn(5, started[:2])
 
     def test_a_failure_reaches_the_caller(self):
         def fail(item):

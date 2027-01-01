@@ -70,7 +70,7 @@ def terms(t, *, continuations=False):
 
 
 def replace(t, pivot, value):
-    return rebuilt(t, stop=lambda part: value if part == pivot else None)
+    return rebuilt(t, stop=lambda part: value if part is pivot or part.digest == pivot.digest and part == pivot else None)
 
 
 def closed_bits(t):

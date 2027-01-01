@@ -1,0 +1,418 @@
+--- a/bend.js
++++ b/bend.js
+@@ -506,4 +506,13 @@
+   return fs.realpathSync(file);
+ }
++// The fast server (tools/fast). BendTT makes all comparisons again, so the
++// server leaves them out. It keeps shared files under the hash of their text
++// and of everything they import, and copies what it translated before.
++var FAST = false;
++// Files written for one function. Keeping them would only cost memory.
++var OWN = /^(Inspect|LAWS|PROOF|BACKEND|Capture|Model|Target|Verify|Safety|CALLS|Requires|ProcedureModel)\.bend$/;
++var FILES = new Map, INST = new Map, NINST = new Map, EMIT = new Map;
++var TOUCH = [], REC = null;
++var MISS = { miss: true };
+ async function book_load(book, file, ns, seen, spn, root) {
+   const real = await book_file(book, file, spn);
+@@ -570,6 +579,32 @@
+   }
+   const n0 = book.order.length;
++  let fk;
++  if (FAST) {
++    book.fks ??= new Map;
++    const deps = [...real === BASE_BEND ? [] : [""], ...Object.values(al)].map((k) => [k, book.fks.get(k)]);
++    if (!OWN.test(real.slice(real.lastIndexOf("/") + 1)) && deps.every(([, k]) => k !== undefined)) {
++      fk = crypto2.createHash("sha256").update(JSON.stringify([text, ns, Object.keys(al), deps])).digest("hex");
++    }
++    book.fks.set(ns, fk);
++    const kept = fk === undefined ? undefined : FILES.get(fk);
++    if (kept !== undefined && kept.order.every((k) => book.tlds[k] === undefined && book.ctrs[k] === undefined)) {
++      book.order.push(...kept.order);
++      Object.assign(book.tlds, kept.tlds);
++      Object.assign(book.ctrs, kept.ctrs);
++      seen.set(real, ns);
++      return n0;
++    }
++  }
++  const before = fk === undefined ? null : [new Set(Object.keys(book.tlds)), new Set(Object.keys(book.ctrs))];
+   parse_book(book, dir, body.join(`
+ `), ns, al);
++  if (before !== null && book.order.slice(n0).every((k) => !before[0].has(k))) {
++    const more = (x, old) => Object.fromEntries(Object.entries(x).filter(([k]) => !old.has(k)));
++    const kept = { order: book.order.slice(n0), tlds: more(book.tlds, before[0]), ctrs: more(book.ctrs, before[1]) };
++    for (const k in kept.tlds) {
++      kept.tlds[k].fk = fk;
++    }
++    (book.fresh ??= []).push([fk, kept]);
++  }
+   if (real === BASE_BEND) {
+     for (const k of book.order.slice(n0)) {
+@@ -2983,5 +3018,5 @@
+         throw Err(book, ctx, ty, "non-inferrable term", tm.s, lhs.def);
+       }
+-      if (!term_compare("EQ", book, t_wnf.a, t_wnf.b, d)) {
++      if (!FAST && !term_compare("EQ", book, t_wnf.a, t_wnf.b, d)) {
+         throw Err(book, ctx, t_wnf.a, t_wnf.b, tm.s, lhs.def, "Note: the left side of the equality is the expected, the right side is the observed.");
+       }
+@@ -3003,5 +3038,5 @@
+       const p_chk = term_check(book, lhs, tm.p, None(), p_typ, ctx, d);
+       const b_gol = term_apply(term_apply(tm.p, e_wnf.b), tm.e);
+-      if (!term_compare("LE", book, b_gol, ty, d)) {
++      if (!FAST && !term_compare("LE", book, b_gol, ty, d)) {
+         throw Err(book, ctx, ty, b_gol, tm.s, lhs.def);
+       }
+@@ -3015,5 +3050,5 @@
+   }
+   const x_inf = term_infer(book, lhs, tm, qt, ctx, d);
+-  if (term_compare("LE", book, x_inf.ty, ty, d)) {
++  if (FAST || term_compare("LE", book, x_inf.ty, ty, d)) {
+     return x_inf;
+   }
+@@ -3069,12 +3104,30 @@
+     }
+     o = tm.k + "~" + String(is.size);
++    if (FAST) {
++      // One name for the same instance in every book.
++      const id = tm.k + "\x00" + key;
++      o = INST.get(id);
++      if (o === undefined) {
++        const at = NINST.get(tm.k) ?? 0;
++        NINST.set(tm.k, at + 1);
++        o = tm.k + "~" + String(at);
++        INST.set(id, o);
++      }
++    }
++    const outer = TOUCH;
++    TOUCH = [];
+     is.set(key, o);
+     const inst = { $: "Def", n: def.n - def.x, x: 0, T, v: xs.reduce((v, a) => term_apply(v, a), def.v), u: def.u };
+     book.tlds[o] = { ...inst, v: null };
+     inst.e = def_check(book, o, inst, z);
++    inst.sub = TOUCH;
++    TOUCH = outer;
+     book.tlds[o] = inst;
+   } else if (book.tlds[o].v === null && o !== lhs.def) {
+     throw Err(book, ctx, "a decreasing self-call (arguments are read left to right: each passed unchanged until one shrinks)", tm, tm.s, lhs.def);
+   }
++  if (FAST) {
++    TOUCH.push([tm.k, key, o], ...book.tlds[o].sub ?? []);
++  }
+   return o;
+ }
+@@ -3094,4 +3147,16 @@
+     const tld = tlds[k];
+     const fin = last.get(k) === i;
++    if (tld.done === true) {
++      for (const [f, key, o, t] of tld.insts) {
++        const is = book.tmps[f] ??= new Map;
++        if (!is.has(key)) {
++          is.set(key, o);
++          book.tlds[o] = t;
++        }
++      }
++      book.tlds[k] = tld;
++      continue;
++    }
++    TOUCH = [];
+     if (tld.$ === "ADT") {
+       if (i >= done) {
+@@ -3131,4 +3196,5 @@
+         }
+       }
++      keep_insts(book, tld);
+       continue;
+     }
+@@ -3156,4 +3222,10 @@
+       book.tlds[k] = tld;
+     }
++    keep_insts(book, tld);
++  }
++}
++function keep_insts(book, tld) {
++  if (FAST && tld.fk !== undefined) {
++    tld.insts = TOUCH.map(([f, key, o]) => [f, key, o, book.tlds[o]]);
+   }
+ }
+@@ -9009,5 +9081,5 @@
+     more = false;
+     for (const [i, [k, T, v]] of e.out.entries()) {
+-      const r = bad.has(k) ? undefined : (refs[i] ??= [...o_refs(v, o_refs(T))]).find((r2) => bad.has(r2));
++      const r = bad.has(k) ? undefined : (refs[i] ??= e.out[i].refs ?? [...o_refs(v, o_refs(T))]).find((r2) => bad.has(r2));
+       if (r !== undefined) {
+         bad.set(k, "names " + name_key(r) + ", out of scope: " + (e.fail.get(r) ?? bad.get(r)));
+@@ -9023,5 +9095,11 @@
+     return [...new Set(all)].map((w) => "- " + name_key(k) + ": " + w);
+   });
+-  return { text: book_show(e), oos: gone };
++  const text = book_show(e);
++  if (FAST && bad.size === 0) {
++    for (const [id, rec] of e.fresh ?? []) {
++      EMIT.set(id, rec);
++    }
++  }
++  return { text, oos: gone };
+ }
+ function root_emit(e, k) {
+@@ -9120,4 +9198,20 @@
+ }
+ function item_ref(e, k, cols, live) {
++  const rec = REC;
++  if (rec === null) {
++    return item_ref_real(e, k, cols, live);
++  }
++  const step = [0, k, cols, live, null];
++  rec.steps.push(step);
++  // A group depends on the whole book.
++  rec.whole ||= k[0] === "\t";
++  try {
++    return step[4] = item_ref_real(e, k, cols, live);
++  } catch (x) {
++    rec.whole = true;
++    throw x;
++  }
++}
++function item_ref_real(e, k, cols, live) {
+   const key = item_key(k, cols);
+   const m = live && !e.seen.has(key) ? trail(e) : null;
+@@ -9138,5 +9232,9 @@
+     e.going.add(key);
+     try {
+-      item_emit(e, k, cols, n);
++      if (FAST) {
++        item_again(e, k, cols, n, key);
++      } else {
++        item_emit(e, k, cols, n);
++      }
+     } catch (x) {
+       if (x instanceof Scope_Error) {
+@@ -9157,4 +9255,53 @@
+   return n;
+ }
++// Repeat the steps that wrote a shared item before. If any of them gives
++// another name in this book, undo them and translate the item again.
++function item_again(e, k, cols, n, key) {
++  const outer = REC;
++  const tld = k[0] === "\t" ? undefined : e.book.tlds[k];
++  REC = null;
++  try {
++    if (tld?.done !== true) {
++      return item_emit(e, k, cols, n);
++    }
++    const id = tld.fk + "|" + key;
++    const old = EMIT.get(id);
++    if (old !== undefined && old.n === n && !e.groups.has(k) && !old.steps.some((v) => v[0] === 0 && e.groups.has(v[1]))) {
++      const m = trail(e);
++      try {
++        for (const [kind, a, b, c, want] of old.steps) {
++          if (kind === 3) {
++            e.out.push(a);
++          } else if ((kind === 0 ? item_ref(e, a, b, c) : kind === 1 ? word_ref(e, a, b, c).k : fresh(e, a)) !== want) {
++            throw MISS;
++          }
++        }
++        return;
++      } catch (x) {
++        if (x !== MISS) {
++          throw x;
++        }
++        undo(e, m);
++      }
++    }
++    const rec = REC = { n, steps: [], whole: false };
++    const consts = e.consts.size;
++    item_emit(e, k, cols, n);
++    if (!rec.whole && e.consts.size === consts && !e.groups.has(k)) {
++      (e.fresh ??= []).push([id, rec]);
++    }
++  } finally {
++    REC = outer;
++  }
++}
++function item_out(e, x) {
++  e.out.push(x);
++  REC?.steps.push([3, x]);
++}
++function item_fresh(e, n) {
++  const k = fresh(e, n);
++  REC?.steps.push([2, n, null, null, k]);
++  return k;
++}
+ function item_emit(e, k, cols, n) {
+   if (k[0] === "\t") {
+@@ -9173,5 +9320,5 @@
+   const { s, xs, T } = tele_open2(e, { ...scope_nil(), self: n }, tld.T, cols, tld.x);
+   const t = tld.e !== undefined ? null : (Object.hasOwn(e.mb.tlds, k) ? e.mb.tlds[k].v : model(e, T)) ?? oos("no model for " + (tld.i === undefined ? "" : (tld.b === true ? "base's" : "the") + " foreign def ") + name_key(k));
+-  e.out.push([n, term(e, s, T, false), t === null ? arm(e, s, k, xs, []) : tree(e, s, t, []), t !== null]);
++  item_out(e, [n, term(e, s, T, false), t === null ? arm(e, s, k, xs, []) : tree(e, s, t, []), t !== null]);
+ }
+ function adt_emit(e, cols, n, tld) {
+@@ -9182,14 +9329,14 @@
+   }
+   const G = term(e, s, K, false);
+-  const am = fresh(e, n + ".arms");
++  const am = item_fresh(e, n + ".arms");
+   const t = s.D;
+   const fs4 = (c) => alls(tele_open2(e, s, fill(e.book, c.T, xs), [], Infinity).ps, UT, "Sig");
+   const ks = tld.c.map((c) => name_tt(c.k));
+   const Enu = { $: "Enu", ks };
+-  e.out.push([am, alls(ps, { $: "All", q: 1, l: t, A: Enu, B: G }), lams(e, ps, mats(ks, (i) => fs4(tld.c[i]))), false]);
++  item_out(e, [am, alls(ps, { $: "All", q: 1, l: t, A: Enu, B: G }), lams(e, ps, mats(ks, (i) => fs4(tld.c[i]))), false]);
+   const at = (k) => apps(ref(k), ps.map(([q, l]) => [q, vr(l)]));
+-  e.out.push([n, alls(ps, G), lams(e, ps, { $: "Sig", q: 1, l: t, A: Enu, B: apps(at(am), [[1, vr(t)]]) }), false]);
++  item_out(e, [n, alls(ps, G), lams(e, ps, { $: "Sig", q: 1, l: t, A: Enu, B: apps(at(am), [[1, vr(t)]]) }), false]);
+   if (tld.c.length === 0) {
+-    e.out.push([fresh(e, n + ".efq"), alls(ps, { $: "All", q: 1, l: t, A: at(n), B: { $: "Enu", ks: [] } }), lams(e, ps, { $: "Prj", h: { $: "Efq" } }), false]);
++    item_out(e, [item_fresh(e, n + ".efq"), alls(ps, { $: "All", q: 1, l: t, A: at(n), B: { $: "Enu", ks: [] } }), lams(e, ps, { $: "Prj", h: { $: "Efq" } }), false]);
+   }
+ }
+@@ -9235,4 +9382,7 @@
+ }
+ function model(e, T) {
++  if (REC !== null) {
++    REC.whole = true;
++  }
+   const m = model_by(e, T, false) ?? model_by(e, T, true);
+   if (m !== null) {
+@@ -9912,4 +10062,18 @@
+ }
+ function word_ref(e, T, fam, n) {
++  const rec = REC;
++  if (rec === null) {
++    return word_ref_real(e, T, fam, n);
++  }
++  REC = null;
++  try {
++    const o = word_ref_real(e, T, fam, n);
++    rec.steps.push([1, T, fam, n, o.k]);
++    return o;
++  } finally {
++    REC = rec;
++  }
++}
++function word_ref_real(e, T, fam, n) {
+   const key = "\tword " + T + " " + String(n);
+   let k = e.names.get(key);
+@@ -10077,6 +10241,22 @@
+     p += "x";
+   }
+-  return e.out.map(([k, T, v, m]) => (m ? "opaque " : "") + k + " : " + o_show(T, p) + ` =
+-  ` + o_show(v, p)).join(`
++  if (FAST && p !== "x") {
++    throw "fast: a definition is named like a variable";
++  }
++  return e.out.map((x) => {
++    if (x.text !== undefined) {
++      return x.text;
++    }
++    const [k, T, v, m] = x;
++    const text = (m ? "opaque " : "") + k + " : " + o_show(T, p) + ` =
++  ` + o_show(v, p);
++    if (FAST) {
++      // Only the text and the names in it are needed again.
++      x.refs = [...o_refs(v, o_refs(T))];
++      x.text = text;
++      x[1] = x[2] = null;
++    }
++    return text;
++  }).join(`
+ 
+ `) + `
+@@ -10276,6 +10456,65 @@
+   }
+ };
++async function fast_serve(at, idle) {
++  FAST = true;
++  let turn = Promise.resolve();
++  let timer = setTimeout(() => process.exit(0), idle);
++  const answer = async (line) => {
++    try {
++      const [entry, out] = JSON.parse(line);
++      const book = await book_read(entry);
++      if (book_promises(book).length !== 0) {
++        throw "fast: unsafe or foreign code";
++      }
++      const got = safe_book(book);
++      if (got.oos.length !== 0) {
++        throw "fast: out of scope";
++      }
++      fs4.writeFileSync(out, got.text, { flag: "wx" });
++      return "ok";
++    } catch (e) {
++      return "no " + String(typeof e === "string" ? e : e instanceof Error ? e.message : "Bend's own check failed").split("\n")[0];
++    } finally {
++      TOUCH = [];
++      REC = null;
++    }
++  };
++  const { heapSize } = await import("bun:jsc");
++  const tidy = () => {
++    // A book leaves a gigabyte of garbage, and the collector waits too long.
++    if (process.memoryUsage.rss() > 2500000000) {
++      Bun.gc(true);
++      if (heapSize() > 2200000000) {
++        [FILES, INST, NINST, EMIT].forEach((m) => m.clear());
++        Bun.gc(true);
++      }
++    }
++  };
++  Bun.listen({ unix: at, socket: {
++    open(socket) {
++      socket.data = "";
++    },
++    data(socket, data) {
++      socket.data += data.toString();
++      if (!socket.data.endsWith("\n")) {
++        return;
++      }
++      const line = socket.data;
++      turn = turn.then(async () => {
++        clearTimeout(timer);
++        socket.end(await answer(line) + "\n");
++        await new Promise((next) => setTimeout(next));
++        tidy();
++        timer = setTimeout(() => process.exit(0), idle);
++      });
++    }
++  } });
++  return new Promise(() => {});
++}
+ async function cli() {
+   const args2 = process.argv.slice(2);
++  if (args2[0] === "--fast-server") {
++    return fast_serve(args2[1], Number(args2[2]) * 1000);
++  }
+   if (args2[0] === "version" && args2.length === 1) {
+     return cli_say(1, "bend " + VERSION + BUILD + `
+@@ -10999,10 +11238,15 @@
+     const t = book.tlds[k];
+     if (t !== undefined) {
+-      const rs = new Set;
+-      for (const c of t.$ === "ADT" ? [t, ...t.c] : [t]) {
+-        term_refs(term_lower(c.T), rs);
+-      }
+-      if (t.$ === "Def" && t.e !== undefined) {
+-        term_refs(t.e, rs);
++      const rs = t.rs ?? new Set;
++      if (t.rs === undefined) {
++        for (const c of t.$ === "ADT" ? [t, ...t.c] : [t]) {
++          term_refs(term_lower(c.T), rs);
++        }
++        if (t.$ === "Def" && t.e !== undefined) {
++          term_refs(t.e, rs);
++        }
++        if (t.done === true) {
++          t.rs = rs;
++        }
+       }
+       for (const r of rs) {
+@@ -11078,4 +11322,10 @@
+ The code is incomplete, and not a valid proof yet.`;
+     }
++    for (const [fk, kept] of book.fresh ?? []) {
++      for (const k in kept.tlds) {
++        kept.tlds[k].done = kept.tlds[k].insts !== undefined;
++      }
++      FILES.set(fk, kept);
++    }
+   } catch (e) {
+     throw new Check_Fail(e);

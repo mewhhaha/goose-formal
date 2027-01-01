@@ -4,6 +4,7 @@ Run python3 -m trusted.reference after reviewing a change to the trusted
 interpreters. The command prints candidate fingerprints, never accepts them.
 """
 
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -36,6 +37,25 @@ STATEMENTS = ("Target_3a_", "Capture_3a_", "Model_3a_", "LAWS_3a_", "Safety_3a_"
 ASSIGNMENT = re.compile(r"![+-]?x[0-9]+ = |=>|==|=")
 
 
+@lru_cache(maxsize=1 << 13)
+def declared(chunk):
+    """The name in one canonical declaration. Most of them are in every book."""
+    declaration, newline, body = chunk.partition("\n")
+    header = HEADER.match(declaration)
+    if (not header or not declaration.endswith(" =") or not newline or not body.startswith("  ")
+            or "\n" in body or "#" in chunk or "\x00" in chunk
+            or re.search(r"\bopaque\b", chunk[header.end():])
+            or "=" in ASSIGNMENT.findall(declaration[:-2] + body)):
+        raise ValueError(f"unrecognized BendTT declaration near {chunk[:69]}")
+    return header[1]
+
+
+@lru_cache(maxsize=1 << 13)
+def words(text):
+    """The different names in a text, in the order of their first use."""
+    return tuple(dict.fromkeys(TOKEN.findall(text)))
+
+
 def declarations(book):
     """Split only the canonical two-line declarations printed by Bend.
 
@@ -44,16 +64,10 @@ def declarations(book):
     """
     found = {}
     for chunk in book.rstrip("\n").split("\n\n"):
-        declaration, newline, body = chunk.partition("\n")
-        header = HEADER.match(declaration)
-        if (not header or not declaration.endswith(" =") or not newline or not body.startswith("  ")
-                or "\n" in body or "#" in chunk or "\x00" in chunk
-                or re.search(r"\bopaque\b", chunk[header.end():])
-                or "=" in ASSIGNMENT.findall(declaration[:-2] + body)):
-            raise ValueError(f"unrecognized BendTT declaration near {chunk[:69]}")
-        if header[1] in found:
-            raise ValueError(f"duplicate BendTT definition {header[1]}")
-        found[header[1]] = chunk
+        name = declared(chunk)
+        if name in found:
+            raise ValueError(f"duplicate BendTT definition {name}")
+        found[name] = chunk
     return found
 
 
@@ -73,7 +87,7 @@ def closure(definitions, group):
     result = []
     for name in pending:
         text = definitions[name]
-        for word in TOKEN.findall(text):
+        for word in words(text):
             if word in definitions and word not in seen:
                 pending.append(word)
                 seen.add(word)
@@ -98,14 +112,14 @@ def separate(definitions, group):
     pending = [name for name in definitions if name.startswith(ROOTS[group]) and not INSTANCE.search(name)]
     seen = set(pending)
     for name in pending:
-        for word in TOKEN.findall(definitions[name]):
+        for word in words(definitions[name]):
             if word in definitions and word not in seen:
                 pending.append(word)
                 seen.add(word)
     extra = copies - seen
     # Follow the helpers behind each statement as well.
     stated = [word for name, text in definitions.items() if "_3a_" not in name or name.startswith(STATEMENTS)
-              for word in TOKEN.findall(text.partition("\n")[0]) if word in definitions and word != name]
+              for word in words(text.partition("\n")[0]) if word in definitions and word != name]
     reached = set()
     while stated:
         name = stated.pop()
@@ -113,7 +127,7 @@ def separate(definitions, group):
             raise ValueError(f"a statement depends on {name}, a copy of the {group} interpreter that nothing pins")
         if name not in reached:
             reached.add(name)
-            stated += [word for word in TOKEN.findall(definitions[name]) if word in definitions]
+            stated += [word for word in words(definitions[name]) if word in definitions]
     return {name: text for name, text in definitions.items() if name not in extra}
 
 
