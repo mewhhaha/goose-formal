@@ -1056,6 +1056,25 @@ const UPDATES = {
     slotAddress(f, wide, address, index, offset);
     access(f, 0x29n, 3n);
   },
+  cg_copy_frame_prefix([p, m, f, flags], id, destination, source) {
+    // Follow every tail before touching the destination or recording a local.
+    const seen = new Set();
+    let bytes = 0n;
+    while (kind(p, id) === TY_STRUCT && at(p.types, id).tail >= 0n) {
+      if (seen.has(id)) throw new FrameLimit();
+      seen.add(id);
+      const field = at(p.nodes, at(p.types, id).tail);
+      bytes = word64(bytes + field.integer);
+      id = field.type_id;
+    }
+    if (!bytes) return;
+    for (const slot of [destination, source]) {
+      get(f, slot);
+      UPDATES.cg_canonical_address([m, f, flags], bytes);
+    }
+    constant(f, bytes, flags.cg_wide);
+    f.code.push(0xfcn, 10n, 0n, 0n);
+  },
   cg_canonical_address([m, f, {cg_wide: wide}], bytes) {
     if (m.prefix_helper < 0n || m.omit_publications || bytes <= 0n) return;
     constant(f, bytes, wide);
@@ -1927,6 +1946,11 @@ const COMMON = {
   cc_helper_indirect: FRAMES,
   validation_thread_call_target: {flags: [0n, 1n, F_THREAD, F_THREAD + 1n], node: [-1n, 0n, 1n, 2n, 3n], arguments: [-1n, 0n, 1n, 2n]},
   validation_value_type: {kind: [TY_INT, TY_INT, TY_BOOL], storage: [0n, 1n, 2n], arguments: [-1n, 0n, 1n, 2n]},
+  cg_copy_frame_prefix: {
+    arguments: [-1n, 0n, 0n, 1n, 2n, 128n], kind: [TY_STRUCT, TY_STRUCT, TY_STRUCT, TY_REF],
+    tail: [-1n, 0n, 0n, 1n, 2n], type_id: [-1n, 0n, 1n, 2n, 4n],
+    integer: [-1n, 0n, 1n, 64n, 128n, 8192n], prefix_helper: [-1n, 0n, 1n, 128n, 16384n],
+  },
   cg_temporary: {
     ...TYPES, arguments: [0n, 1n, ...TYPES.arguments], kind: [TY_ARRAY, TY_STRUCT, TY_REF, TY_INT, TY_FN, TY_ENUM], length_storage: [-1n, 0n, 4n],
     storage: [0n, 1n], size: [-1n, 0n, 1n, 12n, 300n], align: [0n, 1n, 4n, 8n, 16n],
@@ -2100,7 +2124,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const boundedCaller = !partial && name === "cc_bounded_relative_image";
   const referenceCaller = !partial && name === "cc_flat_image_reference";
   const flatPaths = new Set();
-  const layoutCaller = frameCaller || imageCaller || tupleCaller || flatCaller || boundedCaller || referenceCaller;
+  const layoutCaller = name === "cg_copy_frame_prefix" || frameCaller || imageCaller || tupleCaller || flatCaller || boundedCaller || referenceCaller;
   const summary = name === "life_summary_insert";
   const attaches = name === "operation_return" || name === "operation_reject_if";
   const storage = name === "check_names_storage";
@@ -2556,6 +2580,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (outside) counts.outside++;
     else counts.returns++;
   }
+  if (name === "cg_copy_frame_prefix") assert(counts.returns > 14000 && counts.unmodeled > 0 && counts.faults > 0);
   if (name === "cg_bundled_host_param") assert(counts.returns > 14500 && counts.faults > 0 && answers.size === 2);
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);

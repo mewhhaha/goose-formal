@@ -519,6 +519,35 @@ def array_anchors():
                          ("get", "const", "op", "store"), prefix=(types,), wide=wide)
 
 
+def copies():
+    """The prefix walk runs even when its answer skips every writer."""
+    def case(size, destination, source, wide, *, tail=1, last=2, first=3, amount=5):
+        body = Body()
+        nodes = table((first, *([0] * 9), 1), (amount, *([0] * 9), last))
+        types = table((8, *([0] * 15), 0), (8, *([0] * 15), tail), (4,))
+        program = fields([(4, atom("Table", nodes)), (5, atom("Table", types))])
+        module = fields([(47, bit(False)), (61, word(9))])
+        body.add("prefix", (program, word(0)), word(size))
+        body.allowed &= tail == 1 and last == 2 and -(1 << 63) <= first + amount < 1 << 63
+        if size:
+            for slot in (destination, source):
+                body.access(slot)
+                body.write("canonical", (module, body.record(2, borrowed=True), word(size), bit(wide)), (2,))
+            body.write("const", (buffer(body.data), word(size), bit(wide)), ())
+            body.data += bytes((252, 10, 0, 0))
+        return body.case([0, destination & MINUS_ONE, source & MINUS_ONE], ["prefix", "get", "const", "canonical"],
+                         prefix=(nodes, types, flag(False), 9), wide=wide)
+
+    for wide in (False, True):
+        for slot in SLOTS:
+            yield case(8, slot, 7, wide)
+            yield case(-1, 7, slot, wide)
+            yield case(0, slot, slot, wide)
+        yield case(0, 1, 2, wide, tail=2)
+        yield case(0, 1, 2, wide, last=1)
+        yield case(0, 1, 2, wide, first=(1 << 63) - 1)
+
+
 def examples(book, name, evidence=None):
     cases = {
         "cg_index_add_scaled": scaled,
@@ -535,6 +564,7 @@ def examples(book, name, evidence=None):
         "cg_region_publish_at": publish_at,
         "cg_owner_read_capacity": capacities,
         "cg_set_array_anchor": array_anchors,
+        "cg_copy_frame_prefix": copies,
     }[name]
     limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
     try:
@@ -895,8 +925,10 @@ def check(folder):
         "cg_owner_read_capacity": (62, {"cg_begin", "cg_end", "cg_get", "wa_const", "wa_op", "wc_load"}),
         "cg_region_publish_at": (71, {"cg_begin", "cg_end", "cg_get", "wa_load", "wa_op", "wa_store"}),
         "cg_set_array_anchor": (103, {"cg_get", "wa_const", "wa_op", "wc_store"}),
+        "cg_copy_frame_prefix": (32, {"cg_canonical_address", "+cg_frame_prefix", "cg_get", "wa_const"}),
     }[name]
     assert set(receipt["known"]) == known
+    known = {n.removeprefix("+") for n in known}
     # Match the preconditions of the fully checked callees, including
     # those reached through a wrapper or only on one branch.
     root = Path(__file__).resolve().parents[1] / "examples"
@@ -1038,6 +1070,16 @@ def check(folder):
             ("use the long stride when storing a short address", "42042106", "42082106"),
             ("close the outer block whenever statistics are enabled", "10810f024041d0b401", "10810f024041cfb401"),
         ],
+        "cg_copy_frame_prefix": [
+            ("replace the initial type with the negative sentinel", "200310d70e", "427f10d70e"),
+            ("copy an empty prefix only", "200d420052", "200d420051"),
+            ("fetch the source first", "200410e50e", "200510e50e"),
+            ("fetch the destination twice", "200510e50e", "200410e50e"),
+            ("use the destination as the canonical size", "200d108f1020022005", "2004108f1020022005"),
+            ("use the source as the canonical size", "200d108f10200241", "2005108f10200241"),
+            ("load the source in place of the size", "200d10ea0e", "200510ea0e"),
+            ("drop one byte of memory.copy", "418487054104fc0a", "418487054103fc0a"),
+        ],
         "cg_message_bytes": [
             ("write the initial cursor", "02402000200110e50e", "02402000200110e60e"),
             ("read the first object for data", "2002411010fd17410810fd17", "2000411010fd17410810fd17"),
@@ -1128,6 +1170,6 @@ def check(folder):
         ],
     }
     staged = {"cg_sp_resolve_params", "cg_sp_call_fix", "cg_message_bytes",
-              "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity"}
+              "cg_region_cursor_slot", "cg_region_publish_at", "cg_owner_read_capacity", "cg_copy_frame_prefix"}
     goal = "BACKEND.same" if name in staged else "BACKEND.ran"
     reject_wasm(folder, receipt, changes[name], goal=goal)

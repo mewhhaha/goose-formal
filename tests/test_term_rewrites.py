@@ -68,6 +68,35 @@ class TermRewrites(unittest.TestCase):
         self.assertEqual(substitute(pair, x, zero), Term(".Pair", (changed, bound)))
         self.assertEqual(substitute(bound, zero, y), Term(FUNCTION, (x, Term("Nat.add", (x, y)))))
 
+    def test_entry_holds_the_whole_walk_until_the_last_step(self):
+        from types import SimpleNamespace
+        from proof_loops import Rounds, lowered_entry
+
+        tree, env, policy = Term("Requires_3a_entry"), Term("Capture_3a_inputs"), Term(".Semantics_3a_Exact")
+        walk = Term("Goose_3a_descend", (Term("$n"), Term("#", (0,)), Term("$body")))
+        entry = Term("Goose_3a_eval", (tree, env, policy))
+
+        def execute(expr):
+            return Term("Goose_3a_execute", (expr, env, policy))
+
+        # Preparation expands one symbolic walk. Executing Expanded
+        # removes that wrapper while leaving the body untouched.
+        terms = {
+            Term("Goose_3a_prepare", (tree, env)): Term(".Goose_3a_Expanded", (walk,)),
+            entry: execute(walk),
+            execute(Term(".Goose_3a_Expanded", (Term("$step"),))): execute(Term("$step")),
+        }
+        plan = SimpleNamespace(initial_magnitude=False, normal=terms.__getitem__)
+        types = {"n": "Nat", "body": "G.Expr"}
+        show = Rounds({}, "", "").show
+        for name in ("guard", "protected"):
+            with self.subTest(name=name):
+                (step, bridge), answer = lowered_entry(plan, types, entry, show, name=name, strict=True)
+                self.assertIn("G.execute(G.Expanded{step}", step)
+                self.assertNotIn("G.descend(", step)
+                self.assertIn(f"{name}_step(n, body,G.descend(n, 0n, body))", bridge)
+                self.assertEqual(answer, show(execute(walk)))
+
     def test_shared_parts_are_visited_once(self):
         zero, x = Term("#", (0,)), Term("$x")
         add = Term("Nat.add", (zero, Term("#", (0,))))

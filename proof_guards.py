@@ -532,6 +532,10 @@ def spelled(checked, plain, wanted, show, formal, proof):
 def compare(plan, params, wanted, checked, plain, name="closed", *, nested=False, share=False):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
     search = Closed(plan, params, name)
+    if plan.leading_walk:
+        # Keep the same environment as entered_protected. Hiding a
+        # record inside it forces the guard's entire first iteration.
+        search.text.nameable = lambda _: False
     ranked = "Semantics_3a_frame__allowed" in plan.book.opaque
     if nested or ranked or plan.several_records:
         # A check with several open loops or records repeats the receiver and

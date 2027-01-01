@@ -928,7 +928,10 @@ class Loop(Search):
         if plan.narrow:
             self.HEAVIEST = 30_000
         self.text = Rounds(self.params, prefix, plan.local, plan.book.types)
-        self.text.spelled = Rounds.whole or plan.initial_magnitude or plan.alone and not inside
+        # Spelling the initial environment differently from the one
+        # in the entry proof makes conversion execute its first turn.
+        self.text.spelled = (Rounds.whole or plan.initial_magnitude or plan.alone and not inside
+                             or plan.leading_walk and prefix in ("asks_start", "answers_start"))
         self.text.sharing = plan.narrow and not self.text.spelled
         self.comparison_steps = {}
         if ((plan.linked_calls or plan.comparison_width) and prefix.startswith("calls")
@@ -3646,6 +3649,7 @@ class Plan:
         self.separate_walks = False
         self.answered_entry = None
         self.shared_entry = False
+        self.leading_walk = False
         self.masked_digits = False
         self.literal_scan = False
         self.comparison_width = 0
@@ -3667,7 +3671,7 @@ class Plan:
     @property
     def explicit_turns(self):
         """Keep the loop body abstract until the proof of one round is complete."""
-        return self.initial_magnitude or self.mixed_tables
+        return self.initial_magnitude or self.mixed_tables or self.leading_walk
 
     def known_programs(self, name):
         """What is known of a variable that stands for a writer's program."""
@@ -3919,14 +3923,15 @@ def entered_walk(plan, params, label, call, reached, show):
     ]
 
 
-def lowered_entry(plan, params, entry, show):
-    """Expose the entry condition without reducing the first turn of its loop."""
+def lowered_entry(plan, params, entry, show, *, name="guard", strict=False):
+    """Expose a guard or guarded call without reducing its first loop turn."""
     tree, inputs, policy = entry.args
     prepared = Term("Goose_3a_prepare", (tree, inputs))
     expanded, reduced = plan.normal(prepared), plan.normal(entry)
-    if plan.initial_magnitude:
-        # The nested loop carries the input-dependent literal. Abstract
-        # the outer traversal, including both budgets, in one step.
+    if plan.initial_magnitude or strict:
+        # Abstract the whole traversal, including its limit. A strict
+        # conjunction can otherwise force the first turn on both sides
+        # before the kernel compares the two initial environments.
         programs = {}
         close_loops(expanded, programs)
         bodies = list(programs)
@@ -3947,15 +3952,30 @@ def lowered_entry(plan, params, entry, show):
     def run(node):
         return show(Term("Goose_3a_execute", (node, inputs, policy)))
 
+    step = f"def {name}_step({formal}, +step: G.Expr) ->\n  {{{run(hidden)} == {show(result)} : S.Value}}:\n  {{==}}"
+    if strict:
+        # Expansion alone is small. Check it before substituting the
+        # prepared walk into the proof for an arbitrary program.
+        start = f"Unfold.evaluated({show(tree)},{show(inputs)},{show(policy)},{show(expanded)},{{==}})"
+        bridge = (f"def entered_{name}({formal}) ->\n  {{{show(entry)} == {show(reduced)} : S.Value}}:\n"
+                  f"  Equal.trans(S.Value,{show(entry)},{run(expanded)},{show(reduced)},"
+                  f"{start},{name}_step({args},{show(body)}))")
+        return [step, bridge], show(reduced)
     laws = [
-        *expand(plan, "guard_expanded", params, tree, inputs, expanded, show),
-        f"def guard_step({formal}, +step: G.Expr) ->\n  {{{run(hidden)} == {show(result)} : S.Value}}:\n  {{==}}",
-        f"def entered_guard({formal}) ->\n  {{{show(entry)} == {show(reduced)} : S.Value}}:\n"
-        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},guard_expanded({args})) :\n"
+        *expand(plan, f"{name}_expanded", params, tree, inputs, expanded, show),
+        step,
+        f"def entered_{name}({formal}) ->\n  {{{show(entry)} == {show(reduced)} : S.Value}}:\n"
+        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},{name}_expanded({args})) :\n"
         f"    {{{run(var('_'))} == {show(reduced)} : S.Value}}\n"
-        f"  guard_step({args},{show(body)})",
+        f"  {name}_step({args},{show(body)})",
     ]
     return laws, show(reduced)
+
+
+def reduced_assumption(names, entry, reduced, proof):
+    """Transport the entry assumption along the checked evaluation of its guard."""
+    return (f"Equal.trans(S.Value,{reduced},{entry},S.bit(True{{}}),"
+            f"Equal.sym(S.Value,{entry},{reduced},entered_guard({names})),{proof})")
 
 
 def same_checked(plan, params, search, formal, whole, ends, goal, proof):
@@ -5030,7 +5050,9 @@ def open_round(plan, lemma, rest, kind, proof):
         if expr.name != "Goose_3a_execute" or expr.args[0].name != "Goose_3a_descend":
             continue
         step = expr.args[0]
-        if step.args[0] != fuel or (not plan.mixed_tables and not any(t.name == MAGNITUDE for t in terms(step))):
+        if step.args[0] != fuel:
+            continue
+        if not (plan.mixed_tables or plan.leading_walk or any(t.name == MAGNITUDE for t in terms(step))):
             continue
         after = plan.normal(expr)
         scope = {rest: "Nat", **lemma.params}
@@ -5432,7 +5454,10 @@ def entry_walk(capture, contracts):
         rule = call["requires"]
         if not isinstance(rule, list):
             continue
-        if rule[:1] == ["while"] and len(calls) == 1 and condition == rule:
+        # A writer can check the same walk first and only then establish
+        # the remaining call conditions on a branch that uses its result.
+        if rule[:1] == ["while"] and (len(calls) == 1 and condition == rule
+                                    or isinstance(condition, list) and condition[:2] == ["&&", rule]):
             return True
         if rule[:1] == ["along"] and contains(condition, rule):
             return True
@@ -5775,11 +5800,20 @@ def guards(plan, params, source, present, allowed):
     layout = plan.narrow and "Semantics_3a_layout" in plan.book.opaque
     if allowed and not opened and (layout or any(t.name == ".Goose_3a_Abort" for t in terms(program))):
         return calls_in_walk(plan, params, allowed, checked, plain)
+    # A guard can check the callee's walk before a condition on
+    # its result. The two walks have different local slot numbers.
+    guard = plan.normal(allowed.args[0]) if plan.shared_entry and allowed and not opened else None
+    show = Rounds({}, "", "").show
+    outer = inner = None
+    if (guard and guard.name == "Semantics_3a_binary__with" and guard.args[0].name == ".Semantics_3a_And"
+            and guard.args[2].name == "Goose_3a_execute" and guard.args[2].args[0].name == "Goose_3a_descend"):
+        outer = lowered_entry(plan, params, allowed.args[0], show, strict=True)
+        inner = lowered_entry(plan, params, checked, show, name="protected", strict=True)
+    plan.leading_walk = bool(outer and inner)
     wanted = proof_guards.questions(program)
     there = Term("reached", (wanted,))
     total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
     names = ", ".join(params)
-    show = Rounds({}, "", "").show
     held = []
 
     def questions():
@@ -5811,14 +5845,25 @@ def guards(plan, params, source, present, allowed):
         if asks is None:
             return calls_in_walk(plan, params, allowed, checked, plain)
     given = ", ".join([names, *held])
-    on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({given}))" if allowed else f"asks({names})"
+    steps, assumption, original = [], "ok", checked
+    if plan.leading_walk:
+        steps = [*outer[0], *inner[0]]
+        plan.answered_entry = outer[1]
+        assumption = reduced_assumption(names, show(allowed.args[0]), plan.answered_entry, assumption)
+        allowed, checked = Term("flag", (guard,)), program
+    on = (f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},{assumption}),asks({given}))"
+          if allowed else f"asks({names})")
+    proof = f"decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))"
+    if plan.leading_walk:
+        proof = (f"Equal.trans(S.Value,{show(original)},{show(checked)},{show(plain)},"
+                 f"entered_protected({names}),{proof})")
     nested = "asks_both(" in asks
     lemmas = proof_guards.LEMMAS + (proof_guards.NESTED if nested else "")
-    return [lemmas, asks,
+    return [lemmas, *steps, asks,
             *(opened.compare(wanted, nested=nested) if opened else
               [proof_guards.compare(plan, params, wanted, checked, plain, nested=nested)]),
             f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
-            + ("  +ok = ok\n" if held else "") + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
+            + ("  +ok = ok\n" if held else "") + f"  {proof}\n"]
 
 
 def target_names(modules):
@@ -6517,10 +6562,8 @@ def initial_allowed({formal}, ok: {{{entry} == S.bit(True{{}}) : S.Value}}) ->
             extra, plan.answered_entry = exposed
             checked.extend(extra)
     if plan.answered_entry:
-        current = plan.answered_entry
-        assumption = (f"Equal.trans(S.Value,{current},{entry},S.bit(True{{}}),"
-                      f"Equal.sym(S.Value,{entry},{current},entered_guard({names})),{assumption})")
-        entry = current
+        assumption = reduced_assumption(names, entry, plan.answered_entry, assumption)
+        entry = plan.answered_entry
     defined = (f"given(M.run({names}),flag({entry}),allows({entry},{assumption}),answers({', '.join([names, *held])}))" if condition else
                f"answered(M.run({names}),answers({names}))")
     laws = f"def {law}({given}):\n{repeat}  {defined}\n\n{alias}"
