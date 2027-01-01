@@ -326,6 +326,8 @@ class Effects:
                         lost |= shrinks
                         grown |= grows
                         touched |= changed(self.fields, c, n)
+            elif k == RETURN and not stays(c, function["id"], n):
+                return None, calls  # builds the result of another function
             elif k == UNARY and n["symbol"] != -1 or k == BINARY and n["symbol"] != -1:
                 return None, calls
             elif k == UNARY and n["integer"] in (INCREMENT, DECREMENT):
@@ -336,6 +338,14 @@ class Effects:
                                                RETURN, BREAK, CONTINUE, BINDING, FUNCTION, FUNCTION_VALUE)):
                 return None, calls
         return (frozenset(lost), frozenset(grown), frozenset(touched)), calls
+
+
+def stays(c, function, n):
+    """Whether `return` or `break` gives its values to a place that the
+    function knows, and not to a caller or an enclosing block."""
+    if all(x["type_id"] in BITS for x in chain(c.nodes, n["first"])):
+        return True
+    return n["kind"] == RETURN and n["symbol"] >= 0 and row(c.symbols, n["symbol"])["node"] == function
 
 
 def builtin(c, n):
@@ -1005,6 +1015,20 @@ class Flow:
         if k == CALL and builtin(self.c, n) == "read" and n["type_id"] in (-1, 0):
             if self.c.text(row(self.symbols, n["symbol"])["name_token"]) == "assert":
                 return self.condition(n["first"], facts)[0]
+        if k in (RETURN, BREAK) and not stays(self.c, self.f, n):
+            # The values can be built in place, over anything that this
+            # function also reaches. Nothing is known while that goes on.
+            self.building.append((Place(None), None))
+            self.unsettled.append(frozenset({Fields.ANY}))
+            for child in self.c.children(n):
+                self.visit(child["id"], frozenset())
+            self.building.pop()
+            self.unsettled.pop()
+            if k == BREAK:
+                if n["symbol"] < 0:
+                    raise Unsupported
+                self.breaks.setdefault(n["symbol"], []).append(frozenset())
+            return None
         stored = False
         for child in self.c.children(n):
             # Storing one result can overwrite a local that another return

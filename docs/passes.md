@@ -334,7 +334,7 @@ asks which fields a write could reach under any name. Assigning `t.pos`
 drops the facts about `pos` in every record behind a reference, and so
 does assigning a whole record with that field inside. Assigning an
 element of an array or the target of an `i64&` drops the facts about all
-fields of that type. A write of bytes drops them all. A call drops what
+fields of that type. Writing to an element of a byte array drops them all. A call drops what
 the functions that it can reach might write. Facts also end when the
 reference is pointed at another record.
 
@@ -348,7 +348,9 @@ counts until all its parts are stored. A function's result is
 built where its caller keeps it, so a function that returns records,
 arrays or slices learns no length of the same kind from globals and
 references. A result that is not a number can share the storage
-of a returned local, so the results after it start without facts. Popping from an array, replacing it, or calling a function
+of a returned local, so the results after it start without facts. A return from another
+function, or a `break` with a value, builds that value in a place the rule
+can't see, so no fact holds while it is computed. Popping from an array, replacing it, or calling a function
 that might do either drops the facts about its length. Which functions
 might is computed over the whole call graph, by the kind of array.
 Growing an array keeps `i < a.len` and its smallest size. A number that
