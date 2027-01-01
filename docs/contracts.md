@@ -611,6 +611,14 @@ bounded walk. The C wrapper
 [`cc_queue_declaration`](../examples/known/cc_queue_declaration.json)
 uses the same condition for its entry and the delegated call.
 
+[`cg_bundled_host_param`](../examples/paths/cg_bundled_host_param.json)
+requires each nonnegative type index it reads to be in range. Scalar
+and slice forms need only the first type. References can also need a
+target type. Only a constant reference to a struct with a declaration
+on the `b` path needs the library lookup. A token outside the table
+returns false. A valid token needs a source, and only a library source
+needs a valid text interval for the `ByteSet` comparison.
+
 [`ws_fn_is_eligible`](../examples/known/ws_fn_is_eligible.json) checks
 one node before scanning the checker's specializations. An out-of-range
 node number returns false. A node of another kind, a missing body or a

@@ -1013,7 +1013,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,
-                                                     target and target[0].metadata, "partial" in receipt)
+                                                     target and target[0].metadata, "partial" in receipt, model=model)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise

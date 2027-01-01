@@ -1679,6 +1679,26 @@ const UPDATES = {
   },
   opt_push_map([o], from, to) { put(o.maps, o.maps_len, {from, to}); o.maps_len = next(o.maps_len); },
   opt_push_node_map([o], from, to) { put(o.node_maps, o.node_maps_len, {from, to}); o.node_maps_len = next(o.node_maps_len); },
+  cg_bundled_host_param([p], id, form) {
+    if (id < 0n) return 0;
+    const type = at(p.types, id);
+    if (form === 105n) return Number(id === 5n); // i64
+    if (form === 115n) return Number(type.kind === 6n && type.element === TYPE_U8 && type.flags === 4n);
+    if (type.kind !== TY_REF || type.length_storage >= 0n || type.element < 0n) return 0;
+    const target = at(p.types, type.element);
+    if (form === 111n) return Number(type.flags === 0n && target.kind === TY_ARRAY &&
+      target.array_kind === A_GROW && target.element === TYPE_U8 && target.flags === 0n);
+    if (type.flags !== 4n) return 0;
+    if (form === 112n) return Number(type.element === TYPE_U8);
+    if (form !== 98n || target.kind !== TY_STRUCT || target.declaration < 0n) return 0;
+    const token = at(p.nodes, target.declaration).token;
+    if (token < 0n || token >= BigInt(p.tokens.length)) return 0;
+    const {source, start, end} = at(p.tokens, token);
+    if (!at(p.sources, source).library) return 0;
+    if (start < 0n || start > end || end > BigInt(p.text.length)) throw new Fault();
+    const spelling = Buffer.from(p.text.slice(Number(start), Number(end)).map(Number));
+    return Number(spelling.toString("latin1") === "ByteSet" && target.size === 293n);
+  },
   cg_ws_res_first_fn([module], packed) {
     const names = ["cg_ws_seg_first_fn", "cg_ws_abort_first_fn"];
     return first(module[names[Number(packed & 3n)] ?? "cg_ws_sig_first_fn"], packed >> 2n);
@@ -1872,6 +1892,10 @@ const COMMON = {
   inner_place: {arguments: [0n, 1n, 2n, 3n, 4n]},
   inner_key: {arguments: [0n, 1n, 2n, 3n, 4n]},
   cg_push_parameter_use: {"batch.parameter_uses_len": [0n, 1n, 2n, 3n, 4n, 5n]},
+  cg_bundled_host_param: {
+    rows: 7, kind: [5n, 6n, 7n, 8n], flags: [0n, 4n], element: [1n, 2n, 6n], length_storage: [-1n, 0n],
+    declaration: [-1n, 0n, 1n, 2n], array_kind: [1n, 3n], size: [8n, 293n],
+  },
   cg_region_call: {arguments: [0n, 1n, 7n, -1n], "batch.calls_len": [0n, 1n, 2n, 3n, 4n]},
   life_summary_seen: {arguments: [0n, 0n, 1n, 2n]},
   life_summary_base_hash: {arguments: [-3n, -2n, -1n, 0n, 9n], kind: [0n, 4n, 4n, 5n]},
@@ -2129,7 +2153,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
           continue;
         }
         const {mode, stride, columns, fields, row: element} = field.table;
-        const length = encoding ? 2 : common.rows && fields.length ? common.rows : pick(5);
+        const length = name === "cg_bundled_host_param" && field.name === "text" ? 9
+          : encoding ? 2 : common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
         const spare = (numbered.get(i) ?? 0) + field.ordinal === buffer ? room : resized.includes(field.ordinal) ? stride * ROOM :
           stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
@@ -2189,6 +2214,31 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
       model.push(values);
     }
     let args = (integers || params.includes(12) || ALIKE[name]) ? draw() : undefined;
+    if (name === "cg_bundled_host_param") {
+      const [p] = model;
+      args = [BigInt(pick(10) - 1), [98n, 105n, 111n, 112n, 115n, value(6)][pick(6)]];
+      if (run < 16) {
+        const [type, target] = p.types;
+        args = [0n, 98n];
+        Object.assign(type, {kind: TY_REF, element: 1n, length_storage: -1n, flags: 4n});
+        Object.assign(target, {kind: TY_STRUCT, declaration: 0n, size: run === 8 ? 292n : 293n});
+        p.nodes[0].token = 0n;
+        p.sources[0].library = run === 9 ? 0n : 1n;
+        Object.assign(p.tokens[0], {start: 1n, end: 8n, source: 0n});
+        p.text = Array.from(Buffer.from(".ByteSet."), BigInt);
+        if (run > 0 && run <= 7) p.text[run] ^= 1n;
+        if (run === 10) args = [5n, 105n];
+        if (run === 11) { args[1] = 115n; type.kind = 6n; type.element = TYPE_U8; }
+        if (run === 12) { args[1] = 112n; type.element = TYPE_U8; }
+        if (run === 13) {
+          args[1] = 111n;
+          type.flags = 0n;
+          Object.assign(target, {kind: TY_ARRAY, array_kind: A_GROW, element: TYPE_U8, flags: 0n});
+        }
+        if (run === 14) target.declaration = 7n;
+        if (run === 15) p.tokens[0].end = 10n;
+      }
+    }
     if (name === "opt_collect_name" && pick(4)) args[0] = BigInt(pick(model[1].nodes.length));
     ALIKE[name]?.(model, ...args, pick);
     if (decodeSymbols && (encoding || pick(4))) {
@@ -2506,6 +2556,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (outside) counts.outside++;
     else counts.returns++;
   }
+  if (name === "cg_bundled_host_param") assert(counts.returns > 14500 && counts.faults > 0 && answers.size === 2);
   if (name === "called") assert(branches.size === 2 && counts.faults > 0, "missing branch or invalid index");
   if (parameterUse || baseHash) assert(counts.outside > 0 && counts.returns > 18000);
   if (symbols || name === "operation_variant_arm") assert.equal(counts.returns, 20000);

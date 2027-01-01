@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from changes import changed_steps, checked_rows, reject_ir, reject_wasm
+from changes import changed_steps, checked_rows, reject_body_uses, reject_ir, reject_wasm
 from closed_terms import ClosedBook
 from proof_terms import wrap
 from stack_scan import table
@@ -425,6 +425,95 @@ def examples(book, name):
     finally:
         sys.setrecursionlimit(limit)
     print("Checked", count, "entries and complete lookups for", name)
+
+
+def bundled_entries():
+    """Entry and result of the bundled-host ABI query, including inlined calls."""
+    from step_entries import rows
+
+    def ty(kind, element=0, *, decl=-1, flags=4, size=293, array=0, storage=-1):
+        return (kind, element, 0, decl, 0, flags, 0, size, 0, array, 0, storage)
+
+    def inputs(*types, index=0, form="b", text=b".ByteSet.", start=1, end=8, source=0, library=1, token=0):
+        sources = table((0,) * 8 + (library,))
+        tokens = table((0, start % (1 << 32), end % (1 << 32), 0, 0, 0, source))
+        return rows(*text), sources, tokens, table((0, 0, 0, token % (1 << 32))), table(*types), index & MASK, ord(form)
+
+    ref = ty(7, 1)
+    target = ty(8, decl=0)
+    yield inputs(index=-1), False
+    yield inputs(), None
+    yield inputs(ref), None
+    yield inputs(ty(6, 6), form="s"), True
+    yield inputs(ty(6, 6, flags=0), form="s"), False
+    yield inputs(*[ref] * 6, index=5, form="i"), True
+    yield inputs(ref, form="i"), False
+    yield inputs(ty(7, 6), *[target] * 6, form="p"), True
+    yield inputs(ty(7, 1, flags=0), ty(5, 6, array=3, flags=0), form="o"), True
+    yield inputs(ref, target), True
+    yield inputs(ref, ty(8, decl=0, size=294)), False
+    yield inputs(ref, ty(8, decl=1)), None
+    yield inputs(ref, ty(8, decl=1), form="p"), False
+    yield inputs(ref, target, token=-1), False
+    yield inputs(ref, target, token=1), False
+    yield inputs(ref, target, source=1), None
+    yield inputs(ref, target, start=-1, library=0), False
+    yield inputs(ref, target, start=-1), None
+    yield inputs(ref, target, end=0), None
+    yield inputs(ref, target, end=10), None
+    for at in range(1, 8):
+        text = bytearray(b".ByteSet.")
+        text[at] ^= 1
+        yield inputs(ref, target, text=text), False
+
+
+def bundled_host_cases(book):
+    limit, fuel, size = sys.getrecursionlimit(), book.fuel, book.nodes
+    try:
+        sys.setrecursionlimit(max(limit, 20000))
+        for count, (args, answer) in enumerate(bundled_entries(), 1):
+            book.fuel, book.nodes = fuel, size
+            actual = outcome(book, args, "Requires_3a_entry")
+            allowed = wrap("Semantics_3a_Bit", wrap(str(answer is not None)))
+            assert actual == book.quote(wrap("Semantics_3a_Good", allowed)), (count, actual.pretty())
+            if answer is not None:
+                expected = wrap("Semantics_3a_Good", wrap("Semantics_3a_Bit", wrap(str(answer))))
+                for guard in (False, True):
+                    book.fuel, book.nodes = fuel, size
+                    got = outcome(book, args, "Capture_3a_tree", guard=guard)
+                    assert got == book.quote(expected), (count, guard, got.pretty())
+        print("Checked", count, "entries for cg_bundled_host_param")
+    finally:
+        sys.setrecursionlimit(limit)
+        book.fuel, book.nodes = fuel, size
+
+
+def bundled_host(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert receipt["proofs"] is None and set(receipt["claims"]) == {"defined"}
+    assert {"translation", "preservation", "total", "satisfiable", "execution", "compiled", "certified"} <= set(receipt["checks"])
+    assert not {"partial", "assumes"}.intersection(receipt)
+    root = Path(__file__).resolve().parents[1]
+    entry, *calls = json.loads((root / "examples/paths/cg_bundled_host_param.json").read_bytes())
+    assert receipt["contracts"]["entry"] == entry
+    assert {c["function"]: c["requires"] for c in receipt["contracts"]["calls"]} == {
+        c["function"]: c["requires"] for c in calls
+    }
+    bundled_host_cases(ClosedBook((folder / "Proof.bendtt").read_text()))
+    reject_body_uses(folder, 70)
+    edits = [
+        ("treat type zero as absent", "20014200590d004100", "20014200550d004100"),
+        ("substitute i32 for i64", "0d0020014205512103", "0d0020014204512103"),
+        ("allow the wrong slice element", "6a410810fd17410810fd172903004206510541000b047f200a", "6a410810fd17410810fd172903004205510541000b047f200a"),
+        ("reject growable arrays", "290300420351", "290300420451"),
+        ("allow mutable borrowed parameters", "10fd172903004204510d00", "10fd172903004200510d00"),
+        ("use the wrong reference target", "10fd172903004206512103", "10fd172903004205512103"),
+        ("mistake another kind for a struct", "290300420851", "290300420951"),
+        ("reverse the byte comparison", "410110fd172d0000460d0041002107", "410110fd172d0000470d0041002107"),
+        ("test for a different struct size", "29030042a50251", "29030042a40251"),
+    ]
+    changed_steps(folder, receipt, edits)
+    reject_wasm(folder, receipt, edits, goal="Target.execution")
 
 
 def declared_receiver(folder):

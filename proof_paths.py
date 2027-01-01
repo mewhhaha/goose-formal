@@ -395,6 +395,7 @@ class Search:
         # A store can bring back a test that the path has already
         # decided. Such a test keeps the evidence of its outcome.
         self.remember = remember
+        self.text_test = self.compiled_text = False
         # Whether a number that equals a literal settles later tests of it.
         self.literals = False
         # Whether the number of bits of a number settles later tests of it.
@@ -436,6 +437,30 @@ class Search:
             self.shared[term] = self.abbreviated(term)
         return self.shared[term]
 
+    def text_runner(self, term):
+        """Use public wrappers for the open loop of a byte comparison."""
+        # Bend specializes these runners by their higher-order arguments.
+        # Check which specialization the wrapper actually calls instead
+        # of relying on the numbers in the generated names.
+        if term.name.startswith("Wasm_3a_dispatch__by."):
+            name = "Wasm_3a_limited__in"
+            code, flow, modulus, limit, inner, budget = term.args
+            if limit != inner:
+                raise Unsupported("a byte comparison with different loop limits")
+            args = code, flow, modulus, limit, budget
+            positions = 0, 1, 2, 3, 3, 4
+        elif term.name.startswith("Wasm_3a_rounds__by."):
+            name = "Wasm_3a_rounds"
+            args = term.args
+            positions = 0, 1, 2, 3
+        else:
+            return term
+        probes = tuple(abstract(f"x{i}") for i in range(len(args)))
+        actual = self.book.quote(self.book.invoke(name, probes))
+        if actual != Term(term.name, tuple(probes[i] for i in positions)):
+            raise Unsupported("an unknown runner in a byte comparison")
+        return Term(name, args)
+
     def abbreviated(self, term):
         # Only share expressions with a known type and no local branch
         # variables. The kernel unfolds each definition at its use sites.
@@ -445,6 +470,8 @@ class Search:
         # of this type. A later conditional store repeats its entire body.
         if self.continuations is not None and term.name in ("Semantics_3a_stage", "Semantics_3a_bind"):
             self.continuations.add(term.args[-1])
+        if self.compiled_text:
+            term = self.text_runner(term)
         compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
         # The question of each later call repeats the bytes of all calls before it.
         answer = term.name in ("Semantics_3a_answer__bytes", "Semantics_3a_answer__rows")
@@ -472,6 +499,17 @@ class Search:
             "Semantics_3a_answer__bytes": "List<&2,Nat>",
             "Semantics_3a_answer__rows": "List<&2,List<&2,Nat>>",
         }.get(term.name)
+        if self.compiled_text:
+            result = {
+                "Wasm_3a_leave": "W.Flow",
+                "Wasm_3a_observe": "S.Value",
+                "Wasm_3a_scheduled": "W.Flow",
+                "Wasm_3a_limited__in": "W.Flow",
+                "Wasm_3a_rounds": "W.Flow",
+                "Nat.sub": "Nat",
+                "Nat.add": "Nat",
+                "Semantics_3a_resume": "S.Value",
+            }.get(term.name, result)
         if self.share_records:
             result = {
                 ".Wasm_3a_SetAt": "W.Locals",
@@ -1131,7 +1169,8 @@ class Search:
         """The recorded outcome of a test that the path has already made."""
         if pivot not in self.decided:
             if self.remember:
-                return self.after_push(pivot) or self.ranked(pivot) or self.literal(pivot) or self.sized(pivot)
+                return (self.after_push(pivot) or self.ranked(pivot) or self.literal(pivot)
+                        or self.read_text_part(pivot) or self.sized(pivot))
             return None
         self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
@@ -1175,6 +1214,74 @@ class Search:
                 continue
             return t, after, (f"Equal.sym(Nat,{t.pretty()},{after.pretty()},"
                               f"B.and_not_bits(64n,{word.pretty()},{mask}n))")
+        return None
+
+    def compiled_slice(self, data):
+        """Rewrite machine checks and the bounded difference for a text comparison."""
+        if not self.compiled_text:
+            return None
+        for term in (t for t in terms(data[0]) if t.name in ("Wasm_3a_greater", "Semantics_3a_difference", "Cmp.is__le")):
+            if term.name == "Wasm_3a_greater":
+                self.used_guards.add("text-code")
+                test = Term("Cmp.is__le", (Term("Nat.cmp", term.args),))
+                return term, Term("Bool.not", (test,)), f"PartCode.greater({', '.join(a.pretty() for a in term.args)})"
+            if term.name == "Cmp.is__le":
+                check = term.args[0]
+                if check.name == "Nat.cmp" and check.args[0].name == "Nat.add":
+                    (at, size), total = check.args[0].args, check.args[1]
+                    if size.name == "Nat.sub" and size.args[1] == at:
+                        end = size.args[0]
+                        order = Term("Nat.cmp", (at, end))
+                        upper = Term("Nat.cmp", (end, total))
+                        if all(self.decided.get(x) in ("LT", "EQ") for x in (order, upper)):
+                            self.keep(order, upper)
+                            self.used_guards.add("text-part")
+                            before = f"(%{self.facts[order][0]} : {{True{{}} == Cmp.is_le(_) : Bool}} {{==}})"
+                            within = f"(%{self.facts[upper][0]} : {{True{{}} == Cmp.is_le(_) : Bool}} {{==}})"
+                            proof = (f"Part.part({self.spell(at)}, {self.spell(end)}, {self.spell(size)}, {self.spell(total)}, "
+                                     f"{{==}}, {before}, {within})")
+                            return term, Term(".True"), f"Equal.sym(Bool, {term.pretty()}, True{{}}, {proof})"
+                continue
+            width, end, at = term.args
+            order = Term("Nat.cmp", (at, end))
+            if width == Term("#", (64,)) and self.decided.get(order) in ("LT", "EQ"):
+                self.keep(order)
+                self.used_guards.add("text-code")
+                accepted = f"(%{self.facts[order][0]} : {{True{{}} == Cmp.is_le(_) : Bool}} {{==}})"
+                return term, Term("Nat.sub", (end, at)), f"PartCode.minus({end.pretty()}, {at.pretty()}, {accepted})"
+        return None
+
+    def read_text_part(self, pivot):
+        """A literal byte before the end of a checked slice belongs to the text."""
+        if not self.text_test:
+            return None
+        if pivot.name != "Nat.cmp" or pivot.args[0].name != "Nat.add":
+            return None
+        (at, i), total = pivot.args[0].args, pivot.args[1]
+        if i.name != "#":
+            return None
+        for test, outcome in self.decided.items():
+            if test.name != "Nat.cmp" or outcome != "EQ":
+                continue
+            difference, size = test.args
+            if difference.name != "Nat.sub" or difference.args[1] != at or size.name != "#" or i.args[0] >= size.args[0]:
+                continue
+            end = difference.args[0]
+            order = Term("Nat.cmp", (at, end))
+            upper = Term("Nat.cmp", (end, total))
+            if not all(self.decided.get(x) in ("LT", "EQ") for x in (order, upper)):
+                continue
+            self.keep(order, upper, test)
+            self.used_guards.update(("literal", "text-part"))
+
+            def accepted(key):
+                return f"(%{self.facts[key][0]} : {{True{{}} == Cmp.is_le(_) : Bool}} {{==}})"
+
+            same = f"Literal.equal({self.spell(difference)}, {size.pretty()}, {self.facts[test][0]})"
+            within = (f"Part.part({self.spell(at)}, {self.spell(end)}, {self.spell(size)}, {self.spell(total)}, "
+                      f"{same}, {accepted(order)}, {accepted(upper)})")
+            inside = f"Part.inside({self.spell(at)}, {i.pretty()}, {self.spell(size)}, {self.spell(total)}, {{==}}, {within})"
+            return pivot, Term(".LT"), f"Equal.sym(Cmp, {self.spell(pivot)}, LT{{}}, {inside})"
         return None
 
     def literal(self, pivot):
@@ -1394,7 +1501,7 @@ class Search:
         # Use the same names for shared answers in an assumption as
         # in the test. Expanding each earlier call here can make a
         # single parameter larger than the entire remaining proof.
-        return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.share_facts else pivot.pretty()} : {kind}}}"
+        return [f"+{name}: {{{ctor}{{}} == {self.render(pivot) if self.share_facts or self.compiled_text else pivot.pretty()} : {kind}}}"
                 for pivot, (name, ctor, kind) in self.facts.needed().items()]
 
     def probe_call(self, data):
@@ -1516,7 +1623,7 @@ class Search:
         """Add the proof of a goal, and give its name and its arguments before and after the facts."""
         coverage = None
         flags = self.compared_flags(data)
-        aligned = (self.written_flag(data) or self.byte_read(data) or self.row_edit(data) or self.read_back(data)
+        aligned = (self.compiled_slice(data) or self.written_flag(data) or self.byte_read(data) or self.row_edit(data) or self.read_back(data)
                    or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data))
         # Equal numbers in the questions to a callee make them the same question.
         aligned = aligned or self.literal_number(data, only=("Signed_3a_compare",))
@@ -1526,7 +1633,7 @@ class Search:
             pivot = next((t for x in data for t in terms(x)
                           if t in self.decided and t not in self.question_flags), None) if self.remember else None
             try:
-                pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
+                pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data[::-1] if self.compiled_text else data)
             except Unsupported:
                 # The sides can differ in how they group bytes, or wait for a test of another form.
                 pivot, aligned = None, self.small_number(data) or self.joined_bytes(data)
@@ -1705,6 +1812,12 @@ def stepwise(capture):
     return bool(capture.emission and capture.emission.get("procedure"))
 
 
+def compares_slice(capture):
+    """Inline a frozen byte comparison that reads from a second, variable slice."""
+    return any(f["function"] == "same_bytes" and "slice_id" in f and "frozen_slice_id" in f
+               for f in capture.evidence["functions"] if not f.get("known"))
+
+
 def copies_flags(capture):
     """A row copies several Boolean fields before the same record is revised."""
     return (any("G.Revise{" in body for body in capture.definitions)
@@ -1780,6 +1893,9 @@ def printed(bend, run, source, modules, expected, *, share_numbers=False):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
         imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"
+        if "Model.bend" in modules:
+            (dest / "Model.bend").write_bytes(modules["Model.bend"])
+            imports += "import ./Model.bend as M\n"
         if "Requires.bend" in modules:
             (dest / "Requires.bend").write_text(modules["Requires.bend"])
             imports += "import ./Requires.bend as Requires\n"
@@ -1842,6 +1958,8 @@ def named_numbers(script, last="def ran(", *, keep_through=None, minimum=None):
 
 # The modules with the lemmas of each kind of step.
 LEMMAS = {
+    "text-part": "import ./TextPart.bend as Part\n",
+    "text-code": "import ./TextPartCode.bend as PartCode\n",
     "same": "import ./Tables.bend as T\n",
     "shift": "import ./Trailing.bend as Trailing\n",
     "decimal": "import ./DecimalGuard.bend as Digit\n",
@@ -1998,11 +2116,14 @@ def execution(book, capture, wasm, target, *, compact=False, share_updates=False
         return cleared(book, capture, wasm, params, vs)
     ps = [*vs, "m"]
     pushing = pushes_after_edits(capture)
+    inline_test = compares_slice(capture)
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate,
-                     remember=writes_record(capture) or pushing, share_stages=pushing,
+                     remember=writes_record(capture) or pushing or inline_test, share_stages=pushing,
                      share_records=compact and not share_updates,
                      probe=vector_probe(capture.evidence),
                      flag_stores=stepwise(capture) and copies_flags(capture), share_updates=share_updates)
+    machine.text_test = machine.compiled_text = inline_test
+    machine.compact |= inline_test
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
@@ -2147,6 +2268,32 @@ def argument_flags(guard):
             and t.args[0].name == ".Semantics_3a_Bit" and t.args[0].args[0].name.startswith("$")}
 
 
+def slice_translation(book, params, actual):
+    """Relate a nested byte walk in the model to the captured iteration."""
+    # Each successful length test fixes the iteration count to the size
+    # of a literal. Compare both programs even on the rejecting paths,
+    # since translation has no entry assumption.
+    model = book.quote(book.invoke("Model_3a_run", tuple(map(abstract, params))))
+    if model.name != "Semantics_3a_predicate":
+        raise Unsupported("expected a predicate over a byte comparison")
+    value, = model.args
+    matches = Search(book, params, "equiv", remember=True)
+    matches.text_test = matches.compact = True
+    result = matches.obligation("translation", value, book.quote(actual))
+    left = matches.render(value)
+    args = ", ".join(params)
+    binders = ", ".join(f"+{name}: {kind}" for name, kind in params.items())
+    right = f"G.eval(C.tree(),C.inputs({args}),S.Exact{{}})"
+    theorem = f"""def translation({binders}) ->
+  {{M.run({args}) == S.predicate({right}) : Maybe<&2,Bool>}}:
+  %equal_results({args}) : {{M.run({args}) == S.predicate(_) : Maybe<&2,Bool>}}
+  {{==}}"""
+    same = f"""def equal_results({binders}) ->
+  {{{left} == {right} : S.Value}}:
+  {result}"""
+    return [*matches.definitions, *matches.helpers, same, theorem], matches.used_guards
+
+
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -2231,8 +2378,12 @@ import ./Assume.bend as U
     # On a long conditional writer, specializing a mode flag inside the
     # callee's question duplicates the prefix at every subsequent call.
     flags = argument_flags(book.quote(guard)) if staged_updates and requires.count('"after"') >= 32 else {}
-    total = Search(book, params, "total", capture.predicate, remember, probe=probe, flag_stores=flag_stores,
-                   share_updates=share_updates, share_stages=pushing, question_flags=flags)
+    inline_test = compares_slice(capture)
+    total = Search(book, params, "total", capture.predicate, remember or inline_test, probe=probe,
+                   flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing,
+                   question_flags=flags)
+    total.text_test = inline_test
+    total.compact |= inline_test
     partial = stores or '"defined"' in requires
     direct = stores and capture.known and not capture.predicate and book.quote(actual).name == ".Semantics_3a_Good"
     if direct:
@@ -2267,6 +2418,17 @@ import ./Assume.bend as U
         method = "predicate" if capture.predicate else "value"
         lemma = f"E.allowed_{method}" if partial else f"U.{method}"
         result = f"{lemma}({condition},{observed},allowed,\n    {result})"
+    if inline_test and capture.traversal and capture.predicate:
+        imports += "import ./Model.bend as M\n"
+        same, required = slice_translation(book, params, actual)
+        total.used_guards.update(required)
+        entry_steps.extend(same)
+        # The totality witness is for the tree. Rewrite the goal from
+        # the model to the tree before consuming that witness.
+        run = f"S.predicate(G.eval(C.tree(),C.inputs({args}),S.Exact{{}}))"
+        result = (f"%Equal.sym(Maybe<&2,Bool>,M.run({args}),{run},translation({args})) :\n"
+                  f"    (&a:Bool -> {{_ == Some{{a}} : Maybe<&2,Bool>}})\n"
+                  f"  {result}")
     script = [
         imports,
         *total.definitions,
@@ -2328,6 +2490,8 @@ import ./Assume.bend as U
         script[0] += "import ./ProbePath.bend as Probe\n"
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
+    if "text-part" in guards:
+        script[0] += "import ./TextPart.bend as Part\n"
     if "literal" in guards:
         script[0] += "import ./KnownNumber.bend as Literal\n"
     if "unfold" in guards:
@@ -2852,7 +3016,12 @@ def with_answers(book, capture, sample):
     return (*sample[:start], *texts, *sample[start + len(texts):])
 
 
-def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False):
+def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False,
+            *, model=None):
+    if compares_slice(capture) and capture.traversal and capture.predicate and not partial:
+        if model is None:
+            raise Unsupported("missing model for an inlined byte comparison")
+        modules = {**modules, "Model.bend": model}
     program = printed(bend, run, source, modules, expected, share_numbers=wide_clear(capture))
 
     def attempt(book):

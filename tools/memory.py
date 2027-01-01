@@ -34,7 +34,7 @@ LARGE = {
     **dict.fromkeys("""
         cc_frame_size cc_root_component_size opt_kill_field_only opt_kill_mutable_arrays_only
         opt_kill_sym_only record_diagnostic warn warn_at cg_sp_call_fix cg_frame_tail_destination parse_rewind
-        cg_sp_call_2 cg_sp_call_delete
+        cg_sp_call_2 cg_sp_call_delete cg_bundled_host_param
         cg_owner_read_capacity cg_set_array_anchor
         cg_region_cursor_slot cg_region_publish_at
     """.split(), 8),
