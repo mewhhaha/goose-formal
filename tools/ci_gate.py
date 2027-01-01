@@ -213,7 +213,10 @@ def main(args):
         # If the base did the same shard, its results are all this job needs.
         shard = args[1]
         folder = Path(os.environ["RUNNER_TEMP"]) / "base-shard" / (os.environ["CI_BASE_PREFIX"] + shard)
-        old = json.loads((folder / "result.json").read_bytes())["binding"]["assignment"]
+        try:
+            old = json.loads((folder / "result.json").read_bytes())["binding"]["assignment"]
+        except FileNotFoundError:
+            return # A base from before these folders. The verdicts still help.
         if old == json.loads(json.dumps(assignments("compiler" if shard.startswith("compiler-") else "regression")[shard])):
             with open(os.environ["GITHUB_ENV"], "a") as stream:
                 print("CI_MEMO_REUSE=false", file=stream)

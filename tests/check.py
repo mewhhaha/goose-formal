@@ -1440,7 +1440,10 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
-    elif name == "opt_add_bits":
+    elif name == "opt_mul_bits":
+        import word_products
+        word_products.check(folder)
+    elif name in ("opt_add_bits", "opt_isqrt_lt"):
         import word_loops
         word_loops.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)

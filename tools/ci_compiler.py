@@ -54,7 +54,7 @@ SLOW = {
     "lin_in_trusted", "lin_real_fn",
     "driver_daemon_sock",
     "life_prep_ev",
-    "opt_add_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
+    "opt_add_bits", "opt_mul_bits", "opt_len_target_into", "record_diagnostic", "warn_at", "cg_sp_slot_addr", "ws_pack", "wchk_add_mdep",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
