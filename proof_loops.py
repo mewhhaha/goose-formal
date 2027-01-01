@@ -5411,6 +5411,52 @@ def entry_walk(capture, contracts):
     return False
 
 
+def bounded_word_scan(capture):
+    """One bounded word search with no calls or external state."""
+    entry = capture.evidence["functions"][0]
+    return (len(capture.evidence["functions"]) == 1 and not capture.known
+            and not entry.get("emission") and entry.get("params") == [5] and entry.get("results") == [5]
+            and entry.get("loops") == [{"limit": ["sum", ["literal", 64], ["literal", 1]], "loops": []}])
+
+
+def word_agreement(plan, params, machine, modulo):
+    """Induct on a common round count, then specialize both limits at the entry."""
+    source = plan.normal(modulo)
+    if (machine.name != "Wasm_3a_looped" or machine.args[4].name != ".Wasm_3a_Trip"
+            or source.name != "Goose_3a_execute" or source.args[0].name != "Goose_3a_descend"):
+        raise Unsupported("expected a direct word loop on both sides")
+    trip, walk = machine.args[4], source.args[0]
+    count, bound = trip.args[0], walk.args[0]
+    if (count != Term("Nat.add", (Term("#", (64,)), Term("#", (1,))))
+            or bound.name != "Semantics_3a_after__known" or bound.args[1] != Term("#", (65,))):
+        raise Unsupported("the word loop needs the same 65 rounds on both sides")
+    # Change only the two outer loop limits. The generated kernel proof
+    # applies the induction at the real limit and checks the equality
+    # below for both zero and nonzero inputs.
+    def turns(program, loop, index, n):
+        args = program.args
+        step = Term(loop.name, (n, *loop.args[1:]))
+        return Term(program.name, (*args[:index], step, *args[index + 1:]))
+
+    left = turns(machine, trip, 4, var("turns"))
+    right = turns(source, walk, 0, var("turns"))
+    body = induct(plan, "word_steps", {**params, "turns": "Nat"}, left, right, "S.Value")
+    show = Rounds(params, "runs").show
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    written = show(turns(machine, trip, 4, var("_")))
+    return f"""{body}
+
+def word_limit(+input: Nat) -> {{S.after_known(input,65n) == Nat.add(64n,1n) : Nat}}:
+  match input:
+    case 0n: {{==}}
+    case 1n+i: {{==}}
+
+def runs({formal}) ->
+  {{{show(machine)} == {show(modulo)} : S.Value}}:
+  %word_limit({show(bound.args[0])}) : {{{written} == {show(modulo)} : S.Value}}
+  word_steps({", ".join(params)}, {show(bound)})"""
+
+
 def requests_agreement(capture, source):
     """Let a manual total proof import the source and machine inductions."""
     entry = capture.evidence["functions"][0]
@@ -5426,7 +5472,8 @@ def requests_agreement(capture, source):
     # Agreement still uses the original source, model and machine code.
     scan = (capture.evidence.get("general") and not writer and not capture.known
             and entry.get("params", [])[:1] == [12] and entry["results"] == [5])
-    return (eligible(capture) and (local or table or keyed or scan) and not proof_calls.eligible(capture)
+    return (eligible(capture) and (local or table or keyed or scan or bounded_word_scan(capture))
+            and not proof_calls.eligible(capture)
             and bool(re.search(r"^import[ \t]+\./LoopAgreement\.bend[ \t]+as[ \t]+\w+[ \t]*$", source, re.M)))
 
 
@@ -6542,7 +6589,10 @@ import ./Capture.bend as C
     if ranked:
         Rounds.saved = proof_unfolding.Shared("machine")
     plan.masked_digits = "W.Mask32{}" in target_text and "W.Sub32{}" in target_text
-    runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
+    if agreement_only and bounded_word_scan(capture):
+        runs = word_agreement(plan, inputs_, machine, modulo)
+    else:
+        runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     digits = [text for _, text in plan.digits.values()]
     # Rewriting an initial literal can still mention additional pieces below.
     written = Rounds.written(runs, *digits) if Rounds.share_bound and not (opening or execution) else Rounds.written()

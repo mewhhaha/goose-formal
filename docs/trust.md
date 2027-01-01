@@ -3239,6 +3239,26 @@ these give totality and the wrapped sum for every pair of inputs.
 The [controls](../tests/word_loops.py) change the bound in both
 directions, the carry, the step and the exit.
 
+[`opt_mul_bits`](../examples/loops/shift-and-add/LAWS.bend)
+returns the low 64 bits of the product for every pair of input words.
+The outer loop tracks the partial sum plus the product of the shifted
+factor and the remaining multiplier, modulo 2⁶⁴. A set bit runs the
+inlined [carry loop](../src/BitAdder.bend) to completion before either
+operand shifts. Each loop has a separate bound of 65 visits including
+the final zero test. A second left shift in the [interpreter](../src/Wasm.bend)
+consumes the truncated result of the first, masking each count separately.
+The [controls](../tests/word_products.py) change both limits, both loop
+bodies, the shifts and the result.
+
+[`opt_isqrt_lt`](../examples/loops/strict-square-root/LAWS.bend)
+returns zero for a nonpositive bound. For a positive bound it finds the
+largest integer from 0 through 1,025 whose square is strictly below it.
+The proof tracks the inequalities at both ends, checks every signed
+addition, shift, product and subtraction, and shows that eleven updates
+suffice. Agreement uses the compiler's full 65 rounds after a checked
+equality of the source and machine limits. The Wasm tests sweep the
+entire documented range 1 through 1,048,577 and both clamped extremes.
+
 A counted walk can return an input row by value. `check_binding_at`
 and `check_interval_at` start at `list.first`. Their [entry conditions](../examples/loops)
 check every row used to read `next`, each counter increment and the
