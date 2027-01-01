@@ -1565,6 +1565,26 @@ so each store is in bounds and the final resize can only shorten
 the array. The proof gives the entire resulting table. The usual
 storage assumptions still apply to the compiled code.
 
+[check_logical_capture](../examples/checker/logical-capture/LAWS.bend)
+increments the flow clock, stamps each retained variable, and compacts
+the narrowed prefix while appending symbols to the caller's list.
+It publishes the new count and leaves the rest of the table allocated.
+Its [entry condition](../examples/checker/logical-capture/conditions.json)
+checks the clock increment on every call. A positive count also needs a
+valid prefix of variable indices, a negative or valid old list tail, and
+room in the signed list count for a push per input. The condition makes
+no demands on the unused suffix.
+
+The [proof](../examples/checker/logical-capture/PROOF.bend) uses the same
+entry walk at two cursors. The read cursor advances every round. The
+write cursor advances only when a row is retained. It cannot pass the
+read cursor, so a store cannot change a future index. A successful push
+gives the new tail an index inside the extended work table. These facts
+also show that every pushed row meets the condition of
+[check_list_push](../examples/links/checker/conditions.json).
+The [tests](../tests/logical_capture.py) check both output records,
+including previously linked items, duplicate rows and the unused suffix.
+
 The [read table rebuild](../tests/read_rehash.mjs) first sizes the bucket
 array. Its loop `while 2 * count <= l.reads.len { count <<= 1; }` has no
 moving subscript. Both readers use the number of input rows plus one as
@@ -2926,6 +2946,27 @@ the two proofs. The summary doesn't count a caller whose function has no
 proof in the archive, or only a partial one while the caller claims a full
 proof.
 
+[Member lookup](../examples/known/check_find_member.json) can compare
+canonical identifier keys directly. Otherwise it calls
+[`same_name`](../examples/tokens/same). Both paths count every node
+passed, including a padding field that the caller asks to skip. The
+return value is the matching node and its zero-based position, or
+`-1` and the length on a miss. The Wasm result stack has the ordinal
+on top in both cases. The negative sentinel directly below it stays
+in the same compact form as a single signed boundary result.
+
+The entry check follows the whole member chain with a budget from
+the node table. An empty table and the least signed starting index
+witness this condition. The proof checks that truncation preserves
+the sign and that this input skips the loop for any body. On a
+nonempty walk the guard checks every node and ordinal increment, then
+both the identifier read bound and the comparison's own precondition
+on every unskipped row. This is sufficient even when a match stops
+the search early, or the direct comparison skips the call. The [closed tests](../tests/member_lookup.py)
+use distinct replies for different calls. The [engine
+tests](../tests/member_lookup.mjs) exercise the compiled comparison
+itself and check both returned words and the caller's memory.
+
 The [compiler plan](../examples/compiler.json) uses this rule for writers
 with the following entry conditions.
 
@@ -3238,6 +3279,26 @@ the shifted carry preserve the sum modulo the word width. Together
 these give totality and the wrapped sum for every pair of inputs.
 The [controls](../tests/word_loops.py) change the bound in both
 directions, the carry, the step and the exit.
+
+[`check_list_at`](../examples/loops/check_list_at.json) returns a value
+and updates two cache entries. Indices zero and one bypass both caches.
+For other indices the checker may swap the two entries before testing
+whether to resume at a cached position. A missing item then returns
+`-1` with that swap still visible. A hit saves the list head, requested
+index and selected item, moving the old primary entry to the second
+slot if the head changed.
+
+The entry condition checks the links actually followed and the final
+read. Each increment must be defined and the walk gets one step per
+row plus the final test. An unused cache entry can contain an invalid
+index. Even a cycle can give a result within this bound. This proves
+what the checker does with the supplied cache. It does not establish
+that the cache is consistent with earlier lookups. The [closed
+cases](../tests/list_cached.py) compare both entries and the result.
+The [engine tests](../tests/list_cached.mjs) also check the full memory
+page on both returns and failed reads. The execution proof first checks
+that the decoded instructions equal the shared code used by every path.
+The kernel rejects each instruction change at that equality.
 
 [`opt_mul_bits`](../examples/loops/shift-and-add/LAWS.bend)
 returns the low 64 bits of the product for every pair of input words.

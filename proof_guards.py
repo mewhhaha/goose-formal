@@ -10,7 +10,7 @@ if that value is there, then the conditions hold and the programs agree.
 
 import proof_unfolding
 from proof_paths import replace, terms
-from proof_recursion import Search, call, var
+from proof_recursion import Search, call, unbound, var
 from proof_terms import Term, Unsupported, rebuilt
 
 FAULT, TRUE = Term(".Semantics_3a_Fault"), Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))
@@ -101,6 +101,65 @@ def nested(search, guarded, off):
 
 def is_guard(term):
     return term.name == "Semantics_3a_choose" and term.args[2] == FAULT
+
+
+def asks_condition(expression):
+    """Does the entry ask for a composite condition as a Boolean?"""
+    if not isinstance(expression, list):
+        return False
+    if (expression[:1] == ["if"] and len(expression) == 4 and expression[3] is False
+            and isinstance(expression[1], list) and len(expression[1]) == 4 and expression[1][0] == "if"
+            and expression[1][2] is True):
+        return True
+    return any(map(asks_condition, expression[1:]))
+
+
+def shared_condition(search, left, right):
+    """Decide a whole call condition at once instead of branching over all its reads."""
+    if not search.around:
+        return None
+    if right.name == DECIDE and right.args[2] == left:
+        entry, checked, _ = right.args
+    elif left.name == "Recursion_3a_unless":
+        # For totality, advance the entry walk as far as the call check.
+        entry, checked = left.args[1], None
+    else:
+        return None
+    off = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".False"),)),))
+    for use in (terms(entry) if checked else search.chain(entry)):
+        if use.name != "Semantics_3a_choose" or use.args[2] != off:
+            continue
+        test = use.args[0]
+        if test.name != use.name or test.args[1] != TRUE or not unbound(test) <= search.params.keys():
+            continue
+        if checked and not any(is_guard(t) and t.args[0] == test for t in terms(checked)):
+            continue
+        # A non-Boolean and a fault both make a choice fault. Use the
+        # same proof for these cases only when no other use remains.
+        if any(t.name != use.name or t.args[0] != test or test in t.args[1:]
+               for goal in (left, right) for t in terms(goal) if test in t.args):
+            continue
+
+        def sides(value):
+            return (replace(goal, test, value) for goal in (left, right))
+
+        search.text.count(left)
+        search.text.count(right)
+        goal = search.goal(*sides(var("test")), test="S.Value")
+        yes = search.decided_case(*sides(TRUE))
+        no = search.decided_case(*sides(off))
+        fail = search.decided_case(*sides(FAULT))
+        body = ("  match test:\n"
+                f"    case S.Good{{S.Bit{{True{{}}}}}}: {yes}\n"
+                f"    case S.Good{{S.Bit{{False{{}}}}}}: {no}\n"
+                f"    case S.Fault{{}}: {fail}\n")
+        for key, types in ATOMS.items():
+            if key != "Bit":
+                body += f"    case S.Good{{S.{key}{{{','.join('_' for _ in types)}}}}}: {fail}\n"
+        values, facts = search.scope((left, right), body)
+        name = search.helper([*search.binders(values, facts), "+test: S.Value"], goal, body)
+        return call(name, *values, *(n for n, _ in facts), search.text.show(test))
+    return None
 
 
 def guarded(term):

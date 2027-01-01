@@ -1829,7 +1829,13 @@ def compiler_runtime(name, folder):
         walk_set.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
     else:
-        if name in ("check_binding_at", "check_interval_at"):
+        if name == "check_list_at":
+            import list_cached
+            list_cached.check(folder)
+        elif name == "check_find_member":
+            import member_lookup
+            member_lookup.check(folder)
+        elif name in ("check_binding_at", "check_interval_at"):
             import counting_rows
             counting_rows.check(folder)
         elif name == "check_has_format_hooks":
@@ -1877,6 +1883,9 @@ def compiler_runtime(name, folder):
         elif name == "life_par_vis_mark":
             import page_marks
             page_marks.check(folder)
+        elif name == "check_logical_capture":
+            import logical_capture
+            logical_capture.check(folder)
         elif name == "lin_fresh_remove":
             import fresh_remove
             fresh_remove.check(folder)

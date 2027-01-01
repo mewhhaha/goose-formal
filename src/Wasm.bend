@@ -2832,6 +2832,9 @@ def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
   match right left:
     case Small{b} Small{a}:
       compare32(op, a, b)
+    # A conditional can leave the constants 0 or 1 on either side.
+    case Flag{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), Bool.pick(Nat, b, 1n, 0n))
     case Flag{_} AllOnes32{}:
       compare_missing(op)
     # i32.const 0 and 1 use Flag even when compared to a byte.
@@ -4495,6 +4498,9 @@ def result(stack: Stack) -> S.Value:
       S.Good{S.Pair{S.Word{shifted_value(x,n)},S.Bit{b}}}
     case Push{Long{b}, Push{Long{a}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{a},S.Word{b}}}
+    # A missing lookup leaves its negative sentinel below the ordinal.
+    case Push{Long{b}, Push{Limit{negative,bits}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Limit{negative,bits},S.Word{b}}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:
       product(view, Long{i})
     case Push{Limit{negative, bits}, EmptyStack{}}:

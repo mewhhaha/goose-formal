@@ -133,7 +133,7 @@ def cases(book, size):
     print("Checked", len(entries), "counted walks including failed final reads and exhausted cycles")
 
 
-def budgets(folder, receipt):
+def budgets(folder, receipt, examples):
     book = (folder / "Proof.bendtt").read_text()
     data = json.loads((folder / "capture.json").read_bytes())
     entry, = data["functions"]
@@ -144,7 +144,7 @@ def budgets(folder, receipt):
                             limits=capture.query_loops([function]))
 
     audit(entry)
-    cases(ClosedBook(book), receipt["signature"]["built"]["bytes"])
+    examples(ClosedBook(book))
     # A well-formed alternate limit must fail the saved execution statement.
     for limit in (["literal", 10], ["sum", ["literal", 1], entry["loops"][0]["limit"]]):
         try:
@@ -162,5 +162,5 @@ def check(folder):
     controls(folder)
     size, name = (25, "TypeBinding") if receipt["function"] == "check_binding_at" else (41, "CheckInterval")
     result_scope(folder, receipt, size, name)
-    budgets(folder, receipt)
+    budgets(folder, receipt, lambda book: cases(book, receipt["signature"]["built"]["bytes"]))
     reject_wasm(folder, receipt, changes(receipt["signature"]["built"]["bytes"]), "BACKEND.runs")

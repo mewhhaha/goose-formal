@@ -152,6 +152,7 @@ def reject_body_uses(folder, count):
         pending.extend((node["first"], node["left"], node["right"], node["third"], node["next"]))
     assert len(edits) == count
     reject_ir(ir, root, edits, general=original.evidence.get("general", False), known=dict(original.order))
+    return ir, root, original, [ir["nodes"][i] for i in sorted(seen)]
 
 
 def callee_prefix(text):

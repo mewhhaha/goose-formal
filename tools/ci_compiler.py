@@ -33,13 +33,15 @@ SHARDS, EXAMPLES = (3, 2) if os.environ.get("CI_JOBS") == "few" else (12, 1)
 # kernel busy on multi-megabyte scripts. Unknown names take the base cost.
 VERY_SLOW = {
     "lin_clear_empties", "lin_release_scope_claims", "check_logical_apply",
+    "check_find_member",
     "cc_array_value_ref", "cc_frame_size", "cc_relative_tail_struct", "cc_root_component_size",
     "ci_emit_type_decls", "cg_bundled_host_param", "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
     "validation_c_nested_ref",
     "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
     "lex_float_integer", "token_column", "cc_export_c_type", "cc_param",
     "source_spmd_find_file",
-    "life_class_slot", "life_summary_reserve", "life_target_activation",
+    "life_class_slot", "life_summary_reserve", "life_target_activation", "check_list_at",
+    "check_logical_capture",
 }
 SLOW = {
     "cc_emit_simple_while_leaf", "check_name_literal", "check_nonnegative_set", "check_push_function", "coro_path_pop",

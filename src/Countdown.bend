@@ -366,6 +366,20 @@ def narrow(+n: Nat, high: {Z.high(31n,n) == True{} : Bool}) -> {Z.compare(L.exte
 def least() -> {Z.compare(Z.weight(63n),0n) == LT{} : Cmp}:
   negative(Z.weight(63n),E.min_sign(63n))
 
+# A scalar cursor is truncated before its first signed comparison.
+# Transport its sign separately to keep the large magnitude symbolic.
+def low_minimum(+k: Nat) ->
+  {L.low(1n+k,Z.weight(k)) == Z.weight(k) : Nat}:
+  L.recover(1n+k,Z.weight(k),E.min_fit(k))
+
+def negative_input(+n: Nat, +word: Nat, same: {word == n : Nat},
+                   below: {Z.compare(n,0n) == LT{} : Cmp}) ->
+  {Z.compare(word,0n) == LT{} : Cmp}:
+  %Equal.sym(Nat,word,n,same) : {Z.compare(_,0n) == LT{} : Cmp}
+  below
+
+def least_input() -> {Z.compare(L.low(64n,Z.weight(63n)),0n) == LT{} : Cmp}:
+  negative_input(Z.weight(63n),L.low(64n,Z.weight(63n)),low_minimum(63n),least())
 def least32() -> {Z.compare(L.extend(31n,32n,Z.weight(31n)),0n) == LT{} : Cmp}:
   narrow(Z.weight(31n),E.min_sign(31n))
 
