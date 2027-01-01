@@ -25,9 +25,11 @@ GROUPS = {
     "regression-arithmetic": (check.arithmetic_checks,),
     "regression-library": (check.library_checks, check.wasm_functions),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
-                            check.compiler_reads, check.growth, check.interner, check.moved_loads),
+                            check.growth, check.moved_loads, check.compiler_reads, check.interner),
     "regression-rows": (check.row_push,),
 }
+# Each of these runs one thing after the other, so they can share the processors.
+SHORT = (check.growth, check.moved_loads, check.compiler_reads, check.interner)
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")
 
@@ -147,9 +149,12 @@ def run(shard, saved=None):
     with tempfile.TemporaryDirectory(prefix=f"{shard}-") as directory:
         work = Path(directory)
         if shard in GROUPS:
+            short = [fn for fn in GROUPS[shard] if fn in SHORT]
             for fn in GROUPS[shard]:
-                fn(work)
-                result["work"].append(fn.__name__)
+                if fn not in short:
+                    fn(work)
+            check.overlapping(work, [(fn, work) for fn in short])
+            result["work"] = [fn.__name__ for fn in GROUPS[shard]]
         else:
             retained = saved["roots"] if saved else set()
             pending = [name for name in expected["roots"] if name not in retained]
