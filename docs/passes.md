@@ -450,11 +450,10 @@ unrelated iteration index.
 every length, including zero. For repeated checks the first failure
 still stops evaluation. If the check succeeds and its truth is stable,
 removing the second check preserves both normal and stopped outcomes
-of arbitrary intervening effects. The 23 observed store counts span
-zero through 22. The proof assumes a well-typed IR, ordinary sequential
+of arbitrary intervening effects. The proof assumes a well-typed IR, ordinary sequential
 evaluation, a real check at the first access, stable reads and no hidden
 mutation. In particular, it does not discharge alias or header separation
-for the 32 cases across writes. The traversal and projection into these
+across writes. No access in the compiler rests on that any more. The traversal and projection into these
 models remain trusted. No body replay or whole-pass claim follows.
 
 ## Array loads moved out of loops
