@@ -38,10 +38,11 @@ VERY_SLOW = {
     "ci_emit_type_decls", "cg_bundled_host_param", "cg_resolver_body", "cg_sp_dropnode", "life_holds_walk", "life_set_live", "node_extra_index",
     "validation_c_nested_ref",
     "cg_mark_regions", "cg_sp_load64", "check_effect_remove", "life_mod_map_get", "life_walk_set_has",
-    "lex_float_integer", "token_column", "cc_export_c_type", "cc_param",
+    "lex_float_integer", "token_column", "cc_export_c_type", "cc_param", "parse_deprecated",
     "source_spmd_find_file",
     "life_class_slot", "life_summary_reserve", "life_target_activation", "check_list_at",
     "check_logical_capture",
+    "parse_defer_body",
 }
 SLOW = {
     "cc_emit_simple_while_leaf", "check_name_literal", "check_nonnegative_set", "check_push_function", "coro_path_pop",

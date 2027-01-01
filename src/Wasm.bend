@@ -3012,6 +3012,13 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
         case _: Trap{}
+    # A power stored in a deferred node is one complete 64-bit column.
+    case Store64{} Push{Power{+k},Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Editing{sp,fields}:
+          Bool.pick(Flow,Nat.is_lt(k,64n),slice_store(cols,at,8n,Long{Z.weight(k)},i,sp,fields,ls,s),Trap{})
+        case _: Trap{}
+
     case Store64{} Push{Limit{negative,k},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
         case Editing{sp,fields}: slice_store(cols,at,8n,Limit{negative,k},i,sp,fields,ls,s)

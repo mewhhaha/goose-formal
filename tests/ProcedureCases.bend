@@ -314,6 +314,21 @@ def cells_first_honest() -> {cells(set_row(8n,0n),opened(13n,W.Arrived{})) == ta
 def cells_second_honest() -> {cells(set_row(12n,0n),opened(13n,W.Arrived{})) == tables(7n,42n,9n) : S.Value}:
   {==}
 
+# Power64 is a full i64 constant, as in the flag on a deferred block.
+# Store through the second table and preserve the first one.
+def row_power(at: Nat, k: Nat) -> S.Value:
+  cells(steps(row_at(12n,at),alone([W.Power64{k},W.Store64{}])),opened(13n,W.Arrived{}))
+
+def cells_power_honest() -> {row_power(0n,7n) == tables(7n,42n,128n) : S.Value}:
+  {==}
+
+def cells_power_range_refused() -> {row_power(1n,7n) == S.Fault{} : S.Value}:
+  {==}
+
+# Even a malformed internal exponent must not write a 65th bit.
+def cells_power_size_refused() -> {row_power(0n,64n) == S.Fault{} : S.Value}:
+  {==}
+
 # There is only one row, and nothing in this body compares the index.
 def cells_range_refused() -> {cells(set_row(8n,1n),opened(13n,W.Arrived{})) == S.Fault{} : S.Value}:
   {==}

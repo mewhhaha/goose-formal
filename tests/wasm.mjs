@@ -27,6 +27,7 @@ import { listRehash, listRebuilds } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
 import { skipBody } from "./skip_body.mjs";
 import { tokenColumn } from "./token_column.mjs";
+import { deprecated } from "./deprecated.mjs";
 import { formatHooks } from "./format_hooks.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
@@ -1922,6 +1923,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   countingRow(name, call, instance.exports, wasm);
 } else if (name === "lex_skip_body") {
   skipBody(call, instance.exports.memory);
+} else if (name === "parse_deprecated") {
+  deprecated(call, instance.exports.memory);
 } else if (name === "token_column") {
   tokenColumn(call, instance.exports.memory);
 } else if (name === "check_has_format_hooks") {

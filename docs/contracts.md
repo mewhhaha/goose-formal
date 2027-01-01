@@ -3604,12 +3604,45 @@ only for a match. With a half-angle pending it compares the requested
 kind with 40, the kind of `>`. A mismatch leaves every field unchanged,
 even at the largest signed position.
 
+[`parse_defer_body`](../examples/loops/parse_defer_body.json) scans
+the program's tokens from the cursor to its exclusive end. The condition
+bounds both token tables separately. It checks signed depth changes
+for opening braces, lazy bodies and closing braces, and follows the
+refresh on the cursor's own tokens when a closing brace brings the
+depth back to zero. The initial position and namespace token must fit
+the node's signed 32-bit fields.
+
+On a match the parser appends a block, sets the deferred flag at bit 42
+and saves the first position inside the body. It moves the cursor to
+the closing brace before calling `parse_next`. Reaching the end or an
+EOF token first returns `-1` without appending a node.
+[Entry cases](../tests/deferred_body.py) check the conditions and
+[Wasm tests](../tests/step_writers.mjs) compare both updated records
+and the returned index.
+
 The optimizer can inline these helpers. The source proofs still check
 their calls. `parse_next` proves the entry condition for `parse_refresh`
 on the cursor it actually passes. `parse_accept` checks both that nested
 call and the call to `parse_next` on a match. The
 [cursor tests](../tests/parse_entries.py) check the guard, the result
 and the entire projected cursor.
+
+### Recognizing a deprecated declaration
+
+[`parse_deprecated`](../examples/loops/parse_deprecated.json) asks
+`parse_word` about the current token. The lookahead skips invalid tokens,
+an optional string literal and a second run of invalid tokens. At the end
+of the range the answer is false. At an identifier it checks the token's
+byte range before comparing it to `inline`, `checkfree`, `trusted` and
+`coro`.
+
+The four comparisons share a helper. Each copy of its loop in the
+compiled caller counts from the byte length of its own literal and
+allows one final test. The loop limit tests cover mixed lengths and
+reject a limit attached to a different loop shape. The
+[entry tests](../tests/deprecated.py) exercise the guarded calls and
+the [runtime tests](../tests/deprecated.mjs) compare the answer and
+memory with a separate token scan.
 
 ### Reading a source path
 

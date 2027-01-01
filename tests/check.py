@@ -1800,6 +1800,10 @@ def compiler_runtime(name, folder):
         import skip_body
         skip_body.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
+    elif name == "parse_deprecated":
+        import deprecated
+        deprecated.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "token_column":
         import token_column
         token_column.check(folder)
@@ -1903,6 +1907,9 @@ def compiler_runtime(name, folder):
         elif name == "life_tf_holds":
             import held_types
             held_types.check_flags(folder)
+        elif name == "parse_defer_body":
+            import deferred_body
+            deferred_body.check(folder)
         elif name == "parse_rewind":
             import rewind
             rewind.check(folder)
