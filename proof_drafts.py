@@ -8,6 +8,7 @@ Bend checks every lemma. A wrong proposal proves nothing.
 """
 
 import re
+from dataclasses import dataclass
 
 import proof_paths
 import proof_search
@@ -233,6 +234,81 @@ import ./Drafts.bend as D
 """
 
 
+@dataclass(frozen=True)
+class Stage:
+    """The live locals, current draft and earlier bindings after one statement."""
+    locals: list
+    layout: Term
+    frame: tuple
+    columns: list
+    parameters: list
+    scope: Term
+    flow: Term
+    rows: int
+    fixed: list
+    scalar: int | None
+
+    def shadowed(self):
+        return [(f"u{i}", "S.Value") for i in range(self.rows - 1)]
+
+
+def local_segments(code, steps):
+    """Match the copy, scalar bindings and subsequent record assignments.
+
+    Look through inlined blocks within a stored expression. Only a
+    conditional update as a whole ends at the outer block.
+    """
+    parts, start = [], 0
+    record = steps[0][0]
+    for slot, value in steps:
+        if value.name == G + "Share":
+            (value,) = value.args
+        for i in range(start, len(code)):
+            head, args = code[i]
+            op = args[0][0] if head == "W.Step" else None
+            if slot != record:
+                end = op == "W.Set"
+            elif value.name == G + "If":
+                end = head in ("W.Block", "W.IfVoid", "W.IfElse")
+            else:
+                end = op in STORES
+            if end:
+                parts.append(code[start:i + 1])
+                start = i + 1
+                break
+        else:
+            raise Unsupported("a local binding does not end at a statement boundary")
+    return [*parts, code[start:]]
+
+
+def scalar_value(value, key):
+    """The source value of a scalar saved beside the draft."""
+    x = name(f"b{key}")
+    if value == W + "Flag":
+        return "Bool", Term(S + "Good", (Term(S + "Bit", (x,)),))
+    if value == W + "Offset":
+        low = Term("Bits_3a_low", (Term("#", (32,)), x))
+        return "Nat", Term(S + "Good", (Term(S + "Word", (low,)),))
+    raise Unsupported("unsupported local beside a draft")
+
+
+def sign_mask(node):
+    """Match the 32-bit sign mask whose bits are tested in a draft."""
+    word, top = Term("#", (32,)), Term("#", (31,))
+    found = {}
+    for leaf in ends_of(node):
+        for part in subterms(leaf):
+            if part.name != "Bits_3a_low" or part.args[0] != word:
+                continue
+            shift = part.args[1]
+            if shift.name != "Semantics_3a_signed__shift" or shift.args[1] != top:
+                continue
+            wide = shift.args[0]
+            if wide.name == "Bits_3a_extend" and wide.args[:2] == (top, word):
+                found[part] = wide.args[2]
+    return next(iter(found.items())) if len(found) == 1 else None
+
+
 def proof(book, capture, target, names, kinds):
     """Names are the parameters of Target.execution, with the modulus last."""
     d = Drafts(book, capture, target, names, kinds)
@@ -248,9 +324,13 @@ def proof(book, capture, target, names, kinds):
         steps.append((tree.args[0], tree.args[1]))
         tree = tree.args[2]
     slot = steps[0][0]
-    if any(s != slot for s, _ in steps) or len(d.parts) != len(steps) + 2:
-        raise Unsupported("statements and code of a drafted function do not line up")
-    d.parts[-2:] = [d.parts[-2] + d.parts[-1]]
+    if any(s != slot for s, _ in steps):
+        d.parts = local_segments([item for part in d.parts for item in part], steps)
+        book.opaque.add("Semantics_3a_signed__shift")
+    else:
+        if len(d.parts) != len(steps) + 2:
+            raise Unsupported("statements and code of a drafted function do not line up")
+        d.parts[-2:] = [d.parts[-2] + d.parts[-1]]
     out = [IMPORTS]
     count = len(steps)
     tail = "tail", None, ""
@@ -261,7 +341,7 @@ def proof(book, capture, target, names, kinds):
         out.append(f"def part{k}(+tail: W.Code) -> W.Code:\n  {show(sequence(d.parts[k], tail))}")
         out.append(f"def rest{k}() -> W.Code:\n  part{k}(rest{k + 1}())")
         out.append(f"def value{k}() -> G.Expr:\n  {steps[k][1].pretty()}")
-        out.append(f"def tree{k}() -> G.Expr:\n  G.Let{{{slot.pretty()}, value{k}(), tree{k + 1}()}}")
+        out.append(f"def tree{k}() -> G.Expr:\n  G.Let{{{steps[k][0].pretty()}, value{k}(), tree{k + 1}()}}")
     body = "W.Block", [("body", None, ""), ("outside", [], "(")], "{"
     out.append(f"def start(+body: W.Code) -> W.Code:\n  {show(sequence(d.before, body))}")
     budget = d.budget.pretty()
@@ -284,6 +364,7 @@ def proof(book, capture, target, names, kinds):
     flows, scopes = [], []
     flow, scope = opened, env
     shapes = []
+    bindings, values, rows = {}, {}, 0
     for k in range(count):
         result = d.leaves(run(d.parts[k], flow))
         value = execute(steps[k][1], scope)
@@ -294,14 +375,33 @@ def proof(book, capture, target, names, kinds):
         params = [
             (f"h{f[1]}", kind([way[3][i][2] for way in ways])) for i, f in enumerate(fields)
         ]
+        # Each read-only scalar retains a typed local. Its value stays
+        # fixed while the following assignments change the draft.
+        new = None
+        if steps[k][0] != slot:
+            # local_segments ends a scalar definition at W.Set.
+            store = d.term(d.parts[k][-1][1][0])
+            (number,) = store.args
+            (new,) = number.args
+            current = steps[k][0]
+            if new in bindings or current in values:
+                raise Unsupported("a scalar binding is reused beside a draft")
+            variants = {dict(way[0])[new].name for way in ways}
+            if len(variants) != 1:
+                raise Unsupported("different local types on the arms of a scalar binding")
+            ctor = variants.pop()
+            scalar_type, values[current] = scalar_value(ctor, new)
+            bindings[new] = (ctor, scalar_type)
         locals_ = []
         for i, (key, v) in enumerate(temporaries):
+            if key in bindings:
+                locals_.append((key, Term(bindings[key][0], (name(f"b{key}"),))))
+                continue
             # A local that every arm leaves alike needs no parameter.
             constant = all(way[0][i : i + 1] == [(key, v)] for way in ways) and all(
                 t.name[1:] in names for t in subterms(v) if t.name.startswith("$")
             )
             locals_.append((key, v if constant else name(f"t{key}")))
-        shapes.append((locals_, layout, frame, fields, params))
         flow = Term(W + "Run", (
             chain([lambda e, i=i, v=v: Term(W + "SetAt", (Term("#", (i,)), v, e)) for i, v in locals_], Term(W + "BaseLocals")),
             empty,
@@ -311,67 +411,114 @@ def proof(book, capture, target, names, kinds):
         ))
         row = chain([lambda e, f=f, p=p: Term(S + "Field", (Term("#", (f[1],)), atom(name(p[0]), p[1]), e)) for f, p in sorted(zip(fields, params), key=lambda x: x[0][1])], Term(S + "EmptyRecord"))
         row = Term(S + "Good", (row,))
-        # Earlier records stay in the environment, but no name finds them.
-        scope = Term(G + "Bind", (slot, row, chain([lambda e, i=i: Term(G + "Bind", (slot, name(f"u{i}"), e)) for i in reversed(range(k))], env)))
+        # Only shadowed records are arbitrary. All the intermediate
+        # scalar values and the latest record are still observable.
+        if new is None:
+            rows += 1
+        scope, index = env, 0
+        for bound, _ in steps[:k + 1]:
+            if bound == slot:
+                argument = row if index == rows - 1 else name(f"u{index}")
+                index += 1
+            else:
+                argument = values[bound]
+            scope = Term(G + "Bind", (bound, argument, scope))
         extra = [(f"t{key}", "W.Slot") for key, v in locals_ if v == name(f"t{key}")]
-        ps = [*((n, TYPES[t]) for n, t in params), *extra]
+        cells = [(n, TYPES[t]) for n, t in params]
+        fixed = [(f"b{i}", t) for i, (_, t) in bindings.items() if i != new]
+        if new is None:
+            free = cells + extra
+            answer = f"row{k}({', '.join(n for n, _ in params)})"
+        else:
+            fixed += cells
+            free = [(f"b{new}", bindings[new][1]), *extra]
+            answer = values[steps[k][0]].pretty()
+        ps = fixed + free
         P = ", ".join(f"+{n}: {t}" for n, t in ps)
         out.append(f"def row{k}({', '.join(f'+{n}: {TYPES[t]}' for n, t in params)}) -> S.Value:\n  {row.pretty()}")
         out.append(f"def at{k}({d.binders}, {P}) -> W.Flow:\n  {flow.pretty()}")
-        quantified = " -> ".join(f"@+{n}:{t}" for n, t in ps)
+        quantified = " -> ".join(f"@+{n}:{t}" for n, t in free)
         A = ", ".join(n for n, _ in ps)
+        bound = "".join(f", +{n}: {t}" for n, t in fixed)
         out.append(
-            f"def Claim{k}(+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}) -> Type:\n  {quantified} -> "
-            f"{{D.finish(outside(),W.draft_run(tail,at{k}({d.args}, {A}),m,{budget}),m,{budget}) == next(row{k}({', '.join(n for n, _ in params)})) : S.Value}}"
+            f"def Claim{k}(+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{bound}) -> Type:\n  {quantified} -> "
+            f"{{D.finish(outside(),W.draft_run(tail,at{k}({d.args}, {A}),m,{budget}),m,{budget}) == next({answer}) : S.Value}}"
         )
-        shapes[-1] += (ps, scope, flow)
+        shapes.append(Stage(locals_, layout, frame, params, ps, scope, flow, rows, fixed, new))
 
-    def reach(k, leaf):
+    def reach(k, leaf, all_args=False):
         """Arguments of the next claim at the end of one arm."""
         temporaries, layout, frame, fields = d.state(leaf)
-        locals_, layout0, frame0, fields0, params, ps, _, _ = shapes[k]
-        if [a for a, _ in temporaries] != [a for a, _ in locals_] or (layout, frame) != (layout0, frame0):
+        stage = shapes[k]
+        if [a for a, _ in temporaries] != [a for a, _ in stage.locals] or (layout, frame) != (stage.layout, stage.frame):
             raise Unsupported("arms of a drafted statement end in different shapes")
-        values = [held(f[2], t).pretty() for f, (_, t) in zip(fields, params)]
-        values += [v.pretty() for (key, v), (_, w) in zip(temporaries, locals_) if w == name(f"t{key}")]
+        values = [n for n, _ in stage.fixed] if all_args else []
+        if stage.scalar is not None:
+            values.append(dict(temporaries)[stage.scalar].args[0].pretty())
+        else:
+            values.extend(held(f[2], t).pretty() for f, (_, t) in zip(fields, stage.columns))
+        values += [v.pretty() for (key, v), (_, w) in zip(temporaries, stage.locals) if w == name(f"t{key}")]
         return ", ".join(values)
 
     def picture(k, node, mapping):
         if type(node) is tuple:
             test, yes, no = node
             return f"S.choose(S.bit({mapping(test).pretty()}), {picture(k, yes, mapping)}, {picture(k, no, mapping)})"
-        return f"D.finish(outside(),W.draft_run(tail,at{k}({d.args}, {reach(k, node)}),m,{budget}),m,{budget})"
+        return f"D.finish(outside(),W.draft_run(tail,at{k}({d.args}, {reach(k, node, True)}),m,{budget}),m,{budget})"
 
     m = "S.Modulo{m}"
     for k in range(count):
         node, value = flows[k], scopes[k]
         previous = shapes[k - 1] if k else None
-        ps = [(f"u{i}", "S.Value") for i in range(k - 1)] + (previous[5] if k else [])
+        ps = previous.shadowed() + previous.parameters if k else []
         P = "".join(f", +{n}: {t}" for n, t in ps)
         A = "".join(f", {n}" for n, _ in ps)
+        carry = "".join(f", {n}" for n, _ in shapes[k].fixed)
         known = {**kinds, **dict(ps)}
-        pivots = pivots_of(node, known)
+        pivots = pivots_of(node, known, by_depth=bool(bindings))
 
         abstracted = abstraction(pivots)
-        scope = shapes[k - 1][6].pretty() if k else env.pretty()
-        opened_ = f"at{k - 1}({d.args}, {', '.join(n for n, _ in previous[5])})" if k else opened.pretty()
-        goal = f"S.chain(G.execute(value{k}(), {scope}, {m}), next)"
+        scope = previous.scope.pretty() if k else env.pretty()
+        opened_ = f"at{k - 1}({d.args}, {', '.join(n for n, _ in previous.parameters)})" if k else opened.pretty()
+        combine = "S.chain" if steps[k][0] == slot else "S.bind"
+        goal = f"{combine}(G.execute(value{k}(), {scope}, {m}), next)"
         C = "".join(f"+{v}: {t}, " for v, _, t in pivots)
         # A flag that decides a branch is also fixed inside the arms.
         node_ = over(node, abstracted)
         out.append(
-            f"def arms{k}({C}+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{P}, next_: Claim{k}(tail, next, {d.args})) ->\n"
-            f"  {{{picture(k, node_, lambda t: t)} == S.chain({abstracted(value).pretty()}, next) : S.Value}}:\n" + split(book, node_, pivots, "  ", lambda leaf: f"next_({reach(k, leaf)})")
+            f"def arms{k}({C}+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{P}, next_: Claim{k}(tail, next, {d.args}{carry})) ->\n"
+            f"  {{{picture(k, node_, lambda t: t)} == {combine}({abstracted(value).pretty()}, next) : S.Value}}:\n" + split(book, node_, pivots, "  ", lambda leaf: f"next_({reach(k, leaf)})")
         )
         run_ = f"D.finish(outside(),W.draft_run(part{k}(tail),{opened_},m,{budget}),m,{budget})"
         call = "".join(f"{old.pretty()}, " for _, old, _ in pivots)
-        rest = f"arms{k}({call}tail, next, {d.args}{A}, next_)"
+        # Compare the Wasm shift with its expansion once. Otherwise each
+        # bit test in this statement computes the whole signed shift.
+        step, actual = "arms", ""
+        if mask := sign_mask(node_):
+            shift, operand = mask
+
+            def using(x):
+                changed = over(node_, lambda t: replaced(t, shift, name(x)))
+                return picture(k, changed, lambda t: t)
+
+            right = f"{combine}({abstracted(value).pretty()}, next)"
+            flags = "".join(f"{n}, " for n, _, _ in pivots)
+            out.append(
+                f"def masked{k}({C}+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{P}, "
+                f"+mask: Nat, shifted: {{{shift.pretty()} == mask : Nat}}, next_: Claim{k}(tail, next, {d.args}{carry})) ->\n"
+                f"  {{{using('mask')} == {right} : S.Value}}:\n"
+                f"  %shifted : {{{using('_')} == {right} : S.Value}}\n"
+                f"  arms{k}({flags}tail, next, {d.args}{A}, next_)"
+            )
+            step = "masked"
+            actual = f"W.shift_signed32({operand.pretty()},B.low(32n,31n)), {{==}}, "
+        rest = f"{step}{k}({call}tail, next, {d.args}{A}, {actual}next_)"
         # A store has no branch, and the branches in front of it are
         # already spread over the code behind them. Only a block or an if
         # at the very end hands its open flow to that code.
         *front, last = d.parts[k]
         if last[0] != "W.Step":
-            reached = d.leaves(run(front, shapes[k - 1][7] if k else opened))
+            reached = d.leaves(run(front, previous.flow if k else opened))
             if type(reached) is tuple:
                 raise Unsupported("open branches in front of a branch")
             flow_ = f"W.draft_run({show(sequence([last], END))},{reached.pretty()},m,{budget})"
@@ -380,11 +527,11 @@ def proof(book, capture, target, names, kinds):
                 f"    D.spread(tail,outside(),{flow_},m,{budget}),\n    {rest})"
             )
         out.append(
-            f"def step{k}(+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{P}, next_: Claim{k}(tail, next, {d.args})) ->\n"
+            f"def step{k}(+tail: W.Code, -next: @+v:S.Value -> S.Value, {d.binders}{P}, next_: Claim{k}(tail, next, {d.args}{carry})) ->\n"
             f"  {{{run_} == {goal} : S.Value}}:\n  {rest}"
         )
     # The record is delivered as it stands. Every held field reads back.
-    params, flow = shapes[-1][4], shapes[-1][7]
+    params, flow = shapes[-1].columns, shapes[-1].flow
     final = book.quote(book.invoke("Wasm_3a_observe__draft", (book.unquote(finish(d, run, flow, count)),)))
     seen = [p for p, t in params if t == "held"]
     text = final.pretty()
@@ -399,10 +546,11 @@ def proof(book, capture, target, names, kinds):
     P = ", ".join(f"+{n}: {TYPES[t]}" for n, t in params)
     out.append(f"def delivered({P}) ->\n  {{{final.pretty()} == {goal} : S.Value}}:\n" + "\n".join([*lines, "  {==}"]))
     for k in range(count, 0, -1):
-        qs = [(f"u{i}", "S.Value") for i in range(k - 1)] + shapes[k - 1][5]
+        previous = shapes[k - 1]
+        qs = previous.shadowed() + previous.parameters
         P = "".join(f", +{n}: {t}" for n, t in qs)
-        scope = shapes[k - 1][6].pretty()
-        A = ", ".join(n for n, _ in shapes[k - 1][5])
+        scope = previous.scope.pretty()
+        A = ", ".join(n for n, _ in previous.parameters)
         head = (
             f"def from{k}({d.binders}{P}) ->\n  {{D.finish(outside(),W.draft_run(rest{k}(),at{k - 1}({d.args}, {A}),m,{budget}),m,{budget}) == "
             f"G.execute(tree{k}(), {scope}, {m}) : S.Value}}:\n  "
@@ -428,9 +576,13 @@ def proof(book, capture, target, names, kinds):
         f"def source({d.binders}) ->\n  {{G.eval(C.tree(),{inputs},{m}) == {value} : S.Value}}:\n"
         f"  D.prepared(C.tree(),{inputs},m,{'G.Block{' * blocks}tree0(){'}' * blocks},{{==}})"
     )
+    same = "{==}"
+    if bindings:
+        out.append(f"def same_code() -> {{ {start} == Target.code() : W.Code }}:\n  {{==}}")
+        same = "same_code()"
     out.append(
         f"def Target.execution({', '.join(names)}):\n" + "".join(f"  +{n} = {n}\n" for n in names)
-        + f"  D.joined(Target.code(),{start},{ls},m,\n    {run_},\n    {value},\n    G.eval(C.tree(),{inputs},{m}),{{==}},\n"
+        + f"  D.joined(Target.code(),{start},{ls},m,\n    {run_},\n    {value},\n    G.eval(C.tree(),{inputs},{m}),{same},\n"
         f"    Equal.trans(S.Value,W.run_drafted({start},{ls},m),W.observe_draft(W.draft_run({start},{ready},m,{budget})),\n      {run_},\n"
         f"      D.opened({start},{ls},m,{budget},{begun},{{==}},{{==}}),entry(rest0(),{d.args})),\n"
         f"    steps({d.args}),source({d.args}))"
@@ -447,7 +599,7 @@ def over(node, change):
     return (change(node[0]), over(node[1], change), over(node[2], change)) if type(node) is tuple else change(node)
 
 
-def pivots_of(node, known):
+def pivots_of(node, known, *, by_depth=False):
     """Name every comparison and flag that decides a branch."""
     found = []
     if type(node) is not tuple:
@@ -461,8 +613,14 @@ def pivots_of(node, known):
             x = seen.pop()
             flag = x.name == "Semantics_3a_safe" or x.name.startswith("$") and known[x.name[1:]] == "Bool"
             if x.name in COMPARED or flag:
-                if all(p[1] != x for p in found):
+                previous = next((p for p in found if p[1] == x), None)
+                if previous is None:
                     found.append((f"c{len(found)}", x, "Bool" if flag else "Cmp"))
+                elif by_depth:
+                    # A short arm can reach the same comparison before
+                    # the long arm. Bend matches binders in order.
+                    found.remove(previous)
+                    found.append(previous)
             elif x.name != "#":
                 seen += x.args
     return found
@@ -685,14 +843,13 @@ def finish(d, run, flow, count):
 
 def follow(d, shapes, k, count, scope, m, args):
     """Apply the lemma of statement k in front of all later ones."""
-    ps = shapes[k][5]
-    slot = shapes[k][6].args[0].pretty()
-    names = [n for n, _ in ps]
-    earlier = [f"u{i}" for i in range(k - 1)]
-    if k:
-        earlier.append(f"row{k - 1}({', '.join(n for n, _ in shapes[k - 1][4])})")
-    fresh = [f"x{i}" for i in range(len(names))]
-    inner = f"from{k + 1}({', '.join([d.args, *earlier, *fresh])})"
+    stage = shapes[k]
+    slot = stage.scope.args[0].pretty()
+    earlier = [n for n, _ in shapes[k - 1].shadowed()] if k else []
+    if k and stage.scalar is None:
+        earlier.append(f"row{k - 1}({', '.join(n for n, _ in shapes[k - 1].columns)})")
+    fresh = [f"x{i}" for i in range(len(stage.parameters) - len(stage.fixed))]
+    inner = f"from{k + 1}({', '.join([d.args, *earlier, *(n for n, _ in stage.fixed), *fresh])})"
     return (
         f"step{k}(rest{k + 1}(), v => G.execute(tree{k + 1}(), G.Bind{{{slot}, v, {scope}}}, {m}), {d.args}{args},\n    "
         + " => ".join([*fresh, inner]) + ")"
@@ -706,4 +863,16 @@ def propose(bend, run, source, modules, capture, contracts, total):
     names = [*kinds, *capture.record_pointers, *capture.table_pointers, "dest", "m"]
     kinds.update((n, "Nat") for n in names if n not in kinds)
     target = modules.get("Target.bend")
-    return proof_paths.bounded(lambda: (total and totality(book, capture, contracts and contracts.scope["entry"]["requires"]), target and proof(book, capture, target, names, kinds)))
+
+    def propose_both():
+        script = None
+        if total and contracts and contracts.calls:
+            # Scalar bindings and the record are still visible at each
+            # call. Compare the instrumented tree on those same paths.
+            book.opaque.add("Semantics_3a_signed__shift")
+            script, _ = proof_paths.proof(book, capture, contracts, None, None, staged_draft=True)
+        elif total:
+            script = totality(book, capture, contracts and contracts.scope["entry"]["requires"])
+        return script, target and proof(book, capture, target, names, kinds)
+
+    return proof_paths.bounded(propose_both)

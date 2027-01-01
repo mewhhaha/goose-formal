@@ -27,6 +27,24 @@ class TermRewrites(unittest.TestCase):
         ordinary = Search(Book(""), params, "calls")
         self.assertEqual(ordinary.specialize(guard, flag, decision), replace(guard, flag, decision))
 
+    def test_draft_sign_mask_is_a_single_word_shift(self):
+        from proof_drafts import sign_mask
+
+        def shifted(value, width=32, bit=31, amount=31):
+            word, top, count = (Term("#", (n,)) for n in (width, bit, amount))
+            wide = Term("Bits_3a_extend", (top, word, value))
+            shift = Term("Semantics_3a_signed__shift", (wide, count))
+            return Term("Bits_3a_low", (word, shift))
+
+        x, y = Term("$x"), Term("$y")
+        mask = shifted(x)
+        uses = Term("Bits_3a_intersect", (mask, x))
+        self.assertEqual(sign_mask((y, uses, mask)), (mask, x))
+        self.assertIsNone(sign_mask((y, uses, shifted(y))))
+        self.assertIsNone(sign_mask(shifted(x, width=64)))
+        self.assertIsNone(sign_mask(shifted(x, bit=30)))
+        self.assertIsNone(sign_mask(shifted(x, amount=30)))
+
     def test_scanning_updated_rows(self):
         from proof_loops import revises_walked_rows
 
@@ -155,6 +173,31 @@ class TermRewrites(unittest.TestCase):
         join = next(d for d in sections.helpers if d.startswith("def from0("))
         self.assertEqual(join.count("from1(m)"), 2)
         self.assertEqual(join.count("from2(m)"), 1)
+
+    def test_nested_byte_scan_keeps_the_inner_limit(self):
+        from types import SimpleNamespace
+        from proof_loops import Rounds, call, started_loop
+
+        show = Rounds({}, "", "").show
+        size = Term("Semantics_3a_count", (Term("$bytes"),))
+        limit = Term(".Succ", (size,))
+        none = Term(".Wasm_3a_NoTrips")
+        inner = Term(".Wasm_3a_Trip", (limit, none, none))
+        outer = Term(".Wasm_3a_Trip", (limit, inner, none))
+        machine = Term("Wasm_3a_looped", (Term("$code"), Term("$input"), Term("$mode"),
+                                         Term("#", (4,)), outer, Term(".Wasm_3a_NoCallee")))
+        lemma = SimpleNamespace(size=size, source_form=False, name="scan")
+        origin = SimpleNamespace(show=show, product=False)
+        proof = call("scan", show(limit), "code")
+        params = {"bytes": "List<&2, Nat>", "code": "W.Code", "input": "W.Locals", "mode": "Nat"}
+        args = (params, machine, (lemma, [Term("$code")]), proof, origin, show)
+        self.assertIsNone(started_loop(*args))
+        step, initial = started_loop(*args, nested=True)
+        self.assertIn("W.Trip{limit, " + show(inner), step)
+        self.assertIn("scan(limit, code)", step)
+        self.assertEqual(initial, call("scan_started", show(limit), *params))
+        lemma.size = Term("#", (4,))
+        self.assertIsNone(started_loop(*args, nested=True))
 
     def test_joined_loop_keeps_initial_length_equalities(self):
         from types import SimpleNamespace

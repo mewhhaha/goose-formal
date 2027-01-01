@@ -1834,7 +1834,7 @@ def eligible(capture, contracts):
     if capture.report is not None:
         return not (contracts and contracts.calls and not contracts.entry)
     if capture.built:
-        return not (contracts and contracts.calls)
+        return not (contracts and contracts.calls) or "local" in capture.built and bool(contracts.entry)
     if writes_record(capture):
         return True
     root = capture.evidence["functions"][0]
@@ -2297,7 +2297,7 @@ def slice_translation(book, params, actual):
     return [*matches.definitions, *matches.helpers, same, theorem], matches.used_guards
 
 
-def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
+def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None, *, staged_draft=False):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
     entry = contracts and contracts.entry
@@ -2328,7 +2328,7 @@ import ./Assume.bend as U
     binders = ", ".join(names + (["allowed"] if entry else []))
     repeat = "".join(f"  +{n} = {n}\n" for n in names)
     pushing = pushes_after_edits(capture)
-    remember = writes_record(capture) or pushing
+    remember = writes_record(capture) or pushing or staged_draft
     if remember:
         # Every store is computed again on each path below it.
         book.sequential = True
@@ -2381,9 +2381,10 @@ import ./Assume.bend as U
     # On a long conditional writer, specializing a mode flag inside the
     # callee's question duplicates the prefix at every subsequent call.
     flags = argument_flags(book.quote(guard)) if staged_updates and requires.count('"after"') >= 32 else {}
+    share_stages = pushing or staged_draft
     inline_test = compares_slice(capture)
     total = Search(book, params, "total", capture.predicate, remember or inline_test, probe=probe,
-                   flag_stores=flag_stores, share_updates=share_updates, share_stages=pushing,
+                   flag_stores=flag_stores, share_updates=share_updates, share_stages=share_stages,
                    question_flags=flags)
     total.text_test = inline_test
     total.compact |= inline_test
@@ -2455,8 +2456,9 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls", remember=remember, probe=probe, flag_stores=flag_stores,
-                       share_updates=share_updates, share_stages=pushing, question_flags=flags)
+        check = Search(book, params, "calls", remember=remember, probe=probe,
+                       flag_stores=flag_stores, share_updates=share_updates, share_stages=share_stages,
+                       question_flags=flags)
         check.shared.update(common)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))

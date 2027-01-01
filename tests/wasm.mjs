@@ -25,6 +25,7 @@ import { daemonSock } from "./daemon_sock.mjs";
 import { readRehash } from "./read_rehash.mjs";
 import { listRehash, listRebuilds } from "./list_rehash.mjs";
 import { countingRow } from "./counting_rows.mjs";
+import { skipBody } from "./skip_body.mjs";
 import { tokenColumn } from "./token_column.mjs";
 import { formatHooks } from "./format_hooks.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
@@ -1919,6 +1920,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   memberLookup(call, programTables);
 } else if (name === "check_binding_at" || name === "check_interval_at") {
   countingRow(name, call, instance.exports, wasm);
+} else if (name === "lex_skip_body") {
+  skipBody(call, instance.exports.memory);
 } else if (name === "token_column") {
   tokenColumn(call, instance.exports.memory);
 } else if (name === "check_has_format_hooks") {

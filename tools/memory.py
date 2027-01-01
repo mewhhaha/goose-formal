@@ -28,6 +28,7 @@ LARGE = {
     "check_find_member": 10,
     "check_has_format_hooks": 9,
     "check_list_at": 9,
+    "lex_skip_body": 9,
     "check_effect_remove": 6,
     "ci_emit_type_decls": 7,
     "operation_reject_if": 10,
