@@ -91,6 +91,71 @@ class Memo(unittest.TestCase):
             self.assertEqual(self.runs, ["bend", "kernel"])
         self.assertEqual(len(list(self.new.iterdir())), 2)
 
+    def test_nightly_checks_once(self):
+        # The workflow puts only the verdicts of the same run into its store.
+        for expected in (["bend", "kernel"], []):
+            self.assertEqual(self.bend(self.folder(), CI_MEMO_REUSE="run").returncode, 0)
+            self.assertEqual(self.runs, expected)
+
+    def fast(self, answer="0, servers.VERDICT, b''"):
+        """Stand in for the client that tools/ci_fast.py puts beside its servers."""
+        self.serial += 1
+        folder = self.root / f"fast{self.serial}"
+        folder.mkdir()
+        (folder / "settings.json").write_text(answer)
+        (folder / "ci_fast.py").write_text(f"""
+import os
+import types
+servers = types.SimpleNamespace(VERDICT=b'ALL PROOFS CHECK\\n')
+def settle(folder, kind, args, cwd, env, output):
+    with open(env["COUNT"], "a") as count:
+        print("fast", file=count)
+    return {answer}
+""")
+        return dict(CI_FAST=str(folder))
+
+    def test_fast_servers_only_confirm(self):
+        fast = self.fast()
+        for expected in (["fast"], []):
+            result = self.bend(self.folder(), **fast)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "ALL PROOFS CHECK\n", ""))
+            self.assertEqual(self.runs, expected)
+        # Neither the official tools nor other servers read these verdicts.
+        for env, expected in (({}, ["bend", "kernel"]), (self.fast("0, servers.VERDICT, b'' or b''"), [])):
+            self.bend(self.folder(), **env)
+            self.assertEqual(self.runs, expected)
+        self.assertEqual(len(list(self.new.iterdir())), 3)
+
+    def test_other_servers_have_other_keys(self):
+        self.bend(self.folder(), **self.fast())
+        self.bend(self.folder(), **self.fast("0, servers.VERDICT, b'' or b''"))
+        self.assertEqual(self.runs, ["fast"])
+
+    def test_official_tools_decide_the_rest(self):
+        for answer in ("None", "1 / 0 if False else open('/missing')", "{}['x']"):
+            fast = self.fast(answer)
+            folder = self.folder(Verify=f"import Base\nwrong {self.serial}\n")
+            result = self.bend(folder, **fast)
+            self.assertEqual((result.returncode, self.runs), (1, ["fast", "bend"]))
+            self.assertEqual(result.stderr, f"Location: --> {folder}/Verify.bend\n")
+        self.assertIn("KeyError", (Path(fast["CI_FAST"]) / "errors.log").read_text())
+
+    def test_official_bend_asks_the_official_kernel(self):
+        # Bend starts the kernel's launcher itself. A fast answer there would
+        # be recorded as the verdict of the official tools.
+        fast = self.fast("(0, servers.VERDICT, b'') if kind == 'bendtt' else None")
+        for args, asked in (((), ["fast"]), (("./Verify.bend", "--verdict"), [])):
+            result = self.bend(self.folder(Verify=f"import Base\n# reject {len(args)}\n"), *args, **fast)
+            self.assertEqual((result.returncode, self.runs), (1, [*asked, "bend", "kernel"]))
+
+    def test_only_the_fast_servers(self):
+        # Gooxedo tries this before it reserves memory for the official tools.
+        fast = self.fast("None") | dict(CI_FAST_ONLY="1")
+        for text, args in (("", ()), ("x = import ./Model.bend as M\n", ()), ("", ("Verify.bend",))):
+            result = self.bend(self.folder(Verify="import Base\n" + text), *args, **fast)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (memo.UNSETTLED, "", ""))
+            self.assertNotIn("bend", self.runs)
+
     def test_changed_tools_miss(self):
         self.bend(self.folder())
         other = self.root / "other"

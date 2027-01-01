@@ -6,7 +6,9 @@ original laws unproved. Unsupported terms and resource limits stop search.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import lru_cache
+from operator import is_
 
 
 class Unsupported(ValueError):
@@ -102,20 +104,42 @@ class Reader:
         return term
 
 
+@lru_cache(maxsize=1 << 13)
+def expression(text):
+    """Read a definition. Most of them are in the book of every function."""
+    return Reader(text).expression()
+
+
 # The name of a term that binds one variable: the variable and the body.
 FUNCTION = "function"
 
 
-@dataclass(frozen=True, slots=True, eq=False)
 class Term:
-    name: str
-    args: tuple = ()
-    # Terms share their arguments. Hashing each occurrence again would
-    # take time exponential in the depth.
-    digest: int = field(init=False, repr=False, compare=False)
+    """A name with its arguments. Nothing may change a term.
 
-    def __post_init__(self):
-        object.__setattr__(self, "digest", hash((self.name, self.args)))
+    Equal terms are usually the same object, so comparing them is quick.
+    """
+
+    __slots__ = ("name", "args", "digest")
+    known = {}
+
+    def __new__(cls, name, args=()):
+        # Terms share their arguments. Hashing each occurrence again would
+        # take time exponential in the depth.
+        digest = hash((name, args))
+        term = cls.known.get(digest)
+        if (term is not None and term.name == name and len(term.args) == len(args)
+                and all(map(is_, term.args, args))):
+            return term
+        term = object.__new__(cls)
+        term.name, term.args, term.digest = name, args, digest
+        if len(cls.known) > 200_000:
+            cls.known.clear()
+        cls.known[digest] = term
+        return term
+
+    def __repr__(self):
+        return f"Term(name={self.name!r}, args={self.args!r})"
 
     def __hash__(self):
         return self.digest
@@ -296,26 +320,27 @@ def rebuilt(term, change=None, stop=None):
     built = {}
 
     def build(term):
-        if term not in built:
+        # Equal parts are nearly always one object, and `term` keeps each alive.
+        new = built.get(id(term))
+        if new is None:
             new = stop(term) if stop else None
             if new is None and term.name == "#":
                 # The literal can match, but its integer payload isn't a term.
                 new = term
             if new is None:
                 # A list keeps the stack of the interpreter itself shallow.
-                args = tuple([build(a) for a in term.args])
-                same = all(a is b for a, b in zip(args, term.args, strict=True))
-                new = term if same else Term(term.name, args)
+                args = [build(a) for a in term.args]
+                new = term if all(map(is_, args, term.args)) else Term(term.name, tuple(args))
                 new = change(new) if change else new
-            built[term] = new
-        return built[term]
+            built[id(term)] = new
+        return new
 
     return build(term)
 
 
 def substitute(term, before, after):
     def stop(part):
-        if part == before:
+        if part is before or part == before:
             return after
         return part if part.name == FUNCTION and part.args[0] == before else None
 
@@ -620,7 +645,7 @@ class Book:
                 kind = str(self.force(args[0])).removeprefix(".Q")
                 return Term(f"$List<&{kind},{self.quote(args[1]).pretty()}>")
             try:
-                self.functions[fn] = Reader(self.raw[fn]).expression()
+                self.functions[fn] = expression(self.raw[fn])
             except (Unsupported, IndexError) as exc:
                 raise Unsupported(f"{fn}: {exc}") from exc
         try:
@@ -636,7 +661,7 @@ class Book:
         while True:
             op = expr[0]
             if op == "app":
-                stack.extend(Suspension(x, env) for x in reversed(expr[2]))
+                stack += [env[x[1]] if x[0] == "var" else Suspension(x, env) for x in reversed(expr[2])]
                 expr = expr[1]
             elif op == "ref":
                 return self.invoke(expr[1], tuple(reversed(stack)))
@@ -658,7 +683,9 @@ class Book:
             elif op == "tag":
                 return expr[1]
             elif op == "pair":
-                return Pair(Suspension(expr[1], env), Suspension(expr[2], env))
+                first, rest = expr[1:]
+                return Pair(first[1] if first[0] == "tag" else Suspension(first, env),
+                            rest[1] if rest[0] == "tag" else Suspension(rest, env))
             elif not stack and op in ("bind", "pair_match", "test"):
                 return Closure(expr, env)
             elif op == "let" or op == "bind":

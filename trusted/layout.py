@@ -216,6 +216,8 @@ class Layout:
         return largest // 32 * 32 + 64
 
 
+# Every proof of a batch is bound to the same module of some megabytes.
+@lru_cache(maxsize=2)
 def layout(module):
     r = Reader(module)
     expect(r.take(8) == b"\0asm\1\0\0\0", "expected Wasm v1")

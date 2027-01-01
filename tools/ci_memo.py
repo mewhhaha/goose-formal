@@ -6,10 +6,16 @@ A launcher answers from the store only if a complete key matches. The key
 covers the arguments, tools, relevant settings and the closed set of source
 files. Anything it doesn't recognize goes to the real tool.
 
-The nightly gate installs no store to read, so it checks everything again
-and its records replace the store. Outside CI only the local gate uses it.
+If CI_FAST is set, a proof without a record goes to the servers of
+tools/ci_fast.py first. Their verdicts have keys of their own, which only
+launchers with the same servers read.
+
+The nightly gate runs the official tools and reads only the verdicts of its
+own run, so it checks everything again, once. Its records replace the store.
+Outside CI only the local gate uses this file.
 """
 
+import contextlib
 from hashlib import sha256
 import json
 import os
@@ -142,7 +148,7 @@ def pack(key, code, stdout, stderr, book, cwd):
     body = b"".join(parts)
     head = dict(code=code, sizes=[len(p) for p in parts], book=book is not None)
     head["sha256"] = seal(key, *head.values(), body)
-    return json.dumps(head).encode() + b"\n" + zlib.compress(body, 6)
+    return json.dumps(head).encode() + b"\n" + zlib.compress(body, 1)
 
 
 def unpack(key, data, cwd):
@@ -180,10 +186,24 @@ def follow_parent():
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)
 
 
+# The exit code for CI_FAST_ONLY when the official tools are needed.
+UNSETTLED = 75
+
+
+def fast_servers(folder):
+    """Load the client that was built with the servers, and what tells them apart from others."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location("ci_fast", folder / "ci_fast.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, digest((folder / "settings.json").read_bytes())
+
+
 def launch(kind, real, tools):
     args, cwd, env = sys.argv[1:], Path.cwd(), os.environ
     new = env.get("CI_MEMO_NEW")
-    stores = [new, env.get("CI_MEMO_STORE")] if env.get("CI_MEMO_REUSE") == "true" else []
+    stores = [new, env.get("CI_MEMO_STORE")] if env.get("CI_MEMO_REUSE") in ("true", "run") else []
     stores = [store for store in stores if store]
     make = {"bend": bend_request, "bendtt": kernel_request}[kind]
 
@@ -206,11 +226,38 @@ def launch(kind, real, tools):
         key = None
     # The recording adapter must create its archive. Let it reject an old one.
     archive = env.get("GOOXEDO_PROOF") if kind == "bend" else None
+    # Bend starts the kernel's launcher. A verdict of the real tool, which gets
+    # an official key, must not come from a fast checker behind it.
+    official = {name: value for name, value in env.items() if name not in ("CI_FAST", "CI_FAST_ONLY")}
     if key is None or (archive and os.path.lexists(archive)):
-        os.execv(real, [real, *args])
+        if env.get("CI_FAST_ONLY"):
+            os._exit(UNSETTLED)
+        os.execve(real, [real, *args], official)
     found = lookup(stores, key, cwd)
+    if found is None and env.get("CI_FAST"):
+        # A refusal or any trouble here only means that the real tool decides.
+        try:
+            folder = Path(env["CI_FAST"])
+            servers, version = fast_servers(folder)
+            fast_key = digest(f"{key} {version}".encode())
+            found = lookup(stores, fast_key, cwd)
+            if found is not None:
+                key = fast_key
+            elif settled := servers.settle(folder, kind, args, cwd, env, output):
+                code, stdout, stderr = settled
+                with contextlib.suppress(OSError):
+                    book = Path(output).read_bytes() if output else None
+                    if identify()[0] == key:
+                        record(new, fast_key, pack(fast_key, code, stdout, stderr, book, cwd))
+                finish(code, stdout, stderr)
+        except Exception as error:
+            # Bend takes any output of the kernel here for a failure.
+            with open(Path(env["CI_FAST"]) / "errors.log", "a") as log:
+                print(f"{kind} {args}: {error!r}", file=log)
+    if found is None and env.get("CI_FAST_ONLY"):
+        os._exit(UNSETTLED)
     if found is None:
-        result = subprocess.run([real, *args], capture_output=True, preexec_fn=follow_parent)
+        result = subprocess.run([real, *args], env=official, capture_output=True, preexec_fn=follow_parent)
         code, stdout, stderr = result.returncode, result.stdout, result.stderr
         try:
             if reusable(kind, args, code, stdout, stderr, output):
@@ -229,6 +276,10 @@ def launch(kind, real, tools):
         if log := env.get("CI_MEMO_LOG"):
             with open(log, "ab", buffering=0) as stream:
                 stream.write(f"{kind} {key}\n".encode())
+    finish(code, stdout, stderr)
+
+
+def finish(code, stdout, stderr):
     sys.stdout.buffer.write(stdout)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(stderr)
