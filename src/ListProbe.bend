@@ -1,4 +1,8 @@
 import Base
+import ./Bucket.bend as Hash
+import ./Edges.bend as Edge
+import ./Enlarge.bend as E
+import ./Positive.bend as Positive
 import ./BINDINGS.bend as Site
 import ./Bits.bend as B
 import ./Bounds.bend as A
@@ -25,10 +29,10 @@ def loop(n: Nat, +m: Nat, xs: W.Rows(), +old: W.Rows(), +count: Nat, pos: Nat, r
 # The ith probe reads the signed set reference. Any negative reference
 # terminates the search, even if the key cells match a live row.
 def live(+xs: W.Rows(), +i: Nat, inside: W.Less(i,S.rows(xs))) ->
-  {S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(1n))),
+  {S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(Site.marker()))),
     S.word(0n)) == S.bit(W.present(S.row_at(xs,i))) : S.Value}:
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},inside) :
-    {S.binary(S.SignedGe32{},S.Exact{},S.within(_,S.word(S.cell(S.row_at(xs,i),1n))),
+    {S.binary(S.SignedGe32{},S.Exact{},S.within(_,S.word(S.cell(S.row_at(xs,i),Site.marker()))),
      S.word(0n)) == S.bit(W.present(S.row_at(xs,i))) : S.Value}
   {==}
 
@@ -43,9 +47,9 @@ def turn(+n: Nat, +k: Nat, +xs: W.Rows(), +old: W.Rows(), +count: Nat, +pos: Nat
   %live(xs,i,%Equal.sym(Nat,S.rows(xs),Z.weight(k),width) : W.Less(i,_) p) :
     {a == S.choose(_,loop(n,m,xs,old,count,pos,row,S.word(j)),S.word(i)) : S.Value}
   %Equal.sym(S.Value,Step.advance(63n,m,i),S.word(j),Step.step(63n,k,i,W.bound(k,63n,cap),W.bound(i,Z.weight(k),p))) :
-    {S.choose(S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(1n))),
+    {S.choose(S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(Site.marker()))),
       S.word(0n)),S.chain(_,+v => loop(n,m,xs,old,count,pos,row,v)),S.word(i)) ==
-     S.choose(S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(1n))),
+     S.choose(S.binary(S.SignedGe32{},S.Exact{},S.apply(~S.column,S.table(xs),S.apply(~S.pair,S.word(i),S.word(Site.marker()))),
       S.word(0n)),loop(n,m,xs,old,count,pos,row,S.word(j)),S.word(i)) : S.Value}
   {==}
 
@@ -101,17 +105,78 @@ def home(+k: Nat, +x: Nat, cap: W.Less(k,63n)) ->
   {S.binary(S.BitAnd{64n},S.Exact{},S.word(x),S.word(Z.mask(k))) == S.word(B.low(k,x)) : S.Value}:
   masked(k,x,F.gap(k,64n,W.bound(k,65n,R.later(k,64n,R.later(k,63n,cap)))))
 
+# The summary and list tables mask a stored key. The span and typed
+# tables hash two signed i32 fields before applying that same mask.
+def wide(r: List<&2,Nat>, i: Nat) -> Nat:
+  B.extend(31n,32n,S.cell(r,i))
+
+def raw(mixed: Bool, +r: List<&2,Nat>) -> Nat:
+  match mixed:
+    case False{}: S.cell(r,0n)
+    case True{}: Hash.shift_xor(64n,29n,Hash.initial(64n,Hash.first(),Hash.second(),wide(r,0n),wide(r,1n)))
+
+def key(r: List<&2,Nat>) -> Nat:
+  raw(Site.mixed(),r)
+
+def pair(+x: S.Value, +y: S.Value, +mask: S.Value) -> S.Value:
+  +a = S.binary(S.Multiply{64n},S.Exact{},x,S.Good{S.Flags{Hash.first()}})
+  +b = S.binary(S.Multiply{64n},S.Exact{},y,S.Good{S.Flags{Hash.second()}})
+  S.seq(x,S.seq(y,S.seq(mask,
+    S.bind(S.binary(S.BitXor{64n},S.Exact{},a,b),+h =>
+      S.bind(S.binary(S.BitXor{64n},S.Exact{},h,S.apply(~S.shr,h,S.word(29n))),+t =>
+        S.checked_signed(S.Exact{},63n,S.binary(S.BitAnd{64n},S.Exact{},t,mask)))))))
+
+def start(mixed: Bool, +r: S.Value, +m: Nat) -> S.Value:
+  match mixed:
+    case False{}: S.binary(S.BitAnd{64n},S.Exact{},S.member(r,0n),S.word(m))
+    case True{}: pair(S.widen32(S.member(r,0n)),S.widen32(S.member(r,1n)),S.word(m))
+
+def initial(r: S.Value, m: Nat) -> S.Value:
+  start(Site.mixed(),r,m)
+
+def allowed(+k: Nat, gap: (&d:Nat -> {Nat.add(d,k) == 63n : Nat})) -> Hash.Allowed(63n,Z.mask(k)):
+  (+d,eq) = gap
+  +m = Z.mask(k)
+  %eq : Hash.Allowed(_,m)
+  %Equal.sym(Bool,Z.high(Nat.add(d,k),m),False{},E.above(d,k,m,Edge.max_sign(k))) :
+    {S.bit(Bool.not(_)) == S.bit(True{}) : S.Value}
+  {==}
+
+def clear(+x: Nat, +m: Nat, ok: Hash.Allowed(63n,m)) ->
+  {S.checked_signed(S.Exact{},63n,S.word(B.masked(64n,x,m))) == S.word(B.masked(64n,x,m)) : S.Value}:
+  Hash.accept(63n,B.masked(64n,x,m),Hash.limited(64n,63n,x,m,Positive.below(63n,m,ok)))
+
+def pair_key(+x: Nat, +y: Nat, +m: Nat, ok: Hash.Allowed(63n,m)) ->
+  {pair(S.word(x),S.word(y),S.word(m)) == S.binary(S.BitAnd{64n},S.Exact{},
+    S.word(Hash.shift_xor(64n,29n,Hash.initial(64n,Hash.first(),Hash.second(),x,y))),S.word(m)) : S.Value}:
+  %clear(Hash.shift_xor(64n,29n,Hash.initial(64n,Hash.first(),Hash.second(),x,y)),m,ok) :
+    {pair(S.word(x),S.word(y),S.word(m)) == _ : S.Value}
+  {==}
+
+def hashed(+k: Nat, +r: List<&2,Nat>, mixed: Bool, cap: W.Less(k,63n)) ->
+  {start(mixed,S.Good{S.Row{r}},Z.mask(k)) ==
+   S.binary(S.BitAnd{64n},S.Exact{},S.word(raw(mixed,r)),S.word(Z.mask(k))) : S.Value}:
+  match mixed:
+    case False{}: {==}
+    case True{}:
+      pair_key(wide(r,0n),wide(r,1n),Z.mask(k),allowed(k,F.gap(k,63n,W.bound(k,64n,R.later(k,63n,cap)))))
+
+def home_row(+k: Nat, +r: List<&2,Nat>, +cap: W.Less(k,63n)) ->
+  {initial(S.Good{S.Row{r}},Z.mask(k)) == S.word(B.low(k,key(r))) : S.Value}:
+  %home(k,key(r),cap) : {initial(S.Good{S.Row{r}},Z.mask(k)) == _ : S.Value}
+  hashed(k,r,Site.mixed(),cap)
+
 def slot(+k: Nat, +n: Nat, xs: W.Rows(), key: Nat) -> Nat:
   first(1n+n,Z.mask(k),xs,B.low(k,key))
 
 def probe(+k: Nat, +old: W.Rows(), +count: Nat, +pos: Nat, +row: List<&2,Nat>, +h: V.Journal,
           +fill: List<&2,S.Cell>, off: {W.present(S.materialize(fill)) == False{} : Bool},
           +cap: W.Less(k,63n), space: W.Less(V.used(h),Z.weight(k)), less: W.Less(V.depth(h),S.rows(old))) ->
-  Free(Z.mask(k),V.table(h,Z.mask(k),fill),slot(k,S.rows(old),V.table(h,Z.mask(k),fill),S.cell(row,0n)),
-       loop(1n+S.rows(old),Z.mask(k),V.table(h,Z.mask(k),fill),old,count,pos,row,S.word(B.low(k,S.cell(row,0n))))):
+  Free(Z.mask(k),V.table(h,Z.mask(k),fill),slot(k,S.rows(old),V.table(h,Z.mask(k),fill),key(row)),
+       loop(1n+S.rows(old),Z.mask(k),V.table(h,Z.mask(k),fill),old,count,pos,row,S.word(B.low(k,key(row))))):
   +m = Z.mask(k)
-  +i = B.low(k,S.cell(row,0n))
-  +p = low(k,S.cell(row,0n))
+  +i = B.low(k,key(row))
+  +p = low(k,key(row))
   +xs = V.table(h,m,fill)
   +seen = V.used(h)
   +limit = V.through(seen,1n+V.depth(h),S.rows(old),V.bound(h),less)

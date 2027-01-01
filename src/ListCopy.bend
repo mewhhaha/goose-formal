@@ -15,7 +15,7 @@ import ./Signed.bend as Z
 import ./TypeSyncResult.bend as R
 
 def added(+k: Nat, n: Nat, +h: V.Journal, fill: List<&2,S.Cell>, +r: List<&2,Nat>) -> V.Journal:
-  V.Write{h,P.slot(k,n,V.table(h,Z.mask(k),fill),S.cell(r,0n)),r}
+  V.Write{h,P.slot(k,n,V.table(h,Z.mask(k),fill),P.key(r)),r}
 
 def advance(+k: Nat, n: Nat, +h: V.Journal, fill: List<&2,S.Cell>, +r: List<&2,Nat>) -> V.Journal:
   Bool.pick(V.Journal,Spare.negative(r),V.Skip{h},added(k,n,h,fill,r))
@@ -28,7 +28,7 @@ def by_one(b: Bool, +h: V.Journal, j: Nat, r: List<&2,Nat>) ->
 
 def following(+k: Nat, +n: Nat, +h: V.Journal, +fill: List<&2,S.Cell>, +r: List<&2,Nat>) ->
   {V.depth(advance(k,n,h,fill,r)) == 1n+V.depth(h) : Nat}:
-  by_one(Spare.negative(r),h,P.slot(k,n,V.table(h,Z.mask(k),fill),S.cell(r,0n)),r)
+  by_one(Spare.negative(r),h,P.slot(k,n,V.table(h,Z.mask(k),fill),P.key(r)),r)
 
 def cost(b: Bool, +h: V.Journal, j: Nat, r: List<&2,Nat>) ->
   {V.used(Bool.pick(V.Journal,b,V.Skip{h},V.Write{h,j,r})) == Spare.count(b,V.used(h)) : Nat}:
@@ -38,13 +38,13 @@ def cost(b: Bool, +h: V.Journal, j: Nat, r: List<&2,Nat>) ->
 
 def paid(+k: Nat, +n: Nat, +h: V.Journal, +fill: List<&2,S.Cell>, +r: List<&2,Nat>) ->
   {V.used(advance(k,n,h,fill,r)) == Spare.count(Spare.negative(r),V.used(h)) : Nat}:
-  cost(Spare.negative(r),h,P.slot(k,n,V.table(h,Z.mask(k),fill),S.cell(r,0n)),r)
+  cost(Spare.negative(r),h,P.slot(k,n,V.table(h,Z.mask(k),fill),P.key(r)),r)
 
 def choose(+n: Nat, +m: Nat, +xs: W.Rows(), +old: W.Rows(), +c: Nat, +i: Nat, +r: S.Value) -> S.Value:
   +v = P.record(xs,c)
-  S.choose(S.binary(S.SignedLt32{},S.Exact{},S.member(r,1n),S.word(0n)),
+  S.choose(S.binary(S.SignedLt32{},S.Exact{},S.member(r,Site.marker()),S.word(0n)),
     D.scan(n,m,v,old,c,D.bumped(i)),
-    S.chain(S.binary(S.BitAnd{64n},S.Exact{},S.member(r,0n),S.word(m)),+start =>
+    S.chain(P.initial(r,m),+start =>
       S.chain(M.loop0_2(1n+S.rows(old),v,P.record(old,c),S.word(1n+m),S.word(1n+m),S.table(old),S.word(m),
                          S.word(i),r,start),+j =>
         S.bind(j,+at => S.chain(S.update(D.three(S.member(v,Site.slots()),at,r),v,Site.slots()),
@@ -90,12 +90,12 @@ def step(+n: Nat, +k: Nat, +old: W.Rows(), +c: Nat, +h: V.Journal, +fill: List<&
   +m = Z.mask(k)
   +xs = V.table(h,m,fill)
   +more = advance(k,S.rows(old),h,fill,r)
-  +v = D.find(n,m,xs,old,c,i,r,S.binary(S.BitAnd{64n},S.Exact{},S.word(S.cell(r,0n)),S.word(m)))
+  +v = D.find(n,m,xs,old,c,i,r,P.initial(D.item(r),m))
   %Equal.sym(S.Value,D.scan(1n+n,m,P.record(xs,c),old,c,S.word(i)),choose(n,m,xs,old,c,i,D.item(r)),
     enter(n,m,xs,old,c,i,less)) :
     {_ == run(n,k,old,c,more,fill,D.bumped(i)) : S.Value}
   acted(n,k,old,c,h,fill,i,added(k,S.rows(old),h,fill,r),Spare.negative(r),v,
-    live => D.install(n,k,xs,old,c,i,r,P.slot(k,S.rows(old),xs,S.cell(r,0n)),V.length(h,m,fill),cap,
+    live => D.install(n,k,xs,old,c,i,r,P.slot(k,S.rows(old),xs,P.key(r)),V.length(h,m,fill),cap,
       P.probe(k,old,c,i,r,h,fill,off,cap,Spare.open(old,h,Z.weight(k),less,live,room),less)))
 
 # Keep a pure journal of the source rows, in order. A skipped row

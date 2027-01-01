@@ -493,3 +493,148 @@ def stale_result_refused() ->
     W.Entry{0n,0n,W.Column{0n,0n,W.Word{},W.Unknown{}},
       W.Entry{8n,1n,W.Flag{False{}},W.Unknown{}}}) == W.Trap{} : W.Flow}:
   {==}
+
+# A pair hash uses three i32 fields. Its two temporary rows share
+# the same header and release protocol as the wider-key tables.
+def pair_columns() -> W.Slot:
+  W.Column{0n,0n,W.Dword{},W.Column{4n,1n,W.Dword{},W.Column{8n,2n,W.Dword{},W.Unknown{}}}}
+
+def pair_header(width: Nat) -> W.Slot:
+  W.Inline{W.Rows{0n,width,W.Elastic{pair_columns()},[]}}
+
+def pair_origin(width: Nat) -> W.Slot:
+  W.Record{0n,8n,W.Cell{8n,pair_header(width),W.Unknown{}}}
+
+def pair_pending(width: Nat) -> W.State:
+  W.Stores{W.Editing{token(W.Opening{W.ListBefore{}}),pair_origin(width)},W.Copying{W.Saved{},48n,W.Unknown{}}}
+
+def pair_frame() -> {W.correct_frame(12n,48n) == True{} : Bool}:
+  {==}
+
+def wrong_pair_frame() -> {W.correct_frame(12n,56n) == False{} : Bool}:
+  {==}
+
+def missing_pair_frame() -> {W.correct_frame(0n,0n) == False{} : Bool}:
+  {==}
+
+def unknown_pair_width() -> {W.correct_frame(8n,40n) == False{} : Bool}:
+  {==}
+
+def pair_bytes(width: Nat, amount: Nat) -> W.Flow:
+  args : W.Stack = W.Push{W.Long{amount},W.Push{token(W.OriginalSize{}),W.EmptyStack{}}}
+  W.held_ordinary(W.Mul64{},args,W.BaseLocals{},pair_pending(width),0n,48n)
+
+def pair_length() ->
+  {pair_bytes(12n,12n) == W.Run{W.BaseLocals{},W.Push{token(W.CopyBytes{}),W.EmptyStack{}},pair_pending(12n)} : W.Flow}:
+  {==}
+
+def wrong_pair_length() -> {pair_bytes(12n,16n) == W.Trap{} : W.Flow}:
+  {==}
+
+def no_stride() -> {pair_bytes(0n,0n) == W.Trap{} : W.Flow}:
+  {==}
+
+def pair_cursor(op: W.Instr, factor: Nat) -> W.Flow:
+  args : W.Stack = W.Push{W.Small{factor},W.Push{token(W.OriginalSize32{}),W.EmptyStack{}}}
+  W.held_ordinary(op,args,W.BaseLocals{},pair_pending(12n),0n,48n)
+
+def pair_cursor_bytes() ->
+  {pair_cursor(W.Mul32{},12n) == W.Run{W.BaseLocals{},W.Push{token(W.CopyBytes32{}),W.EmptyStack{}},pair_pending(12n)} : W.Flow}:
+  {==}
+
+def shifted_pair_cursor_refused() -> {pair_cursor(W.Shl32{},4n) == W.Trap{} : W.Flow}:
+  {==}
+
+def short_pair_cursor_refused() -> {pair_cursor(W.Mul32{},8n) == W.Trap{} : W.Flow}:
+  {==}
+
+def pair_draft(at: Nat) -> W.Flow:
+  args : W.Stack = W.Push{W.Small{at},W.Push{token(W.OuterFrame{0n}),W.EmptyStack{}}}
+  W.rebuild_fit(W.Add32{},args,W.BaseLocals{},pair_pending(12n),0n,12n)
+
+def separate_pair_draft() ->
+  {pair_draft(36n) == W.Run{W.BaseLocals{},W.Push{W.Frame{0n},W.EmptyStack{}},pair_pending(12n)} : W.Flow}:
+  {==}
+
+def overlapping_pair_draft_refused() -> {pair_draft(32n) == W.Trap{} : W.Flow}:
+  {==}
+
+def pair_data() -> W.Slot:
+  W.Cell{0n,W.Full32{3n},W.Cell{4n,W.Full32{5n},W.Cell{8n,W.Full32{9n},W.Unknown{}}}}
+
+def scanning_pair(held: W.Slot) -> W.State:
+  origin : W.Slot = W.Rows{0n,12n,W.Unknown{},[[3n,5n,9n]]}
+  W.Stores{W.Editing{token(W.Scanning{held}),origin},W.Editing{W.Saved{},W.Unknown{}}}
+
+def local_pair(width: Nat, amount: Nat) -> W.Flow:
+  dst : W.Stack = W.Push{W.Frame{24n},W.EmptyStack{}}
+  args : W.Stack = W.Push{W.Small{amount},W.Push{W.Record{0n,0n,W.RowData{width,pair_data()}},dst}}
+  W.held_ordinary(W.Copy{},args,W.BaseLocals{},scanning_pair(W.Unknown{}),0n,48n)
+
+def pair_row_copied() ->
+  {local_pair(12n,12n) == W.Run{W.BaseLocals{},W.EmptyStack{},scanning_pair(pair_data())} : W.Flow}:
+  {==}
+
+def wrong_pair_row_width_refused() -> {local_pair(16n,16n) == W.Trap{} : W.Flow}:
+  {==}
+
+def partial_pair_row_refused() -> {local_pair(12n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+# Copy the saved row back into the second slot of the new table. The
+# snapshot and both neighbouring rows must survive the publication.
+def pair_target(xs: List<&2,List<&2,Nat>>) -> W.State:
+  origin : W.Slot = W.Rows{0n,12n,W.Unknown{},[[3n,5n,9n]]}
+  target : W.Slot = W.Inline{W.Rows{0n,12n,W.SliceAt{8n,pair_columns()},xs}}
+  W.Stores{W.Editing{token(W.Scanning{pair_data()}),origin},
+           W.Editing{W.Saved{},W.Entry{8n,0n,target,W.Unknown{}}}}
+
+def store_pair(width: Nat, amount: Nat, key: Nat) -> W.Flow:
+  dst : W.Slot = W.Existing{1n,W.RowData{width,W.SliceAt{key,pair_columns()}},0n}
+  args : W.Stack = W.Push{W.Small{amount},W.Push{W.Frame{24n},W.Push{dst,W.EmptyStack{}}}}
+  W.held_ordinary(W.Copy{},args,W.BaseLocals{},pair_target([[1n,2n,3n],[0n,0n,0n],[6n,7n,8n]]),0n,48n)
+
+def pair_row_published() ->
+  {store_pair(12n,12n,8n) ==
+   W.Run{W.BaseLocals{},W.EmptyStack{},pair_target([[1n,2n,3n],[3n,5n,9n],[6n,7n,8n]])} : W.Flow}:
+  {==}
+
+def wrong_pair_destination() -> {store_pair(16n,16n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+def partial_pair_destination() -> {store_pair(12n,8n,8n) == W.Trap{} : W.Flow}:
+  {==}
+
+def wrong_pair_table() -> {store_pair(12n,12n,0n) == W.Trap{} : W.Flow}:
+  {==}
+
+def pair_key_load(op: W.Instr, offset: Nat) -> W.Flow:
+  W.held_ordinary(op,W.Push{W.Frame{offset},W.EmptyStack{}},W.BaseLocals{},scanning_pair(pair_data()),0n,48n)
+
+def first_pair_key() ->
+  {pair_key_load(W.Load32{0n},24n) == W.Run{W.BaseLocals{},W.Push{W.Full32{3n},W.EmptyStack{}},scanning_pair(pair_data())} : W.Flow}:
+  {==}
+
+def second_pair_key() ->
+  {pair_key_load(W.Load32{0n},28n) == W.Run{W.BaseLocals{},W.Push{W.Full32{5n},W.EmptyStack{}},scanning_pair(pair_data())} : W.Flow}:
+  {==}
+
+def wide_key_refused() -> {pair_key_load(W.Load64{},24n) == W.Trap{} : W.Flow}:
+  {==}
+
+# The fill loop multiplies its row index by the byte stride for 12-byte
+# rows. A correct copy size does not excuse a different destination stride.
+def pair_visit(stride: Nat) -> W.FillStep:
+  body = steps([W.Get{21n},W.Get{17n},W.Ge32{},W.BrIf{1n},
+                W.Get{19n},W.Get{21n},W.Small32{stride},W.Mul32{},W.Add32{},
+                W.Set{22n},W.Get{22n},W.Get{14n},W.Small32{12n},W.Copy{},
+                W.Get{21n},W.True32{},W.Add32{},W.Set{21n},W.Br{0n}],W.End{})
+  ls : W.Locals = W.SetAt{17n,W.Enlarge{W.FillBound{}},W.SetAt{19n,W.Enlarge{W.FillBase{0n,12n}},W.SetAt{14n,W.Frame{0n},W.BaseLocals{}}}}
+  cells : List<&2,S.Cell> = [S.Ones{32n},S.Ones{32n},S.Ones{32n}]
+  W.visit_loop(1n,body,21n,ls,0n,12n,0n,W.Enlarge{W.Draft{12n,cells}})
+
+def pair_stride() -> {pair_visit(12n) == W.FillRow{[S.Ones{32n},S.Ones{32n},S.Ones{32n}]} : W.FillStep}:
+  {==}
+
+def wrong_pair_stride_refused() -> {pair_visit(16n) == W.BadFill{} : W.FillStep}:
+  {==}

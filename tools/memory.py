@@ -61,6 +61,8 @@ LARGE = {
     "life_par_vis_mark": 4,
     "life_reads_rehash": 4,
     "life_summary_reserve": 5,
+    "life_span_rehash": 5,
+    "life_typed_rehash": 5,
     "life_root_relation": 4,
     "life_same_path": 7,
     "opt_add_bits": 4,

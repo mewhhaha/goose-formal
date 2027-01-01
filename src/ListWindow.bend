@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as Site
 import ./Bounds.bend as A
 import ./Residue.bend as N
 import ./RootTables.bend as T
@@ -70,7 +71,7 @@ def update(+xs: Rows(), +j: Nat, +row: List<&2,Nat>) -> Rows():
   S.replaced(S.replaced(S.replaced(xs,j,0n,S.cell(row,0n)),j,1n,S.cell(row,1n)),j,2n,S.cell(row,2n))
 
 def present(row: List<&2,Nat>) -> Bool:
-  Cmp.is_ge(Z.compare32(S.cell(row,1n),0n))
+  Cmp.is_ge(Z.compare32(S.cell(row,Site.marker()),0n))
 
 def bump(b: Bool, +n: Nat) -> Nat:
   Bool.pick(Nat,b,1n+n,n)

@@ -10650,6 +10650,10 @@ def fit_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot,
       Fork{Bool.and(Nat.is_eq(w,width),Nat.is_eq(at,n)),Run{ls,Push{Enlarge{NewCursor{key,n,t}},s},Editing{sp,fields}},Trap{}}
     case Store32{0n} Push{Enlarge{NewCursor{key,n,t}},Push{Enlarge{Arena{pool}},s}}: move_cursor(pool,key,n,t,fields,sp,ls,s)
     case Store32{4n} Push{t,Push{Mutable{ptr,at,old},s}}: store_size(at,requested_length(t),fields,sp,ls,s)
+    # A non-power-of-two stride is multiplied instead of shifted.
+    # The later store checks the scaled stride against the actual row.
+    case Mul32{} Push{Small{n},Push{Enlarge{Here{left}},s}}:
+      Run{ls,Push{Enlarge{HereOffset{n}},s},Editing{sp,fields}}
     # The loop visits rows of one byte without a shift.
     case Add32{} Push{Enlarge{Here{left}},Push{Enlarge{FillBase{key,width}},s}}:
       Run{ls,Push{Enlarge{HereCell{key,1n}},s},Editing{sp,fields}}
@@ -11471,6 +11475,33 @@ def rebuild_list(origin: Slot, f: Flow) -> Flow:
       Fork{b,rebuild_list(origin,yes),rebuild_list(origin,no)}
     case _: Trap{}
 
+# The local channel header occupies 24 bytes, then one row for the
+# scan and one for the fill. The only layouts here have three fields.
+def rebuild_frame(width: Nat) -> Nat:
+  match width:
+    case 12n: 48n
+    case 16n: 56n
+    case _: 0n
+
+def snapshot_stride(header: Slot) -> Nat:
+  match header:
+    case Inline{Rows{p,width,Elastic{columns},rows}}: width
+    case _: 0n
+
+def original_stride(origin: Slot) -> Nat:
+  match origin:
+    case Record{r,at,fields}: snapshot_stride(field(fields,at))
+    case Rows{p,width,layout,rows}: width
+    case _: 0n
+
+def correct_frame(width: Nat, size: Nat) -> Bool:
+  +n = rebuild_frame(width)
+  Bool.and(Nat.is_gt(n,0n),Nat.is_eq(n,size))
+
+def copy_stride(origin: Slot, width: Nat) -> Bool:
+  +stride = original_stride(origin)
+  Bool.and(Nat.is_gt(rebuild_frame(stride),0n),Nat.is_eq(width,stride))
+
 # Only the high half of the inline header is a row count. The other
 # operand and the comparison itself use the ordinary i64 rules.
 def reserve_compare(header: Slot, right: Slot, t: Stack, ls: Locals,
@@ -11500,9 +11531,11 @@ def snapshot_append(i: Instr, s: Stack, part: ListPart, +ls: Locals, +origin: Sl
         case _: Trap{}
     case OpenList{copy,header,block,low,size,none,0n,line,a,b,c} EmptyStack{} ListBefore{}:
       match base:
-        case Copying{Saved{},56n,Unknown{}}:
+        case Copying{Saved{},+frame,Unknown{}}:
           old : Locals = SetAt{none,Unknown{},SetAt{low,Unknown{},ls}}
-          rebuild_list(origin,opened_list(0n,size,block,get(ls,header),get(ls,copy),old,Copying{Saved{},56n,Unknown{}}))
+          reserved = correct_frame(original_stride(origin),frame)
+          Bool.pick(Flow,reserved,
+            rebuild_list(origin,opened_list(0n,size,block,get(ls,header),get(ls,copy),old,Copying{Saved{},frame,Unknown{}})),Trap{})
         case _: Trap{}
     case ListReady{header,size,block} EmptyStack{} ListSetUp{0n}:
       rebuild_list(origin,ready_list(Frame{0n},get(ls,header),get(ls,size),get(ls,block),0n,ls,base))
@@ -11514,7 +11547,8 @@ def snapshot_append(i: Instr, s: Stack, part: ListPart, +ls: Locals, +origin: Sl
     case Add64{} Push{Listed{Rebuild{OriginalSize{}}},Push{Listed{Rebuild{EmptyLength{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopySize{}}},t},st}
     case Gt64{} Push{Limit{False{},32n},Push{Listed{Rebuild{CopySize{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
     case Wrap64{} Push{Listed{Rebuild{CopySize{}}},t} _: Run{ls,Push{Listed{Rebuild{CopySize32{}}},t},st}
-    case Mul64{} Push{Long{16n},Push{Listed{Rebuild{OriginalSize{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopyBytes{}}},t},st}
+    case Mul64{} Push{Long{width},Push{Listed{Rebuild{OriginalSize{}}},t}} _:
+      Bool.pick(Flow,copy_stride(origin,width),Run{ls,Push{Listed{Rebuild{CopyBytes{}}},t},st},Trap{})
     case Gt64{} Push{Listed{ListSpace{0n}},Push{Listed{Rebuild{CopyBytes{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
     # work_step assumes space for an eight-byte push. A copy can
     # instead be empty, so only the exact byte count is justified.
@@ -11522,7 +11556,10 @@ def snapshot_append(i: Instr, s: Stack, part: ListPart, +ls: Locals, +origin: Sl
     case Wrap64{} Push{Listed{Rebuild{CopyBytes{}}},t} _: Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st}
     case Add32{} Push{Listed{Rebuild{CopyBytes32{}}},Push{Listed{ListCursor{0n}},t}} _: Run{ls,Push{Listed{Rebuild{CopyEnd{}}},t},st}
     case Gt32{} Push{Capacity{},Push{Listed{Rebuild{CopyEnd{}}},t}} _: Run{ls,Push{Flag{False{}},t},st}
-    case Shl32{} Push{Small{4n},Push{Listed{Rebuild{OriginalSize32{}}},t}} _: Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st}
+    case Shl32{} Push{Small{4n},Push{Listed{Rebuild{OriginalSize32{}}},t}} _:
+      Bool.pick(Flow,copy_stride(origin,16n),Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st},Trap{})
+    case Mul32{} Push{Small{width},Push{Listed{Rebuild{OriginalSize32{}}},t}} _:
+      Bool.pick(Flow,copy_stride(origin,width),Run{ls,Push{Listed{Rebuild{CopyBytes32{}}},t},st},Trap{})
     case Copy{} Push{Listed{Rebuild{CopyBytes32{}}},Push{Listed{Rebuild{OriginalBase{}}},Push{Listed{ListCursor{0n}},t}}} ListOpen{0n}:
       Run{ls,t,Stores{Editing{Listed{Rebuild{Transferred{}}},origin},base}}
     case +op stack ListOpen{0n}:
@@ -11538,26 +11575,30 @@ def append_table(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +origin: Sl
 # Supply every column from the copy in the frame and no other values.
 def rebuild_row(+i: Nat, fields: Slot, +key: Nat, +data: Slot) -> Slot:
   match fields:
-    case Entry{+offset,+ordinal,Inline{Rows{+p,16n,SliceAt{+pos,+cols},+xs}},+rest}:
-      +value : Slot = Inline{Rows{p,16n,SliceAt{pos,cols},xs}}
-      changed : Slot = Inline{Rows{p,16n,SliceAt{pos,cols},placed_row(given_row(cols,data),i,xs,0n)}}
+    case Entry{+offset,+ordinal,Inline{Rows{+p,+width,SliceAt{+pos,+cols},+xs}},+rest}:
+      +value : Slot = Inline{Rows{p,width,SliceAt{pos,cols},xs}}
+      changed : Slot = Inline{Rows{p,width,SliceAt{pos,cols},placed_row(given_row(cols,data),i,xs,0n)}}
       Bool.pick(Slot,Nat.is_eq(key,offset),
-        Bool.pick(Slot,given_fits(cols,data,0n,0n,16n),Entry{offset,ordinal,changed,rest},Unknown{}),
+        Bool.pick(Slot,given_fits(cols,data,0n,0n,width),Entry{offset,ordinal,changed,rest},Unknown{}),
         keep_field(offset,ordinal,value,rebuild_row(i,rest,key,data)))
     case Entry{offset,ordinal,value,rest}: keep_field(offset,ordinal,value,rebuild_row(i,rest,key,data))
     case _: Unknown{}
 
-def snapshot_scan(i: Instr, s: Stack, ls: Locals, held: Slot, origin: Slot, entries: Slot, m: Nat, budget: Nat,
+def snapshot_scan(i: Instr, s: Stack, ls: Locals, held: Slot, +origin: Slot, entries: Slot, m: Nat, budget: Nat,
               saved: State, base: State, st: State) -> Flow:
   match i s:
     case Load32{20n} Push{Frame{0n},t}: Run{ls,Push{Flag{False{}},t},st}
     case Load64{} Push{Frame{0n},t}: Run{ls,Push{origin,t},st}
-    case Copy{} Push{Small{16n},Push{Record{p,0n,RowData{16n,data}},Push{Frame{24n},t}}}:
-      Run{ls,t,Stores{Editing{Listed{Rebuild{Scanning{data}}},origin},base}}
+    case Copy{} Push{Small{bytes},Push{Record{p,0n,RowData{+width,data}},Push{Frame{24n},t}}}:
+      valid = Bool.and(copy_stride(origin,width),Nat.is_eq(bytes,width))
+      Bool.pick(Flow,valid,Run{ls,t,Stores{Editing{Listed{Rebuild{Scanning{data}}},origin},base}},Trap{})
     case Load64{} Push{Frame{24n},t}: load_field(field(held,0n),True{},ls,t,st)
+    case Load32{0n} Push{Frame{24n},t}: push(loaded32(field(held,0n)),ls,t,st)
+    case Load32{0n} Push{Frame{28n},t}: push(loaded32(field(held,4n)),ls,t,st)
     case Load32{0n} Push{Frame{32n},t}: push(loaded32(field(held,8n)),ls,t,st)
-    case Copy{} Push{Small{16n},Push{Frame{24n},Push{Existing{x,RowData{16n,SliceAt{key,cols}},0n},t}}}:
-      beside(saved,stored(rebuild_row(x,entries,key,held),Saved{},ls,t))
+    case Copy{} Push{Small{bytes},Push{Frame{24n},Push{Existing{x,RowData{+width,SliceAt{key,cols}},0n},t}}}:
+      valid = Bool.and(copy_stride(origin,width),Nat.is_eq(bytes,width))
+      Bool.pick(Flow,valid,beside(saved,stored(rebuild_row(x,entries,key,held),Saved{},ls,t)),Trap{})
     case ReadChannels{} t: Run{ls,Push{Listed{Rebuild{LiveChannels{}}},t},st}
     case WriteChannels{} Push{Listed{Rebuild{LiveChannels{}}},t}: Run{ls,t,st}
     case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}}:
@@ -11861,41 +11902,54 @@ def rebuild_locals(ls: Locals, +record: Slot, +draft: Bool) -> Locals:
 
 def rebuild_fit(i: Instr, s: Stack, ls: Locals, st: State, m: Nat, budget: Nat) -> Flow:
   match i s:
-    case Add32{} Push{Small{40n},Push{Listed{Rebuild{OuterFrame{0n}}},t}}: Run{ls,Push{Frame{0n},t},st}
+    case Add32{} Push{Small{offset},Push{Listed{Rebuild{OuterFrame{0n}}},t}}:
+      # The fit interpreter sees only the last row-sized area.
+      Bool.pick(Flow,Nat.is_eq(offset,24n+budget),Run{ls,Push{Frame{0n},t},st},Trap{})
     case ReadFrame{} _: Trap{}
     case WriteFrame{} _: Trap{}
     case op stack: fit_advance(op,stack,ls,st,m,budget)
 
 def begin_scan(old: Slot, code: Code, ls: Locals, +r: Nat, +at: Nat, +fields: Slot, +entries: Slot, +m: Nat) -> Flow:
   match old:
-    case Inline{Rows{p,16n,Elastic{columns},rows}}:
-      old : Slot = Rows{0n,16n,plain_layout(columns),rows}
+    case Inline{Rows{p,+width,Elastic{columns},rows}}:
+      old : Slot = Rows{0n,width,plain_layout(columns),rows}
       edited = close_fitting(settled_fields(Clearing{at},fields,S.Table{Nil{}}),entries,at)
       +cells = open_cells(edited)
       locals = rebuild_locals(ls,Mutable{r,0n,cells},False{})
       st : State = Stores{Editing{Listed{Rebuild{Scanning{Unknown{}}}},old},Editing{Saved{},cells}}
-      Bool.pick(Flow,only_entries(entries),drive(~held_ordinary,~round_start,code,Run{locals,EmptyStack{},st},m,10n,10n,56n),Trap{})
+      +frame = rebuild_frame(width)
+      Bool.pick(Flow,Bool.and(Nat.is_gt(frame,0n),only_entries(entries)),
+        drive(~held_ordinary,~round_start,code,Run{locals,EmptyStack{},st},m,10n,10n,frame),Trap{})
     case _: Trap{}
+
+def snapshot_budget(f: Flow) -> Nat:
+  match f:
+    case Run{ls,s,Stores{Editing{Listed{Rebuild{phase}},origin},base}}: rebuild_frame(original_stride(origin))
+    case _: 0n
 
 # Clear and resize are existing interpreters with an empty operand stack
 # at both ends. Neither can reach the old array or the live channel.
 def rebuild_part(+code: Code, f: Flow, +m: Nat) -> Flow:
   match f:
-    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{PublishedCopy{}}},Record{+r,+at,+fields}},Copying{Saved{},56n,Unknown{}}}}:
+    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{PublishedCopy{}}},Record{+r,+at,+fields}},Copying{Saved{},+frame,Unknown{}}}}:
       part : Section = Clearing{at}
       locals = rebuild_locals(ls,open_record(part,r,fields,0n),True{})
       st = open_state(Clearing{at},fields,0n,0n)
       saved : State = Editing{Listed{Rebuild{Emptied{}}},Record{r,at,fields}}
-      beside(saved,drive(~clear_advance,~link_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,56n))
+      Bool.pick(Flow,correct_frame(snapshot_stride(field(fields,at)),frame),
+        beside(saved,drive(~clear_advance,~link_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,frame)),Trap{})
     case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{Emptied{}}},Record{+r,+at,+fields}},Linking{Plain{Saved{}},Unknown{},Nil{},Position{}}}}:
       +cleared = settled_fields(Clearing{at},fields,S.Table{Nil{}})
       locals = rebuild_locals(ls,open_record(Fitting{at},r,cleared,0n),True{})
-      st = open_state(Fitting{at},cleared,16n,0n)
+      +width = snapshot_stride(field(fields,at))
+      st = open_state(Fitting{at},cleared,width,0n)
       saved : State = Editing{Listed{Rebuild{RefilledTable{}}},Record{r,at,fields}}
-      beside(saved,drive(~rebuild_fit,~fit_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,16n))
-    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{RefilledTable{}}},Record{r,+at,+fields}},Editing{Enlarge{Draft{16n,_}},entries}}}:
-      begin_scan(field(fields,at),code,ls,r,at,fields,entries,m)
-    case other: drive(~held_ordinary,~round_start,code,other,m,10n,10n,56n)
+      Bool.pick(Flow,Nat.is_gt(rebuild_frame(width),0n),
+        beside(saved,drive(~rebuild_fit,~fit_loop,code,Run{locals,EmptyStack{},st},m,10n,10n,width)),Trap{})
+    case Run{ls,EmptyStack{},Stores{Editing{Listed{Rebuild{RefilledTable{}}},Record{r,+at,+fields}},Editing{Enlarge{Draft{width,_}},entries}}}:
+      +old = field(fields,at)
+      Bool.pick(Flow,Nat.is_eq(width,snapshot_stride(old)),begin_scan(old,code,ls,r,at,fields,entries,m),Trap{})
+    case +other: drive(~held_ordinary,~round_start,code,other,m,10n,10n,snapshot_budget(other))
 
 # The receipt assumes that the base of a table stays where it is, so an address
 # of a row stays the address of the row with that index. The table can have lost
@@ -12457,7 +12511,9 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
           saved : State = Editing{Listed{Rebuild{Opening{ListBefore{}}}},Record{r,at,fields}}
           locals = rebuild_locals(ls,record,False{})
           f : Flow = Run{locals,EmptyStack{},Stores{saved,Plain{Saved{}}}}
-          Bool.pick(Walk,Nat.is_le(56n,limit),Walk{Active{f,Rebuilding{at},0n,room},code,rest,Nil{}},broken())
+          +frame = rebuild_frame(snapshot_stride(field(fields,at)))
+          Bool.pick(Walk,Bool.and(Nat.is_gt(frame,0n),Nat.is_le(frame,limit)),
+            Walk{Active{f,Rebuilding{at},0n,room},code,rest,Nil{}},broken())
         case _ _: broken()
     case Switch{Rebuilding{_},rest} code more: broken()
     case Rebind{Rebuilding{_},i,at,rest} code more: broken()

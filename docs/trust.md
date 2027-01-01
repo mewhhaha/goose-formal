@@ -1642,6 +1642,15 @@ saved channel count with an otherwise empty stack and the original
 the frame. Tests cover the strict comparison, stale channel counts,
 shortened frames and attempts to take this exit after opening a channel.
 
+The [span](../examples/lifetimes/span-rehash/PROOF.bend) and
+[typed](../examples/lifetimes/typed-rehash/PROOF.bend) rebuilds copy
+12-byte rows. The original inline table determines the stride, either
+12 or 16 bytes, and the frame must hold the 24-byte header and two rows.
+The model checks the exact byte count for saving and replacing a row,
+the offset of the second temporary row and the restored frame size.
+The shift by four for a 16-byte stride cannot stand in for multiplication
+by twelve. A mixed-width scan or an unknown stride traps.
+
 A round may also add rows, or call a function that writes to the record, as
 [`cg_branch`](../examples/reported.json) does when it finds its label. The value
 then holds the written records as a whole, and a return in a round leaves with the

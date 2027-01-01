@@ -64,7 +64,7 @@ IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256
 # Seconds of a runtime check whose changed bodies need new verdicts.
 RUNTIME_SECONDS = {
     "ci_emit_type_decls": 240,
-    "life_summary_reserve": 420,
+    "life_summary_reserve": 420, "life_span_rehash": 420, "life_typed_rehash": 420,
     "cg_record_image": 620, "cg_byte_record": 330, "cc_frame_size": 250, "cg_heap_expr_mentions_sym": 210,
     "lin_clear_empties": 210, "lin_release_scope_claims": 210, "check_logical_apply": 210,
     "check_storage_type": 200, "check_push_function": 190, "opt_len_target_into": 190,

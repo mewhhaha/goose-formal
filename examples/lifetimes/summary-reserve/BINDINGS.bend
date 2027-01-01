@@ -9,6 +9,8 @@ def base() -> Nat: 2048n
 def width() -> Nat: 10n
 def spare() -> Nat: 1022n
 
-# Column 1 holds the signed vacancy marker.
+def mixed() -> Bool: False{}
+def marker() -> Nat: 1n
+
 def first(w: Nat) -> S.Cell: S.Ones{64n}
 def rest(w: Nat) -> List<&2,S.Cell>: [S.Ones{1n+w},S.Ones{32n}]

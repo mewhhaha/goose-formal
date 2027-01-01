@@ -1,0 +1,18 @@
+[
+  {
+    "function": "life_span_rehash",
+    "requires": ["&&",
+      ["<", ["+", 1, ["field", "l", "span_count"]], 1073741824],
+      ["&&",
+        ["<", ["len", ["field", "l", "span_slots"]], 4294967296],
+        ["&&",
+          ["<=", ["field", "l", "span_count"], ["len", ["field", "l", "span_slots"]]],
+          ["||",
+            ["<=", ["len", ["field", "l", "span_slots"]],
+              ["+", ["negatives", ["field", "l", "span_slots"], "start"], 256]],
+            ["<=", ["len", ["field", "l", "span_slots"]],
+              ["+", ["negatives", ["field", "l", "span_slots"], "start"],
+                ["+", ["+", 1, ["field", "l", "span_count"]], ["+", 1, ["field", "l", "span_count"]]]]]]]]]
+  },
+  {"function": "life_span_hash", "requires": ["<=", "mask", 9223372036854775807]}
+]
