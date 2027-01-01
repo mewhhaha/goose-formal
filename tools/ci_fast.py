@@ -12,7 +12,7 @@ a request with any unusual setting the launcher runs the official tools, so
 every refusal and message is theirs. The nightly run never sets CI_FAST.
 
     python3 tools/ci_fast.py build TEMP     build them in TEMP/fast, after ci_memo.py install TEMP
-    python3 tools/ci_fast.py warm FAST      let Bend translate the shared files before the first proof
+    python3 tools/ci_fast.py warm FAST      let one Bend translate the shared files before the first proof
     python3 tools/ci_fast.py stop FAST      end the servers of this folder
 """
 
@@ -30,7 +30,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 VERDICT = b"ALL PROOFS CHECK\n"
@@ -180,7 +179,7 @@ def ask(folder, settings, kind, request, large=False):
 
 
 def warm(folder):
-    """Give each Bend the files that every proof imports. It takes 12 seconds, while a job still reads its input."""
+    """Give one free Bend the files that every proof imports. It takes 12 seconds, while a job still reads its input."""
     settings = json.loads((folder / "settings.json").read_text())
     sources = Path(__file__).resolve().parents[1] / "src"
     with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -188,12 +187,7 @@ def warm(folder):
         for path in sources.glob("*.bend"):
             shutil.copyfile(path, here / path.name)
         (here / "Warm.bend").write_text("import Base\n" + "".join(f"import ./{name}.bend as {name}\n" for name in SHARED))
-        started = [threading.Thread(target=ask, args=(folder, settings, "bend", json.dumps([str(here / "Warm.bend"), str(here / f"book{i}")])))
-                   for i in range(room())]
-        for thread in started:
-            thread.start()
-        for thread in started:
-            thread.join()
+        print(ask(folder, settings, "bend", json.dumps([str(here / "Warm.bend"), str(here / "book")])))
 
 
 def refusal(book):

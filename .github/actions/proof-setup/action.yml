@@ -149,10 +149,16 @@ runs:
     - name: Build the fast proof servers
       if: env.CI_TOOLS_SHA256 != '' && (github.event_name == 'pull_request' || github.event_name == 'push')
       shell: bash
+      env:
+        JOB: ${{ inputs.job }}
       working-directory: goose-formal
       run: |
         set -euo pipefail
         fast="$(python3 tools/ci_fast.py build "$RUNNER_TEMP")"
         echo "CI_FAST=$fast" >> "$GITHUB_ENV"
         # It goes on during the next step. Without it the first proofs take longer.
-        nohup python3 tools/ci_fast.py warm "$fast" > "$RUNNER_TEMP/warm.log" 2>&1 < /dev/null &
+        # There are two servers. The final regression job has no proofs.
+        if [[ "$JOB" == regression ]]; then exit; fi
+        for i in 1 2; do
+          nohup python3 tools/ci_fast.py warm "$fast" > "$RUNNER_TEMP/warm$i.log" 2>&1 < /dev/null &
+        done
