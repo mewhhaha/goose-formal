@@ -1,4 +1,12 @@
-"""Exercise a verified compiler run and a build which emits a wrong local opcode."""
+"""Exercise a verified compiler run and a build which emits a wrong local opcode.
+
+    compiler.py REPORT          all checks of a finished run
+    compiler.py source MAIN     only those that prove functions of the source again
+    compiler.py module MODULE   only those that read the checked members
+    compiler.py report REPORT   only those that need the finished report
+
+CI starts each group as soon as it has what the group needs.
+"""
 import json
 import os
 from pathlib import Path
@@ -169,7 +177,27 @@ def initial_memory(report, module):
     subprocess.run(["node", ROOT / "tests/entry.mjs", report["entry"], module.parent / "Module.wasm"], check=True)
 
 
-def check(path):
+def source_checks(source):
+    import open_calls
+    import table_parameters
+    return [(open_calls.check, source), (table_parameters.check, source)]
+
+
+def module_checks(module):
+    import bitmap_runtime
+    import diagnostic_call
+    import line_count
+    import record_diagnostic
+    archive = json.loads(module.read_bytes())
+    assert archive["optimization"] == 2
+    checks = [(diagnostic_call.check, module.parent), (record_diagnostic.check, module.parent),
+              (bitmap_runtime.check, module), (line_count.check, module.parent)]
+    if any(fn["function"] == "cc_run_skip" for fn in archive["functions"]):
+        checks.append((writer_pair, module.parent, archive))
+    return checks
+
+
+def report_checks(path):
     report = json.loads(path.read_bytes())
     module = Path(report["compiler"])
     archive = json.loads(module.read_bytes())
@@ -179,23 +207,8 @@ def check(path):
     assert report["wasm_sha256"] == entry["wasm_sha256"]
     assert archive["ir_sha256"] == entry["ir_sha256"]
     assert sum(report["runtime_cases"].values()) == 264
-    source = checkout / "selfhost/main.goose"
-    # Every check only reads the finished report and works in a folder of its own.
-    checks = [(check_group, report, module, archive), (bitmap_encoding, module.parent)]
-    if report["optimization"] == 2:
-        import bitmap_runtime
-        import diagnostic_call
-        import line_count
-        import open_calls
-        import record_diagnostic
-        import table_parameters
-        # The longest come first.
-        checks = [(open_calls.check, source), (diagnostic_call.check, module.parent),
-                  (record_diagnostic.check, module.parent), (table_parameters.check, source), *checks,
-                  (bitmap_runtime.check, module), (line_count.check, module.parent)]
-        if "cc_run_skip" in report["functions"]:
-            checks.append((writer_pair, module.parent, archive))
-    checks.append((altered_reports, report, checkout))
+    checks = [(wrong_opcodes, checkout, report), (altered_reports, report, checkout),
+              (check_group, report, module, archive), (bitmap_encoding, module.parent)]
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:
         # Compare actual WebAssembly memory and globals with the initializer
@@ -207,8 +220,20 @@ def check(path):
             "function_bindings": len(stats["function_names"]),
         }
         checks.append((initial_memory, report, module))
-    checks.append((wrong_opcodes, checkout, report))
+    return checks
 
+
+def all_checks(path):
+    report = json.loads(path.read_bytes())
+    if report["optimization"] != 2:
+        return report_checks(path)
+    module = Path(report["compiler"])
+    source = Path(json.loads(module.read_bytes())["tree"]).parent / "selfhost/main.goose"
+    return [*source_checks(source), *module_checks(module), *report_checks(path)]
+
+
+def main(checks):
+    # Every check only reads its inputs and works in a folder of its own. The longest come first.
     def run(job):
         fn, *args = job
         fn(*args)
@@ -217,8 +242,9 @@ def check(path):
     jobs = 4 if os.environ.get("CI_FAST") else 2
     for _ in workers.settled(workers.ordered(workers.attempt(run, AssertionError), checks, jobs), AssertionError):
         pass
-    print("Rejected a missing nested writer and a compiler emitting local.set for local.get.")
+    print(f"Finished {len(checks)} checks of the compiler run: {', '.join(f'{fn.__module__}.{fn.__name__}' for fn, *_ in checks)}")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    group, path = ("all", *sys.argv[1:])[-2:]
+    main({"all": all_checks, "source": source_checks, "module": module_checks, "report": report_checks}[group](Path(path)))

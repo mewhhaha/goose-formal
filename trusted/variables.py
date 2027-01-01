@@ -12,6 +12,8 @@ a member of the parameter. The addresses follow from the declarations in
 Projection.global_layout, as for module flags.
 """
 
+from functools import cached_property
+
 NAME = "module"
 MODULE = 10  # the symbol flags of a mutable module variable
 VARIABLE = 257
@@ -42,6 +44,45 @@ class Overlay:
 
     def change(self, i, **fields):
         self.rows[i] = self[i] | fields
+
+
+class Nodes(list):
+    """The nodes of a checked IR that nobody changes, with an index of its calls."""
+
+    @cached_property
+    def calls(self):
+        found = {}
+        for i, n in enumerate(self):
+            if is_call(n):
+                found.setdefault(n["symbol"], []).append((i, n))
+        return found
+
+
+def is_call(n):
+    return n["kind"] == 20 and n["first"] >= 0
+
+
+def calls(rows, symbol):
+    """All calls of one function that pass arguments, in the order of the table, or None without an index."""
+    if isinstance(rows, Nodes):
+        return rows.calls.get(symbol, [])
+    below = calls(rows.source, symbol) if isinstance(rows, Overlay) else None
+    if below is None:
+        return None
+    changed = [(i, n) for i, n in rows.rows.items() if is_call(n) and n["symbol"] == symbol]
+    return sorted([(i, n) for i, n in below if i not in rows.rows] + changed, key=lambda call: call[0])
+
+
+def first_call(rows, symbol):
+    """The first call of a function in the program that passes arguments, or None."""
+    found = calls(rows, symbol)
+    if found is not None:
+        return found[0][1] if found else None
+    # The table of a caller's reading records each row that this search reads.
+    for n in rows.values() if isinstance(rows, dict) else rows:
+        if n["kind"] == 20 and n["symbol"] == symbol and n["first"] >= 0:
+            return n
+    return None
 
 
 class Uses:

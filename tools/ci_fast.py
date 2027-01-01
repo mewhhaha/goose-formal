@@ -41,7 +41,7 @@ START, LENGTH = 82481197, 357470
 IDLE, PATIENCE = 120, 180
 STACK = 80 * 1024 * 1024
 # Bend needs up to 5 GB for more source than this. Only the first server gets it.
-LARGE = 3_000_000
+LARGE = 2_000_000
 
 
 def digest(data):

@@ -110,11 +110,12 @@ def same(actual, expected, what):
         raise ValueError("module receipt mismatch for " + what)
 
 
-def inventory(folder, wasm, tree=None, complete=True):
+def inventory(folder, wasm, tree=None, complete=True, each=map):
     """Reconstruct coverage from the archived IR and actual member files.
 
     Also reproduce each capture projection and Wasm symbol lookup. This
     is possible in kernel-only replay without the original source tree.
+    Each member is checked by itself. `each` can do that in other processes.
     """
     raw = (folder / "Checked.json").read_bytes()
     ir = json.loads(raw)
@@ -132,19 +133,19 @@ def inventory(folder, wasm, tree=None, complete=True):
     if wasm:
         data = (folder / "Module.wasm").read_bytes()
         stats = (folder / "Stats.json").read_bytes()
-        result.update(wasm_sha256=digest(data), stats_sha256=digest(stats))
+        wasm_digest = digest(data)
+        result.update(wasm_sha256=wasm_digest, stats_sha256=digest(stats))
         binary = layout(data)
         bindings = checked_indices(ir, binary, json.loads(stats))
     shared = {}
     local = {"Verify.bend", "Safety.bend", "Capture.bend", "Model.bend", "Target.bend", "Requires.bend",
              "LAWS.bend", "PROOF.bend", "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend",
              "MachineTrace.bend", "LoopAgreement.bend"}
-    for root, (name, line, index) in members.items():
+
+    def inspect(root):
+        """Check one member. Return its entry and the values that all members share."""
+        name, line, index = members[root]
         module = Path(ir["sources"][index])
-        if tree is not None and root not in selected:
-            result["unproved"].append({"root": root, "function": name,
-                                       "module": str(module), "line": line})
-            continue
         path = member(folder, root)
         content = path.read_bytes()
         receipt = json.loads(content)
@@ -153,11 +154,11 @@ def inventory(folder, wasm, tree=None, complete=True):
         same(receipt["ir_sha256"], ir_digest, "checked IR")
         same(receipt.get("module"), str(module) if index else None, "source module")
         same("wasm" in receipt, wasm, "proof mode")
+        common = {}
         for field in ("goosew", "flags", "sources_sha256", "extractor_sha256", "bend", "bendtt"):
-            same(receipt[field], result.setdefault(field, receipt[field]), field)
-        for filename, sha in receipt["artifacts_sha256"].items():
-            if filename.endswith(".bend") and filename not in local:
-                same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
+            common[field] = receipt[field]
+        libraries = {filename: sha for filename, sha in receipt["artifacts_sha256"].items()
+                     if filename.endswith(".bend") and filename not in local}
         saved = json.loads((path.parent / "capture.json").read_bytes())
         called, order = known_calls(saved), known_order(saved)
         names = sorted((name for _, name in order), key=lambda n: n.lstrip("+"))
@@ -191,10 +192,10 @@ def inventory(folder, wasm, tree=None, complete=True):
         if tree is not None:
             entry["module"] = str(module)
         if wasm:
-            same(receipt["artifacts_sha256"]["Module.wasm"], result["wasm_sha256"], "compiled module")
+            same(receipt["artifacts_sha256"]["Module.wasm"], wasm_digest, "compiled module")
             target = receipt["wasm"]
             optimization = target["optimization"]
-            same(optimization, result.setdefault("optimization", optimization), "optimization level")
+            common["optimization"] = optimization
             flags = ["--library", f"-O{optimization}"]
             pages = hosted_pages(receipt["flags"])
             if pages is not None:
@@ -210,6 +211,19 @@ def inventory(folder, wasm, tree=None, complete=True):
                 projected_target.pop("index_encoding")
             same(target, {**projected_target, "optimization": optimization, "flags": flags}, "Wasm body")
             entry["function_index"] = target["function_index"]
+        return entry, common, libraries
+
+    checked = each(inspect, [root for root in members if tree is None or root in selected])
+    for root, (name, line, index) in members.items():
+        if tree is not None and root not in selected:
+            result["unproved"].append({"root": root, "function": name,
+                                       "module": str(Path(ir["sources"][index])), "line": line})
+            continue
+        entry, common, libraries = next(checked)
+        for field, value in common.items():
+            same(value, result.setdefault(field, value), "optimization level" if field == "optimization" else field)
+        for filename, sha in libraries.items():
+            same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
         result["functions"].append(entry)
     if wasm:
         # The receipts bind single bodies to indices. The calls between

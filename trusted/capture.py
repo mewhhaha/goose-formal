@@ -18,7 +18,7 @@ from .loops import guarded_call, loop_limits, own_loops, stores_words, write_lim
 from .numeral import integer
 from .names import dropped_records, stored_records, with_fields
 from .records import with_inner
-from .variables import with_record
+from .variables import Nodes, first_call, with_record
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
@@ -183,7 +183,7 @@ class Selector:
     """Resolve requests within one freshly parsed, read-only checked IR."""
 
     def __init__(self, ir):
-        self._ir = ir
+        self._ir = dict(ir, nodes=Nodes(ir["nodes"])) if type(ir["nodes"]) is list else ir
         self._roots = None
 
     def select(self, name, params=None, module=0):
@@ -2707,13 +2707,11 @@ class Projection(KnownCalls, GeneralLoops):
         """
         if self.functions:
             return self.given.get(fn["id"])
-        rows = self.nodes.source
-        for n in rows.values() if isinstance(rows, dict) else rows:
-            if n["kind"] == 20 and n["symbol"] == fn["symbol"] and n["first"] >= 0:
-                n = row(self.nodes, n["id"])
-                args = list(chain(self.nodes, n["first"]))
-                return self.given_field(fn, args)
-        return None
+        call = first_call(self.nodes.source, fn["symbol"])
+        if call is None:
+            return None
+        call = row(self.nodes, call["id"])
+        return self.given_field(fn, list(chain(self.nodes, call["first"])))
 
     def referenced_field(self, n, deref, holder, scope, indexed):
         """Read a field of the record behind a reference that a parameter stores.

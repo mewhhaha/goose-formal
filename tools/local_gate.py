@@ -231,6 +231,9 @@ class Gate:
             if self.stopped:
                 self.stop()
             code = stage.wait()
+            # A stage that failed leaves the processes that it started.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(stage.pid, signal.SIGKILL)
             self.running.discard(stage)
         return code
 

@@ -58,9 +58,15 @@ def tokenize(data, pattern=TOKEN):
     yield len(data), ""
 
 
+@lru_cache(maxsize=128)
+def read_tokens(data):
+    """Read a file once for all the functions that it declares."""
+    return tuple(tokenize(data))
+
+
 class Source:
     def __init__(self, data):
-        self.tokens = list(tokenize(data))
+        self.tokens = list(read_tokens(data))
         self.lines = [0, *(m.end() for m in re.finditer(rb"\n", data))]
         self.size = len(data)
 
