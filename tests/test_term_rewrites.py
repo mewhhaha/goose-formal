@@ -9,6 +9,85 @@ from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
 class TermRewrites(unittest.TestCase):
+    def test_forwarded_active_counts_leave_the_next_row_untouched(self):
+        from proof_loops import LoopBook, Plan, substitute
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        limit = Term(".Succ", (Term("Semantics_3a_rows", (Term("$rows"),)),))
+        zero, five, seven = (Term("#", (n,)) for n in (0, 5, 7))
+
+        def scan(count, body):
+            return Term("Goose_3a_descend", (count, zero, body))
+
+        fixed = scan(five, Term("$bytes"))
+        resume = scan(Term("$left"), fixed)
+        later = scan(limit, fixed)
+        source = Term("source", (later, fixed, scan(seven, five), resume, limit))
+        model = Term("model", tuple(Term("Model_3a_loop2__0", (n, seven)) for n in (limit, five, seven)))
+        (a, b), counts = plan.scan_counts((source, model), active=True)
+        self.assertEqual(list(counts.values()), [limit, five, seven])
+        self.assertEqual([x.args[0] for x in a.args[:3]], [x.args[0] for x in b.args])
+        self.assertEqual(a.args[0].args[2], fixed)
+        self.assertEqual(a.args[2].args[2], five)
+        self.assertEqual(a.args[3:], (resume, limit))
+        self.assertEqual((substitute(a, counts), substitute(b, counts)), (source, model))
+        self.assertFalse(plan.scan_limits)
+
+    def test_forwarded_comparison_split_reinstates_each_exact_count(self):
+        from unittest.mock import patch
+        from proof_loops import Loop, LoopBook, Plan
+        from proof_recursion import Search as Recursion
+
+        plan = Plan(LoopBook(""), {})
+        plan.forwarded = {4, 6}
+        search = Loop(plan, {"rows": "Nat"}, "same_loop0_next", "Maybe<&2,Bool>", {})
+        search.around = (0,)
+        five, seven = (Term("#", (n,)) for n in (5, 7))
+        left = Term("Model_3a_loop2__0", (five, seven))
+        right = Term("Goose_3a_descend", (seven, five, Term("$bytes")))
+        args = left, right, Term("$test"), "Bool", (".True", ".False")
+        with patch.object(Recursion, "split", return_value="apply(rounds_for_5, rounds_for_7)") as split:
+            self.assertEqual(search.split(*args), "apply(5n, 7n)")
+            a, b = split.call_args.args[:2]
+            self.assertEqual(a.args, (Term("$rounds_for_5"), seven))
+            self.assertEqual(b.args[:2], (Term("$rounds_for_7"), five))
+            split.side_effect = Unsupported("retry")
+            with self.assertRaisesRegex(Unsupported, "retry"):
+                search.split(*args)
+        self.assertEqual(search.params, {"rows": "Nat"})
+        self.assertEqual(search.base, ["rows"])
+
+    def test_forwarded_entries_share_the_prepared_program(self):
+        from unittest.mock import patch
+        import proof_loops as loops
+
+        plan = loops.Plan(loops.LoopBook(""), {})
+        plan.forwarded = {4}
+        limit = Term(".Succ", (Term("Semantics_3a_rows", (Term("$rows"),)),))
+        tree, env, policy = Term("$tree"), Term("$env"), Term(".Semantics_3a_Exact")
+        src = Term("Goose_3a_eval", (tree, env, policy))
+        params = {"rows": "List<&2, List<&2, Nat>>", "tree": "G.Expr", "env": "G.Env", "body": "G.Expr"}
+
+        def scan(count, body):
+            return Term("Goose_3a_descend", (count, Term("#", (0,)), body))
+
+        nested = scan(limit, scan(limit, scan(Term("#", (5,)), Term("$body"))))
+        known = {Term("Goose_3a_prepare", (tree, env)): nested,
+                 src: Term("Goose_3a_execute", (nested, env, policy))}
+        plan.normal = lambda t: known.get(t, t)
+        args = plan, params, Term("flag", (src,)), src, src
+        with patch.object(loops, "induct", return_value=""), patch.object(loops, "expand", return_value=[]):
+            text = loops.comparison_entry(*args)
+            self.assertIn("G.descend(table_rounds_0, 0n, G.descend(table_rounds_0, 0n, G.descend(rounds_for_5,", text)
+            for label in ("plain", "checked", "require"):
+                name = f"calls_{label}_start(rows, tree, env, body, "
+                self.assertIn("G.execute(" + name + "rounds_for_5, table_rounds_0)", text)
+                self.assertEqual(text.count(name + "5n, 1n+S.rows(rows))"), 2)
+            # A different result after restoring the counts must not use this proof.
+            known[src] = Term(".Semantics_3a_Fault")
+            self.assertIsNone(loops.comparison_entry(*args))
+
     def test_forwarded_lengths_only_abstract_scan_limits(self):
         from proof_loops import LoopBook, Plan
 

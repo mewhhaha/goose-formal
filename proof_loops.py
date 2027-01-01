@@ -1684,7 +1684,7 @@ class Loop(Search):
             if (before := scan(*sides)) and (after := scan(*simple)):
                 steps = [self.ran_to(x, y) for x, y in zip(before, after)]
                 return call("decided_sides", *map(self.text.show, (*before, *after)), *steps, proof)
-        if (self.plan.literal_scan and self.kind == "Maybe<&2,Bool>"
+        if ((self.plan.literal_scan or self.plan.forwarded) and self.kind == "Maybe<&2,Bool>"
                 and all(s.name == "Semantics_3a_predicate" for s in (*sides, *simple))):
             a, b, c, d = (s.args[0] for s in (*sides, *simple))
             # Prove the two value reductions before observing their Boolean results.
@@ -1918,7 +1918,11 @@ class Loop(Search):
             tree = self.plan.normal(round_)
             params = {x: self.params[x] for x in values}
             opened, reduced, args = tree, end, values
-            if self.plan.literal_scan:
+            if self.plan.forwarded and self.prefix.startswith("same"):
+                (opened, reduced), bounds = self.plan.scan_counts((tree, end), active=True)
+                params.update(dict.fromkeys(bounds, "Nat"))
+                args = [*values, *map(show, bounds.values())]
+            elif self.plan.literal_scan:
                 # Prove a single outer round with the inner program as
                 # a variable, then put back the exact captured comparison.
                 nested = {t for t in terms(tree) if t.name == "Goose_3a_descend" and t.args[0].name == "#"}
@@ -1928,6 +1932,7 @@ class Loop(Search):
                     args = [*values, show(child)]
                     opened, reduced = (replace(t, child, var("literal_loop")) for t in (tree, end))
             share = (self.plan.literal_scan or self.plan.shared_condition
+                     or self.plan.forwarded and self.prefix.startswith("same")
                      or self.plan.guarded_scan and self.prefix.startswith("calls")
                      or self.prefix.startswith("runs") and "Semantics_3a_image" in self.book.opaque)
             self.helpers += proof_unfolding.reached(name, params, opened, *term.args[1:],
@@ -2378,6 +2383,23 @@ class Loop(Search):
         scans = {t for t in terms(index) if t.name == "Goose_3a_execute" and t.args[0].name == "Goose_3a_descend"}
         return index if scans and any(t in scans for t in terms(test)) else None
 
+    def forwarded_turns(self, left, right, test, kind, cases):
+        """Split this row's tests before supplying the individual comparison lengths."""
+        sides, bounds = self.plan.scan_counts((left, right), active=True)
+        if not bounds:
+            return
+        self.params.update(dict.fromkeys(bounds, "Nat"))
+        self.base.extend(bounds)
+        try:
+            proof = self.split(*sides, test, kind, cases)
+            for name, count in bounds.items():
+                proof = re.sub(rf"\b{name}\b", self.text.show(count), proof)
+            return proof
+        finally:
+            del self.base[-len(bounds):]
+            for name in bounds:
+                self.params.pop(name)
+
     def literal_turns(self, left, right, test, kind, cases):
         """Keep a fixed inner loop open across the outer loop's decisions.
 
@@ -2463,6 +2485,10 @@ class Loop(Search):
 
     def split(self, left, right, test, kind, cases):
         """Once a value equals a constant, no other test of that value is open."""
+        if (self.plan.forwarded and self.prefix.startswith("same") and self.around
+                and not any(p.startswith(("rounds_for_", "table_rounds_")) for p in self.params)):
+            if proof := self.forwarded_turns(left, right, test, kind, cases):
+                return proof
         if self.plan.comparison_width and self.book.known and self.kind == kind == "Bool":
             if fact := self.literal_byte(test):
                 return self.rewrite(left, right, test, Term(".True"), fact)
@@ -3869,27 +3895,48 @@ class Plan:
         if limit.name == "#" and limit.args[0] - 1 in self.forwarded:
             return Term("#", (limit.args[0] - 1,))
 
-    def general_scans(self, sides):
-        """Keep the kernel from running every byte of a later comparison at every step."""
-        tables = {}
+    def scan_counts(self, sides, *, active=False):
+        """Keep later comparisons symbolic until their required counts are known.
+
+        The model exposes each byte comparison only after one table turn.
+        During that turn change the active calls, leaving the program for
+        later turns intact. For source and machine entry proofs both whole
+        programs are visible and we can abstract all nested calls together.
+        """
+        bounds, tables = {}, {}
 
         def abstract(term):
-            if term.name not in ("Goose_3a_descend", "Wasm_3a_rounds__left"):
+            if (term.name not in ("Goose_3a_descend", "Wasm_3a_rounds__left")
+                    and not (active and term.name.startswith("Model_3a_loop"))):
                 return term
             count = term.args[0]
             if count.name == "#" and self.forwarded_length(count) is not None:
-                bound = var(f"rounds_for_{count.args[0]}")
+                name = f"rounds_for_{count.args[0]}"
             elif count.name == ".Succ" and count.args[0].name == "Semantics_3a_rows":
                 # A second table scan may start in either exit of the first.
                 # Keep its full budget separate from the current remainder.
-                bound = tables.setdefault(count, var(f"table_rounds_{len(tables)}"))
+                name = tables.setdefault(count, f"table_rounds_{len(tables)}")
             else:
                 return term
-            self.scan_limits[bound] = count
-            return Term(term.name, (bound, *term.args[1:]))
+            bounds[name] = count
+            return Term(term.name, (var(name), *term.args[1:]))
+
+        if active:
+            def opened(term):
+                changed = abstract(term)
+                if changed is not term or term.name in EXPANDED:
+                    return changed
+
+            return tuple(rebuilt(t, stop=opened) for t in sides), bounds
 
         # Register the new expressions as blocked on the same tests as the originals.
-        return tuple(self.normal(rebuilt(t, change=abstract)) for t in sides)
+        return tuple(self.normal(rebuilt(t, change=abstract)) for t in sides), bounds
+
+    def general_scans(self, sides):
+        """Remember the machine's counts for matching the two byte scans."""
+        result, bounds = self.scan_counts(sides)
+        self.scan_limits = {var(name): count for name, count in bounds.items()}
+        return result
 
     @property
     def explicit_turns(self):
@@ -4559,6 +4606,15 @@ def begun(plan, name, params, whole, right, kind, source, proof, search):
     goal = lambda value: f"{{{show(whole[0])} == {value} : {kind}}}"
     ran = [f"def {name}_reached({known}{formal}) ->\n  {{{start} == {call(name + '_value', *every, names)} : {kind}}}:\n  {{==}}"]
     program = None
+    if plan.forwarded and whole[1] != source:
+        # Keep the same program name on both sides when reinstating
+        # the concrete loops. Comparing two spellings runs the first row.
+        program = call(name + "_reached_start", *trees, names)
+        inside.names[var("program")] = call(name + "_reached_start", *every, names)
+        ran = [
+            f"def {name}_reached_start({known}{formal}) -> G.Expr:\n  {inside.show(expanded)}",
+            f"def {name}_reached({known}{formal}) ->\n  "
+            f"{{{inside.show(around(var('program')))} == {call(name + '_value', *every, names)} : {kind}}}:\n  {{==}}"]
     if plan.narrow and whole[1] == source:
         # One local at a time, because each use of an answer would run the whole call again.
         def close(term):
@@ -6156,7 +6212,7 @@ def comparison_body(body, scans, *, allow_fixed=False):
 
 
 def comparison_entry(plan, params, allowed, checked, plain):
-    """Expose the three executions at an arbitrary common outer count.
+    """Expose the three executions at shared symbolic scan counts.
 
     A single program value is reused while assembling the returned fields.
     Its binding must remain pending when comparing the entry with the
@@ -6171,22 +6227,32 @@ def comparison_entry(plan, params, allowed, checked, plain):
         return None
     limit, = limits
     show = Rounds({}, "", "").show
-    actual = show(limit)
+    if plan.forwarded:
+        # The second row scan can be nested in the first. Replace all
+        # row and byte counts together, before running any initial code.
+        active, counts = plan.scan_counts(expanded.values())
+        bodies = dict(zip(sources, active))
+    else:
+        # A row setter can require only a bound on the table length.
+        # Keep that condition fixed while both program budgets vary.
+        bodies = {key: comparison_body(body, scans, allow_fixed=plan.revising_scan and key == "require")
+                  for key, body in expanded.items()}
+        counts = {"rounds": limit}
+    actual = list(map(show, counts.values()))
     formal = ", ".join(f"+{p}: {ty}" for p, ty in params.items())
-    scope = {**params, "rounds": "Nat"}
+    scope = {**params, **dict.fromkeys(counts, "Nat")}
+    full = ", ".join(f"+{p}: {ty}" for p, ty in scope.items())
     definitions, reduced, values, steps, shared = [], {}, {}, {}, {}
     for key, src in sources.items():
         name = "calls_" + key
         tree, inputs, policy = src.args
         body = expanded[key]
-        # A row setter can require only a bound on the table length.
-        # Keep that condition fixed while both program budgets vary.
-        active = comparison_body(body, scans, allow_fixed=plan.revising_scan and key == "require")
+        active = bodies[key]
         if active is None:
             return None
         run = Term("Goose_3a_execute", (active, inputs, policy))
         reduced[key] = plan.normal(run)
-        if substitute(reduced[key], {"rounds": limit}) != plan.normal(src):
+        if substitute(reduced[key], counts) != plan.normal(src):
             return None
         prior = plan.expansions.get((tuple(params.items()), tree, inputs, policy, body))
         if prior:
@@ -6195,27 +6261,42 @@ def comparison_entry(plan, params, allowed, checked, plain):
         else:
             lemma = name + "_expanded"
             definitions += expand(plan, lemma, params, tree, inputs, body, show, shared=shared)
-        evaluated = call("Unfold.evaluated", show(tree), show(inputs), show(policy), show(body), call(lemma, *params))
-        values[key] = call(name + "_value", *params, actual)
+        if plan.forwarded:
+            # Give both sides the same prepared program, so opening the
+            # entry does not run either concrete loop during conversion.
+            definitions.append(f"def {name}_start({full}) -> G.Expr:\n  {show(active)}")
+            program = call(name + "_start", *params, *actual)
+            ready = call("G.execute", call(name + "_start", *scope), show(inputs), show(policy))
+            started = call("G.execute", program, show(inputs), show(policy))
+        else:
+            program = ready = started = None
+        evaluated = call("Unfold.evaluated", show(tree), show(inputs), show(policy), program or show(body), call(lemma, *params))
+        values[key] = call(name + "_value", *params, *actual)
         steps[key] = call(name + "_entry", *params)
         definitions += [
-            f"def {name}_value({formal}, +rounds: Nat) -> S.Value:\n  {show(reduced[key])}",
-            f"def {name}_open({formal}, +rounds: Nat) ->\n"
-            f"  {{{show(run)} == {call(name + '_value', *scope)} : S.Value}}:\n  {{==}}",
+            f"def {name}_value({full}) -> S.Value:\n  {show(reduced[key])}",
+            f"def {name}_open({full}) ->\n"
+            f"  {{{ready or show(run)} == {call(name + '_value', *scope)} : S.Value}}:\n  {{==}}",
             f"def {name}_entry({formal}) ->\n"
             f"  {{{show(src)} == {values[key]} : S.Value}}:\n"
-            f"  %Equal.sym(S.Value,{show(src)},{show(Term(run.name, (body, inputs, policy)))},{evaluated}) :\n"
+            f"  %Equal.sym(S.Value,{show(src)},{started or show(Term(run.name, (body, inputs, policy)))},{evaluated}) :\n"
             f"    {{_ == {values[key]} : S.Value}}\n"
-            f"  {call(name + '_open', *params, actual)}"]
+            f"  {call(name + '_open', *params, *actual)}"]
 
     decision = Term(proof_guards.DECIDE, (Term("flag", (reduced["require"],)), reduced["checked"], reduced["plain"]))
-    definitions.append(induct(plan, "calls_scan", scope, reduced["plain"], decision, "S.Value"))
+    given = Rounds.inputs
+    try:
+        if plan.forwarded:
+            Rounds.inputs = scope
+        definitions.append(induct(plan, "calls_scan", scope, reduced["plain"], decision, "S.Value"))
+    finally:
+        Rounds.inputs = given
 
     def goal(plain, checked, require):
         return f"{{{plain} == decide(flag({require}),{checked},{plain}) : S.Value}}"
 
     opened = {key: call("calls_" + key + "_value", *scope) for key in sources}
-    definitions.append(f"def calls_entries({formal}, +rounds: Nat) ->\n  {goal(**opened)}:\n"
+    definitions.append(f"def calls_entries({full}) ->\n  {goal(**opened)}:\n"
                        f"  {call('calls_scan', *scope)}")
     here = {key: show(src) for key, src in sources.items()}
     lines = [f"def calls({formal}) ->\n  {goal(**here)}:"]
@@ -6223,7 +6304,7 @@ def comparison_entry(plan, params, allowed, checked, plain):
         lines.append(f"  %Equal.sym(S.Value,{here[key]},{value},{steps[key]}) :\n"
                      f"    {goal(**{**here, key: '_'})}")
         here[key] = value
-    lines.append(f"  {call('calls_entries', *params, actual)}")
+    lines.append(f"  {call('calls_entries', *params, *actual)}")
     return "\n\n".join([*definitions, "\n".join(lines)])
 
 
@@ -6240,7 +6321,7 @@ def calls_in_walk(plan, params, allowed, checked, plain):
     plan.narrow = plan.guarded_scan or plan.shared_condition or forwarded
     plan.separate_walks = separate or forwarded
     try:
-        if (Rounds.saved and plan.comparison_width) or (plan.revising_scan and allowed.name == "flag"):
+        if (Rounds.saved and (plan.comparison_width or plan.forwarded)) or (plan.revising_scan and allowed.name == "flag"):
             same = comparison_entry(plan, params, allowed, checked, plain)
             if same is None:
                 same = induct(plan, "calls", params, plain, decision, "S.Value")
@@ -7114,7 +7195,7 @@ def initial_allowed({formal}, ok: {{{entry} == S.bit(True{{}}) : S.Value}}) ->
         if exposed := separate_entry_scans(plan, params, allowed.args[0], show):
             extra, plan.answered_entry = exposed
             checked.extend(extra)
-    if plan.explicit_turns and condition and not plan.answered_entry:
+    if (plan.explicit_turns or plan.forwarded) and condition and not plan.answered_entry:
         if exposed := lowered_entry(plan, params, allowed.args[0], show):
             extra, plan.answered_entry = exposed
             checked.extend(extra)
