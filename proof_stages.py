@@ -146,10 +146,15 @@ class Stages:
         stride, value, runs, (kept, opened, test) = self.leap(fuel, walk, frame)
         for run in runs:
             self.spell(run.args[2])
-        results, places = [], []
+        # Two arms can reach the same run with the same remaining fuel.
+        # The turn substitutes one name for every occurrence of that run.
+        # Use its matching proof on each arm so the kernel never has to
+        # compare two separately named executions of the whole suffix.
+        places, results = {}, {}
         for run in runs:
-            places.append(self.count)
-            results.append(self.prove(fuel - stride, run.args[2], (run.args[0], *run.args[3:])))
+            if run not in places:
+                places[run] = self.count
+                results[run] = self.prove(fuel - stride, run.args[2], (run.args[0], *run.args[3:]))
         # The code that the next turns still see is a variable of this one.
         for code in kept:
             self.named(code)
@@ -165,7 +170,7 @@ class Stages:
         for n, code in enumerate(opened):
             inner = {c: name for c, name in kept.items() if c != code}
             variables += f", same{n}: {{{ahead_of(code, inner).pretty()} == {kept[code].pretty()} : W.Code}}"
-            proof += f"%same{n} : {self.rewritten(goal, (at, walk, frame, stride), value, zip(runs, places), hidden, code)}\n  "
+            proof += f"%same{n} : {self.rewritten(goal, (at, walk, frame, stride), value, places.items(), hidden, code)}\n  "
             del hidden[code]
             exposed = ahead_of(code, {c: real[name] for c, name in inner.items()})
             given += f", {self.unfolding(code, exposed)}()"
@@ -179,13 +184,13 @@ class Stages:
             given += f", fits{at}()"
             closed = replaced(fits, {name: code for name, code in real.items()})
             self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
-        claim = self.stated(goal, (at, walk, frame, stride), value, zip(runs, places), kept)
-        proof += self.turn_proof(at, walk, frame, zip(runs, places))
+        claim = self.stated(goal, (at, walk, frame, stride), value, places.items(), kept)
+        proof += self.turn_proof(at, walk, frame, places.items())
         self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {claim}:\n  {proof}")
         left = self.fuel(fuel - stride)
-        following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in zip(runs, places)}
-        middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
-        proofs = iter(name for name, _ in results)
+        following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in places.items()}
+        middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in results.items()})
+        proofs = (results[run][0] for run in runs)
         here = self.standing(at, self.sooner(fuel, left, stride), walk, frame)
         step = f"turn{at}({', '.join([*self.types, *(code.pretty() for code in real.values()), left.pretty()])}{given})"
         spoken = self.reached(result)
@@ -419,10 +424,14 @@ class Sections(Named):
             state, _, plan, _ = run.args[2].args
             return self.boundary(state, plan)
 
-        value = self.turn(walk, frame)
-        for stride in range(1, fuel + 1):
+        # A long chain of calls has few useful resize boundaries.
+        # With a larger stride, cut it at a fixed number of turns
+        # on every arm. Never step past the remaining fuel.
+        first = min(self.stride, fuel)
+        value = self.turn(walk, frame, first)
+        for stride in range(first, fuel + 1):
             runs = self.ahead(value)
-            if not runs or any(map(starts, runs)) or stride == fuel:
+            if not runs or any(map(starts, runs)) or self.stride > 1 or stride == fuel:
                 # All arms stop with the same remaining fuel. The turn
                 # lemma leaves it variable and keeps the code concrete.
                 if not runs and self.leaves is not None:

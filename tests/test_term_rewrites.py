@@ -27,6 +27,135 @@ class TermRewrites(unittest.TestCase):
         ordinary = Search(Book(""), params, "calls")
         self.assertEqual(ordinary.specialize(guard, flag, decision), replace(guard, flag, decision))
 
+    def test_scanning_updated_rows(self):
+        from proof_loops import revises_walked_rows
+
+        by_row = {"limit": ["rows", 0, 8], "loops": []}
+        indirect = {"limit": ["rows", 0, 77], "loops": []}
+        stores = {"revises": [8, 60], "calls": [{"kind": "whole", "fields": [8, 60]}]}
+        self.assertTrue(revises_walked_rows([by_row], stores))
+        self.assertFalse(revises_walked_rows([indirect], stores))
+        self.assertFalse(revises_walked_rows([by_row, indirect], stores))
+        self.assertFalse(revises_walked_rows([{**by_row, "loops": [indirect]}], stores))
+        self.assertFalse(revises_walked_rows([by_row], {**stores, "written": 1}))
+        self.assertFalse(revises_walked_rows([by_row], {**stores, "calls": [{"kind": "whole", "fields": [60]}]}))
+        self.assertFalse(revises_walked_rows([by_row], {**stores, "calls": []}))
+        self.assertFalse(revises_walked_rows([by_row], None))
+
+    def test_record_walk_keeps_the_entry_condition_fixed(self):
+        from proof_loops import comparison_body
+
+        bound = Term(".Succ", (Term("$rows"),))
+        update = Term("Goose_3a_descend", (bound, Term("#", (0,)), Term("$body")))
+        body = Term(".Goose_3a_Expanded", (update,))
+        test = Term(".Goose_3a_Length", (Term("$field"),))
+        opened = comparison_body(body, {update})
+        self.assertEqual(opened.args[0].args[0], Term("$rounds"))
+        self.assertEqual(replace(opened, Term("$rounds"), bound), body)
+        self.assertIsNone(comparison_body(test, {update}))
+        self.assertEqual(comparison_body(test, {update}, allow_fixed=True), test)
+
+    def test_repeated_record_is_rewritten_once(self):
+        from proof_loops import Rounds, stated_record
+
+        def result(key):
+            field = Term(".Semantics_3a_Field", (Term("#", (key,)), Term(".Semantics_3a_Table", (Term("$rows"),)),
+                                                 Term(".Semantics_3a_EmptyRecord")))
+            return Term(".Semantics_3a_Good", (field,))
+
+        row, other = result(8), result(58)
+        text = Rounds({"rows": "List<&2,List<&2,Nat>>"}, "round")
+        left = Term("$machine")
+        right = Term("Semantics_3a_seq", (row, row))
+        self.assertEqual(stated_record(text, left, right, "next"), "next")
+        text.names[row] = "shared(rows)"
+        proof = stated_record(text, left, right, "next")
+        self.assertEqual(proof.count("shared(rows)"), 1)
+        self.assertIn("{machine == S.seq(_, _) : S.Value}", proof)
+        self.assertTrue(proof.endswith("  next"))
+        text.names[other] = "another(rows)"
+        mixed = Term(right.name, (row, other))
+        self.assertEqual(stated_record(text, left, mixed, "next"), "next")
+
+    def test_guarded_row_budget(self):
+        from proof_loops import sizing_after_test
+
+        zero = Term("#", (0,))
+        bound = Term(".Succ", (Term("$rows"),))
+        trip = Term(".Wasm_3a_Trip", (bound, Term(".Wasm_3a_NoTrips"), Term(".Wasm_3a_NoTrips")))
+        update = Term("Goose_3a_descend", (bound, zero, Term("$update")))
+        following = Term("Goose_3a_descend", (bound, zero, Term("$other")))
+
+        def guarded(first):
+            active = Term("Semantics_3a_seq", (first, following))
+            return Term("Semantics_3a_choose", (Term("$test"), Term("$unchanged"), active))
+
+        # Carry the guard and following loop intact through the entry proof.
+        params = {"rows": "Nat"}
+        changed, _ = sizing_after_test("runs", params, trip, guarded(update))
+        symbolic = Term(update.name, (Term("$turns"), *update.args[1:]))
+        self.assertEqual(changed, guarded(symbolic))
+        self.assertIsNone(sizing_after_test("runs", params, trip, changed))
+
+    def test_suspended_calls_follow_the_same_guards(self):
+        from proof_loops import Loop
+
+        def fork(guard, left, right):
+            return Term("Semantics_3a_choose", (guard, left, right))
+
+        a, b = Term("$first"), Term("$second")
+        run, other, done = Term("$run"), Term("$other"), Term("$done")
+        failed = Term(".Semantics_3a_Fault")
+        before = fork(a, run, fork(b, run, other))
+        after = fork(a, done, fork(b, done, failed))
+        waiting = {run, other}
+        self.assertEqual(Loop.branch_answers(before, after, waiting), {run: done, other: failed})
+        # A conflicting branch or changed guard must not supply a result.
+        self.assertEqual(Loop.branch_answers(before, fork(a, failed, after.args[2]), waiting), {})
+        self.assertEqual(Loop.branch_answers(before, fork(b, done, after.args[2]), waiting), {})
+
+    def test_grouped_turns_keep_remaining_fuel(self):
+        from unittest.mock import Mock
+        from proof_stages import Sections
+
+        sections = Sections(Book(""), {})
+        sections.stride = 32
+        args = (Term("$state"), Term("$code"), Term("$plan"), Term("$rest"))
+        walk = Term(".Wasm_3a_Walk", args)
+        frame = tuple(Term("$" + name) for name in ("depth", "record", "fields", "keys", "m", "limit"))
+        run = sections.run(Term("$fuel"), walk, frame)
+        chosen = Term("Semantics_3a_choose", (Term("$test"), run, run))
+        for fuel, expected in ((7, 7), (32, 32), (99, 32)):
+            with self.subTest(fuel=fuel):
+                sections.turn = Mock(return_value=chosen)
+                used, value, runs, _ = sections.leap(fuel, walk, frame)
+                sections.turn.assert_called_once_with(walk, frame, expected)
+                self.assertEqual(used, expected)
+                self.assertIs(value, chosen)
+                self.assertEqual(runs, [run, run])
+
+    def test_equal_continuations_share_a_proof_in_each_arm(self):
+        from unittest.mock import Mock
+        from proof_stages import Sections
+
+        sections = Sections(Book(""), {"m": "Nat"})
+        sections.stride = 2
+        walk = Term(".Wasm_3a_Walk", (Term("$state"), Term("$code"), Term("$plan"), Term("$rest")))
+        frame = tuple(Term("$" + name) for name in ("depth", "record", "fields", "keys", "m", "limit"))
+        fuel = Term("$fuel")
+        first = sections.run(fuel, walk, frame)
+        other = sections.run(fuel, walk, (*frame[:-1], Term("$another_limit")))
+        again = sections.run(fuel, walk, frame)
+        inner = Term("Semantics_3a_choose", (Term("$second"), other, again))
+        fork = Term("Semantics_3a_choose", (Term("$first"), first, inner))
+        sections.turn = Mock(side_effect=[fork, Term("$x"), Term("$y")])
+        proof, _ = sections.prove(4, walk, frame)
+        self.assertEqual(proof, "from0(m)")
+        self.assertEqual(sections.turn.call_count, 3)
+        join = next(d for d in sections.helpers if d.startswith("def from0("))
+        self.assertEqual(join.count("from1(m)"), 2)
+        self.assertEqual(join.count("from2(m)"), 1)
+
     def test_numeric_target(self):
         zero, one, x = Term("#", (0,)), Term("#", (1,)), Term("$x")
         target = Term("#", (0,))
@@ -96,6 +225,49 @@ class TermRewrites(unittest.TestCase):
                 self.assertNotIn("G.descend(", step)
                 self.assertIn(f"{name}_step(n, body,G.descend(n, 0n, body))", bridge)
                 self.assertEqual(answer, show(execute(walk)))
+
+    def test_scans_with_separate_fallback_table(self):
+        from proof_loops import scans_separate_tables
+
+        def walk(name):
+            return ["while", ["at"], ["field", "p", name], [0], False, ["at"], True]
+
+        self.assertFalse(scans_separate_tables(None))
+        self.assertFalse(scans_separate_tables(["if", True, walk("rows"), walk("rows")]))
+        self.assertTrue(scans_separate_tables(["if", walk("rows"), True, walk("fallback")]))
+
+    def test_two_entry_scans_keep_their_own_bounds(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from proof_loops import Rounds, separate_entry_scans
+
+        tree, env, policy = Term("Requires_3a_entry"), Term("Capture_3a_inputs"), Term(".Semantics_3a_Exact")
+        entry = Term("Goose_3a_eval", (tree, env, policy))
+
+        def walk(bound):
+            return Term("Goose_3a_descend", (Term("$" + bound), Term("#", (0,)), Term("$body")))
+
+        def choice(first, second):
+            return Term(".Goose_3a_If", (first, second, second))
+
+        def execute(expr):
+            return Term("Goose_3a_execute", (expr, env, policy))
+
+        expanded = choice(walk("n"), walk("m"))
+        hidden = choice(Term("$loop0"), Term("$loop1"))
+        terms = {Term("Goose_3a_prepare", (tree, env)): expanded,
+                 entry: execute(expanded), execute(hidden): execute(hidden)}
+        plan = SimpleNamespace(normal=terms.__getitem__)
+        types = {"n": "Nat", "m": "Nat", "body": "G.Expr"}
+        show = Rounds({}, "", "").show
+        with patch("proof_loops.expand", return_value=["expansion"]):
+            (_, step, bridge), answer = separate_entry_scans(plan, types, entry, show)
+        self.assertIn("+loop0: G.Expr, +loop1: G.Expr", step)
+        self.assertNotIn("G.descend(", step)
+        self.assertIn("guard_step(n, m, body,G.descend(n, 0n, body), G.descend(m, 0n, body))", bridge)
+        self.assertEqual(answer, show(execute(expanded)))
+        terms[entry] = execute(choice(walk("n"), walk("k")))
+        self.assertIsNone(separate_entry_scans(plan, types, entry, show))
 
     def test_shared_parts_are_visited_once(self):
         zero, x = Term("#", (0,)), Term("$x")
