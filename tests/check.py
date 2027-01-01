@@ -1799,6 +1799,7 @@ def compiler_runtime(name, folder):
     elif name == "lex_skip_body":
         import skip_body
         skip_body.check(folder)
+        run("node", ROOT / "tests/wasm.mjs", folder)
     elif name == "parse_deprecated":
         import deprecated
         deprecated.check(folder)
