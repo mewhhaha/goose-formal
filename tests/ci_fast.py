@@ -277,6 +277,15 @@ class FastServers(unittest.TestCase):
         self.assertEqual((official.returncode, official.stderr), (0, ""))
         self.assertEqual((self.cwd / "Proof.bendtt").read_bytes(), fast)
 
+    def test_numbers_that_the_server_keeps(self):
+        text = PROOF + "".join(f"\ndef n{i}() -> {{{n}n == {n}n : Nat}}:\n  {{==}}\n" for i, n in enumerate((0, 1, 255, 1023, 1024, 1023, 5000)))
+        books = []
+        for only in (True, True, None):
+            self.assertEqual(self.bend("Verify.bend", "-o", "Proof.bendtt", only=only, Verify=text).returncode, 0)
+            books.append((self.cwd / "Proof.bendtt").read_bytes())
+        self.assertEqual(books[0], books[2])
+        self.assertEqual(books[1], books[2])
+
     def test_a_shared_file_that_changed(self):
         # The server keeps the first one. Both have the same length and name.
         self.assertEqual(self.bend().returncode, 0)
