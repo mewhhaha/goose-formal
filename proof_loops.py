@@ -83,6 +83,12 @@ def is_loop(term):
     return term.name in EXPANDED or term.name.startswith("Model_3a_loop")
 
 
+def loop_site(term):
+    # The model names the loop. The other interpreters also pass its
+    # program and frame before the state that changes each round.
+    return term.name if term.name.startswith("Model") else Term(term.name, term.args[1:5])
+
+
 # The variables that stand for the programs of the writers, and the names of what is known of them.
 HIDDEN, KNOWN = "program", "same"
 LOOPED = "Wasm_3a_looped__run"
@@ -266,6 +272,7 @@ class Rounds(Text):
     saved = None
     local_inputs = False
     prefix_limit = None
+    entry_rounds = entry_loops = None
     fixed = {**SHARED, **PIECES, **LINKS, "Semantics_3a_answer__rows": TABLE,
              "Semantics_3a_recall": "S.Atom", "Semantics_3a_rows": "Nat"}
     inline = ()
@@ -341,7 +348,16 @@ class Rounds(Text):
             term = replace(term, self.prefix_limit, var("rounds"))
         return super().defined(term, kind, text, given)
 
+    def entry_budget(self, term):
+        # The callee can run a second loop with the identical bound. Only
+        # the loop reached at entry receives the prefix's abstract budget.
+        if is_loop(term) and term.args[0] == self.entry_rounds and loop_site(term) in self.entry_loops:
+            return Term(term.name, (var("rounds"), *term.args[1:]))
+        return term
+
     def show(self, term):
+        if self.entry_loops is not None:
+            term = rebuilt(term, self.entry_budget)
         if self.closing is not None and term.name == "Goose_3a_descend" and loop_body(term):
             return f"G.descend({self.show(term.args[0])}, {self.show(term.args[1])}, {self.closed.format(loop_number(self.closing, term.args[2]))})"
         if term.name == "#" and self.pieces is not None and self.apart is not None and not self.whole and self.LARGE <= term.args[0] < 1 << 14:
@@ -1662,6 +1678,10 @@ class Loop(Search):
     def waiting_answer(self, term):
         """The value a sequence or suspended caller reads before it continues."""
         if term.name == "Semantics_3a_seq":
+            return term.args[0]
+        if self.plan.delegated_writer and term.name == "Semantics_3a_chain":
+            # A delegated writer unpacks the result after the scan.
+            # Expose it once before both projections read the same value.
             return term.args[0]
         if not self.plan.narrow or "Semantics_3a_image" not in self.book.opaque:
             return None
@@ -3082,7 +3102,7 @@ class Loop(Search):
         rounds = loops[0].args[0]
         loops = [t for t in loops if t.args[0] == rounds]
         # A model loop and a path have arguments that change from round to round.
-        key = tuple(t.name if t.name.startswith("Model") else Term(t.name, t.args[1:5]) for t in loops)
+        key = tuple(map(loop_site, loops))
         if (index := self.repeated_probe(right)) and any(t in loops for t in terms(index)):
             # The second execution starts from the original cursor with a
             # full budget, even in a statement about one remaining round.
@@ -3152,7 +3172,8 @@ class Loop(Search):
         if None in clear:
             self.uncounted(sizes(self.by_index)[clear.index(None)])
         self.arriving = rounds
-        proof = call(lemma.name, self.text.show(rounds), *map(self.text.show, args), *clear, *self.given.values(), *facts)
+        budget = "rounds" if key == self.text.entry_loops and rounds == self.text.entry_rounds else self.text.show(rounds)
+        proof = call(lemma.name, budget, *map(self.text.show, args), *clear, *self.given.values(), *facts)
         if self.text.share_bound and not self.around and not (clear or facts or self.given):
             self.entry_calls[proof] = lemma.name, rounds, args
         return self.moved(lemma, rounds, args, (left, right), proof)
@@ -3632,6 +3653,7 @@ class Plan:
         self.guarded_scan = False
         # Whether the loops of a writer have values of their own.
         self.several = self.one_call_loop = False
+        self.delegated_writer = False
         self.filling = self.nested_fill = self.rebuilding = self.guarded_fill = False
         # The statements about the loop that writes the digits of a number, with their names and definitions.
         self.digits = {}
@@ -3790,7 +3812,7 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
         raise Unsupported(f"{name}: no statement covers every round")
     formal = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"{n}: {t}" for n, t in granted(plan.given).items())])
     reached = None
-    if plan.explicit_turns and not plan.given and len(search.used) == 1 and not search.direct:
+    if (plan.explicit_turns or plan.delegated_writer) and not plan.given and len(search.used) == 1 and not search.direct:
         # A guard can leave the initial row folded on one side of the
         # first loop application. Check the prefix for an arbitrary number
         # of rounds, then supply the bound both programs actually use.
@@ -3801,11 +3823,15 @@ def induct(plan, name, params, left, right, kind, source=None, *, checked_runs=N
             # The prefix can share terms of its own over this extra parameter.
             label = search.prefix + "_rounds" if plan.mixed_tables else search.prefix
             prefix = Loop(plan, initial, label, kind, lemmas)
-            prefix.text.prefix_limit = limit
+            if plan.delegated_writer:
+                prefix.text.entry_rounds = limit
+                prefix.text.entry_loops, = search.used
+            else:
+                prefix.text.prefix_limit = limit
+                prefix.text.names[limit] = "rounds"
             if plan.mixed_tables:
                 prefix.text.saved = proof_unfolding.Shared(label)
                 prefix.text.inputs = initial
-            prefix.text.names[limit] = "rounds"
             step = prefix.prove(left, right)
             if prefix.failed:
                 raise prefix.failed
@@ -5155,7 +5181,9 @@ def turn(plan, lemmas, key, kind):
         search.text.names = {substitute(term, {"n": Term(".Succ", (var(rest),))}): re.sub(r"\bn\b", f"1n+{rest}", text) for term, text in texts.items()}
         search.text.pinned = set(search.text.names)
     proof = search.prove(*map(plan.normal, begun))
-    if plan.hidden or plan.narrow:
+    # The delegated callee projects the result of the same walk
+    # more than once. Reduce each program separately in the round step.
+    if plan.hidden or plan.narrow or plan.delegated_writer:
         proof = search.by_side(begun, list(map(plan.normal, begun)), proof)
     if plan.narrow and lemma.values():
         proof = moved(lemma, search.text.show, Term(".Succ", (var(rest),)), {p: var(p) for p in lemma.params}, begun, proof, True)
@@ -5455,14 +5483,28 @@ def runs({formal}) ->
   {{{show(machine)} == {show(modulo)} : S.Value}}:
   %word_limit({show(bound.args[0])}) : {{{written} == {show(modulo)} : S.Value}}
   word_steps({", ".join(params)}, {show(bound)})"""
+def whole_revision(capture):
+    """The writer delegates its loop to a callee returning the whole record."""
+    functions = capture.evidence["functions"]
+    entry = functions[0]
+    writer = entry.get("emission") or {}
+    calls, loops = writer.get("calls") or [], entry.get("loops") or []
+    if len(calls) != 1 or len(loops) != 1 or calls[0].get("kind") != "whole":
+        return False
+    index = calls[0].get("function")
+    return (isinstance(index, int) and 0 < index < len(functions)
+            and loops[0] == {"callee": functions[index]["root"]})
 
 
 def requests_agreement(capture, source):
     """Let a manual total proof import the source and machine inductions."""
     entry = capture.evidence["functions"][0]
     writer = entry.get("emission") or {}
+    # An inlined call that returns the entire record has the same
+    # source and machine obligations as the surrounding procedure.
     table = (writer.get("procedure") and writer.get("steps") and writer.get("revises")
-             and not writer.get("calls") and not capture.evidence.get("known"))
+             and (not writer.get("calls") or whole_revision(capture))
+             and not capture.evidence.get("known"))
     local = "work_list" in entry and not writer
     # A keyed loop returns a value alongside the updated receiver.
     # The manual proof can relate the search and write-back paths.
@@ -6313,6 +6355,11 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         and len(loops) > 1 and "callee" in loops[0] and all(loop == loops[0] for loop in loops)
         and any(fn["root"] == loops[0]["callee"] and any("callee" in step for step in fn.get("loops", ()))
                 for fn in capture.evidence["functions"][1:]))
+    # Even a single delegated walk repeats the caller's bindings at
+    # every branch of both passes. Name those terms in their scope.
+    plan.delegated_writer = agreement_only and whole_revision(capture)
+    if plan.delegated_writer:
+        Rounds.share_bound = True
     if Rounds.share_bound:
         book.shared_quotes = {}
         Rounds.whole = True
@@ -6390,9 +6437,10 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         same = "\n\n".join([Rounds.written(), same])
         Rounds.pieces = None
     plan.alone = False
-    if plan.guarded_fill:
-        # A manual rebuild relates both scans, with and without the call
-        # rule. Expand the guarded tree one local at a time just as for same.
+    guarded_writer = plan.delegated_writer and "Requires_3a_rules" in book.raw
+    if plan.guarded_fill or guarded_writer:
+        # A manual rebuild or delegated writer compares calls before and
+        # after enforcing the rule. Expand both trees one local at a time.
         guarded = Term("Contracts_3a_enforce", (tree, Term("Requires_3a_rules")))
         expanded = plan.normal(Term("Goose_3a_prepare", (guarded, inputs)))
         steps = expand(plan, "guarded_expanded", params, guarded, inputs, expanded, Rounds(params, "", "").show)
@@ -6491,7 +6539,7 @@ import ./RowEdit.bend as E
 import ./Trailing.bend as Trailing
 import ./Model.bend as M
 import ./Capture.bend as C
-""" + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked or plan.guarded_fill else "")
+""" + law_imports + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked or plan.guarded_fill or guarded_writer else "")
         + (LITERAL_BYTES if plan.comparison_width else "")
         + ("\n" + WRITTEN_FLAG + "\n" if any("written_flag(" in part for part in (same, *checked, answers)) else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []),

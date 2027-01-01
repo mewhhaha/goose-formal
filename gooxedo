@@ -346,6 +346,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "ListWindow.bend", "ListVacancy.bend", "ListSpare.bend", "ListProbe.bend",
                      "ListWrites.bend", "ListCopy.bend", "ListCapacity.bend", "ListGuard.bend",
                      "ListCalls.bend",
+                     "Nearest.bend", "NearestCalls.bend",
                      "ListResult.bend",
                      "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend",
                      "MemoStable.bend", "NestedModel.bend", "RegionGraphLater.bend", "RegionRoot.bend", "Rename.bend",
