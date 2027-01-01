@@ -63,14 +63,26 @@ def is_call(n):
 
 
 def calls(rows, symbol):
-    """All calls of one function that pass arguments, in the order of the table."""
+    """All calls of one function that pass arguments, in the order of the table, or None without an index."""
     if isinstance(rows, Nodes):
         return rows.calls.get(symbol, [])
-    if isinstance(rows, Overlay):
-        below = [(i, n) for i, n in calls(rows.source, symbol) if i not in rows.rows]
-        return sorted(below + [(i, n) for i, n in rows.rows.items() if is_call(n) and n["symbol"] == symbol], key=lambda c: c[0])
-    return [(i, n) for i, n in (rows.items() if isinstance(rows, dict) else enumerate(rows))
-            if is_call(n) and n["symbol"] == symbol]
+    below = calls(rows.source, symbol) if isinstance(rows, Overlay) else None
+    if below is None:
+        return None
+    changed = [(i, n) for i, n in rows.rows.items() if is_call(n) and n["symbol"] == symbol]
+    return sorted([(i, n) for i, n in below if i not in rows.rows] + changed, key=lambda call: call[0])
+
+
+def first_call(rows, symbol):
+    """The first call of a function in the program that passes arguments, or None."""
+    found = calls(rows, symbol)
+    if found is not None:
+        return found[0][1] if found else None
+    # The table of a caller's reading records each row that this search reads.
+    for n in rows.values() if isinstance(rows, dict) else rows:
+        if n["kind"] == 20 and n["symbol"] == symbol and n["first"] >= 0:
+            return n
+    return None
 
 
 class Uses:

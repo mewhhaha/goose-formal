@@ -18,7 +18,7 @@ from .loops import guarded_call, loop_limits, own_loops, stores_words, write_lim
 from .numeral import integer
 from .names import dropped_records, stored_records, with_fields
 from .records import with_inner
-from .variables import Nodes, calls, with_record
+from .variables import Nodes, first_call, with_record
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
@@ -2707,10 +2707,11 @@ class Projection(KnownCalls, GeneralLoops):
         """
         if self.functions:
             return self.given.get(fn["id"])
-        for _, n in calls(self.nodes.source, fn["symbol"])[:1]:
-            n = row(self.nodes, n["id"])
-            return self.given_field(fn, list(chain(self.nodes, n["first"])))
-        return None
+        call = first_call(self.nodes.source, fn["symbol"])
+        if call is None:
+            return None
+        call = row(self.nodes, call["id"])
+        return self.given_field(fn, list(chain(self.nodes, call["first"])))
 
     def referenced_field(self, n, deref, holder, scope, indexed):
         """Read a field of the record behind a reference that a parameter stores.

@@ -337,6 +337,13 @@ def start_checks(group, path):
                              "python3", "tests/compiler.py", group, path])
 
 
+def refuse_failed(started):
+    """Stop early if one of these processes has failed."""
+    for process in started:
+        if process.poll():
+            raise ValueError(f"exit code {process.returncode} of {' '.join(map(str, process.args))}")
+
+
 def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     with ci_timing.phase("assemble"):
@@ -348,6 +355,7 @@ def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
         started.append(subprocess.Popen([sys.executable, "-m", "tools.ci_compiler", folder / "Checked.json", tree, diagnoses], cwd=ROOT))
         path, index, samples = join(parts, folder, tree, requests, extracted)
         del extracted
+    refuse_failed(started)
     started.append(start_checks("module", path))
     with ci_timing.phase("compiler-self-build-programs"):
         report = cli.finish_compiler(goosew, runner, tree, requests, 2, path, index, samples,
@@ -358,12 +366,14 @@ def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
     snapshots = {file: file.read_bytes() for file in (report, path)}
     # The checks with changed reports and compilers only read the finished
     # report. They overlap the replay, and all must succeed.
+    refuse_failed(started)
     started.append(start_checks("report", report))
     # Only the nightly run also does all of this a second time.
     if not os.environ.get("CI_FAST"):
         replay(report, path, index, requests, snapshots, source, folder)
-    if any([process.wait() for process in started]):
-        raise ValueError("the checks with changed inputs or the diagnoses failed")
+    for process in started:
+        process.wait()
+    refuse_failed(started)
     checked, found = json.loads(diagnoses.read_bytes())
     cli.compare(index["ir_sha256"], checked, "diagnosed compiler")
     found = {root: tuple(reason) for root, reason in found}
@@ -377,7 +387,8 @@ def assemble(parts, goosew, runner, tree, source, requests, libraries, started):
 def diagnose(checked, tree, output):
     """Read every declaration for the coverage report, in a process of its own.
 
-    This says why a function has no proof, and decides nothing about proofs. It
+    This says why a function can't be read. The milestones also want no such reason
+    for a proved one, but the inventory reads each of those itself. The list
     depends only on the checked IR, the sources and the program that reads them.
     """
     raw = checked.read_bytes()

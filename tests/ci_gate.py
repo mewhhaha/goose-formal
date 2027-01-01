@@ -6,6 +6,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import random
 import sys
 import tempfile
 from threading import Barrier
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import ci_compiler, ci_gate
-from trusted import capture, modulecheck
+from trusted import capture, modulecheck, variables
 
 
 class Selection(unittest.TestCase):
@@ -47,6 +48,33 @@ class Selection(unittest.TestCase):
         self.assertIs(self.select("read", module=1), self.nodes[4])
         self.assertIs(self.select("other"), self.nodes[2])
         self.assertEqual(self.nodes.scans, 1)
+
+    def test_first_call_by_index(self):
+        """The index finds the same call as a search, also where an overlay changes or adds rows."""
+        rng = random.Random(7)
+        call = lambda i: dict(id=i, kind=rng.choice((20, 20, 17)), symbol=rng.randrange(4), first=rng.choice((-1, 0)))
+        for _ in range(300):
+            rows = [call(i) for i in range(rng.randrange(1, 12))]
+            plain, indexed = rows, variables.Nodes(rows)
+            for _ in range(rng.randrange(3)):
+                plain, indexed = variables.Overlay(plain), variables.Overlay(indexed)
+                for _ in range(rng.randrange(4)):
+                    i = rng.randrange(len(plain))
+                    changed = {k: v for k, v in call(i).items() if k != "id"}
+                    for table in (plain, indexed):
+                        table.change(i, **changed)
+                added = {k: v for k, v in call(0).items() if k != "id"}
+                for table in (plain, indexed):
+                    table.add(**added)
+            for symbol in range(4):
+                found = next((n for n in plain if n["kind"] == 20 and n["symbol"] == symbol and n["first"] >= 0), None)
+                self.assertEqual(variables.first_call(indexed, symbol), found)
+                self.assertEqual(variables.first_call(plain, symbol), found)
+        # A callee is read through its caller's table, which records what was read.
+        rows = variables.Nodes([dict(id=0, kind=17, symbol=1, first=0), dict(id=1, kind=20, symbol=1, first=0)])
+        table = capture.ReadTable(rows)
+        self.assertEqual(variables.first_call(table, 1), rows[1])
+        self.assertEqual(list(table.used), [0, 1])
 
     def test_isolated_parses_and_fresh_one_off(self):
         self.assertIs(self.select("read"), self.nodes[1])
