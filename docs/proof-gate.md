@@ -250,9 +250,13 @@ Records from main are readable by all branches. A PR's own records are
 visible only to that PR until it merges. The example shards also read the
 records that the compiler shards of the same run just made. Then main adds the records that
 the PR run which proved its tree made or used. Some may come from an earlier
-push to the same PR with the same workflow and launcher. The nightly records
-replace the store.
-Changing `ci_memo.py` starts an empty store. Receipts name the launcher's
+push to the same PR with the same workflow and launcher. The compiler shards,
+the example shards and the other regression jobs each have a store of their
+own, and a job downloads only its own. A store keeps the records used last, up
+to a limit somewhat above what one full run needs (`GROUPS` in `ci_memo.py`).
+The nightly records replace the stores. An example shard gets the records that
+its compiler shard read from main through an artifact of the same run.
+Changing `ci_memo.py` starts empty stores. Receipts name the launcher's
 digest, which pins the real tools, so hosted and local tool digests differ.
 A wrong record could last until the next successful nightly run. Treat a
 nightly failure as a failure on main. If the nightly rejects a proof that

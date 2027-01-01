@@ -30,6 +30,13 @@ import zlib
 
 
 VERSION = 1
+# The file beside offered records with the keys of those read from elsewhere.
+USED = "used"
+# Main keeps one store per group of jobs, so that no job downloads them all.
+# One full run makes 1.3 GB for the compiler shards and 0.9 for each other
+# group. GitHub drops the caches of a repository that were unused for longest,
+# also the tools, when all pass 10 GB. Two versions of the stores must fit.
+GROUPS = {"compiler": 1_600_000_000, "examples": 1_100_000_000, "regression": 1_100_000_000}
 VERDICT = b"ALL PROOFS CHECK"
 FAILURE = b"SOME PROOFS FAIL"
 # Bend prints the same banner when its own stack overflows or it cannot load
@@ -321,8 +328,50 @@ def install(temp, module=Path(__file__).resolve()):
         path.chmod(0o700)
 
 
+def group(job):
+    """The store that a job reads and that receives its records."""
+    job = job.lower()
+    return "compiler" if job.startswith("compiler") else "examples" if job.startswith("regression-examples") else "regression"
+
+
+def keep(incoming, main, limits=GROUPS):
+    """Add the records of each job to its group and drop the ones unused for longest.
+
+    Returns the groups that changed. A record that a job only read from main
+    comes as a name. It stays longer, but a store without it doesn't get it
+    back, since the nightly run may have removed it.
+    """
+    jobs = {}
+    for folder in incoming.iterdir():
+        if not folder.is_dir() or not folder.name.startswith("memo-"):
+            raise ValueError(f"unexpected artifact {folder.name}")
+        jobs.setdefault(group(folder.name.removeprefix("memo-")), []).append(folder)
+    changed = []
+    for name, limit in limits.items():
+        store = main / name
+        fresh = jobs.get(name, [])
+        store.mkdir(parents=True, exist_ok=True)
+        count = merge(fresh, store)
+        for path in (p for folder in fresh for p in folder.iterdir()):
+            for key in path.read_text().split() if path.name == USED else [path.name]:
+                if not re.fullmatch("[0-9a-f]{64}", key):
+                    raise ValueError(f"unexpected record {key}")
+                with contextlib.suppress(FileNotFoundError):
+                    os.utime(store / key)
+        size = dropped = 0
+        for path in sorted(store.iterdir(), key=lambda p: p.stat().st_mtime_ns, reverse=True):
+            size += path.stat().st_size
+            if size > limit:
+                path.unlink()
+                dropped += 1
+        print(f"- {name}: {count} new verdicts, {dropped} dropped, {sum(1 for _ in store.iterdir())} in total")
+        if count or dropped:
+            changed.append(name)
+    return changed
+
+
 def offer(delta, log, output):
-    """Copy only the PR's records that this very run made or relied on."""
+    """Copy only the PR's records that this very run made or relied on, and name the others that it used."""
     used = {line.split()[1] for line in log.read_text().splitlines()} if log.exists() else set()
     output.mkdir(exist_ok=True)
     count = 0
@@ -330,7 +379,19 @@ def offer(delta, log, output):
         if path.name in used and not (output / path.name).exists():
             shutil.copyfile(path, output / path.name)
             count += 1
+    if others := sorted(key for key in used if not (output / key).exists()):
+        (output / USED).write_text("\n".join(others) + "\n")
     return count
+
+
+def share(store, offered, output):
+    """Copy the records that this run read from main, for the next job of the same run only."""
+    output.mkdir(exist_ok=True)
+    names = (offered / USED).read_text().split() if (offered / USED).exists() else []
+    for key in names:
+        # A failed job names its own bad rejections too. They aren't in the store.
+        if (store / key).exists():
+            shutil.copyfile(store / key, output / key)
 
 
 def select(new, output, failed):
@@ -354,7 +415,7 @@ def merge(sources, store):
     """Collect complete, readable records. Later sources never replace one."""
     store.mkdir(exist_ok=True)
     count = 0
-    for path in sorted(p for source in sources for p in source.rglob("*") if p.is_file()):
+    for path in sorted(p for source in sources for p in source.rglob("*") if p.is_file() and p.name != USED):
         if not re.fullmatch("[0-9a-f]{64}", path.name):
             raise ValueError(f"unexpected record {path.name}")
         if not (store / path.name).exists():
@@ -372,6 +433,7 @@ def main(mode, *args):
         failed = status != "success"
         select(folder / "new", folder / "offer", failed)
         offer(folder / "delta", folder / "log", folder / "offer")
+        share(folder / "store", folder / "offer", folder / "shared")
         count = select(folder / "new", folder / "delta", failed)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print(f"new={count}", file=output)
@@ -381,8 +443,15 @@ def main(mode, *args):
         store, *sources = args
         print(f"Merged {merge(map(Path, sources), Path(store))} new verdicts, "
               f"{sum(1 for _ in Path(store).iterdir())} in total")
+    elif mode == "group":
+        print(group(*args))
+    elif mode == "keep":
+        changed = keep(*map(Path, args))
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for name in changed:
+                print(f"{name}=true", file=output)
     else:
-        raise SystemExit("usage: ci_memo.py install TEMP | select MEMO STATUS | merge STORE SOURCE...")
+        raise SystemExit("usage: ci_memo.py install TEMP | select MEMO STATUS | merge STORE SOURCE... | group JOB | keep INCOMING MAIN")
 
 
 if __name__ == "__main__":
