@@ -5414,7 +5414,7 @@ def entry_walk(capture, contracts):
 def bounded_word_scan(capture):
     """One bounded word search with no calls or external state."""
     entry = capture.evidence["functions"][0]
-    return (len(capture.evidence["functions"]) == 1 and not capture.known
+    return (len(capture.evidence["functions"]) == 1 and not capture.evidence.get("known")
             and not entry.get("emission") and entry.get("params") == [5] and entry.get("results") == [5]
             and entry.get("loops") == [{"limit": ["sum", ["literal", 64], ["literal", 1]], "loops": []}])
 

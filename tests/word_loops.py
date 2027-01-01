@@ -142,12 +142,18 @@ def source(folder):
 
 
 def square_root(folder, record):
+    from types import SimpleNamespace
     import proof_loops
     ir, root, original = checked_rows(folder)
     entry, = original.evidence["functions"]
     source_text = (folder / "PROOF.bend").read_text()
     assert proof_loops.requests_agreement(original, source_text)
     assert not proof_loops.requests_agreement(original, source_text.replace("import ./LoopAgreement", "# import ./LoopAgreement"))
+    # The word scan recognizer also sees incomplete evidence from other loops.
+    for evidence in ({"functions": [{"loops": [{}]}]},
+                     {"functions": [entry], "known": [[1, True, 0]]},
+                     {"functions": [entry, entry]}):
+        assert not proof_loops.requests_agreement(SimpleNamespace(evidence=evidence), source_text)
     assert "rounded" in record["claims"] and "LoopAgreement.bend" in record["artifacts_sha256"]
     reject_body_uses(folder, 12)
     edits = [(n, "integer", n["integer"] + 1) for n in ir["nodes"].values() if n["kind"] in (12, 19)]
