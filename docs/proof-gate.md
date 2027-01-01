@@ -117,14 +117,15 @@ Both final jobs derive their expected assignments from the checked plan.
   job builds its own IR, statistics and Wasm, reconstructs the entire
   inventory and checks both the exact partition and its replay bindings.
   It runs the shared compiler and report checks including cross-shard calls,
-  entry, runtime probes, self-build and all five programs in both passes.
+  entry, runtime probes, self-build and all five programs. The nightly run
+  makes a second pass over all of it, the replay.
   The self-build overlaps the five ordered programs in separate Node
   processes using the same checked, read-only compiler. After the report
   snapshot, saved-inventory verification overlaps fresh replay extraction.
   Both checks must finish successfully before replay can execute. Only then
   does the job generate the manifest and run the coverage and milestones.
   The queue and specialization tests read those completed files concurrently.
-  The negative tests need only the report and overlap the replay. Every
+  The negative tests need only the report and overlap that replay. Every
   process must succeed and the receipts must stay fixed.
 * After every proof job succeeds on a ready PR, the policy job publishes
   an artifact named for the tested base and tree. On a push to main,
