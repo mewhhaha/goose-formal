@@ -2048,6 +2048,21 @@ fn entry_parameter(c: Context, id: i64, work: const Work&) -> bool {
     return work.ordinal == 0 && work.back < 0 && is_parameter(c.ir, c.function, c.ir.nodes[id]);
 }
 
+// The flag selects checked or wrapping semantics. Both the type node
+// and its position relative to the cast token must support that choice.
+fn check_word_cast(ir: IR, n: Node, wraps: bool) {
+    if n.right < 0 { reject(ir, n, "missing integer cast destination"); }
+    let label = ir.nodes[n.right];
+    // Only a wrapping cast has a token between `as` and the type.
+    let dest = if wraps { n.token + 2 } else { n.token + 1 };
+    if n.token < 0 || label.token != dest || label.kind != N_TYPE_NAME || label.ty != n.ty ||
+       label.coerced >= 0 || label.captures >= 0 || label.symbol >= 0 || label.first >= 0 ||
+       label.left >= 0 || label.right >= 0 || label.third >= 0 || label.aux >= 0 ||
+       n.captures >= 0 || n.symbol >= 0 || n.first >= 0 || n.third >= 0 || n.aux >= 0 {
+        reject(ir, n, "expected an explicit i32 cast with a matching destination");
+    }
+}
+
 // Integer operations at the narrow widths, mixed operands and the casts
 // between them. Checked operations fault on overflow. Wrapping casts
 // explicitly take the low bits.
@@ -2071,6 +2086,19 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
         }
         return false;
     }
+    if n.kind == N_CAST && ((a == I32 && (n.ty == I8 || n.ty == I16 || n.ty == U32)) ||
+                           (a == U32 && n.ty == I32)) {
+        let wraps = (n.flags & F_WRAPPING_CAST) != 0;
+        check_word_cast(ir, n, wraps);
+        if n.ty == I32 || n.ty == U32 {
+            // The bits are unchanged. In exact mode both directions
+            // require a clear sign bit unless the cast is unchecked.
+            if !wraps { out.append("S.checked_signed(S.Exact{}, 31n, "); }
+            expr(c, n.left, work, out);
+            if !wraps { out.push(')'); }
+            return true;
+        }
+    }
     if n.kind == N_CAST && n.symbol < 0 {
         let wraps = (n.flags & F_WRAPPING_CAST) != 0;
         if a == n.ty && (a == I32 || a == I64) && !wraps { expr(c, n.left, work, out); return true; }
@@ -2079,10 +2107,6 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
             out.append(if wraps { "S.widen32(" } else { "S.widen32(S.checked_signed(S.Exact{}, 31n, " });
             expr(c, n.left, work, out);
             out.append(if wraps { ")" } else { "))" });
-            return true;
-        }
-        if n.ty == U32 && a == I32 && !wraps {
-            out.append("S.checked_signed(S.Exact{}, 31n, "); expr(c, n.left, work, out); out.push(')');
             return true;
         }
         if n.ty == I32 && a == I64 && wraps {
@@ -2103,24 +2127,14 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
             return true;
         }
         if (n.ty == I8 || n.ty == I16) && (a == I32 || (a == I64 && !wraps)) {
-            if a == I32 {
-                if !entry_parameter(c, n.left, work) { reject(ir, n, "signed narrowing requires an i32 entry parameter"); }
-                if n.right < 0 { reject(ir, n, "missing signed cast destination"); }
-                let label = ir.nodes[n.right];
-                // Only a wrapping cast has a token between `as` and the type.
-                let dest = if wraps { n.token + 2 } else { n.token + 1 };
-                if n.token < 0 || label.token != dest || label.kind != N_TYPE_NAME || label.ty != n.ty ||
-                   label.coerced >= 0 || label.captures >= 0 || label.symbol >= 0 || label.first >= 0 ||
-                   label.left >= 0 || label.right >= 0 || label.third >= 0 || label.aux >= 0 ||
-                   n.captures >= 0 || n.first >= 0 || n.third >= 0 || n.aux >= 0 {
-                    reject(ir, n, "expected an explicit i32 cast to i8 or i16");
-                }
-                if wraps {
-                    let width = integer_width(n.ty);
-                    out.append(str("S.wrap_i", width, "(S.apply(~S.narrow, S.word(", width, "n), "));
-                    expr(c, n.left, work, out); out.append("))");
-                    return true;
-                }
+            if a == I32 && !entry_parameter(c, n.left, work) {
+                reject(ir, n, "signed narrowing requires an i32 entry parameter");
+            }
+            if wraps {
+                let width = integer_width(n.ty);
+                out.append(str("S.wrap_i", width, "(S.apply(~S.narrow, S.word(", width, "n), "));
+                expr(c, n.left, work, out); out.append("))");
+                return true;
             }
             // The signed range check compares 64-bit representations.
             out.append(str("S.cast_int(S.Exact{}, ", integer_width(n.ty) - 1, "n, "));

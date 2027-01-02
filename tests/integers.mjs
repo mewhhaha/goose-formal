@@ -58,6 +58,9 @@ const functions = {
   from_u64: [[u64], i32, a => a, "checked"],
   to_u64: [[i32], u64, a => a, "checked"],
   to_u32: [[i32], u32, a => a, "checked"],
+  from_u32: [[u32], i32, a => a, "checked"],
+  bits_u32: [[i32], u32, a => a],
+  bits_i32: [[u32], i32, a => a],
   packed_u32: [[u32], bool, a => a === 4n],
   same_i8: [[i8, i8], bool, (a, b) => a === b],
   is_two: [[i8], bool, a => a === 2n],
@@ -92,6 +95,10 @@ if (name === "shift_u8" || name === "shift_u8_4" || name === "to_i8" || name ===
 if (narrow32 && !checked) {
   // Reach each low-bit pattern again with high bits from both ends of i32.
   for (let x = 0n; x <= result.high - result.low; x++) interesting.push(i32.low + x, i32.high - x);
+}
+if (["to_u32", "from_u32", "bits_u32", "bits_i32"].includes(name)) {
+  // Vary each bit on its own and with all the other bits set.
+  for (let i = 0n; i < 32n; i++) interesting.push(types[0].wrap(1n << i), types[0].wrap(~(1n << i)));
 }
 if (name === "shift_u8_32") {
   // All byte inputs and each residue at both signed endpoints and around zero.
@@ -129,4 +136,11 @@ if (narrow32 && checked) {
   for (const x of [i32.low, result.low - 1n, result.high + 1n, i32.high])
     assert.equal(BigInt(call(Number(x))), result.wrap(x), `${name}(${x}) outside its contract`);
   console.log(`${name}: 4 out-of-range release results wrap`);
+}
+
+if (name === "to_u32" || name === "from_u32") {
+  // A set sign bit lies outside the exact contract in either direction.
+  for (const word of [1n << 31n, (1n << 31n) + 1n, u32.high - 1n, u32.high])
+    assert.equal(BigInt(call(Number(word))), i32.wrap(word), `${name}(${word}) in release`);
+  console.log(`${name}: 4 out-of-range release results preserve the bits`);
 }
