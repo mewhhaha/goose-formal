@@ -369,6 +369,13 @@ renewal. Only a complete result counts toward the final checks. The first
 machine waits for all shards and runs those checks. `--status`
 lists the shards, and `--shards NAME` repeats a failed one.
 
+Workers write results and failure logs to temporary files before renaming
+them into place. If a machine cannot publish either file, it releases the
+claim and leaves that shard out of its queue for the rest of the run.
+With `--stop` it takes no more shards. After fixing the storage problem,
+use `--shards NAME` to retry. A missing result still prevents the gate
+from passing.
+
 New proofs go to the [fast servers](#fast-servers). `--official` gives them
 to Bend and BendTT instead, and `--fresh` looks up nothing from earlier gates.
 
