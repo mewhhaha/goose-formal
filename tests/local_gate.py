@@ -1,5 +1,6 @@
 """Check how the local gate shares verdicts and picks its quick checks."""
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
@@ -191,6 +192,22 @@ class Machines(unittest.TestCase):
         self.assertNotIn("compiler-1", gate.done)
         self.assertIn("regression-examples-1", gate.done)
 
+    def test_peers_see_only_complete_failure_logs(self):
+        gate, peer = self.scheduler("a"), self.scheduler("b", stop=True)
+        name = "compiler-1"
+        log = self.results / f"{name}.failed.log"
+        gate.run = lambda *args: False
+        with patch.object(local_gate, "WORK", self.results):
+            (self.results / f"{name}.log").write_bytes(b"first failure")
+            self.assertFalse(gate.shard(name))
+            self.assertEqual(peer.failures(), {name})
+            self.assertEqual(peer.next(), (None, False))
+            (self.results / f"{name}.log").write_bytes(b"second failure")
+            with patch.object(os, "replace", side_effect=OSError("disk full")):
+                self.assertFalse(gate.shard(name))
+        self.assertEqual(log.read_bytes(), b"first failure")
+        self.assertEqual(list(self.results.glob(".*")), [])
+
     def test_unpublished_result_or_failure_is_not_run_again_by_this_machine(self):
         for passed in (True, False):
             for stop in (True, False):
@@ -207,17 +224,51 @@ class Machines(unittest.TestCase):
                         Path(env["GITHUB_OUTPUT"]).write_text("output")
                         return passed
 
+                    def partial_copy(log, out):
+                        out.write(log.read(1))
+                        raise OSError("disk full")
+
                     gate.run = run
                     with patch.object(local_gate, "WORK", self.results), \
                             patch.object(local_gate, "publish", side_effect=OSError("disk full")), \
-                            patch.object(shutil, "copyfile", side_effect=OSError("disk full")):
+                            patch.object(shutil, "copyfileobj", side_effect=partial_copy):
                         self.assertFalse(gate.share_work())
                     self.assertEqual(attempts, ["compiler-1"] if stop else gate.lanes["compiler"])
                     self.assertEqual(gate.missing(), gate.lanes["compiler"])
                     self.assertEqual(list((self.results / "claims").iterdir()), [])
+                    self.assertEqual(list(self.results.glob(".*")), [])
                     peer = self.scheduler("b")
-                    self.assertTrue(peer.claim("compiler-1"))
+                    peer.lanes = gate.lanes
+                    self.assertEqual(peer.failures(), set())
+                    self.assertEqual(peer.next(), ("compiler-1", True))
                     (self.results / "claims/compiler-1.b").unlink()
+
+    def test_a_failure_published_while_claiming_changes_the_assignment(self):
+        for failed, stop, expected in (("compiler-1", False, ("compiler-2", True)),
+                                       ("compiler-2", True, (None, False))):
+            with self.subTest(failed=failed, stop=stop):
+                gate = self.scheduler("a", stop)
+                gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": []}
+                log = self.results / f"{failed}.failed.log"
+                with patch.object(local_gate.time, "sleep", side_effect=lambda _: log.write_text("wrong proof")):
+                    self.assertEqual(gate.next(), expected)
+                self.assertFalse(gate.claim_path("compiler-1").exists())
+                gate.claim_path("compiler-2").unlink(missing_ok=True)
+                log.unlink()
+
+    def test_stop_sees_a_local_publication_error_while_claiming(self):
+        gate = self.scheduler("a", stop=True)
+        gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": []}
+        gate.run = lambda *args: False  # The failed stage left no log to share.
+
+        def settle(_):
+            self.assertFalse(pool.submit(gate.shard, "compiler-2").result(timeout=5))
+
+        with ThreadPoolExecutor(1) as pool, patch.object(local_gate, "WORK", self.results), \
+                patch.object(local_gate.time, "sleep", side_effect=settle):
+            self.assertEqual(gate.next(), (None, False))
+        self.assertEqual(gate.unshared, {"compiler-2"})
+        self.assertEqual(list((self.results / "claims").iterdir()), [])
 
     def test_stopping_ends_every_worker_and_releases_the_claim(self):
         gate, marker = self.machine("a"), self.results / "worker"

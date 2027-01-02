@@ -72,18 +72,25 @@ def quick_tests(root):
     return re.findall(r"python3 (tests/\w+\.py)$", plan[:plan.index("\n      - ")], re.M)
 
 
-def publish(folder, stem, data):
-    """Write a file named by its digest, so a reader can detect a partial copy."""
-    folder.mkdir(parents=True, exist_ok=True)
-    name = f"{stem}{digest(data)}.tar"
-    out = tempfile.NamedTemporaryFile(dir=folder, prefix=".", delete=False)
+@contextlib.contextmanager
+def atomic_write(path):
+    """Show peers only a complete result or failure log."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".", delete=False)
     try:
         with out:
-            out.write(data)
-        os.replace(out.name, folder / name)
+            yield out
+        os.replace(out.name, path)
     except BaseException:
         Path(out.name).unlink(missing_ok=True)
         raise
+
+
+def publish(folder, stem, data):
+    """Write a file named by its digest, so a reader can detect a partial copy."""
+    name = f"{stem}{digest(data)}.tar"
+    with atomic_write(folder / name) as out:
+        out.write(data)
     return name
 
 
@@ -241,7 +248,7 @@ class Gate:
         self.lock, self.pulling = threading.Lock(), threading.Lock()
         self.token, self.settle = f"{os.getpid()}-{os.urandom(4).hex()}", 5
         self.running, self.stopped = set(), False
-        self.unshared = set()
+        self.unshared, self.sharing = set(), threading.Lock()
 
     def stop(self, *_):
         """End the workers of every stage. Each stage then shares its verdicts and gives up."""
@@ -341,12 +348,13 @@ class Gate:
                 (self.results / f"{shard}.failed.log").unlink(missing_ok=True)
                 self.here += 1
             else:
-                self.results.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
+                with (self.args.logs / f"{shard}.log").open("rb") as log, \
+                        atomic_write(self.results / f"{shard}.failed.log") as out:
+                    shutil.copyfileobj(log, out)
         except OSError as error:
             # Without a result or a failure log, this machine would take the
             # same shard again as soon as it gave up the claim.
-            with self.lock:
+            with self.sharing:
                 self.unshared.add(shard)
             print(f"Couldn't share the result of {shard}: {error}. Retry with --shards {shard}", flush=True)
             passed = False
@@ -355,6 +363,15 @@ class Gate:
 
     def failures(self):
         return {path.name.partition(".")[0] for path in self.results.glob("*.failed.log")}
+
+    def scheduling_failures(self):
+        # A worker must be able to report an error while a claim settles.
+        failed = self.failures()
+        with self.sharing:
+            return failed | self.unshared
+
+    def claim_path(self, shard):
+        return self.results / "claims" / f"{shard}.{self.token}"
 
     def claims(self, shard):
         """Tokens of the machines working on this shard, without abandoned ones."""
@@ -374,7 +391,7 @@ class Gate:
         """
         if self.claims(shard):
             return False
-        path = self.results / "claims" / f"{shard}.{self.token}"
+        path = self.claim_path(shard)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_claim(path)
         time.sleep(self.settle)
@@ -387,7 +404,7 @@ class Gate:
     def next(self):
         """Claim the next shard, or say whether to wait for another machine."""
         with self.lock:
-            failed = self.failures() | self.unshared
+            failed = self.scheduling_failures()
             if self.args.stop and failed:
                 return None, False
             available = set(self.missing()) - failed
@@ -395,9 +412,17 @@ class Gate:
             # These prove the same functions. Afterwards the examples only look them up.
             blocked = any(shard in open_shards for shard in self.lanes["compiler"])
             for shard in open_shards:
-                if not (blocked and shard.startswith(EXAMPLES)) and self.claim(shard):
+                if (blocked and shard.startswith(EXAMPLES)) or not self.claim(shard):
+                    continue
+                # A peer can publish a failure and release its claim between
+                # our first scan and the end of the settling interval.
+                failed = self.scheduling_failures()
+                if shard not in failed and not (self.args.stop and failed):
                     return shard, True
-            return None, bool(open_shards)
+                self.claim_path(shard).unlink(missing_ok=True)
+                if self.args.stop:
+                    return None, False
+            return None, bool(set(open_shards) - failed)
 
     def work(self):
         """Take shards until every one has passed or failed somewhere."""
@@ -410,7 +435,7 @@ class Gate:
                     return
                 time.sleep(15)
                 continue
-            path = self.results / "claims" / f"{shard}.{self.token}"
+            path = self.claim_path(shard)
             done = threading.Event()
             renewal = threading.Thread(target=renew_claim, args=(path, done))
             try:
