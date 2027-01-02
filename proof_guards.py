@@ -442,6 +442,7 @@ def initial_walk(plan, params, total, show, induct):
   match item:
     case None{{}}: {{==}}
     case Some{{S.Plain{{_}}}}: {{==}}
+    case Some{{S.Packed{{_}}}}: {{==}}
     case Some{{S.Edge{{_,_}}}}: {{==}}
 
 def tag_checked(+i: S.Value, policy: S.Policy) -> S.Value:

@@ -3924,6 +3924,13 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,B.low(32n,n)),x))}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    # i32.wrap_i64 can leave a negative left literal as bits. Pop the
+    # subtrahend first. The minuend must already be a 32-bit word.
+    case Sub32{} Push{Full32{b}, Push{AllOnes32{}, s}}:
+      Run{ls, Push{Full32{S.packed_result(S.Minus{},32n,B.ones(32n),b)}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Pattern{+bits}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(bits),32n),
+        Full32{S.packed_result(S.Minus{},32n,bits,b)},Unknown{}),ls,s,state)
     case Sub32{} Push{Full32{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,Bool.pick(Nat,a,1n,0n),b)}, s}, state}
     case Sub32{} Push{Small{b}, Push{Full32{a}, s}}:

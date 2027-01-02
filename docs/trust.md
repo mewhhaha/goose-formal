@@ -878,6 +878,7 @@ unsigned forms described elsewhere.
 | --- | --- | --- |
 | `a + b` | u8 | Sum modulo 2^8 |
 | `a + b`, `a - b` | Two i32 operands | Check for signed i32 overflow before any widening of the result |
+| `-m - x` | Negated literal with 1 ≤ m ≤ 2^31 and an i32 operand | Check at width 32 even when the literal keeps its i64 type |
 | `a + b`, `a - b` | i32 and i64, in either order | Sign extend the i32, then check for signed i64 overflow |
 | `a * b` | Two i32 operands without coercions | Signed product, a fault on overflow under the exact policy |
 | `-a` | i32 | Zero minus the operand, a fault on overflow |
@@ -893,6 +894,15 @@ unsigned forms described elsewhere.
 | `as`, `as!` | i32 and u32, either direction | Preserve all 32 bits. A checked cast requires the high bit to be clear |
 | `as` | i32 to u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i32 or i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
 | `as!` | i32 to i8, i16 or u64, i64 to i32 | Keep the low bits on narrowing and sign extend on widening |
+
+For a negative literal on the left of i32 subtraction, the checked
+readers validate its sign, shape and magnitude before retaining its low
+32 bits. The source interpreter delays expanding the bits until the
+right operand is known. The [conversion lemmas](../src/SignedOffset.bend)
+prove that the guard and result are unchanged for either arithmetic
+operation. In the Wasm interpreter, `i32.sub` pops the right operand
+first. It can now consume a left operand represented by an all-ones
+word or a 32-bit pattern after `i32.wrap_i64`. Other pattern widths trap.
 
 The pinned checker masks shift counts by the operand width minus one
 and wraps the result (`selfhost/checker.goose`, `T_SHL`). A shift can

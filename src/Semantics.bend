@@ -1928,14 +1928,28 @@ def bound_safe(op: Math, k: Nat, sign: Bool, bits: Nat, b: Nat) -> Bool:
     case 1n+j:
       safe(op,k,B.boundary(sign,bits),1n+j)
 
+# Preserve the compact bit pattern until the right operand is known.
+def packed_result(op: Math, n: Nat, bits: List<&2,Bool>, y: Nat) -> Nat:
+  match y:
+    case 0n: result(op,n,B.value(bits),0n)
+    case 1n+j: result(op,n,B.value(bits),1n+j)
+
+def packed_safe(op: Math, k: Nat, bits: List<&2,Bool>, y: Nat) -> Bool:
+  match y:
+    case 0n: True{}
+    case 1n+j: safe(op,k,B.value(bits),1n+j)
+
 type Operand is Data:
   Plain{value: Nat}
   Edge{negative: Bool, bits: Nat}
+  Packed{bits: List<&2,Bool>}
 
 def operands(+k: Nat, +op: Math, check: Bool, policy: Policy, x: Maybe<&2,Operand>, y: Maybe<&2,Nat>) -> Value:
   match x y:
     case Some{Plain{+a}} Some{+b}:
       decide(check,policy,safe(op,k,a,b),result(op,1n+k,a,b))
+    case Some{Packed{+bits}} Some{+b}:
+      decide(check,policy,packed_safe(op,k,bits,b),packed_result(op,1n+k,bits,b))
     case Some{Edge{+s,+i}} Some{+b}:
       decide(check,policy,bound_safe(op,k,s,i,b),bound_result(op,1n+k,s,i,b))
     case _ _:
@@ -1963,7 +1977,7 @@ def literal(v: Atom) -> Maybe<&2,Operand>:
     case Power{n}:
       Some{Plain{Z.weight(n)}}
     case Flags{xs}:
-      Some{Plain{B.value(xs)}}
+      Some{Packed{xs}}
     case _:
       None{}
 

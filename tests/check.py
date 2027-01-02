@@ -3070,10 +3070,15 @@ def signed_math(work):
     folders = batch(source, fixture / "plan.json")
     words = batch(fixture / "i32.goose", fixture / "i32.json", options=("--complete",))
     mixed = batch(fixture / "mixed.goose", fixture / "mixed.json", options=("--complete",))
-    for folder in (*folders.values(), *words.values(), *mixed.values()):
-        signed_sums.check(folder)
-        run("node", ROOT / "tests/wasm.mjs", folder)
-        run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
+    offsets = fixture / "offsets.goose"
+    signed_sums.offset_bounds(GOOSEW, offsets)
+    shifted = batch(offsets, fixture / "offsets.json", options=("--complete",))
+    for group, inspect in ((folders, signed_sums.check), (words, signed_sums.check),
+                           (mixed, signed_sums.check), (shifted, signed_sums.offset)):
+        for folder in group.values():
+            inspect(folder)
+            run("node", ROOT / "tests/wasm.mjs", folder)
+            run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
     # INT32_MAX - 1 fits, but INT32_MAX + 1 does not.
     wrong = work / "wrong_guard.json"
     wrong.write_text('[{"function":"add_i32","requires":["defined",["i32.sub","a","b"]]}]')
@@ -3083,6 +3088,10 @@ def signed_math(work):
     wrong.write_text('[{"function":"sub_narrow_left","requires":["sub-safe","b",["widen","a"]]}]')
     verify(fixture / "mixed.goose", "sub_narrow_left", "--returns", '["i64.sub",["widen","a"],"b"]',
            "--library", "--contracts", wrong, failure="Safety.total: could not prove")
+    # The word check alone admits INT32_MAX. Subtracting it from -2 overflows.
+    wrong.write_text('[{"function":"from_minus_two","requires":["==",["i32.add","x",0],"x"]}]')
+    verify(offsets, "from_minus_two", fixture / "from_minus_two", "--library", "--contracts", wrong,
+           failure="Location: L.value")
     # Omitting the premise must leave an overflow branch with no result.
     # An adequate guard for subtraction cannot justify an addition result.
     post = '["i64.add","a","b"]'

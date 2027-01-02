@@ -2654,11 +2654,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         emit_sum(c, n, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
               n.ty == I32 && n.aux == I32 && n.symbol < 0 &&
-              ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I32 {
+              ir.nodes[n.right].ty == I32 && (ir.nodes[n.left].ty == I32 ||
+              (n.integer == 22 && ir.nodes[n.left].ty == I64 && n.first < 0 && n.third < 0)) {
         out.append("S.calculate_at(31n, ");
         out.append(if n.integer == 21 { "S.Plus{}" } else { "S.Minus{}" });
         out.append(", False{}, S.Exact{}, ");
-        expr(c, n.left, work, out); out.append(", ");
+        if ir.nodes[n.left].ty == I64 { emit_low(ir, ir.nodes[n.left], out); }
+        else { expr(c, n.left, work, out); }
+        out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
               n.ty == I64 && n.aux == I64 && n.symbol < 0 &&

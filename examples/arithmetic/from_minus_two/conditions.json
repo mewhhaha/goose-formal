@@ -1,0 +1,1 @@
+[{"function": "from_minus_two", "requires": ["&&", ["==", ["i32.add", "x", 0], "x"], ["defined", ["i32.add", "x", 1]]]}]
