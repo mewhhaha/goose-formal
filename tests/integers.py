@@ -126,16 +126,23 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
 
 
 def checked_bounds(goosew):
-    """Check both representations, including a power of two outside the range."""
-    cases = ("fn lower(a: i32) -> bool { return a >= -8; }",
-             "fn lower(a: i64) -> bool { let v = (a as! u32) as! i32; return v >= -8; }")
+    """Check the word and compact forms, including compact arguments to callees."""
+    cases = [
+        (True, "fn lower(a: i32) -> bool { return a >= -8; }"),
+        (False, "fn lower(a: i64) -> bool { let v = (a as! u32) as! i32; return v >= -8; }"),
+        (False, "let V: i32 = -5; fn lower(a: i32) -> bool { return V >= -8; }"),
+        (False, "let V: i32 = -9; fn lower(a: i32) -> bool { let v = V; return v >= -8; }"),
+        (False, "let V: i32 = -5; fn test(v: i32) -> bool { return v >= -8; } "
+                "fn lower(a: i32) -> bool { return test(V); }"),
+    ]
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "bound.goose"
-        for wrapped, code in enumerate(cases):
+        for parameter, code in cases:
             source.write_text(code + "\n")
             ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
-            root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3]
-            neg, = [n for n in ir["nodes"] if n["kind"] == 18]
+            root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == "lower"]
+            comparison, = [n for n in ir["nodes"] if n["kind"] == 19]
+            neg = ir["nodes"][comparison["right"]]
             literal = ir["nodes"][neg["left"]]
             for magnitude in (8, 5, 0, (1 << 31) + 1, 1 << 32):
                 # Keep the spelling and node consistent so both readers reach the range check.
@@ -145,7 +152,8 @@ def checked_bounds(goosew):
                 if magnitude in (8, 5):
                     tree = capture.capture_root(ir, root).modules()["Capture.bend"]
                     assert model.returncode == 0, model
-                    if wrapped and magnitude == 8:
+                    if not parameter and magnitude == 8:
+                        assert "S.SignedGe{}, G.Widen32{" in tree and b"S.SignedGe{}, S.Exact{}, S.widen32(" in model.stdout
                         assert "G.Boundary{True{}, 3n}" in tree and b"S.boundary(True{}, 3n)" in model.stdout
                     else:
                         assert "S.SignedGe32{}" in tree and b"S.SignedGe32{}" in model.stdout
@@ -157,7 +165,7 @@ def checked_bounds(goosew):
                 else:
                     raise AssertionError(f"captured the bound -{magnitude}")
                 assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
-    print("Both readers checked ordinary and wrapped i32 lower bounds")
+    print("Both readers checked ordinary and compact i32 lower bounds")
 
 
 def check(folder):

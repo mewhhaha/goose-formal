@@ -1900,33 +1900,19 @@ fn fixed_bytes(t: Ty) -> bool {
     t.kind == 5 && t.array_kind == 0 && t.element == U8 && t.storage == 0 && t.flags == 0 && t.count > 0
 }
 
-// The name x in a binding initialized with (x as! u32) as! i32.
-fn wrapped_name(ir: IR, binding: Node) -> i64 {
-    if binding.kind != N_VARIABLE || binding.right < 0 { return -1; }
-    let outer = ir.nodes[binding.right];
-    if outer.kind != N_CAST || outer.ty != I32 || (outer.flags & F_WRAPPING_CAST) == 0 || outer.left < 0 { return -1; }
-    let inner = ir.nodes[outer.left];
-    if inner.kind != N_CAST || inner.ty != U32 || (inner.flags & F_WRAPPING_CAST) == 0 || inner.left < 0 { return -1; }
-    return if ir.nodes[inner.left].kind == N_NAME { inner.left } else { -1 };
-}
-
-fn wrapped_local(ir: IR, value: Node) -> bool {
-    if value.kind != N_NAME || value.symbol < 0 { return false; }
-    let id = ir.symbols[value.symbol].declaration;
-    if id < 0 || (ir.nodes[id].flags & F_VAR) != 0 { return false; }
-    let arg = wrapped_name(ir, ir.nodes[id]);
-    return arg >= 0 && ir.nodes[arg].ty == I64;
-}
-
 // A writer can begin by reinterpreting a wrapped u32 as i32. Keep
 // large literal arguments in bit form through both casts and the
 // signed group tests. The callee still executes the casts itself.
 fn wrapped_input(ir: IR, f: Node, param: Node) -> bool {
     if param.ty != I64 || f.right < 0 || !writer(ir, f) { return false; }
     let first = ir.nodes[f.right].first;
-    if first < 0 { return false; }
-    let arg = wrapped_name(ir, ir.nodes[first]);
-    return arg >= 0 && ir.nodes[arg].symbol == param.symbol;
+    if first < 0 || ir.nodes[first].kind != N_VARIABLE || ir.nodes[first].right < 0 { return false; }
+    let outer = ir.nodes[ir.nodes[first].right];
+    if outer.kind != N_CAST || outer.ty != I32 || (outer.flags & F_WRAPPING_CAST) == 0 || outer.left < 0 { return false; }
+    let inner = ir.nodes[outer.left];
+    if inner.kind != N_CAST || inner.ty != U32 || (inner.flags & F_WRAPPING_CAST) == 0 || inner.left < 0 { return false; }
+    let arg = ir.nodes[inner.left];
+    return arg.kind == N_NAME && arg.symbol == param.symbol;
 }
 
 struct Use { target: i64, param: i64 }
@@ -2157,9 +2143,10 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
     if n.aux == I32 {
         // For this case the checker leaves a negated literal at i64.
         if a != I32 || b != I64 { return false; }
-        // A wrapped argument can be a compact bit pattern. Compare it
-        // with -2^k by sign extension, preserving the i32 lower bound.
-        if order == 5 && wrapped_local(ir, ir.nodes[n.left]) {
+        // An entry parameter is a word. Other operands, including
+        // callee parameters, can hold compact bits. Preserve those
+        // by sign extension when the bound is a negative power of two.
+        if order == 5 && (work.ordinal != 0 || work.back >= 0 || !is_parameter(ir, c.function, ir.nodes[n.left])) {
             let m = low_magnitude(ir, ir.nodes[n.right]);
             if (m & (m - 1)) == 0 {
                 out.append("S.binary(S.SignedGe{}, S.Exact{}, S.widen32(");

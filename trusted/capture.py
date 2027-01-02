@@ -13572,32 +13572,26 @@ class Projection(KnownCalls, GeneralLoops):
                 return False
         return True
 
-    def wrapped_name(self, binding):
-        """The name x in a binding initialized with (x as! u32) as! i32."""
-        if binding["kind"] != 10 or binding["right"] < 0:
-            return None
-        value = row(self.nodes, binding["right"])
-        for ty in (4, 8):
-            if value["kind"] != 45 or value["type_id"] != ty or not value["flags"] & 512:
-                return None
-            value = row(self.nodes, value["left"])
-        return value if value["kind"] == 17 else None
-
-    def wrapped_local(self, value):
-        if value["kind"] != 17 or value["symbol"] not in self.bindings:
-            return False
-        binding = row(self.nodes, self.bindings[value["symbol"]]["node"])
-        arg = self.wrapped_name(binding)
-        return not binding["flags"] & 1 and arg is not None and arg["type_id"] == 5
-
     def wrapped_input(self, fn, pos):
         """Keep a literal in bits when the leading binding wraps and reinterprets it."""
         head = row(self.nodes, fn["right"])["first"]
         if head < 0:
             return False
-        value = self.wrapped_name(row(self.nodes, head))
+        binding = row(self.nodes, head)
+        if binding["kind"] != 10 or binding["right"] < 0:
+            return False
+        value = row(self.nodes, binding["right"])
+        for ty in (4, 8):
+            if value["kind"] != 45 or value["type_id"] != ty or not value["flags"] & 512:
+                return False
+            value = row(self.nodes, value["left"])
         params = list(chain(self.nodes, fn["first"]))
-        return value is not None and pos < len(params) and value["symbol"] == params[pos]["symbol"]
+        return value["kind"] == 17 and pos < len(params) and value["symbol"] == params[pos]["symbol"]
+
+    def entry_parameter(self, value):
+        binding = self.bindings.get(value["symbol"])
+        return (value["kind"] == 17 and binding is not None and binding["owner"] == next(iter(self.functions))
+                and row(self.nodes, binding["node"])["kind"] == 4)
 
     def promoted(self, i, target, scope):
         """Convert an operand to the wider type at which the checker compares or adds it."""
@@ -13696,9 +13690,9 @@ class Projection(KnownCalls, GeneralLoops):
         signed = op not in ("==", "!=") and target != 7
         name = ("Signed" if signed else "") + OPS[op] + ("32" if signed and target == 4 else "")
         left = self.promoted(n["left"], target, scope)
-        # A wrapped operand can be a compact bit pattern. Sign extension
-        # preserves its comparison against -2^k without decoding it.
-        if bound and op == ">=" and self.wrapped_local(row(nodes, n["left"])):
+        # A callee parameter or other expression can hold compact bits.
+        # Sign extension preserves comparison with -2^k in either form.
+        if bound and op == ">=" and not self.entry_parameter(row(nodes, n["left"])):
             m = self.low_magnitude(n["right"])
             if m & (m - 1) == 0:
                 return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{left}}}, G.Boundary{{True{{}}, {m.bit_length() - 1}n}}}}"

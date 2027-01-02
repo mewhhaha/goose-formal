@@ -840,7 +840,7 @@ capture with the decoded Wasm using the concrete flag.
 
 The checker compares an i32 with a negated literal at width i32 but
 leaves the literal itself typed i64. For each of the six comparisons
-with an i32 parameter both captures take the low word of the literal.
+with an i32 entry parameter both captures take the low word of the literal.
 The magnitude must be between 1 and 2^31 inclusive. The Wasm rule for
 `i32.wrap_i64` keeps the same low word. Three
 [equality examples](../examples/word_ops/words.goose) cover -3, -1 and
@@ -851,10 +851,11 @@ compare signed i32 values. The [result contracts](../examples/integers/plan.json
 for `>=` cover -5 and -1. At the lowest i32, the [law](../examples/integers/at_least_lowest/LAWS.bend)
 requires `true` for every input.
 
-An immutable local initialized by `(x as! u32) as! i32` from an i64
-name can hold a compact bit pattern. For `>=` against a negative power
-of two, both captures keep the sign-extended comparison with that
-power. This lets the [writer](../examples/emission/const32/PROOF.bend)
+Other operands can hold a compact bit pattern, including a global
+constant, a local initialized by `(x as! u32) as! i32`, or a parameter
+of a called function. When comparing such operands with `>=` against
+a negative power of two, both captures sign extend the left operand
+and keep the power symbolic. This lets the [writer](../examples/emission/const32/PROOF.bend)
 check `v >= -64` even when its caller supplies a packed constant.
 The [scalar law](../examples/integers/at_least_minus_64/LAWS.bend)
 proves that the direct i32 comparison agrees with the writer's lower
