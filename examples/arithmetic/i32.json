@@ -1,0 +1,4 @@
+[
+  {"function": "add_i32", "proofs": "add_i32", "contracts": "add_i32/conditions.json"},
+  {"function": "sub_i32", "proofs": "sub_i32", "contracts": "sub_i32/conditions.json"}
+]

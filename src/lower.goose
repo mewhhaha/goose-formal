@@ -2610,6 +2610,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
               n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
+              (ir.nodes[n.left].ty == I64 || ir.nodes[n.right].ty == I64) &&
               (ir.nodes[n.left].ty == I64 || ir.nodes[n.left].ty == I32 || ir.nodes[n.left].ty == U8) &&
               (ir.nodes[n.right].ty == I64 || ir.nodes[n.right].ty == I32 || ir.nodes[n.right].ty == U8) {
         work.arithmetic = true;

@@ -868,7 +868,8 @@ An i32 function can also return a negated literal, with the same low word.
 
 ### Narrow and mixed-width integers
 
-The [integer examples](../examples/integers/integers.goose) cover
+The [integer examples](../examples/integers/integers.goose) and
+[signed arithmetic contracts](contracts.md#signed-arithmetic) cover
 operations on operands narrower than i64 and between two widths. Both
 captures accept exactly the types listed here, beside the i32, i64 and
 unsigned forms described elsewhere.
@@ -876,6 +877,8 @@ unsigned forms described elsewhere.
 | Source | Types | Meaning |
 | --- | --- | --- |
 | `a + b` | u8 | Sum modulo 2^8 |
+| `a + b`, `a - b` | Two i32 operands | Check for signed i32 overflow before any widening of the result |
+| `a + b`, `a - b` | i32 and i64, in either order | Sign extend the i32, then check for signed i64 overflow |
 | `a * b` | Two i32 operands without coercions | Signed product, a fault on overflow under the exact policy |
 | `-a` | i32 | Zero minus the operand, a fault on overflow |
 | `~a` | u8, u16, i32 | Complement of the bits of that width |

@@ -1,0 +1,1 @@
+[{"function": "sub_narrow_left", "requires": ["sub-safe", ["widen", "a"], "b"]}]

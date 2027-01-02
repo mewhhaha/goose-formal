@@ -1,0 +1,1 @@
+[{"function": "add_narrow_left", "requires": ["add-safe", ["widen", "a"], "b"]}]

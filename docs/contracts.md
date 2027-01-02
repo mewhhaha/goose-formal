@@ -247,6 +247,25 @@ subtraction. `mul-safe` tests the exact signed product and `i64.mul` returns
 the product under the same overflow policy. Use signed i64 operands or
 integer literals. For i32 parameters use `["widen", x]` first.
 
+The [i32 sum and difference](../examples/arithmetic/i32.json) use
+`["defined", ["i32.add", "a", "b"]]` and its subtraction counterpart.
+An i64 return type widens the result after the i32 overflow check.
+For example, adding 1 to the largest i32 still overflows in
+`fn next(x: i32) -> i64 { return x + 1; }`.
+The [addition law](../examples/arithmetic/add_i32/LAWS.bend) and
+[subtraction law](../examples/arithmetic/sub_i32/LAWS.bend) check
+the overflow decision using signed ranks. The rank of a signed i32
+is its mathematical value plus 2^31. With the guard satisfied, the
+answer is the low word of the sum or difference.
+
+With [one i32 and one i64](../examples/arithmetic/mixed.json), the
+i32 is sign extended before the operation. Widen the same operand
+in the guard and in the result. For `a: i32` and `b: i64`, the
+subtraction guard is `["sub-safe", ["widen", "a"], "b"]`.
+Reversing the operands admits `0 - INT64_MIN`, which overflows.
+The exact contracts exclude overflow. The release Wasm tests also
+check the wrapped value immediately beyond each signed endpoint.
+
 The compiler's multiplication guard returns a Boolean. Its contract
 uses `mul-safe` as the **result**, with no entry condition. This checks
 both acceptance and rejection, including the boundary at −2^63.
