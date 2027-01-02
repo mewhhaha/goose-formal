@@ -21,6 +21,8 @@ fn or_i32(a: i32, b: i32) -> i32 { return a | b; }
 fn xor_i32(a: i32, b: i32) -> i32 { return a ^ b; }
 fn xor_i64(a: i64, b: i64) -> i64 { return a ^ b; }
 fn and_u16(a: u16, b: u16) -> u16 { return a & b; }
+fn or_u16(a: u16, b: u16) -> u16 { return a | b; }
+fn xor_u16(a: u16, b: u16) -> u16 { return a ^ b; }
 fn flip_u8(a: u8) -> u8 { return ~a; }
 fn flip_u16(a: u16) -> u16 { return ~a; }
 fn add_mixed(a: i64, b: u8) -> i64 { return a + b; }

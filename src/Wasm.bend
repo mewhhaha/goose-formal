@@ -3587,6 +3587,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.value(B.union(B.digits(8n,a),B.digits(8n,b)))}, s}, state}
     case Or32{} Push{Small{b}, Push{Small{a}, s}}:
       Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
+    # Two half words still use a 32-bit instruction. Keep all bits
+    # until the compiler applies the low sixteen-bit mask.
+    case Or32{} Push{Half{b}, Push{Half{a}, s}}:
+      Run{ls,Push{Pattern{B.union(B.digits(32n,a),B.digits(32n,b))},s},state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
     case Or32{} Push{b, Push{a, s}}:
@@ -3960,6 +3964,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.sum(32n,a,B.value(B.truncate(32n,bits)))}, s}, state}
     case Xor32{} Push{AllOnes32{}, Push{Small{x}, s}}:
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case Xor32{} Push{Half{b}, Push{Half{a}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,a),B.digits(32n,b))},s},state}
     case Xor32{} Push{AllOnes32{}, Push{Half{x}, s}}:
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
     case And32{} Push{Mask{}, Push{AllOnes32{}, s}}:

@@ -29,6 +29,8 @@
   {"function": "xor_i32", "auto": true},
   {"function": "xor_i64", "auto": true},
   {"function": "and_u16", "auto": true},
+  {"function": "or_u16", "proofs": "or_u16"},
+  {"function": "xor_u16", "proofs": "xor_u16"},
   {"function": "flip_u8", "auto": true},
   {"function": "flip_u16", "auto": true},
   {"function": "wide_bits", "auto": true},

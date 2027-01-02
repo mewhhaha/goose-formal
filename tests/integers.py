@@ -46,6 +46,10 @@ CASES = {
     "xor_i32": [("OR", "2000200173", "2000200172")],
     "xor_i64": [("OR", "2000200185", "2000200184")],
     "and_u16": [("OR", "2004200571", "2004200572")],
+    "or_u16": [("XOR", "2004200572", "2004200573"), ("AND", "2004200572", "2004200571"),
+               ("repeat the first argument", "2004200572", "2004200472")],
+    "xor_u16": [("OR", "2004200573", "2004200572"), ("AND", "2004200573", "2004200571"),
+                ("repeat the first argument", "2004200573", "2004200473")],
     "flip_u8": [("keep the high bits", "417f7341ff0171", "417f7341ff0371"), ("leave the low bit", "417f73", "417e73")],
     "flip_u16": [("drop a high bit", "417f7341ffff0371", "417f7341ffff0171")],
     "add_mixed": [("subtract", "2004ad7c", "2004ad7d"), ("truncate the byte", "41ff017121", "41fe017121")],
@@ -337,6 +341,19 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        if name in ("or_u16", "xor_u16"):
+            token = ir["tokens"][node["token"]]
+            changes.extend([(node, "aux", 6), (node, "integer", 49), (token, "kind", 49), (token, "text", "&")])
+            # Matching node and token codes must still agree with the spelling.
+            assert node["integer"] == token["kind"] == (50 if name == "or_u16" else 51)
+            for wrong in (49, 50, 51):
+                if wrong != node["integer"]:
+                    token["kind"] = wrong
+                    reject_ir(ir, root, [(node, "integer", wrong)])
+                    token["kind"] = node["integer"]
+            for side in ("left", "right"):
+                operand = nodes[node[side]]
+                changes.extend([(operand, "type_id", 6), (operand, "coerced_type", 4)])
         if name == "packed_u32":
             checked = nodes[node["left"]]
             wrapped = nodes[checked["left"]]

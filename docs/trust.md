@@ -883,7 +883,7 @@ unsigned forms described elsewhere.
 | `a * b` | Two i32 operands without coercions | Signed product, a fault on overflow under the exact policy |
 | `-a` | i32 | Zero minus the operand, a fault on overflow |
 | `~a` | u8, u16, i32 | Complement of the bits of that width |
-| `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
+| `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, all three on u16 | Bitwise result at that width |
 | `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
 | `a << n` | Two i32 entry parameters | Shift by the low five count bits and keep the low 32 bits |
 | `a << n` | u8 with a u8 or i32 count, or a literal from 0 to 7 | Shift by the low three count bits and keep the low byte |
@@ -903,6 +903,13 @@ prove that the guard and result are unchanged for either arithmetic
 operation. In the Wasm interpreter, `i32.sub` pops the right operand
 first. It can now consume a left operand represented by an all-ones
 word or a 32-bit pattern after `i32.wrap_i64`. Other pattern widths trap.
+
+For [u16 OR](../examples/integers/or_u16/LAWS.bend) and
+[u16 XOR](../examples/integers/xor_u16/LAWS.bend) the Wasm interpreter
+keeps all 32 result bits until the compiler's final mask. Each backend
+proof shows that the low 16 bits agree with the pointwise operation on
+the two u16 operands. With equal inputs OR preserves the word and XOR
+returns zero.
 
 The pinned checker masks shift counts by the operand width minus one
 and wraps the result (`selfhost/checker.goose`, `T_SHL`). A shift can
