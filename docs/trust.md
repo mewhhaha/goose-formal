@@ -908,6 +908,17 @@ the low three bits even for negative counts. For example, shifting
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
 
+Negative i32 constants can remain lists of bits in the source and Wasm
+interpreters. The count needs only three, five or six low bits for
+[byte](../examples/integers/packed_shift_u8/LAWS.bend),
+[u32](../examples/integers/packed_shift_u32/LAWS.bend) and
+[i64](../examples/integers/packed_shift_i64/LAWS.bend) shifts respectively.
+For example, −5 gives counts of 3, 27 and 59. The three result laws show
+that exactly the low five input bits survive. Wasm sign extension and
+integer shifts check the width of the compact count before consuming it.
+The i64 rule produces an integer directly, leaving the original-count
+check for packed pointers unchanged.
+
 The checked [u32 to i32](../examples/integers/from_u32/LAWS.bend)
 conversion accepts values below 2^31. In the [opposite
 direction](../examples/integers/to_u32/LAWS.bend) the input must be

@@ -55,5 +55,8 @@
   {"function": "at_least_minus_one", "returns": ["signed>=", "a", ["i32", -1]]},
   {"function": "at_least_minus_64", "proofs": "at_least_minus_64"},
   {"function": "at_least_lowest", "proofs": "at_least_lowest"},
-  {"function": "packed_u32", "proofs": "packed_u32"}
+  {"function": "packed_u32", "proofs": "packed_u32"},
+  {"function": "packed_shift_u8", "proofs": "packed_shift_u8"},
+  {"function": "packed_shift_u32", "proofs": "packed_shift_u32"},
+  {"function": "packed_shift_i64", "proofs": "packed_shift_i64"}
 ]
