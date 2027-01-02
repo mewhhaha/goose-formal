@@ -128,6 +128,51 @@ class Machines(unittest.TestCase):
         self.assertEqual(gate.done, ["regression-core", "compiler-1", "compiler-2", "regression-examples-1"])
         self.assertEqual(list((self.results / "claims").iterdir()), [])
 
+    def test_polling_rechecks_even_the_last_byte_without_loading_the_result(self):
+        gate = self.scheduler("a")
+        shard = "compiler-1"
+        data = b"a" * (2 ** 20) + b"b"
+        path = self.results / local_gate.publish(self.results, f"{shard}.", data)
+        # A damaged copy can sort before a valid one.
+        (self.results / f"{shard}.{'0' * 64}.tar").write_bytes(data)
+        stamp = path.stat()
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("loaded the whole archive")):
+            self.assertNotIn(shard, gate.missing())
+            self.assertFalse(gate.claim(shard))
+            with path.open("r+b") as out:
+                out.seek(-1, 2)
+                out.write(b"c")
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertIn(shard, gate.missing())
+        self.assertIsNone(gate.finished(shard))
+        path.write_bytes(data)
+        self.assertNotIn(shard, gate.missing())
+        self.assertEqual(gate.finished(shard), data)
+
+    def test_requested_shard_and_final_check_reject_a_damaged_result(self):
+        gate = self.scheduler("a")
+        args = SimpleNamespace(quick=False, status=False, shards=["compiler-1"])
+        path = self.results / local_gate.publish(self.results, "compiler-1.", b"result")
+        with patch.object(gate, "prepare"), patch.object(gate, "shard", return_value=False) as run:
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("loaded the whole archive")):
+                self.assertEqual(local_gate.execute(args, gate), (True, "compiler-1"))
+                run.assert_not_called()
+                path.write_bytes(b"resul")
+                self.assertEqual(local_gate.execute(args, gate), (False, "compiler-1"))
+                run.assert_called_once_with("compiler-1")
+        with patch.object(local_gate, "WORK", self.results):
+            self.assertFalse(gate.final("compiler", args.shards))
+
+    def test_completed_shards_are_scanned_once_for_the_final_report(self):
+        gate = self.machine("a")
+        for shard in local_gate.order(gate.lanes):
+            local_gate.publish(self.results, f"{shard}.", shard.encode())
+        with patch.object(gate, "missing", wraps=gate.missing) as scans:
+            self.assertTrue(gate.share_work())
+        self.assertEqual(gate.done, [])
+        self.assertEqual(gate.others, 4)
+        self.assertEqual(scans.call_count, 2)  # One worker poll and one final report.
+
     def test_a_claimed_shard_is_left_alone_and_examples_wait(self):
         first, second = self.machine("a"), self.machine("b")
         self.assertEqual([first.next()[0], second.next()[0], first.next()[0]],

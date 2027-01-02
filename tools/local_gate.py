@@ -23,6 +23,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -94,14 +95,19 @@ def publish(folder, stem, data):
     return name
 
 
-def find(folder, stem):
-    """Return the bytes of each complete file with this stem."""
+def candidates(folder, stem):
     for path in sorted(folder.glob(f"{stem}*.tar")) if folder.is_dir() else []:
         name = path.name[len(stem):-4]
         if HASH.fullmatch(name):
-            data = path.read_bytes()
-            if digest(data) == name:
-                yield data
+            yield path, name
+
+
+def find(folder, stem):
+    """Return the bytes of each complete file with this stem."""
+    for path, name in candidates(folder, stem):
+        data = path.read_bytes()
+        if digest(data) == name:
+            yield data
 
 
 def tar(entries):
@@ -328,8 +334,19 @@ class Gate:
     def finished(self, shard):
         return next(find(self.results, f"{shard}."), None)
 
+    def has_result(self, shard):
+        """Poll without holding a whole archive. Final checks read and verify the bytes again."""
+        for path, name in candidates(self.results, f"{shard}."):
+            found = hashlib.sha256()
+            with path.open("rb") as source:
+                while block := source.read(256 * 1024):
+                    found.update(block)
+            if found.hexdigest() == name:
+                return True
+        return False
+
     def missing(self):
-        return [shard for shards in self.lanes.values() for shard in shards if self.finished(shard) is None]
+        return [shard for shards in self.lanes.values() for shard in shards if not self.has_result(shard)]
 
     def shard(self, shard):
         lane = next(name for name, shards in self.lanes.items() if shard in shards)
@@ -396,7 +413,7 @@ class Gate:
         write_claim(path)
         time.sleep(self.settle)
         # It may have finished between reading the results and the claims.
-        if min(self.claims(shard), default=self.token) == self.token and self.finished(shard) is None:
+        if min(self.claims(shard), default=self.token) == self.token and not self.has_result(shard):
             return True
         path.unlink(missing_ok=True)
         return False
@@ -451,10 +468,11 @@ class Gate:
         with ThreadPoolExecutor(self.args.jobs) as pool:
             for worker in [pool.submit(self.work) for _ in range(self.args.jobs)]:
                 worker.result()
-        self.others = sum(map(len, self.lanes.values())) - len(self.missing()) - self.here
-        for shard in sorted(self.failures() & set(self.missing())):
+        missing = self.missing()
+        self.others = sum(map(len, self.lanes.values())) - len(missing) - self.here
+        for shard in sorted(self.failures() & set(missing)):
             print(f"FAILED {shard}. See {self.results / shard}.failed.log. Retry it with --shards {shard}")
-        return not self.missing()
+        return not missing
 
     def final(self, lane, shards):
         """Check the set of results the way the hosted Compiler and Regression jobs do."""
@@ -511,7 +529,7 @@ def execute(args, gate):
     if args.shards:
         if unknown := set(args.shards) - set(order(gate.lanes)):
             raise SystemExit(f"unknown shards {sorted(unknown)}")
-        return all([gate.finished(shard) is not None or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
+        return all([gate.has_result(shard) or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
     if args.join:
         return gate.share_work(), "shards"
     passed = gate.quick() and gate.run("smoke", ["make", "wasm"])

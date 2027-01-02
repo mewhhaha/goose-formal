@@ -365,8 +365,9 @@ prove the functions of the compiler shards again with byte-identical inputs
 and then only look up those verdicts. Each worker renews its claim every
 15 minutes while it runs a shard and publishes the result. If the worker
 disappears, another machine can take the shard 45 minutes after the last
-renewal. Only a complete result counts toward the final checks. The first
-machine waits for all shards and runs those checks. `--status`
+renewal. Workers check the digest of each result in chunks when polling.
+The first machine waits for all shards and checks the digest again on the
+exact bytes it unpacks for the final checks. `--status`
 lists the shards, and `--shards NAME` repeats a failed one.
 
 Workers write results and failure logs to temporary files before renaming
