@@ -207,6 +207,26 @@ def push(shared, records, store):
         (store.with_name("packs") / name[:-4]).touch()
 
 
+def write_claim(path):
+    """Never expose an empty timestamp, even if the worker dies mid-write."""
+    pending = path.with_name("." + path.name)
+    try:
+        pending.write_text(str(time.time()))
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def renew_claim(path, done):
+    """A long official check can outlast the timeout for an abandoned shard."""
+    while not done.wait(CLAIM_SECONDS / 3):
+        try:
+            write_claim(path)
+        except OSError as error:
+            # A missed renewal may duplicate work. Only a result can finish it.
+            print(f"Couldn't renew {path.name}: {error}", flush=True)
+
+
 class Gate:
     def __init__(self, args, env, commit, tree):
         self.args, self.env, self.commit, self.tree = args, env, commit, tree
@@ -346,7 +366,7 @@ class Gate:
             return False
         path = self.results / "claims" / f"{shard}.{self.token}"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(time.time()))
+        write_claim(path)
         time.sleep(self.settle)
         # It may have finished between reading the results and the claims.
         if min(self.claims(shard), default=self.token) == self.token and self.finished(shard) is None:
@@ -379,10 +399,17 @@ class Gate:
                     return
                 time.sleep(15)
                 continue
+            path = self.results / "claims" / f"{shard}.{self.token}"
+            done = threading.Event()
+            renewal = threading.Thread(target=renew_claim, args=(path, done))
             try:
+                renewal.start()
                 self.shard(shard)
             finally:
-                (self.results / "claims" / f"{shard}.{self.token}").unlink(missing_ok=True)
+                done.set()
+                if renewal.ident is not None:
+                    renewal.join()
+                path.unlink(missing_ok=True)
 
     def share_work(self):
         with ThreadPoolExecutor(self.args.jobs) as pool:

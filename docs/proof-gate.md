@@ -355,8 +355,11 @@ so searching again is much faster while `src/` and the function stay the same.
 Other machines can run the same command with `--join`. Each takes the next
 shard that nobody has claimed. The example shards come last, because they
 prove the functions of the compiler shards again with byte-identical inputs
-and then only look up those verdicts. A claim expires after 45 minutes. The
-first machine waits for all shards and runs the final checks. `--status`
+and then only look up those verdicts. Each worker renews its claim every
+15 minutes while it runs a shard and publishes the result. If the worker
+disappears, another machine can take the shard 45 minutes after the last
+renewal. Only a complete result counts toward the final checks. The first
+machine waits for all shards and runs those checks. `--status`
 lists the shards, and `--shards NAME` repeats a failed one.
 
 New proofs go to the [fast servers](#fast-servers). `--official` gives them

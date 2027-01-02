@@ -130,6 +130,48 @@ class Machines(unittest.TestCase):
         (self.results / "claims/compiler-1.a").write_text("0")
         self.assertTrue(self.machine("b").claim("compiler-1"))
 
+    def test_long_shard_keeps_its_claim_until_publication(self):
+        owner, peer = self.machine("a"), self.machine("b")
+        owner.lanes = peer.lanes = {"compiler": ["compiler-1"], "regression": []}
+        path = self.results / "claims/compiler-1.a"
+        publish = owner.shard
+        now = 1000
+
+        def long_check(shard):
+            nonlocal now
+            for _ in range(4):
+                # Advance the claim clock by half a lease. Synchronize on
+                # publication so a slow runner cannot advance past a renewal.
+                now += local_gate.CLAIM_SECONDS / 2
+                self.assertEqual(peer.next(), (None, True))
+                deadline = time.monotonic() + 5
+                while float(path.read_text()) != now:
+                    self.assertLess(time.monotonic(), deadline, "claim was never renewed")
+                    time.sleep(0.005)
+                self.assertIsNone(peer.finished(shard))
+            publish(shard)
+
+        owner.shard = long_check
+        clock = SimpleNamespace(time=lambda: now, sleep=time.sleep)
+        with patch.object(local_gate, "time", clock), patch.object(local_gate, "CLAIM_SECONDS", 0.125):
+            self.assertTrue(owner.share_work())
+        self.assertEqual(peer.next(), (None, False))
+        self.assertEqual(peer.finished("compiler-1"), b"compiler-1")
+        self.assertEqual(list(path.parent.iterdir()), [])
+
+    def test_interrupted_renewal_preserves_the_expiring_timestamp(self):
+        owner, peer = self.machine("a"), self.machine("b")
+        self.assertTrue(owner.claim("compiler-1"))
+        path = self.results / "claims/compiler-1.a"
+        stamp = path.read_text()
+        with patch.object(Path, "replace", side_effect=OSError("interrupted")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                local_gate.write_claim(path)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        self.assertEqual(path.read_text(), stamp)
+        with patch.object(time, "time", return_value=float(stamp) + local_gate.CLAIM_SECONDS):
+            self.assertTrue(peer.claim("compiler-1"))
+
     def test_a_failure_ends_the_work_and_is_reported(self):
         gate = self.machine("a")
         (self.results / "compiler-1.failed.log").write_text("wrong proof")
