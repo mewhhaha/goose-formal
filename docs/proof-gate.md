@@ -93,6 +93,13 @@ Successful batches log `case-ns bend proof:NAME NS`. These overlapping
 worker times exclude admission waits, separate BendTT runs and engine
 tests. Check whole-job wall time before accepting a scheduling change.
 
+For official checks, compare `tree-kb` (Bend and its children sampled
+together) with `peak-kb` (one process). `over-share-kb` flags a sample
+above the reservation. Large scripts and the short scripts listed in
+`memory.SEPARATE_KERNEL` can release Bend before starting BendTT. The kernel
+must accept the saved book before publication. Include the separate
+`bendtt` phase in timing comparisons. A sample can miss a brief peak.
+
 One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
 It balances two rough costs, of the proofs and of the runtime checks, and
 assigns the most expensive functions first. A new function gets the lowest
