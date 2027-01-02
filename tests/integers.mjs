@@ -48,6 +48,8 @@ const functions = {
   xor_i32: [[i32, i32], i32, (a, b) => a ^ b],
   xor_i64: [[i64, i64], i64, (a, b) => a ^ b],
   and_u16: [[u16, u16], u16, (a, b) => a & b],
+  or_u16: [[u16, u16], u16, (a, b) => a | b],
+  xor_u16: [[u16, u16], u16, (a, b) => a ^ b],
   flip_u8: [[u8], u8, a => 255n - a],
   flip_u16: [[u16], u16, a => 65535n - a],
   add_mixed: [[i64, u8], i64, (a, b) => a + b, "checked"],
@@ -110,6 +112,10 @@ if (name === "shift_u8_32") {
   for (let n = 0n; n < 8n; n++) interesting.push(i32.low + n, i32.high - n);
 }
 if (name === "packed_u32") interesting.push(3n, 4n, 5n);
+if (["and_u16", "or_u16", "xor_u16"].includes(name)) {
+  interesting.push(0x5555n, 0xaaaan);
+  for (let i = 0n; i < 16n; ++i) interesting.push(1n << i, 65535n - (1n << i));
+}
 if (name === "packed_shift_u8")
   for (let x = 0n; x < 256n; ++x) interesting.push(x);
 if (name === "packed_shift_u32" || name === "packed_shift_i64")
@@ -139,7 +145,7 @@ for (const a of values[0]) {
     const passed = args.map((x, i) => (types[i] === i64 || types[i] === u64 ? BigInt.asIntN(64, x) : Number(x)));
     const raw = BigInt(call(...passed));
     // Check the whole i32 slot for a narrow result, including the extension bits.
-    const actual = [u8, i8, i16].includes(result) ? raw : result.wrap(raw);
+    const actual = [u8, u16, i8, i16].includes(result) ? raw : result.wrap(raw);
     assert.equal(actual, result.wrap(answer), `${name}(${args})`);
     count++;
   }
