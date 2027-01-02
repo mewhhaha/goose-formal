@@ -2003,6 +2003,9 @@ def float_comparisons(work):
 def narrow_integers():
     import integers
     directory = ROOT / "examples/integers"
+    source = directory / "integers.goose"
+    integers.narrowing_flags(GOOSEW, source)
+    integers.narrowing_operands(GOOSEW)
     integers.refused_shifts(GOOSEW)
     integers.checked_bounds(GOOSEW)
     # Wasm folds this to true. The captured global still holds packed bits.
@@ -2010,7 +2013,18 @@ def narrow_integers():
         packed = Path(work) / "packed.goose"
         packed.write_text("let V: i32 = -5;\nfn lower(x: i32) -> bool { return V >= -64; }\n")
         verify(packed, "lower", "--returns", "true", "--wasm", "-O2")
-    folders = batch(directory / "integers.goose", directory / "plan.json")
+    # A range one bit wider admits 128 or 32768. The release code
+    # still wraps, but the checked source would fault.
+    with tempfile.TemporaryDirectory() as work:
+        wide = Path(work) / "wide.json"
+        for width in (8, 16):
+            name = f"i32_to_i{width}"
+            shift = 64 - (width + 1)
+            value = ["widen", "a"]
+            entry = ["==", ["i64.shr", ["i64.shl", value, shift], shift], value]
+            wide.write_text(json.dumps([{"function": name, "requires": entry}]))
+            verify(source, name, directory / name, "--wasm", "-O2", "--contracts", wide, failure="Location: Safety.total")
+    folders = batch(source, directory / "plan.json")
     integers.conditions(folders["or_i32"])
     for folder in folders.values():
         integers.check(folder)

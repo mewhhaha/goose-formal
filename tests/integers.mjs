@@ -39,6 +39,10 @@ const functions = {
   shift_i64_32: [[i64, i32], i64, (a, n) => a << BigInt.asUintN(6, n)],
   to_i8: [[i64], i8, a => a, "checked"],
   to_i16: [[i64], i16, a => a, "checked"],
+  i32_to_i8: [[i32], i8, a => a, "checked"],
+  i32_to_i16: [[i32], i16, a => a, "checked"],
+  i32_wrap_i8: [[i32], i8, a => a],
+  i32_wrap_i16: [[i32], i16, a => a],
   or_i32: [[i32, i32], i32, (a, b) => a | b],
   xor_i32: [[i32, i32], i32, (a, b) => a ^ b],
   xor_i64: [[i64, i64], i64, (a, b) => a ^ b],
@@ -81,8 +85,13 @@ const [types, result, exact, checked] = functions[name];
 const interesting = [];
 for (const at of [0n, 2n, 32n, 1n << 7n, 1n << 8n, 1n << 15n, 1n << 16n, 1n << 31n, 1n << 32n, 1n << 63n, 1n << 64n, 70000n])
   for (const near of [-2n, -1n, 0n, 1n]) interesting.push(at + near, -at + near);
-if (name === "shift_u8" || name === "shift_u8_4" || name === "to_i8" || name === "to_i16")
+const narrow32 = ["i32_to_i8", "i32_to_i16", "i32_wrap_i8", "i32_wrap_i16"].includes(name);
+if (name === "shift_u8" || name === "shift_u8_4" || name === "to_i8" || name === "to_i16" || narrow32)
   for (let x = result.low; x <= result.high; x++) interesting.push(x);
+if (narrow32 && !checked) {
+  // Reach each low-bit pattern again with high bits from both ends of i32.
+  for (let x = 0n; x <= result.high - result.low; x++) interesting.push(i32.low + x, i32.high - x);
+}
 if (name === "shift_u8_32") {
   // All byte inputs and each residue at both signed endpoints and around zero.
   for (let x = 0n; x <= 255n; x++) interesting.push(x, -x);
@@ -113,3 +122,9 @@ for (const a of values[0]) {
 }
 assert(count > 2);
 console.log(`${name}: ${count} results match`);
+if (narrow32 && checked) {
+  // Release code wraps outside the proof contract. Check those observations separately.
+  for (const x of [i32.low, result.low - 1n, result.high + 1n, i32.high])
+    assert.equal(BigInt(call(Number(x))), result.wrap(x), `${name}(${x}) outside its contract`);
+  console.log(`${name}: 4 out-of-range release results wrap`);
+}

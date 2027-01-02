@@ -889,8 +889,8 @@ unsigned forms described elsewhere.
 | `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
 | Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
 | Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
-| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
-| `as!` | i32 to u64, i64 to i32 | The low bits of the sign extended operand |
+| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i32 or i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
+| `as!` | i32 to i8, i16 or u64, i64 to i32 | Keep the low bits on narrowing and sign extend on widening |
 
 The pinned checker masks shift counts by the operand width minus one
 and wraps the result (`selfhost/checker.goose`, `T_SHL`). A shift can
@@ -907,14 +907,36 @@ the low three bits even for negative counts. For example, shifting
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
 
+For both `as` and `as!` from i32 to i8 or i16, the operand must be a
+direct parameter of the entry function. The narrowing rules operate
+on words. A global, local alias, callee argument or computed expression
+can carry compact bits, so both readers reject those operands.
+
 The [signed narrowing proof](../src/NarrowCast.bend) shows that the
-source accepts an i64 exactly when sign extending its low 8 or 16 bits
-restores the original value. The contracts state this independently
-using a left shift followed by an arithmetic right shift by 56 or 48.
-The Wasm interpreter returns a signed narrow value from its corresponding
-slot. The cast examples obtain that slot with `i32.wrap_i64` followed by
-`i32.extend8_s` or `i32.extend16_s`. An out-of-range `as` faults in
-the source model and aborts in the compiler's `--debug` mode.
+source accepts a checked cast exactly when sign extending the low 8 or 16 bits
+restores the original signed value. The contracts check this with a left
+shift followed by an arithmetic right shift by 56 or 48. For an i32
+operand, both captures first sign extend to i64 for the range check.
+The [i8](../examples/integers/i32_to_i8/LAWS.bend) and
+[i16](../examples/integers/i32_to_i16/LAWS.bend) laws cover success and
+faults for all inputs. For example, −128 fits in an i8 and 128
+fails the check even though both values have the same low byte.
+
+Wasm uses `i32.extend8_s` or `i32.extend16_s` directly on an i32,
+preceded by `i32.wrap_i64` for an i64. The [low-part proof](../src/Mask.bend)
+shows why the source's intermediate widening leaves these low bits
+unchanged. An out-of-range `as` faults in the source model and aborts
+in the compiler's `--debug` mode. The non-debug Wasm truncates there,
+outside the agreement contract.
+
+For an i32 operand, `as! i8` and `as! i16` use those same release
+instructions. The source keeps the low bits unconditionally. The
+[byte](../examples/integers/i32_wrap_i8/LAWS.bend) and
+[halfword](../examples/integers/i32_wrap_i16/LAWS.bend) laws give
+the residue modulo 256 or 65536 for every input. The result is signed,
+so both −128 and 128 become −128 under `as! i8`. Both readers check
+the distance from `as` to the type against the wrapping flag. The trusted
+reader also checks the spelling of the type and the intervening `!`.
 
 An optimized build omits overflow checks on casts, sums and products, so those
 functions need a contract that excludes the failing inputs. The proof

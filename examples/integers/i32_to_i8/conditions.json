@@ -1,0 +1,1 @@
+[{"function": "i32_to_i8", "requires": ["==", ["i64.shr", ["i64.shl", ["widen", "a"], 56], 56], ["widen", "a"]]}]
