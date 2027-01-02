@@ -52,3 +52,7 @@ fn at_least_minus(a: i32) -> bool { return a >= -5; }
 fn at_least_minus_one(a: i32) -> bool { return a >= -1; }
 fn at_least_minus_64(a: i32) -> bool { return a >= -64; }
 fn at_least_lowest(a: i32) -> bool { return a >= -2147483648; }
+
+// The low word is 4. It must survive the checked change of signedness.
+let WIDE_FOUR: i64 = 4294967300;
+fn packed_u32(a: u32) -> bool { return ((WIDE_FOUR as! i32) as u32) == a; }

@@ -51,5 +51,6 @@
   {"function": "at_least_minus", "returns": ["signed>=", "a", ["i32", -5]]},
   {"function": "at_least_minus_one", "returns": ["signed>=", "a", ["i32", -1]]},
   {"function": "at_least_minus_64", "proofs": "at_least_minus_64"},
-  {"function": "at_least_lowest", "proofs": "at_least_lowest"}
+  {"function": "at_least_lowest", "proofs": "at_least_lowest"},
+  {"function": "packed_u32", "proofs": "packed_u32"}
 ]

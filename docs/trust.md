@@ -907,6 +907,18 @@ the low three bits even for negative counts. For example, shifting
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
 
+A checked change from i32 to u32 accepts the low word of a wrapped
+i64 only when that word is nonnegative. Large constants can remain
+as lists of bits after the wrap. The [range proof](../examples/integers/packed_u32/PROOF.bend)
+shows that testing whether all bits from position `k` up are zero
+gives the same decision as comparing the decoded value with 2^k,
+for every list and every `k`. At `k = 31`, the low word of 4294967300
+is 4 and passes. The low word of 6442450944 has the sign bit set
+and fails. The proof uses no bound on the length of the list.
+Both readers check the operation type on the following comparison.
+For example, the checked IR for two u32 operands must record u32
+even though Wasm uses the same equality instruction for i32.
+
 For both `as` and `as!` from i32 to i8 or i16, the operand must be a
 direct parameter of the entry function. The narrowing rules operate
 on words. A global, local alias, callee argument or computed expression

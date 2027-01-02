@@ -2013,6 +2013,13 @@ def narrow_integers():
         packed = Path(work) / "packed.goose"
         packed.write_text("let V: i32 = -5;\nfn lower(x: i32) -> bool { return V >= -64; }\n")
         verify(packed, "lower", "--returns", "true", "--wasm", "-O2")
+        # Both release comparisons return false. The first low word is
+        # INT32_MAX. The next is negative, so only the first cast is defined.
+        for low in ((1 << 31) - 1, 1 << 31):
+            packed.write_text(f"let V: i64 = {(1 << 32) + low};\n"
+                              "fn checked_u(x: u32) -> bool { return ((V as! i32) as u32) == 0; }\n")
+            failure = "Location: L.defined" if low == 1 << 31 else None
+            verify(packed, "checked_u", "--returns", "false", "--wasm", "-O2", failure=failure)
     # A range one bit wider admits 128 or 32768. The release code
     # still wraps, but the checked source would fault.
     with tempfile.TemporaryDirectory() as work:
