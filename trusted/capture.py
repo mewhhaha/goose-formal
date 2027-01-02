@@ -14102,7 +14102,8 @@ class Projection(KnownCalls, GeneralLoops):
             promoted = ({left, right}, n["aux"]) in (({3, 4}, 4), ({4, 5}, 5))
             operand = n["aux"] if promoted else left
             require(sym == -1 and n["integer"] == t["kind"] and ty == 1
-                    and operand in allowed and (left == right or promoted),
+                    and operand in allowed and (left == right or promoted)
+                    and (operand == 1 or n["aux"] == operand),
                     f"unsupported operator types at node {i}")
             prefix = "Signed" if operand in (4, 5) and op in ("<", ">", "<=", ">=") else ""
             suffix = "32" if prefix and operand == 4 else ""

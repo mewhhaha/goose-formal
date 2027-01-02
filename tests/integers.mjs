@@ -58,6 +58,7 @@ const functions = {
   from_u64: [[u64], i32, a => a, "checked"],
   to_u64: [[i32], u64, a => a, "checked"],
   to_u32: [[i32], u32, a => a, "checked"],
+  packed_u32: [[u32], bool, a => a === 4n],
   same_i8: [[i8, i8], bool, (a, b) => a === b],
   is_two: [[i8], bool, a => a === 2n],
   same_i16: [[i16, i16], bool, (a, b) => a === b],
@@ -97,6 +98,7 @@ if (name === "shift_u8_32") {
   for (let x = 0n; x <= 255n; x++) interesting.push(x, -x);
   for (let n = 0n; n < 8n; n++) interesting.push(i32.low + n, i32.high - n);
 }
+if (name === "packed_u32") interesting.push(3n, 4n, 5n);
 if (name === "at_least_minus") interesting.push(-6n, -5n, -4n);
 if (name === "at_least_minus_64") interesting.push(-65n, -64n, -63n);
 if (name === "shift_i64_32")

@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm, shaped_model
+from changes import checked_rows, reject_ir, reject_stale_source, reject_wasm, shaped_model
 from trusted import capture
 from trusted.contracts import condition, render
 
@@ -45,6 +45,8 @@ CASES = {
     "from_u16": [("drop a high bit", "41ffff0371", "41ffff0171")],
     "to_u64": [("zero extend", "2000ac", "2000ad")],
     "same_i8": [("check inequality", "2004200546", "2004200547"), ("extend 16 bits", "2001c021", "2001c121")],
+    "packed_u32": [("keep a different low word", "41042000", "41052000"),
+                   ("check inequality", "20004621", "20004721")],
     "is_two": [("compare with three", "41024621", "41034621")],
     "below_i16": [("unsigned order", "2004200548", "2004200549"), ("extend eight bits", "2001c121", "2001c021")],
     "reach_i16": [("strict order", "200420054e", "200420054a")],
@@ -232,7 +234,7 @@ def checked_bounds(goosew):
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     other = nodes[root]["symbol"]
     if name in CASTS:
@@ -258,6 +260,18 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        if name == "packed_u32":
+            checked = nodes[node["left"]]
+            wrapped = nodes[checked["left"]]
+            literal, = [n for n in nodes.values() if n["kind"] == 12]
+            changes.extend([(node, "aux", 4), (node, "aux", -1),
+                            (literal, "integer", (1 << 32) + 5), (literal, "type_id", 4), (literal, "coerced_type", 4),
+                            (wrapped, "type_id", 1)])
+            for cast in (wrapped, checked):
+                changes.extend([(cast, "symbol", other), (cast, "coerced_type", 5), (cast, "captures", 0)])
+            # Each changed flag describes a different source program.
+            reject_stale_source(folder, ir, root, original,
+                                [(cast, "flags", cast["flags"] ^ 512) for cast in (wrapped, checked)], reading=original.reading)
         if name == "at_least_minus":
             neg = nodes[node["right"]]
             literal = nodes[neg["left"]]

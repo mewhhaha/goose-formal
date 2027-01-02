@@ -825,6 +825,9 @@ def unsigned_fits(k: Nat, v: Value) -> Bool:
   match v:
     case Good{Word{x}}:
       Bool.not(Z.high(k,x))
+    case Good{Flags{bits}}:
+      # A compact pattern fits exactly when every bit at or above k is zero.
+      B.matches(B.skip(k,bits),0n)
     case _:
       False{}
 
