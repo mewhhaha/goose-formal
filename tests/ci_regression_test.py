@@ -218,14 +218,15 @@ class PartialProofs(unittest.TestCase):
         self.assertEqual(forged.call_args.args[:2], (Path("joined/function-7"), Path("joined/function-3")))
 
     def test_batch_forwards_proof_timings_but_not_other_output(self):
-        timing = "case-ns bend proof:fixture 123"
+        timing = "case-ns bend proof:fixture 123\ntree-kb bendtt:fixture 345\ncase-ns bendtt proof:fixture 456"
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             plan = folder / "plan.json"
             plan.write_text(json.dumps([dict(function="fixture")]))
             receipt = folder / "receipt.json"
             receipt.write_text(json.dumps(dict(params=None, ir_sha256="ir", artifacts_sha256={"Module.wasm": "wasm"})))
-            result = subprocess.CompletedProcess([], 0, f"{receipt}\n", f"{timing}\nother output\n")
+            stderr = f"{timing}\ncase-ns bendtt other:fixture 1\nother output\n"
+            result = subprocess.CompletedProcess([], 0, f"{receipt}\n", stderr)
             with (patch.object(subprocess, "run", return_value=result),
                   patch.object(check, "checked_folder", return_value=folder),
                   patch.object(sys, "stderr", new_callable=io.StringIO) as log):

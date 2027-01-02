@@ -65,8 +65,8 @@ def proof_rss(proc, worker, task, existing):
 
 
 @contextmanager
-def observe_proof(case):
-    """Sample Bend and its descendants together, never summing separate peaks."""
+def observe_proof(stage, case):
+    """Sample one checker and its descendants, never summing separate peaks."""
     from tools import memory
 
     proc = Path("/proc")
@@ -104,10 +104,12 @@ def observe_proof(case):
         if peak:
             # A sample can miss brief peaks and count shared pages twice.
             # Use this only to flag estimates for review.
-            estimate = memory.LARGE.get(case.removeprefix("proof:"), memory.USUAL) * 1_000_000
-            note(f"tree-kb {case} {peak}")
+            name = case.removeprefix("proof:")
+            estimate = memory.LARGE.get(name, memory.USUAL) * 1_000_000
+            label = f"bendtt:{name}" if stage == "bendtt" else case
+            note(f"tree-kb {label} {peak}")
             if peak > estimate:
-                note(f"over-share-kb {case} {peak} estimate {estimate}")
+                note(f"over-share-kb {label} {peak} estimate {estimate}")
 
 
 @contextmanager
@@ -120,9 +122,9 @@ def phase(name, *, proof=None, case=None):
     start = time.monotonic_ns()
     if proof is not None:
         wall = time.time_ns()
-    observe = name == "bend" and case and case.startswith("proof:") and sys.platform == "linux"
+    observe = name in ("bend", "bendtt") and case and case.startswith("proof:") and sys.platform == "linux"
     try:
-        with observe_proof(case) if observe else nullcontext():
+        with observe_proof(name, case) if observe else nullcontext():
             yield
     finally:
         elapsed = time.monotonic_ns() - start

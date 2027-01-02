@@ -47,20 +47,25 @@ class ProofMemory(unittest.TestCase):
         with tempfile.NamedTemporaryFile() as log, mock.patch.dict(os.environ, GOOXEDO_TIMING=log.name), \
                 mock.patch.object(ci_timing, "proof_rss", sample), mock.patch.object(ci_timing, "note") as note, \
                 mock.patch.object(memory, "USUAL", 3), mock.patch.object(memory, "LARGE", {"known": 4}):
-            for name in ("unknown", "known"):
-                sampled.clear()
-                with ci_timing.phase("bend", case=f"proof:{name}"):
-                    self.assertTrue(sampled.wait(5))
+            for stage in ("bend", "bendtt"):
+                for name in ("unknown", "known"):
+                    sampled.clear()
+                    with ci_timing.phase(stage, case=f"proof:{name}"):
+                        self.assertTrue(sampled.wait(5))
             self.assertEqual(note.call_args_list, [
                 mock.call("tree-kb proof:unknown 3000001"),
                 mock.call("over-share-kb proof:unknown 3000001 estimate 3000000"),
                 mock.call("tree-kb proof:known 3000001"),
+                mock.call("tree-kb bendtt:unknown 3000001"),
+                mock.call("over-share-kb bendtt:unknown 3000001 estimate 3000000"),
+                mock.call("tree-kb bendtt:known 3000001"),
             ])
 
     def test_no_sampling_when_timing_is_disabled(self):
         with mock.patch.dict(os.environ, GOOXEDO_TIMING=""), mock.patch.object(ci_timing, "observe_proof") as observe:
-            with ci_timing.phase("bend", case="proof:unknown"):
-                pass
+            for stage in ("bend", "bendtt"):
+                with ci_timing.phase(stage, case="proof:unknown"):
+                    pass
             observe.assert_not_called()
 
 
@@ -262,6 +267,18 @@ class Attempts(unittest.TestCase):
         self.assertEqual([alone for alone, path in self.calls], [False, True])
         self.assertNotEqual(self.calls[0][1], self.calls[1][1])
         self.assertEqual(self.checks, [True])
+        self.assertEqual(self.proof.read_text(), "complete")
+
+    def test_delayed_kernel_reports_one_case_per_attempt(self):
+        log = self.folder / "timing"
+        with mock.patch.dict(os.environ, GOOXEDO_TIMING=str(log)), \
+                mock.patch.object(os, "write", wraps=os.write) as write:
+            self.elaborate([0, 0], later=True, kernel_codes=(-9, 0))
+        times = [line.split()[1] for line in log.read_text().splitlines() if line.startswith("bendtt ")]
+        self.assertEqual(len(times), 2)
+        cases = [data for (fd, data), _ in write.call_args_list if fd == 2 and data.startswith(b"case-ns bendtt ")]
+        self.assertEqual(cases, [f"case-ns bendtt proof:small {ns}\n".encode() for ns in times])
+        self.assertEqual(self.checks, [False, True])
         self.assertEqual(self.proof.read_text(), "complete")
 
     def test_fast_servers_get_one_attempt_without_a_share(self):

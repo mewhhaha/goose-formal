@@ -90,7 +90,7 @@ def batch(source, plan, only=None, options=(), jobs=None, *, optimization=2):
         raise AssertionError(result.stdout + result.stderr)
     # Keep proof sizes and per-proof phase times for scheduling reviews.
     for line in result.stderr.splitlines():
-        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ", "case-ns bend proof:")):
+        if line.startswith(("peak-kb ", "tree-kb ", "over-share-kb ", "case-ns bend proof:", "case-ns bendtt proof:")):
             print(line, file=sys.stderr)
     output = result.stdout
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
