@@ -89,16 +89,20 @@ member if there are no leaves. Edits cannot move an unrelated group.
 Balance can drift as the plans grow. Review changes to the hints separately.
 Count shared full callees once per shard. Compare repeated timings under
 similar cache conditions and keep a separate eye on memory reservations.
-Successful batches log `case-ns bend proof:NAME NS`. These overlapping
-worker times exclude admission waits, separate BendTT runs and engine
-tests. Check whole-job wall time before accepting a scheduling change.
+Successful batches log `case-ns bend proof:NAME NS`. Large scripts and
+the short scripts listed in `memory.SEPARATE_KERNEL` can release Bend
+before starting BendTT. In that case add `case-ns bendtt proof:NAME NS`
+for the separate kernel check, including any retries. Those durations
+already contribute to the job's `bendtt` total. The kernel must accept
+the saved book before publication. Worker times can overlap and exclude
+admission waits and engine tests. Check whole-job wall time before
+accepting a scheduling change.
 
-For official checks, compare `tree-kb` (Bend and its children sampled
-together) with `peak-kb` (one process). `over-share-kb` flags a sample
-above the reservation. Large scripts and the short scripts listed in
-`memory.SEPARATE_KERNEL` can release Bend before starting BendTT. The kernel
-must accept the saved book before publication. Include the separate
-`bendtt` phase in timing comparisons. A sample can miss a brief peak.
+On Linux, `tree-kb proof:NAME` samples Bend and its children together.
+`tree-kb bendtt:NAME` measures a separately launched kernel. Use the
+larger of the two peaks for the reservation and compare with `peak-kb`
+(one process). `over-share-kb` flags a sample above the reservation.
+A sample can miss a brief peak.
 
 One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
 It balances two rough costs, of the proofs and of the runtime checks, and
