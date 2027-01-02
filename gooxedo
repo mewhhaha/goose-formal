@@ -795,14 +795,17 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # Bend keeps its memory while BendTT runs. For a large proof the two need
     # over 12 GB together, so BendTT starts after Bend.
     size = sum(f.stat().st_size for f in map(folder.__truediv__, ("PROOF.bend", "BACKEND.bend")) if f.is_file())
-    later = size > LARGE_PROOF and proof == (folder / "Proof.bendtt").resolve()
+    name = label.split()[-1] if label.startswith(("bytes of ", "predicate for ")) else label.split()[0]
+    # A small script can also produce a large book. The fast servers already
+    # check the book themselves, so keep their normal path for small scripts.
+    separate = size > LARGE_PROOF or (name in memory.SEPARATE_KERNEL and not os.environ.get("CI_FAST"))
+    later = separate and proof == (folder / "Proof.bendtt").resolve()
     env = dict(os.environ, BENDTT=str(ROOT / "trusted" / ("record_later.py" if later else "record.py")),
                GOOXEDO_KERNEL=str(kernel))
     command = elaborator.command(bend, folder, env)
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
-    name = label.split()[-1] if label.startswith(("bytes of ", "predicate for ")) else label.split()[0]
     if os.path.lexists(proof):
         raise ValueError(f"proof already exists for {label}")
     # The servers of tools/ci_fast.py have memory of their own. Their first

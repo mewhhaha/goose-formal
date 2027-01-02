@@ -225,7 +225,7 @@ class Attempts(unittest.TestCase):
                 return True
             return False
 
-    def elaborate(self, codes, *, later=False, kernel_codes=(0,)):
+    def elaborate(self, codes, *, later=False, kernel_codes=(0,), label="small"):
         cli = runpy.run_path(str(ROOT / "gooxedo"))
         if later:
             with (self.folder / "PROOF.bend").open("wb") as script:
@@ -255,7 +255,7 @@ class Attempts(unittest.TestCase):
             return subprocess.CompletedProcess(command, code, "" if code else cli["VERDICT"])
 
         with mock.patch.object(memory, "run", run), mock.patch.object(subprocess, "run", check):
-            cli["elaborate"](self.folder, "bend", Path(sys.executable), self.proof, False, None, None, "small")
+            cli["elaborate"](self.folder, "bend", Path(sys.executable), self.proof, False, None, None, label)
 
     def test_retry_stays_exclusive_through_delayed_kernel(self):
         self.elaborate([134, 0], later=True)
@@ -275,6 +275,17 @@ class Attempts(unittest.TestCase):
         self.assertEqual(self.modes, [(True, True), (False, False), (False, False)])
         self.assertEqual([alone for alone, path in self.calls], [False, False, True])
         self.assertEqual(self.proof.read_text(), "complete")
+
+    def test_short_scripts_keep_the_fast_path_and_official_fallback(self):
+        with mock.patch.dict(os.environ, CI_FAST="servers"):
+            self.elaborate([0], label="cg_emit_in_span (root 1)")
+            self.assertEqual(self.modes, [(True, True)])
+            self.assertEqual(self.checks, [])
+            self.proof.unlink()
+            self.modes.clear()
+            self.elaborate([75, 0], label="node_extra_index (root 2)")
+            self.assertEqual(self.modes, [(True, True), (False, False)])
+            self.assertEqual(self.checks, [])
 
     def test_killed_kernel_gets_one_fresh_exclusive_attempt(self):
         self.elaborate([0, 0], later=True, kernel_codes=(-9, 0))

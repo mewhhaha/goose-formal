@@ -18,8 +18,12 @@ FOLDER = Path(__file__).resolve().parents[1] / "build" / "memory"
 UNIT = 1_000_000 * 1024
 SPARE = 3
 USUAL = 3
-# Gigabytes for whichever phases overlap. The job log reports the
-# largest process as `peak-kb`. Large scripts run BendTT separately.
+# Short scripts whose elaborated books keep several GB of Bend live while
+# BendTT runs. Release the official elaborator first, as for large scripts.
+SEPARATE_KERNEL = {"cg_emit_in_span", "node_extra_index"}
+
+# Reserve for whichever phases overlap. Compare the sampled process tree
+# (`tree-kb`) with the largest single process (`peak-kb`), including BendTT.
 LARGE = {
     "cg_branch": 10,
     "lin_clear_empties": 10,
@@ -100,6 +104,7 @@ LARGE = {
     "life_holds": 6,
     "format_token_location": 6,
     "cg_index_simple_local": 4,
+    "cg_emit_in_span": 4,
     "cg_hoist_find": 4,
     "operation_variant_arm": 4,
     "cg_image_owner": 4,

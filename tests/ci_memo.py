@@ -294,6 +294,23 @@ def settle(folder, kind, args, cwd, env, output):
         self.assertEqual(Path(run.call_args.kwargs["env"]["BENDTT"]), ROOT / "trusted/record_later.py")
         self.assertEqual(self.count.read_text().split(), ["bend", "kernel"])
 
+    def test_small_scripts_with_large_process_trees_still_require_the_kernel(self):
+        cli = runpy.run_path(str(ROOT / "gooxedo"))
+        memory, kernel = cli["memory"], self.temp / "bendtt"
+        for name in ("cg_emit_in_span", "node_extra_index"):
+            with self.subTest(name=name), patch.dict(os.environ, self.env, clear=True), \
+                    patch.object(memory, "run", wraps=memory.run) as run:
+                # A reused elaboration must still go through the kernel verdict.
+                for expected in (["bend", "kernel"], []):
+                    self.count.write_text("")
+                    folder = self.folder(PROOF="import Base\n", Verify=f"import Base\n# reject {name}\n")
+                    book = folder / "Proof.bendtt"
+                    with self.assertRaisesRegex(ValueError, "BendTT rejected"):
+                        cli["elaborate"](folder, "bend", kernel, book, False, folder, None, f"{name} (root 1)")
+                    self.assertEqual(Path(run.call_args.kwargs["env"]["BENDTT"]), ROOT / "trusted/record_later.py")
+                    self.assertEqual(self.count.read_text().split(), expected)
+                    self.assertFalse(book.exists())
+
     def test_kernel_rejection(self):
         book = self.root / "changed.bendtt"
         for text, runs in (("reject", []), ("reject crash", ["kernel"])):
