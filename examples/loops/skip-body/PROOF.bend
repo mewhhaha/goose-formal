@@ -26,20 +26,24 @@ def Room(+end: Nat) -> Data:
 
 def enough(+end: Nat,+i: Nat,here: D.Under(i,1n+end),room: Room(end)) ->
   N.Clear(63n,3n+i):
-  N.under(63n,3n+i,U.strict(3n+i,3n+end,Z.weight(63n),
+  N.flag(63n,3n+i,U.strict(3n+i,3n+end,Z.weight(63n),
     D.low(i,1n+end,here),N.small(63n,3n+end,room)))
 
 def smaller(+i: Nat,ok: N.Clear(63n,1n+i)) -> N.Clear(63n,i):
-  N.under(63n,i,U.strict(i,1n+i,Z.weight(63n),
+  N.flag(63n,i,U.strict(i,1n+i,Z.weight(63n),
     A.weaken(i,1n+i,Count.reflexive(i)),N.small(63n,1n+i,ok)))
 
-def down(+n: Nat,small: N.Clear(63n,1n+n)) ->
-  {S.calculate(S.Minus{},False{},S.Exact{},S.word(1n+n),S.word(1n)) == S.word(n) : S.Value}:
-  +x = S.difference(64n,n,0n)
-  %Equal.sym(Bool,S.safe(S.Minus{},63n,1n+n,1n),True{},X.positive(63n,n,small,{==})) :
-    {S.checked(_,x) == S.word(n) : S.Value}
-  %Equal.sym(Nat,x,n,X.sub_zero(64n,n)) : {S.word(_) == S.word(n) : S.Value}
+def decrement(+n: Nat) -> S.Value:
+  S.calculate(S.Minus{},False{},S.Exact{},S.word(n),S.word(1n))
+
+# At a variable operand nothing makes the kernel spell out the word's limit.
+def decreasing(+n: Nat) ->
+  {S.calculate_at(63n,S.Minus{},False{},S.Exact{},S.word(n),S.word(1n)) == decrement(n) : S.Value}:
   {==}
+
+def down(+n: Nat,small: N.Clear(63n,1n+n)) -> {decrement(1n+n) == S.word(n) : S.Value}:
+  %decreasing(1n+n) : {_ == S.word(n) : S.Value}
+  X.subtraction(63n,n,small,{==})
 
 def add(+i: Nat,+n: Nat) -> S.Value:
   S.calculate(S.Plus{},False{},S.Exact{},S.word(i),S.word(n))
@@ -240,7 +244,7 @@ def line_entry(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S
 # In a quoted string the last byte may be a backslash. In that case
 # the cursor can pass the end by one, but the next test cannot read it.
 def close(+i: Nat,+end: Nat,at: D.Under(i,2n+end),r: Room(end)) -> N.Clear(63n,i):
-  N.under(63n,i,U.strict(i,3n+end,Z.weight(63n),
+  N.flag(63n,i,U.strict(i,3n+end,Z.weight(63n),
     D.low(i,4n+end,more(i,3n+end,more(i,2n+end,at))),N.small(63n,3n+end,r)))
 
 def live(+i: Nat,+end: Nat,low: N.Clear(63n,i),r: Room(end),ok: {test(i,end) == True{} : Bool}) ->
@@ -495,9 +499,6 @@ def delimiters(+xs: List<&2,Nat>,+i: Nat,+lo: Nat,+end: Nat,
       detect(+z => Comment(z,lo,end),xs,i,end,47n,closing,later,Nat.is_eq(x,42n),h,{==},r,room,bound,
         q => _ => finish(q),next)))
 
-def decrement(n: Nat) -> S.Value:
-  S.calculate(S.Minus{},False{},S.Exact{},S.word(n),S.word(1n))
-
 def body_comment(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,
                  +i: Nat,+w: Nat,+lo: Nat,+depth: D.Under(1n+w,1n+i),
                  +lower: D.Under(lo,1n+i),+here: D.Under(i,end),
@@ -538,6 +539,14 @@ def done_comment(+i: Nat,+lo: Nat,+end: Nat,+body: S.Value,go: Bool,
     case True{}: stop(False{},i,0n,lo,end,lower,upper)
     case False{}: stop(False{},i,0n,lo,end,lower,upper)
 
+# One turn at any depth. At depth zero the program still contains
+# a decrement to 2^64 - 1, which the kernel must not write out.
+def comment_turned(+j: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,+i: Nat,+n: Nat) ->
+  {S.choose(both(S.bit(test(i,end)),S.bit(Cmp.is_gt(Z.compare(n,0n)))),
+     comment_step(j,xs,a,end,d,c,i,n,add(i,1n),add(i,2n),add(n,1n),decrement(n)),stopped(False{},i,n)) ==
+   comment(1n+j,xs,a,end,d,S.word(i),c,S.word(n)) : S.Value}:
+  {==}
+
 # A slash-star advances twice for each new level. The depth therefore
 # stays below the cursor and its increment cannot overflow.
 def comment_scan(k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S.Value,+n: Nat,+lo: Nat,
@@ -549,11 +558,16 @@ def comment_scan(k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: 
     case 1n+ +j:
       match n:
         case 0n:
-          done_comment(i,lo,end,comment_step(j,xs,a,end,d,c,i,0n,add(i,1n),add(i,2n),add(0n,1n),decrement(0n)),
+          +step = comment_step(j,xs,a,end,d,c,i,0n,add(i,1n),add(i,2n),add(0n,1n),decrement(0n))
+          %comment_turned(j,xs,a,end,d,c,i,0n) : Comment(_,lo,end)
+          %Equal.sym(Bool,Cmp.is_gt(Z.compare(0n,0n)),False{},{==}) :
+            Comment(S.choose(both(S.bit(test(i,end)),S.bit(_)),step,stopped(False{},i,0n)),lo,end)
+          done_comment(i,lo,end,step,
             test(i,end),lower,upper)
         case 1n+ +w:
           +by_two = more(i,1n+i,same(i))
           +second = more(lo,2n+i,more(lo,1n+i,lower))
+          %comment_turned(j,xs,a,end,d,c,i,1n+w) : Comment(_,lo,end)
           comment_test(i,1n+w,lo,end,
             comment_step(j,xs,a,end,d,c,i,1n+w,add(i,1n),add(i,2n),add(1n+w,1n),decrement(1n+w)),
             test(i,end),Cmp.is_gt(Z.compare(1n+w,0n)),{==},lower,upper,room,
@@ -600,18 +614,25 @@ def resume_block(+v: S.Value,next: @+v:S.Value -> S.Value,+i: Nat,+end: Nat,
   %Equal.sym(S.Value,v,stopped(bad,j,n),same) : Answer(after_block(_,next))
   leave_block(bad,j,n,next,resume(j,left,right))
 
-def open_block(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S.Value,
+def open_block(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S.Value,
                next: @+v:S.Value -> S.Value,u: S.Value) -> S.Value:
-  S.bind(u,+j => after_block(comment(1n+S.count(xs),xs,a,end,d,j,c,S.word(1n)),next))
+  S.bind(u,+j => after_block(comment(k,xs,a,end,d,j,c,S.word(1n)),next))
+
+# With a variable budget the scan doesn't take a turn in this comparison.
+def opened_block(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+j: Nat,+c: S.Value,
+                 -next: @+v:S.Value -> S.Value) ->
+  {after_block(comment(k,xs,a,end,d,S.word(j),c,S.word(1n)),next) == open_block(k,xs,a,end,d,i,c,next,S.word(j)) : S.Value}:
+  {==}
 
 def skip_block(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S.Value,
                next: @+v:S.Value -> S.Value,+room: Room(end),+bound: D.Under(end,1n+S.count(xs)),
                +second: D.Under(1n+i,end),resume: Resume(next,i,end)) ->
-  Answer(open_block(xs,a,end,d,i,c,next,add(i,2n))):
+  Answer(open_block(1n+S.count(xs),xs,a,end,d,i,c,next,add(i,2n))):
   +size = S.count(xs)
   +r = enough(end,i,more(i,end,first_of_two(i,end,second)),room)
   %Equal.sym(S.Value,add(i,2n),S.word(2n+i),two(i,r)) :
-    Answer(open_block(xs,a,end,d,i,c,next,_))
+    Answer(open_block(1n+size,xs,a,end,d,i,c,next,_))
+  %opened_block(1n+size,xs,a,end,d,i,2n+i,c,next) : Answer(_)
   resume_block(comment(1n+size,xs,a,end,d,S.word(2n+i),c,S.word(1n)),next,i,end,
     comment_scan(1n+size,xs,a,end,d,2n+i,c,1n,1n+i,{==},more(1n+i,2n+i,same(1n+i)),second,
       bound,room,begin(size,2n+i,end,bound)),resume)
@@ -652,18 +673,25 @@ def resume_quote(+xs: List<&2,Nat>,+end: Nat,+c: Nat,+v: S.Value,next: @+v:S.Val
   %Equal.sym(S.Value,v,S.word(j),same) : Answer(leave_quote(xs,end,S.word(c),_,next))
   plain_check(xs,end,c,i,j,next,Z.compare(j,end),{==},room,bound,left,right,resume)
 
-def open_quote(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,
+def open_quote(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,
                next: @+v:S.Value -> S.Value,u: S.Value) -> S.Value:
-  S.bind(u,+j => leave_quote(xs,end,c,M.loop0_4(1n+S.count(xs),program(xs),a,S.word(end),d,j,c),next))
+  S.bind(u,+j => leave_quote(xs,end,c,M.loop0_4(k,program(xs),a,S.word(end),d,j,c),next))
+
+def opened_quote(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+j: Nat,+c: Nat,
+                 -next: @+v:S.Value -> S.Value) ->
+  {leave_quote(xs,end,S.word(c),quote(k,xs,a,end,d,S.word(j),c),next) ==
+   open_quote(k,xs,a,end,d,S.word(c),next,S.word(j)) : S.Value}:
+  {==}
 
 def skip_quote(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: Nat,
                next: @+v:S.Value -> S.Value,+room: Room(end),+bound: D.Under(end,1n+S.count(xs)),
                +here: D.Under(i,end),resume: Resume(next,i,end)) ->
-  Answer(open_quote(xs,a,end,d,S.word(c),next,add(i,1n))):
+  Answer(open_quote(1n+S.count(xs),xs,a,end,d,S.word(c),next,add(i,1n))):
   +size = S.count(xs)
   +r = enough(end,i,more(i,end,here),room)
   %Equal.sym(S.Value,add(i,1n),S.word(1n+i),one(i,r)) :
-    Answer(open_quote(xs,a,end,d,S.word(c),next,_))
+    Answer(open_quote(1n+size,xs,a,end,d,S.word(c),next,_))
+  %opened_quote(1n+size,xs,a,end,d,1n+i,c,next) : Answer(_)
   resume_quote(xs,end,c,quote(1n+size,xs,a,end,d,S.word(1n+i),c),next,i,room,bound,
     quote_scan(1n+size,xs,a,end,d,1n+i,c,1n+i,same(1n+i),more(i,end,here),bound,room,begin(size,1n+i,end,bound)),
     resume)
@@ -701,17 +729,23 @@ def resume_triple(+end: Nat,+v: S.Value,next: @+v:S.Value -> S.Value,+i: Nat,
     Answer(triple_exit(end,S.word(2n+j),_,next))
   triple_end(end,i,j,next,Z.compare(2n+j,end),{==},room,r,left,resume)
 
-def open_triple(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,
+def open_triple(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+c: S.Value,
                 next: @+v:S.Value -> S.Value,u: S.Value) -> S.Value:
-  S.bind(u,+j => leave_triple(end,triple(1n+S.count(xs),xs,a,end,d,j,c),next))
+  S.bind(u,+j => leave_triple(end,triple(k,xs,a,end,d,j,c),next))
+
+def opened_triple(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+j: Nat,+c: S.Value,
+                  -next: @+v:S.Value -> S.Value) ->
+  {leave_triple(end,triple(k,xs,a,end,d,S.word(j),c),next) == open_triple(k,xs,a,end,d,c,next,S.word(j)) : S.Value}:
+  {==}
 
 def skip_triple(+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+d: S.Value,+i: Nat,+c: S.Value,
                 next: @+v:S.Value -> S.Value,+room: Room(end),+bound: D.Under(end,1n+S.count(xs)),
                 +r: Room(i),+third: D.Under(2n+i,end),resume: Resume(next,i,end)) ->
-  Answer(open_triple(xs,a,end,d,c,next,add(i,3n))):
+  Answer(open_triple(1n+S.count(xs),xs,a,end,d,c,next,add(i,3n))):
   +size = S.count(xs)
   %Equal.sym(S.Value,add(i,3n),S.word(3n+i),three(i,r)) :
-    Answer(open_triple(xs,a,end,d,c,next,_))
+    Answer(open_triple(1n+size,xs,a,end,d,c,next,_))
+  %opened_triple(1n+size,xs,a,end,d,3n+i,c,next) : Answer(_)
   resume_triple(end,triple(1n+size,xs,a,end,d,S.word(3n+i),c),next,i,room,
     triple_scan(1n+size,xs,a,end,d,3n+i,c,1n+i,more(1n+i,3n+i,more(1n+i,2n+i,same(1n+i))),third,
       bound,room,begin(size,3n+i,end,bound)),resume)
@@ -842,15 +876,26 @@ def returning(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,r:
     Answer(outer(k,xs,a,end,i,_))
   shallower(k,xs,a,end,i,w,r,depth,next)
 
-def actions(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,+c: S.Value) -> S.Value:
-  +d = S.word(1n+w)
+# What one turn does at depth m, where every inner scan has the budget n.
+def actions(+n: Nat,+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+m: Nat,+c: S.Value) -> S.Value:
   choices(xs,end,c,add(i,1n),add(i,2n),
-    inner(k,xs,a,end,i,add(1n+w,1n)),outer(k,xs,a,end,i,decrement(1n+w)),
-    continue_at(line(1n+S.count(xs),xs,a,end,d,S.word(i),c),+p => scan(k,xs,a,end,d,p)),
-    open_block(xs,a,end,d,i,c,+p => scan(k,xs,a,end,d,p),add(i,2n)),
-    open_triple(xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,3n)),
-    open_quote(xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,1n)),
-    S.bind(add(i,1n),+p => scan(k,xs,a,end,d,p)))
+    inner(k,xs,a,end,i,add(m,1n)),outer(k,xs,a,end,i,decrement(m)),
+    continue_at(line(n,xs,a,end,S.word(m),S.word(i),c),+p => scan(k,xs,a,end,S.word(m),p)),
+    open_block(n,xs,a,end,S.word(m),i,c,+p => scan(k,xs,a,end,S.word(m),p),add(i,2n)),
+    open_triple(n,xs,a,end,S.word(m),c,+p => scan(k,xs,a,end,S.word(m),p),add(i,3n)),
+    open_quote(n,xs,a,end,S.word(m),c,+p => scan(k,xs,a,end,S.word(m),p),add(i,1n)),
+    S.bind(add(i,1n),+p => scan(k,xs,a,end,S.word(m),p)))
+
+def acted(+n: Nat,+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+m: Nat,+c: S.Value) ->
+  {choices(xs,end,c,add(i,1n),add(i,2n),
+    inner(k,xs,a,end,i,add(m,1n)),outer(k,xs,a,end,i,decrement(m)),
+    continue_at(line(n,xs,a,end,S.word(m),S.word(i),c),+p => scan(k,xs,a,end,S.word(m),p)),
+    open_block(n,xs,a,end,S.word(m),i,c,+p => scan(k,xs,a,end,S.word(m),p),add(i,2n)),
+    open_triple(n,xs,a,end,S.word(m),c,+p => scan(k,xs,a,end,S.word(m),p),add(i,3n)),
+    open_quote(n,xs,a,end,S.word(m),c,+p => scan(k,xs,a,end,S.word(m),p),add(i,1n)),
+    S.bind(add(i,1n),+p => scan(k,xs,a,end,S.word(m),p))) ==
+   actions(n,k,xs,a,end,i,m,c) : S.Value}:
+  {==}
 
 def SameDepth(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat) -> Type:
   Resume(+p => scan(k,xs,a,end,S.word(1n+w),p),i,end)
@@ -869,18 +914,19 @@ def byte_case(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,
               row: SameDepth(k,xs,a,end,i,w),block: SameDepth(k,xs,a,end,i,w),
               long: SameDepth(k,xs,a,end,i,w),short: SameDepth(k,xs,a,end,i,w),
               next: Answer(scan(k,xs,a,end,S.word(1n+w),S.word(1n+i)))) ->
-  Answer(actions(k,xs,a,end,i,w,S.word(Count.element(xs,i)))):
+  Answer(actions(1n+S.count(xs),k,xs,a,end,i,1n+w,S.word(Count.element(xs,i)))):
   +x = Count.element(xs,i)
   +c = S.word(x)
   +d = S.word(1n+w)
   +r = enough(end,i,more(i,end,here),room)
   +s = enough(end,1n+w,until(w,i,end,depth,here),room)
+  %acted(1n+S.count(xs),k,xs,a,end,i,1n+w,c) : Answer(_)
   branches(xs,end,i,x,
     inner(k,xs,a,end,i,add(1n+w,1n)),outer(k,xs,a,end,i,decrement(1n+w)),
     continue_at(line(1n+S.count(xs),xs,a,end,d,S.word(i),c),+p => scan(k,xs,a,end,d,p)),
-    open_block(xs,a,end,d,i,c,+p => scan(k,xs,a,end,d,p),add(i,2n)),
-    open_triple(xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,3n)),
-    open_quote(xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,1n)),
+    open_block(1n+S.count(xs),xs,a,end,d,i,c,+p => scan(k,xs,a,end,d,p),add(i,2n)),
+    open_triple(1n+S.count(xs),xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,3n)),
+    open_quote(1n+S.count(xs),xs,a,end,d,c,+p => scan(k,xs,a,end,d,p),add(i,1n)),
     S.bind(add(i,1n),+p => scan(k,xs,a,end,d,p)),
     r,room,bound,
     deeper(k,xs,a,end,i,w,r,depth,s,up),returning(k,xs,a,end,i,w,r,depth,s,dn),
@@ -891,19 +937,32 @@ def byte_case(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,
     skip_quote(xs,a,end,d,i,x,+p => scan(k,xs,a,end,d,p),room,bound,here,short),
     forward(k,xs,a,end,i,d,r,next))
 
+def chosen(+x: S.Value,+y: S.Value) -> {x == S.choose(S.bit(True{}),x,y) : S.Value}:
+  {==}
+
+def continued(+x: Nat,-next: @+v:S.Value -> S.Value) -> {next(S.word(x)) == S.bind(S.word(x),next) : S.Value}:
+  {==}
+
 def scan_test(+k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,
               run: Bool,on: {test(i,end) == run : Bool},
               +bound: D.Under(end,1n+S.count(xs)),+room: Room(end),upper: D.Under(i,1n+end),
-              next: @p:D.Under(i,end) -> Answer(actions(k,xs,a,end,i,w,S.word(Count.element(xs,i))))) ->
-  Answer(S.choose(S.bit(run),S.bind(byte(xs,i),+c => actions(k,xs,a,end,i,w,c)),invalid())):
+              next: @p:D.Under(i,end) -> Answer(actions(1n+S.count(xs),k,xs,a,end,i,1n+w,S.word(Count.element(xs,i))))) ->
+  Answer(S.choose(S.bit(run),S.bind(byte(xs,i),+c => actions(1n+S.count(xs),k,xs,a,end,i,1n+w,c)),invalid())):
   match run:
     case False{}: failed()
     case True{}:
       +p = active(i,end,enough(end,i,upper,room),room,on)
       +x = Count.element(xs,i)
+      %chosen(S.bind(byte(xs,i),+c => actions(1n+S.count(xs),k,xs,a,end,i,1n+w,c)),invalid()) : Answer(_)
       %Equal.sym(S.Value,byte(xs,i),S.word(x),inside(xs,i,end,p,bound)) :
-        Answer(S.bind(_,+c => actions(k,xs,a,end,i,w,c)))
+        Answer(S.bind(_,+c => actions(1n+S.count(xs),k,xs,a,end,i,1n+w,c)))
+      %continued(x,+c => actions(1n+S.count(xs),k,xs,a,end,i,1n+w,c)) : Answer(_)
       next(p)
+
+def turned(+j: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+m: Nat) ->
+  {S.choose(S.bit(test(i,end)),S.bind(byte(xs,i),+c => actions(1n+S.count(xs),j,xs,a,end,i,m,c)),invalid()) ==
+   scan(1n+j,xs,a,end,S.word(m),S.word(i)) : S.Value}:
+  {==}
 
 # There is one unmatched opening brace at entry. The number of
 # additional braces w cannot exceed the number of bytes traversed.
@@ -915,6 +974,7 @@ def scan_safe(k: Nat,+xs: List<&2,Nat>,+a: S.Value,+end: Nat,+i: Nat,+w: Nat,
   match k:
     case 0n: Empty.absurd(Answer(scan(0n,xs,a,end,S.word(1n+w),S.word(i))),budget)
     case 1n+ +j:
+      %turned(j,xs,a,end,i,1n+w) : Answer(_)
       scan_test(j,xs,a,end,i,w,test(i,end),{==},bound,room,upper,
         +p => byte_case(j,xs,a,end,i,w,bound,room,depth,p,
           +v => ok => scan_safe(j,xs,a,end,1n+i,v,bound,room,p,ok,
