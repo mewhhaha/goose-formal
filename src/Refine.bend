@@ -340,9 +340,13 @@ def operands(+k: Nat, +op: S.Math, check: Bool, m: Nat, x: Maybe<&2,S.Operand>, 
   match x y:
     case Some{S.Plain{+a}} Some{+b}:
       decide(m,check,S.safe(op,k,a,b),S.result(op,1n+k,a,b))
+    case Some{S.Packed{+bits}} Some{+b}:
+      decide(m,check,S.packed_safe(op,k,bits,b),S.packed_result(op,1n+k,bits,b))
     case Some{S.Edge{+s,+i}} Some{+b}:
       decide(m,check,S.bound_safe(op,k,s,i,b),S.bound_result(op,1n+k,s,i,b))
     case Some{S.Plain{a}} None{}:
+      Unit{}
+    case Some{S.Packed{bits}} None{}:
       Unit{}
     case Some{S.Edge{s,i}} None{}:
       Unit{}

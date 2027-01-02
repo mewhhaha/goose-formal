@@ -56,3 +56,54 @@ def check(folder):
     if "_narrow_" in name:
         edits.append(("zero extend the signed word", "ac", "ad"))
     reject_wasm(folder, record, edits)
+
+
+def offset_bounds(goosew, source):
+    # Isolate the range check by changing the magnitude and its spelling together.
+    ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    nodes, tokens = ir["nodes"], ir["tokens"]
+    root, = [n for n in nodes if n["kind"] == 3 and tokens[n["token"]]["text"] == "from_minus_one"]
+    ret = nodes[nodes[root["right"]]["first"]]
+    sub = nodes[ret["first"]]
+    literal = nodes[nodes[sub["left"]]["left"]]
+    assert sub["kind"] == 19 and literal["kind"] == 12
+    for magnitude in (1, 1 << 31, 0, (1 << 31) + 1, 1 << 32):
+        literal["integer"] = magnitude
+        tokens[literal["token"]]["text"] = str(magnitude)
+        model = shaped_model(json.dumps(ir).encode(), "from_minus_one", root["id"])
+        if magnitude in (1, 1 << 31):
+            tree = capture.capture_root(ir, root["id"]).modules()["Capture.bend"]
+            assert "G.Compute32{S.Minus{}, G.Literal32{" in tree
+            assert model.returncode == 0 and b"S.literal32(" in model.stdout, model
+        else:
+            try:
+                capture.capture_root(ir, root["id"])
+            except ValueError as exc:
+                assert "expected a negated i32 literal" in str(exc), exc
+            else:
+                raise AssertionError(f"unexpected literal -{magnitude}")
+            assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
+
+
+def offset(folder):
+    ir, root, _ = checked_rows(folder)
+    record = json.loads((folder / "receipt.json").read_bytes())
+    nodes = ir["nodes"]
+    sub, = [n for n in nodes.values() if n["kind"] == 19]
+    neg = nodes[sub["left"]]
+    literal = nodes[neg["left"]]
+    reject_ir(ir, root, [
+        (sub, "aux", 5), (sub, "integer", 21), (sub, "type_id", 5), (sub, "first", sub["right"]),
+        (sub, "third", sub["right"]), (nodes[sub["right"]], "type_id", 5),
+        (neg, "integer", 48), (neg, "symbol", nodes[root]["symbol"]), (neg, "coerced_type", 4),
+        (neg, "aux", 5), (neg, "right", neg["left"]), (neg, "type_id", 4),
+        (literal, "type_id", 4), (literal, "coerced_type", 4), (literal, "integer", 3),
+        (ir["tokens"][neg["token"]], "text", "+"), (ir["tokens"][sub["token"]], "kind", 21),
+    ])
+    # The cast from i64 preserves the low 32 bits of the negative literal.
+    before, after = {1: ("427f", "427e"), 2: ("427e", "427f"), 1000: ("429878", "429978")}[literal["integer"]]
+    reject_wasm(folder, record, [
+        ("add instead of subtracting", "20036b", "20036a"),
+        ("neighboring literal", before + "a7", after + "a7"),
+        ("reversed operands", before + "a720036b", "2003" + before + "a76b"),
+    ])

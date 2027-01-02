@@ -266,6 +266,24 @@ Reversing the operands admits `0 - INT64_MIN`, which overflows.
 The exact contracts exclude overflow. The release Wasm tests also
 check the wrapped value immediately beyond each signed endpoint.
 
+For an i32 `x`, [subtraction from a negative literal](../examples/arithmetic/offsets.goose)
+uses the same width even when the checked literal node is an i64.
+Write the literal as −1 − t, where 0 ≤ t < 2^31. Then −1 − t − x
+fits exactly when x + t fits. The [rank proof](../src/SignedOffset.bend)
+shows that both tests reduce to comparing the rank of x with the
+unsigned pattern of the literal. When both tests pass, the result word
+is the bitwise complement of x + t. The proof cancels x + t modulo
+2^32 and uses the bounds on both word patterns to show equality.
+
+For example, `-1000 - x` requires `["defined", ["i32.add", "x", 999]]`.
+The last safe input is 2147482648. Its successor gives an exact source
+fault and wraps in release Wasm. All three
+[contracts](../examples/arithmetic/offsets.json) also check
+`["==", ["i32.add", "x", 0], "x"]`. This constrains the proof's
+natural number to the 32-bit input domain. The
+[complement law](../examples/arithmetic/from_minus_one/LAWS.bend)
+covers every such input, including both signed endpoints.
+
 The compiler's multiplication guard returns a Boolean. Its contract
 uses `mul-safe` as the **result**, with no entry condition. This checks
 both acceptance and rejection, including the boundary at −2^63.

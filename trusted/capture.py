@@ -13940,8 +13940,13 @@ class Projection(KnownCalls, GeneralLoops):
             op = "Plus" if plus else "Minus"
             types = [row(nodes, n[side])["type_id"] for side in ("left", "right")]
             if ty == 4:
-                require(types == [4, 4], "expected two i32 operands")
-                return f"G.Compute32{{S.{op}{{}}, {term(n['left'])}, {term(n['right'])}}}"
+                if not plus and types == [5, 4]:
+                    require(n["first"] == n["third"] == -1, "expected built-in i32 subtraction")
+                    left = self.low_literal(n["left"])
+                else:
+                    require(types == [4, 4], "expected two i32 operands")
+                    left = term(n["left"])
+                return f"G.Compute32{{S.{op}{{}}, {left}, {term(n['right'])}}}"
             # An i64 return type can widen the result, never both operands.
             require(5 in types, "expected an i64 operand for i64 addition or subtraction")
             require(all(tid in (4, 5, 6) for tid in types), "expected i32, i64 or u8 operands")

@@ -1878,6 +1878,20 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   assert(exact);
   assert.equal(wrapping > 0, name !== "unit_stride" && name !== "zero_stride");
   console.log(name, exact, "in range and", wrapping, "wrapping cases");
+} else if (["from_minus_one", "from_minus_two", "from_minus_thousand"].includes(name)) {
+  const left = {from_minus_one: -1n, from_minus_two: -2n, from_minus_thousand: -1000n}[name];
+  const low = -(1n << 31n), high = -low - 1n;
+  const last = left - low;
+  let wrapped = 0;
+  // Check both signed endpoints and every input that overflows.
+  const cases = new Set([low, low + 1n, -1n, 0n, 1n]);
+  for (let x = last - 1n; x <= high; x++) cases.add(x);
+  for (const x of cases) {
+    const answer = left - x;
+    if (answer < low) wrapped++;
+    assert.equal(BigInt(call(Number(x))), BigInt.asIntN(32, answer));
+  }
+  assert.equal(BigInt(wrapped), high - last);
 } else if (["add_i32", "sub_i32", "add_narrow_left", "add_narrow_right",
             "sub_narrow_left", "sub_narrow_right"].includes(name)) {
   const add = name.startsWith("add"), left = !name.endsWith("right");

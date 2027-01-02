@@ -1,0 +1,5 @@
+[
+  {"function": "from_minus_one", "proofs": "from_minus_one", "contracts": "from_minus_one/conditions.json"},
+  {"function": "from_minus_two", "proofs": "from_minus_two", "contracts": "from_minus_two/conditions.json"},
+  {"function": "from_minus_thousand", "proofs": "from_minus_thousand", "contracts": "from_minus_thousand/conditions.json"}
+]

@@ -183,6 +183,7 @@ def operand(x: Maybe<&2,S.Operand>, +m: Nat) ->
     case None{}: {==}
     case Some{S.Plain{a}}: {==}
     case Some{S.Edge{s,k}}: {==}
+    case Some{S.Packed{bits}}: {==}
 
 # Wrapping values do not depend on the modulus of the policy.
 def before(+v: S.Value, +m: Nat) -> {Scan.less(S.Modulo{0n},v) == Scan.less(S.Modulo{m},v) : S.Value}:
