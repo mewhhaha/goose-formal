@@ -15,7 +15,7 @@ pass the variable to the definitions that read it.
                                                  +seen4 = part4_(p0, seen1)
                                                  part5_(p0, seen4)
 
-Statements keep their text, and every name still stands for the same term.
+The laws stay as they are, and every name still stands for the same term.
 Nothing here is trusted. A wrong name only makes the kernel reject a proof.
 """
 
@@ -24,9 +24,11 @@ import re
 RECALL, FIELD = "S.recall(", "S.Field{"
 TYPES = ("S.Value", "S.Atom", "G.Env", "List<&2,List<&2,Nat>>", "List<&2, List<&2, Nat>>",
          "List<&2,Nat>", "List<&2, Nat>", "Nat", "Bool", "Cmp")
-DEFINITION = re.compile(rf"^def (\w+)\((.*?)\) -> ({'|'.join(map(re.escape, TYPES))}):\n  ([^\n]*)\n", re.M)
-USE = re.compile(r"\b(\w+)\(([^()]*)\)")
+DEFINITION = re.compile(rf"^def (\w+)\((.*?)\) -> ({'|'.join(map(re.escape, TYPES))}):\n  ([^\n]*)\n(?! )", re.M)
+USE = re.compile(r"(?<![\w.])(\w+)\(([^()]*)\)")
+CALL = re.compile(r"(?<![\w.])(\w+)\(")
 BINDER = re.compile(r"\+?(\w+): ((?:[^,<]|<(?:[^<>]|<[^<>]*>)*>)*)")
+TAKEN = re.compile(r"(?m)^def (?:seen\d+|answered\d+|\w+_)\(|\+?\b(?:seen|answered)\d+\b")
 # With fewer uses to follow or fewer answers, Bend compares the plain text in seconds.
 MANY, ANSWERS = 1500, 10
 
@@ -60,6 +62,16 @@ class Definitions:
         """Whether a use passes on the parameters under their own names."""
         return use[1] in self.found and [x.strip() for x in use[2].split(",")] == (self.params[use[1]] or [""])
 
+    def asked(self):
+        """The definitions with a use that doesn't pass on their parameters, or outside all of them."""
+        found, last = set(), 0
+        for m in self.found.values():
+            found |= {c[1] for c in CALL.finditer(self.script, last, m.start())}
+            last = m.end()
+            plain = {u.start() for u in USE.finditer(m[4]) if self.plain(u)}
+            found |= {c[1] for c in CALL.finditer(m[4]) if c.start() not in plain}
+        return found | {c[1] for c in CALL.finditer(self.script, last)}
+
     def paths(self):
         """The most uses that a comparison follows below one definition."""
         sizes = {}
@@ -76,7 +88,7 @@ def named(script):
     defined = set(definitions.found)
     for name, m in definitions.found.items():
         if name in definitions.answers:
-            known.setdefault(m[4], f"{name}({', '.join(definitions.params[name])})")
+            known.setdefault(m[4], (f"{name}({', '.join(definitions.params[name])})", binders(m[2])))
     for block in blocks:
         head = re.match(r"def [\w.]+\((.*?)\) ->", block, re.S)
         if not head or (RECALL not in block and FIELD not in block):
@@ -86,17 +98,18 @@ def named(script):
 
         def name(text):
             nonlocal count
-            if text not in known:
+            if text not in known or not known[text][1].items() <= types.items():
                 free = set(re.findall(r"(?<![.\w])(?:_|[a-z]\w*)\b(?![\w(])", text))
+                free |= {c[1] for c in CALL.finditer(text)} - defined
                 if not free <= types.keys():
                     # A motive's hole or a bound variable has no name outside.
                     return text
                 params = [p for p in types if p in free]
-                known[text] = f"answered{count}({', '.join(params)})"
+                known[text] = f"answered{count}({', '.join(params)})", {p: types[p] for p in params}
                 new.append(f"def answered{count}({', '.join(f'+{p}: {types[p]}' for p in params)}) -> S.Atom:\n  {text}\n\n")
                 defined.add(f"answered{count}")
                 count += 1
-            return known[text]
+            return known[text][0]
 
         def rewritten(text, opening, wanted, whole=False):
             done, at = [], 0
@@ -116,7 +129,7 @@ def named(script):
         start, end = own.span(4) if own else (0, len(block))
         body = rewritten(block[start:end], RECALL, lambda part: True, bool(own))
         if not own:
-            body = rewritten(body, FIELD, lambda part: sum(n in defined for n in re.findall(r"(\w+)\(", part)) > 1)
+            body = rewritten(body, FIELD, lambda part: sum(c[1] in defined for c in CALL.finditer(part)) > 1)
         out += [*new, block[:start], body, block[end:]]
     return "".join(out)
 
@@ -150,13 +163,11 @@ def bound(script):
         return sorted(found, key=order.get)
 
     # Statements and proofs use the first names.
-    outside, last = [], 0
+    asked, outside, last = all_.asked(), [], 0
     for m in all_.found.values():
         outside.append(script[last:m.start()])
         last = m.end()
     outside.append(script[last:])
-    asked = {u[1] for text in outside for u in USE.finditer(text)}
-    asked |= {u[1] for m in all_.found.values() for u in USE.finditer(m[4]) if not all_.plain(u)}
     out = [outside[0]]
     for (name, m), rest in zip(all_.found.items(), outside[1:]):
         if not seen[name]:
@@ -173,7 +184,7 @@ def bound(script):
 
 def shared(script):
     """The script with each answer written once, if its comparisons are long enough to need it."""
-    if RECALL in script:
+    if RECALL in script and not TAKEN.search(script):
         found = Definitions(script)
         if len(found.answers) >= ANSWERS and found.paths() > MANY:
             return bound(named(script))

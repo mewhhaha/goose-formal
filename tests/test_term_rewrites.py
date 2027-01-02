@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from proof_paths import Search, argument_flags, replace
-from proof_sharing import DEFINITION, MANY, USE, Definitions, binders, shared
+from proof_sharing import DEFINITION, MANY, USE, Definitions, binders, bound, named, shared
 from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
@@ -448,15 +448,18 @@ class TermRewrites(unittest.TestCase):
                     text += f"def read{n}{k}({rows}) -> S.Atom:\n  S.part_at(part{n}(p0, p1), {k}n)\n\n"
                 read = ", ".join(f"read{n}{k}(p0, p1)" for k in range(3))
                 text += f"def part{n + 1}({rows}) -> S.Atom:\n  S.Field{{{n}n, {read}, p1}}\n\n"
+            # These read an earlier record with other arguments.
+            text += (f"def other({rows}) -> S.Atom:\n  S.Field{{1n, read10(p0, p1), part2(p1, p0)}}\n\n"
+                     f"def nested({rows}) -> S.Atom:\n  S.Field{{2n, read10(p0, p1), part4(S.twice(p0), p1)}}\n\n")
             last = f"part{2 * calls}"
             return text + (f"def law(+q: S.Atom, +p0: S.Atom, +p1: List<&2, List<&2, Nat>>) ->\n"
                            f"  {{{last}(p0, p1) == S.Field{{9n, S.recall(q, {last}(p0, p1)), S.recall(q, {last}(p0, p1))}} : S.Atom}}:\n"
-                           f"  %step({last}(q, p1)) : {{S.Field{{_, {last}(p0, p1), {last}(p0, p1)}} == p0 : S.Atom}}\n  {{==}}\n")
+                           f"  %step({last}(q, p1)) : {{S.Field{{_, {last}(p0, p1), {last}(p0, p1)}} == p0 : S.Atom}}\n  done(other(p0, p1), nested(p0, p1))\n")
 
         def values(text):
             """What the definitions stand for, with a number for each different term."""
             bodies = {m[1]: (list(binders(m[2])), m[3]) for m in re.finditer(
-                r"^def (\w+)\((.*?)\) -> S\.Atom:\n((?:  [^\n]*\n)+)", text, re.M)}
+                r"^def (\w+)\((.*?)\) -> Atom:\n((?:  [^\n]*\n)+)", text, re.M)}
             known = {}
 
             def value(term, scope):
@@ -490,14 +493,30 @@ class TermRewrites(unittest.TestCase):
         # The statement uses the first names, and a call with other arguments stays as it was.
         self.assertIn("  {part20(p0, p1) == answered", once)
         self.assertIn("  %step(part20(q, p1)) : {S.Field{_, part20(p0, p1), part20(p0, p1)} == p0", once)
-        self.assertEqual(len(DEFINITION.findall(large)), 51)
+        self.assertEqual(len(DEFINITION.findall(large)), 53)
         record, = re.findall(r"== (answered\d+\([^()]*\)) :", once)
         # Put both texts in one table, so that equal numbers mean equal terms.
-        renamed = re.sub(r"\bpart(?=\d)", "old", large[:large.index("def law(")])
-        both = values((once + "\n" + renamed).replace("S.recall", "recall"))
+        renamed = re.sub(r"\bread(?=\d)", "oldread", re.sub(r"\bpart(?=\d)", "old", large[:large.index("def other(")]))
+        both = values((once + "\n" + renamed).replace("S.", ""))
         self.assertEqual(*both(["part20(p0, p1)", "old20(p0, p1)"]))
-        self.assertEqual(*both([record, "S.Field{9n, recall(q, old20(p0, p1)), recall(q, old20(p0, p1))}"]))
+        self.assertEqual(*both([record, "Field{9n, recall(q, old20(p0, p1)), recall(q, old20(p0, p1))}"]))
+        self.assertEqual(*both(["other(p0, p1)", "Field{1n, oldread10(p0, p1), old2(p1, p0)}"]))
+        self.assertEqual(*both(["nested(p0, p1)", "Field{2n, oldread10(p0, p1), old4(twice(p0), p1)}"]))
         self.assertNotEqual(*both(["part20(p0, p1)", "old18(p0, p1)"]))
+
+    def test_only_complete_answers_get_a_name(self):
+        answer = "def part0(+p0: S.Atom, +p1: S.Atom) -> S.Atom:\n  S.recall(p0, p0)\n\n"
+        # The definition has a parameter that this law lacks.
+        self.assertIn("{answered0(p0) == p0 ", named(answer + "def law(+p0: S.Atom) ->\n  {S.recall(p0, p0) == p0 : S.Atom}:\n  {==}\n"))
+        bodies = "def law(+p0: S.Atom) ->\n  {p0 == p0 : S.Atom}:\n  step(+f => S.recall(p0, f(p0)))\n"
+        self.assertEqual(named(bodies), bodies)
+        # A definition of several lines stays as it is, and so does a use inside an argument.
+        several = answer + "def part1(+p0: S.Atom, +p1: S.Atom) -> S.Atom:\n  +x = part0(p0, p1)\n  S.Pair{x, x}\n"
+        self.assertEqual(bound(several), several)
+        reader = "def part1(+p0: S.Atom, +p1: S.Atom) -> S.Atom:\n  S.Pair{part0(p0, p1), p1}\n\n"
+        law = "def law(+p0: S.Atom) ->\n  {part1(S.twice(p0), p0) == p0 : S.Atom}:\n  {==}\n"
+        self.assertIn("\ndef part1(+p0: S.Atom, +p1: S.Atom) ->", bound(answer + reader + law))
+        self.assertIn(law, bound(answer + reader + law))
 
     def test_unmatched_number_stays_a_leaf(self):
         one = Term("#", (1,))
