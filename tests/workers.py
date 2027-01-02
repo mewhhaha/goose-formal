@@ -1,10 +1,10 @@
 """Check the order, failures and isolation of forked proof workers."""
 
+import multiprocessing
 import os
 from pathlib import Path
 import sys
 import threading
-import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,11 +26,25 @@ class Workers(unittest.TestCase):
 
     def test_expensive_items_start_early(self):
         for shared in (False, True):
-            clock = time.monotonic
-            found = list(workers.ordered(lambda item: (item, clock()), [0, 3, 0, 5, 0, 0], 2, shared=shared, cost=lambda item: item))
-            self.assertEqual([item for item, _ in found], [0, 3, 0, 5, 0, 0])
-            started = [item for item, _ in sorted(found, key=lambda pair: pair[1])]
-            self.assertIn(5, started[:2])
+            # Hold both workers in each round. Otherwise one can finish
+            # several tiny items before the other records its first start.
+            current = multiprocessing.Value("i", 0)
+
+            def advance():
+                current.value += 1
+
+            pair = multiprocessing.Barrier(2, action=advance, timeout=10)
+
+            def start(item):
+                number = current.value
+                pair.wait()
+                return item, number
+
+            items = [0, 3, 0, 5, 0, 0]
+            found = list(workers.ordered(start, items, 2, shared=shared, cost=lambda item: item))
+            self.assertEqual([item for item, _ in found], items)
+            rounds = [[item for item, n in found if n == i] for i in range(3)]
+            self.assertEqual(rounds, [[0, 5], [3, 0], [0, 0]])
 
     def test_a_failure_reaches_the_caller(self):
         def fail(item):
