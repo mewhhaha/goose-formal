@@ -2004,7 +2004,7 @@ def narrow_integers():
     import integers
     directory = ROOT / "examples/integers"
     source = directory / "integers.goose"
-    integers.narrowing_flags(GOOSEW, source)
+    integers.cast_flags(GOOSEW, source)
     integers.narrowing_operands(GOOSEW)
     integers.refused_shifts(GOOSEW)
     integers.checked_bounds(GOOSEW)
@@ -2031,6 +2031,11 @@ def narrow_integers():
             entry = ["==", ["i64.shr", ["i64.shl", value, shift], shift], value]
             wide.write_text(json.dumps([{"function": name, "requires": entry}]))
             verify(source, name, directory / name, "--wasm", "-O2", "--contracts", wide, failure="Location: Safety.total")
+        # Dropping the range check would admit the pattern 0x80000000
+        # for either checked conversion between i32 and u32.
+        for name in ("from_u32", "to_u32"):
+            wide.write_text(json.dumps([{"function": name, "requires": ["==", "a", "a"]}]))
+            verify(source, name, directory / name, "--wasm", "-O2", "--contracts", wide, failure="Location: L.value")
     folders = batch(source, directory / "plan.json")
     integers.conditions(folders["or_i32"])
     for folder in folders.values():

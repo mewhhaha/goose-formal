@@ -43,6 +43,10 @@ CASES = {
     "wide_bits": [("zero extend", "2000ac", "2000ad")],
     "from_i8": [("extend 16 bits", "2000c0ac", "2000c1ac"), ("zero extend the word", "2000c0ac", "2000c0ad")],
     "from_u16": [("drop a high bit", "41ffff0371", "41ffff0171")],
+    "to_u32": [("return zero", "2000", "4100")],
+    "from_u32": [("return zero", "2000", "4100")],
+    "bits_u32": [("return zero", "2000", "4100")],
+    "bits_i32": [("return zero", "2000", "4100")],
     "to_u64": [("zero extend", "2000ac", "2000ad")],
     "same_i8": [("check inequality", "2004200546", "2004200547"), ("extend 16 bits", "2001c021", "2001c121")],
     "packed_u32": [("keep a different low word", "41042000", "41052000"),
@@ -99,10 +103,12 @@ VALUES = [
 
 # The source text of a cast decides whether it is checked.
 NARROW32 = {"i32_to_i8", "i32_to_i16", "i32_wrap_i8", "i32_wrap_i16"}
-CASTS = NARROW32 | {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+SIGN32 = {"to_u32", "from_u32", "bits_u32", "bits_i32"}
+EXPLICIT32 = NARROW32 | SIGN32
+CASTS = EXPLICIT32 | {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64"}
 
 
-def reject_narrowing(ir, name, root, reason):
+def reject_cast(ir, name, root, reason):
     try:
         capture.capture_root(ir, root)
     except ValueError as exc:
@@ -113,26 +119,49 @@ def reject_narrowing(ir, name, root, reason):
     assert model.returncode and reason.encode() in model.stderr, model
 
 
-def narrowing_flags(goosew, source):
-    """These casts share release instructions. Changing only the flag must fail in both readers."""
+def cast_flags(goosew, source):
+    """The extractor must distinguish two policies with identical release instructions."""
     dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n for n in ir["nodes"] if n["kind"] == 3}
-    for name in sorted(NARROW32):
+    for name in sorted(EXPLICIT32):
         fn = roots[name]
         root = fn["id"]
         ret = ir["nodes"][ir["nodes"][fn["right"]]["first"]]
         cast = ir["nodes"][ret["first"]]
-        wraps = "wrap" in name
+        wraps = "wrap" in name or name.startswith("bits_")
         assert cast["kind"] == 45 and bool(cast["flags"] & 512) == wraps
         reading = capture.capture_root(ir, root).modules()["Capture.bend"]
         model = shaped_model(dump, name, root)
-        assert ("G.Narrow{" if wraps else "G.CastInt{") in reading
-        assert model.returncode == 0 and (b"~S.narrow" if wraps else b"S.cast_int(") in model.stdout
-        cast["flags"] ^= 512
-        reject_narrowing(ir, name, root, "expected an explicit i32 cast")
-        cast["flags"] ^= 512
-    print("Both readers rejected", len(NARROW32), "stale narrowing flags")
+        assert model.returncode == 0, model
+        if name in SIGN32:
+            assert ("G.Reinterpret{32n," if wraps else "G.CheckedSigned{31n,") in reading
+            assert (b"S.seq(v0, v0)" if wraps else b"S.checked_signed(") in model.stdout
+        else:
+            assert ("G.Narrow{" if wraps else "G.CastInt{") in reading
+            assert (b"~S.narrow" if wraps else b"S.cast_int(") in model.stdout
+        if name in NARROW32:
+            cast["flags"] ^= 512
+            reject_cast(ir, name, root, "expected an explicit i32 cast")
+            cast["flags"] ^= 512
+        else:
+            # A checked u32 to i32 cast needs a destination directly
+            # after as. This rules out stale wrapping flags in wb_i32.
+            if name == "bits_i32":
+                cast["flags"] ^= 512
+                reject_cast(ir, name, root, "expected an explicit i32 cast")
+                cast["flags"] ^= 512
+            target = ir["nodes"][cast["right"]]
+            for node, key, wrong in ((cast, "flags", cast["flags"] ^ 512),
+                                     (target, "type_id", ir["nodes"][cast["left"]]["type_id"]),
+                                     (target, "token", cast["token"]), (target, "kind", 17)):
+                prior = node[key]
+                assert prior != wrong
+                node[key] = wrong
+                bad = shaped_model(json.dumps(ir).encode(), name, root)
+                assert bad.returncode and b"expected an explicit i32 cast" in bad.stderr, bad
+                node[key] = prior
+    print("Rejected", len(EXPLICIT32), "stale cast flags and mismatched destination nodes")
 
 
 def narrowing_operands(goosew):
@@ -154,7 +183,7 @@ def narrowing_operands(goosew):
         ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     for name in refused:
-        reject_narrowing(ir, name, roots[name], "signed narrowing requires an i32 entry parameter")
+        reject_cast(ir, name, roots[name], "signed narrowing requires an i32 entry parameter")
     print("Both readers rejected", len(refused), "unsupported signed narrowing operands")
 
 
@@ -252,6 +281,21 @@ def check(folder):
             if cast["flags"] & 512:
                 bang = ir["tokens"][cast["token"] + 1]
                 changes.extend([(bang, "kind", 84), (bang, "text", "~")])
+        if name in SIGN32:
+            changes.extend([(cast, "coerced_type", 5), (cast, "third", cast["left"]), (cast, "right", -1),
+                            (cast, "aux", 4), (cast, "first", cast["left"]), (nodes[cast["left"]], "coerced_type", 4),
+                            (ir["tokens"][cast["token"]], "text", "is"), (ir["tokens"][cast["token"]], "kind", 47)])
+            if name == "from_u32":
+                label = nodes[cast["right"]]
+                changes.extend([(label, "kind", 17), (label, "type_id", 8), (label, "symbol", other),
+                                (label, "left", cast["left"]), (label, "coerced_type", 4),
+                                (ir["tokens"][label["token"]], "kind", 92),
+                                (ir["tokens"][label["token"]], "text", "i16")])
+            if name == "bits_i32":
+                changes.append((cast, "flags", cast["flags"] ^ 512))
+            else:
+                reject_stale_source(folder, ir, root, original,
+                                    [(cast, "flags", cast["flags"] ^ 512)], reading=original.reading)
     else:
         binary = [n for n in nodes.values() if n["kind"] == 19]
         if binary:

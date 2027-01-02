@@ -889,7 +889,8 @@ unsigned forms described elsewhere.
 | `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
 | Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
 | Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
-| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i32 or i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
+| `as`, `as!` | i32 and u32, either direction | Preserve all 32 bits. A checked cast requires the high bit to be clear |
+| `as` | i32 to u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i32 or i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
 | `as!` | i32 to i8, i16 or u64, i64 to i32 | Keep the low bits on narrowing and sign extend on widening |
 
 The pinned checker masks shift counts by the operand width minus one
@@ -906,6 +907,19 @@ the low three bits even for negative counts. For example, shifting
 `i64.extend_i32_s` preserves the low six bits consumed by `i64.shl`.
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
+
+The checked [u32 to i32](../examples/integers/from_u32/LAWS.bend)
+conversion accepts values below 2^31. In the [opposite
+direction](../examples/integers/to_u32/LAWS.bend) the input must be
+nonnegative. Both conditions exclude the pattern `0x80000000`.
+Both wrapping conversions preserve every pattern without a precondition.
+The release instructions alone cannot distinguish these policies.
+The extractor checks the destination type and its position relative
+to `as`. Capture records the operation, operand and result types, and
+the wrapping flag. A checked u32 to i32 cast also requires the i32
+type node immediately after `as`, so clearing the flag on `as!` cannot
+produce a checked cast. The independent syntax check compares the
+recorded cast with the source, including the type and the presence of `!`.
 
 A checked change from i32 to u32 accepts the low word of a wrapped
 i64 only when that word is nonnegative. Large constants can remain

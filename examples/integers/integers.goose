@@ -31,6 +31,9 @@ fn from_u16(a: u16) -> i32 { return a as i32; }
 fn from_u64(a: u64) -> i32 { return a as i32; }
 fn to_u64(a: i32) -> u64 { return a as u64; }
 fn to_u32(a: i32) -> u32 { return a as u32; }
+fn from_u32(a: u32) -> i32 { return a as i32; }
+fn bits_u32(a: i32) -> u32 { return a as! u32; }
+fn bits_i32(a: u32) -> i32 { return a as! i32; }
 fn same_i8(a: i8, b: i8) -> bool { return a == b; }
 fn is_two(a: i8) -> bool { return a == 2; }
 fn same_i16(a: i16, b: i16) -> bool { return a == b; }
