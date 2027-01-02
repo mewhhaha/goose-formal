@@ -18,6 +18,10 @@ CASES = {
     "flip_i32": [("leave the low bit", "417f73", "417e73"), ("OR", "417f73", "417f72")],
     "sign_i32": [("shift by 30", "421fa775", "421ea775"), ("logical shift", "421fa775", "421fa776")],
     "shift_i32": [("shift by five", "4204a774", "4205a774")],
+    "shift_i32_32": [("unsigned right shift", "2000200174", "2000200176"),
+                     ("shift by the value", "2000200174", "2000200074"),
+                     ("shift the count", "2000200174", "2001200174"),
+                     ("subtract", "2000200174", "200020016b")],
     "shift_u8": [("lose a count bit", "41077174", "41067174"), ("shift right", "41077174", "41077176"),
                  ("drop a result bit", "7441ff0171", "7441fe0171")],
     "shift_u8_32": [("truncate to an even count", "200141ff0171", "200141fe0171"),
@@ -194,7 +198,7 @@ def narrowing_operands(goosew):
 
 
 def refused_shifts(goosew):
-    """Both readers must reject other widths and directions accepted by Goose."""
+    """Reject unmodeled widths, directions and operands accepted by Goose."""
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "shifts.goose"
         source.write_text("""fn byte_half(a: u8, n: i16) -> u8 { return a << n; }
@@ -205,12 +209,32 @@ fn byte_right(a: u8, n: u8) -> u8 { return a >> n; }
 fn half_left(a: u16, n: u16) -> u16 { return a << n; }
 fn signed_right(a: i64, n: i32) -> i64 { return a >> n; }
 fn large_literal(a: u8) -> u8 { return a << 8; }
+fn i32_right(a: i32, n: i32) -> i32 { return a >> n; }
+fn i32_unsigned(a: i32, n: u32) -> i32 { return a << n; }
+fn i32_long(a: i32, n: i64) -> i32 { return a << n; }
+fn i32_negative(a: i32) -> i32 { return a << -1; }
+fn i32_large(a: i32) -> i32 { return a << 32; }
+let V: i32 = -5;
+fn variable(a: i32, n: i32) -> i32 { return a << n; }
+fn indirect_left(n: i32) -> i32 { return V << n; }
+fn indirect_right(a: i32) -> i32 { return a << V; }
+fn indirect_local(n: i32) -> i32 { let v = V; return v << n; }
+fn indirect_alias(a: i32) -> i32 { let v = V; return a << v; }
+fn indirect_value(a: i32, n: i32) -> i32 { return (~a) << n; }
+fn indirect_count(a: i32, n: i32) -> i32 { return a << (~n); }
+fn indirect_callee(n: i32) -> i32 { return variable(V, n); }
+fn indirect_arg(a: i32) -> i32 { return variable(a, V); }
 """)
         dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
     ir = json.loads(dump)
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    assert len(roots) == 8
+    # The same body is admissible as an entry point, but a caller
+    # can bind either parameter to the compact constant V.
+    direct = roots.pop("variable")
+    capture.capture_root(ir, direct)
+    assert shaped_model(dump, "variable", direct).returncode == 0
+    assert len(roots) == 21
     for name, root in roots.items():
         try:
             capture.capture_root(ir, root)
@@ -219,7 +243,10 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
         else:
             raise AssertionError(f"captured {name}")
         model = shaped_model(dump, name, root)
-        assert model.returncode and b"word shift" in model.stderr, model
+        reason = b"constant i32 shift" if name.startswith("i32_") else b"word shift"
+        if name.startswith("indirect_"):
+            reason = b"variable i32 shift requires entry parameters"
+        assert model.returncode and reason in model.stderr, model
     print("Both readers rejected", len(roots), "unsupported shifts")
 
 
@@ -338,13 +365,19 @@ def check(folder):
                             (neg, "integer", 48), (neg, "type_id", 4), (neg, "coerced_type", 4),
                             (neg, "symbol", other), (neg, "aux", 5), (literal, "integer", 6),
                             (literal, "type_id", 4), (literal, "coerced_type", 4)])
-        if name in ("shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
+        if name in ("shift_u8", "shift_u8_32", "shift_i32_32", "shift_i64_32", "shift_u8_4"):
             changes.append((nodes[node["right"]], "type_id", 10))
-        if name == "shift_u8_32":
+        if name in ("shift_u8_32", "shift_i32_32"):
             changes.extend([(node, "integer", 44), (nodes[node["right"]], "type_id", 8)])
+        if name == "shift_i32_32":
+            token = ir["tokens"][node["token"]]
+            for side in ("left", "right"):
+                operand = nodes[node[side]]
+                changes.extend([(operand, "type_id", 5), (operand, "kind", 12)])
+            changes.extend([(token, "kind", 44), (token, "text", ">>")])
         if name == "shift_u8_4":
             changes.extend((nodes[node["right"]], "integer", n) for n in (-1, 8))
-        if name in ("mul_i32", "shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
+        if name in ("mul_i32", "shift_u8", "shift_u8_32", "shift_i32_32", "shift_i64_32", "shift_u8_4"):
             changes.extend((nodes[node[side]], "coerced_type", 5) for side in ("left", "right"))
         changes.extend([(node, "symbol", other), (node, "type_id", 10)])
     reject_ir(ir, root, changes)

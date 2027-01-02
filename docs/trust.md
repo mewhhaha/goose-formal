@@ -884,6 +884,7 @@ unsigned forms described elsewhere.
 | `~a` | u8, u16, i32 | Complement of the bits of that width |
 | `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
 | `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
+| `a << n` | Two i32 entry parameters | Shift by the low five count bits and keep the low 32 bits |
 | `a << n` | u8 with a u8 or i32 count, or a literal from 0 to 7 | Shift by the low three count bits and keep the low byte |
 | `a << n` | i64 with an i32 count | Shift by the low six count bits and keep the low 64 bits |
 | `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
@@ -907,6 +908,13 @@ the low three bits even for negative counts. For example, shifting
 `i64.extend_i32_s` preserves the low six bits consumed by `i64.shl`.
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
+
+For an [i32 left shift](../examples/integers/shift_i32_32/LAWS.bend)
+by an i32 count, both operands must be direct entry parameters. A global
+or computed operand can instead be a compact bit list. This proof covers
+ordinary words. A count of −1 shifts by 31, and −32 leaves the operand
+unchanged. The result is taken modulo 2^32 even for signed operands.
+Wasm's `i32.shl` masks the count itself.
 
 Negative i32 constants can remain lists of bits in the source and Wasm
 interpreters. The count needs only three, five or six low bits for

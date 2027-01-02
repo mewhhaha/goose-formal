@@ -2167,6 +2167,17 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
     }
     if (n.integer == 43 || n.integer == 44) && n.ty == I32 && n.aux == I32 && a == I32 {
         let count = ir.nodes[n.right];
+        if n.integer == 43 && count.ty == I32 {
+            // Only direct entry parameters are guaranteed to be ordinary
+            // words here. A global or a computed value can hold compact bits.
+            if !entry_parameter(c, n.left, work) || !entry_parameter(c, n.right, work) {
+                reject(ir, n, "variable i32 shift requires entry parameters");
+            }
+            // A signed i32 count selects the same five bits as i32.shl.
+            out.append("S.binary(S.ShiftLeft{32n}, S.Exact{}, "); expr(c, n.left, work, out);
+            out.append(", S.apply(~S.narrow, S.word(5n), "); expr(c, n.right, work, out); out.append("))");
+            return true;
+        }
         if count.kind != N_INTEGER || count.ty != I64 || count.coerced >= 0 || count.integer < 0 || count.integer >= 32 {
             reject(ir, n, "expected a constant i32 shift");
         }

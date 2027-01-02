@@ -33,6 +33,7 @@ const functions = {
   flip_i32: [[i32], i32, a => ~a],
   sign_i32: [[i32], i32, a => (a < 0n ? -1n : 0n)],
   shift_i32: [[i32], i32, a => a * 16n],
+  shift_i32_32: [[i32, i32], i32, (a, n) => a * (2n ** BigInt.asUintN(5, n))],
   shift_u8: [[u8, u8], u8, (a, n) => a << (n % 8n)],
   shift_u8_32: [[u8, i32], u8, (a, n) => a << ((n % 8n + 8n) % 8n)],
   shift_u8_4: [[u8], u8, a => a * 16n],
@@ -115,6 +116,13 @@ if (name === "packed_shift_u32" || name === "packed_shift_i64")
   for (let x = 0n; x < 32n; ++x) interesting.push(x, types[0].low + x, types[0].high - x);
 if (name === "at_least_minus") interesting.push(-6n, -5n, -4n);
 if (name === "at_least_minus_64") interesting.push(-65n, -64n, -63n);
+if (name === "shift_i32_32") {
+  // All counts modulo 32 at both signed endpoints and on either side of zero.
+  for (let n = 0n; n < 32n; n++) {
+    const bit = 1n << n;
+    interesting.push(i32.low + n, i32.high - n, n, n - 32n, bit, -bit);
+  }
+}
 if (name === "shift_i64_32")
   for (let x = 63n; x <= 65n; x++) interesting.push(x, -x);
 if (name === "mul_i32") {
