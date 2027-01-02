@@ -56,6 +56,14 @@ CASES = {
     "over_minus_one": [("include equality", "a74a", "a74e")],
     "to_minus_one": [("strict order", "a74c", "a748")],
     "under_minus_one": [("compare with -2", "427fa748", "427ea748")],
+    "at_least_minus": [
+        ("compare with -6", "427ba74e", "427aa74e"),
+        ("exclude equality", "427ba74e", "427ba74a"),
+        ("unsigned order", "427ba74e", "427ba74f"),
+    ],
+    "at_least_minus_one": [("compare with -2", "427fa74e", "427ea74e")],
+    "at_least_minus_64": [("exclude -64", "a74e", "a74a"), ("compare with -32", "4240a74e", "4260a74e")],
+    "at_least_lowest": [("exclude the minimum", "a74e", "a74a")],
 }
 
 # Conditions on a = b = 3 and c = 9 with their values. Bend counts a natural
@@ -117,6 +125,49 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
     print("Both readers rejected", len(roots), "unsupported shifts")
 
 
+def checked_bounds(goosew):
+    """Check the word and compact forms, including compact arguments to callees."""
+    cases = [
+        (True, "fn lower(a: i32) -> bool { return a >= -8; }"),
+        (False, "fn lower(a: i64) -> bool { let v = (a as! u32) as! i32; return v >= -8; }"),
+        (False, "let V: i32 = -5; fn lower(a: i32) -> bool { return V >= -8; }"),
+        (False, "let V: i32 = -9; fn lower(a: i32) -> bool { let v = V; return v >= -8; }"),
+        (False, "let V: i32 = -5; fn test(v: i32) -> bool { return v >= -8; } "
+                "fn lower(a: i32) -> bool { return test(V); }"),
+    ]
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "bound.goose"
+        for parameter, code in cases:
+            source.write_text(code + "\n")
+            ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+            root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == "lower"]
+            comparison, = [n for n in ir["nodes"] if n["kind"] == 19]
+            neg = ir["nodes"][comparison["right"]]
+            literal = ir["nodes"][neg["left"]]
+            for magnitude in (8, 5, 0, (1 << 31) + 1, 1 << 32):
+                # Keep the spelling and node consistent so both readers reach the range check.
+                literal["integer"] = magnitude
+                ir["tokens"][literal["token"]]["text"] = str(magnitude)
+                model = shaped_model(json.dumps(ir).encode(), "lower", root)
+                if magnitude in (8, 5):
+                    tree = capture.capture_root(ir, root).modules()["Capture.bend"]
+                    assert model.returncode == 0, model
+                    if not parameter and magnitude == 8:
+                        assert "S.SignedGe{}, G.Widen32{" in tree and b"S.SignedGe{}, S.Exact{}, S.widen32(" in model.stdout
+                        assert "G.Boundary{True{}, 3n}" in tree and b"S.boundary(True{}, 3n)" in model.stdout
+                    else:
+                        assert "S.SignedGe32{}" in tree and b"S.SignedGe32{}" in model.stdout
+                    continue
+                try:
+                    capture.capture_root(ir, root)
+                except ValueError as exc:
+                    assert "expected a negated i32 literal" in str(exc), exc
+                else:
+                    raise AssertionError(f"captured the bound -{magnitude}")
+                assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
+    print("Both readers checked ordinary and compact i32 lower bounds")
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
@@ -136,6 +187,13 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        if name == "at_least_minus":
+            neg = nodes[node["right"]]
+            literal = nodes[neg["left"]]
+            changes.extend([(node, "integer", 40), (node, "aux", 8),
+                            (neg, "integer", 48), (neg, "type_id", 4), (neg, "coerced_type", 4),
+                            (neg, "symbol", other), (neg, "aux", 5), (literal, "integer", 6),
+                            (literal, "type_id", 4), (literal, "coerced_type", 4)])
         if name in ("shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
             changes.append((nodes[node["right"]], "type_id", 10))
         if name == "shift_u8_32":

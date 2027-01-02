@@ -13503,17 +13503,21 @@ class Projection(KnownCalls, GeneralLoops):
                     break
         return value
 
-    def low_literal(self, i):
-        """Keep the low word of a negated i32 literal that the checker leaves at i64."""
+    def low_magnitude(self, i):
+        """Validate a negated i32 literal that the checker leaves at i64."""
         neg = row(self.nodes, i)
         magnitude = row(self.nodes, neg["left"])
         token = self.record(neg)
         self.record(magnitude)
-        require(neg["kind"] == 18 and neg["integer"] == token["kind"] == 22 and neg["type_id"] == 5
+        require(neg["kind"] == 18 and neg["integer"] == token["kind"] == 22 and token["text"] == "-" and neg["type_id"] == 5
+                and all(neg[key] == -1 for key in ("first", "right", "third", "aux"))
                 and magnitude["kind"] == 12 and magnitude["type_id"] == 5
                 and all(n["symbol"] == n["coerced_type"] == n["captures"] == -1 for n in (neg, magnitude))
                 and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
-        return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
+        return magnitude["integer"]
+
+    def low_literal(self, i):
+        return f"G.Literal32{{{payloads((1 << 32) - self.low_magnitude(i))}}}"
 
     def argument_uses(self, fn, symbol):
         """Calls reading a name directly, or None when anything else reads it."""
@@ -13583,6 +13587,11 @@ class Projection(KnownCalls, GeneralLoops):
             value = row(self.nodes, value["left"])
         params = list(chain(self.nodes, fn["first"]))
         return value["kind"] == 17 and pos < len(params) and value["symbol"] == params[pos]["symbol"]
+
+    def entry_parameter(self, value):
+        binding = self.bindings.get(value["symbol"])
+        return (value["kind"] == 17 and binding is not None and binding["owner"] == next(iter(self.functions))
+                and row(self.nodes, binding["node"])["kind"] == 4)
 
     def promoted(self, i, target, scope):
         """Convert an operand to the wider type at which the checker compares or adds it."""
@@ -13671,20 +13680,24 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Narrow{{32n, G.SignedShr{{G.Widen32{{{term(n['left'])}}}, {count}}}}}"
         if op not in OPS or op in ("&&", "||") or ty != 1:
             return None
-        bound = aux == a == 4 and b == 5 and op in ("<", ">", "<=")
+        bound = aux == a == 4 and b == 5
         mixed = aux == 5 and {a, b} <= {3, 4, 5, 7} and (a, b) != (5, 5) and (4 not in (a, b) or 5 in (a, b))
         if not (bound or mixed or a == b == aux and aux in (2, 3, 7)):
             return None
         require(built_in and n["integer"] == 37 + ("==", "!=", "<", ">", "<=", ">=").index(op),
                 "expected a built-in integer comparison")
-        if bound:
-            # The negated literal keeps its i64 type. Compare its low word.
-            return f"G.Binary{{S.Signed{OPS[op]}32{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
-        target = 7 if aux == 7 else 4 if aux in (2, 3) else 5
+        target = 4 if aux in (2, 3, 4) else aux
         signed = op not in ("==", "!=") and target != 7
         name = ("Signed" if signed else "") + OPS[op] + ("32" if signed and target == 4 else "")
-        return (f"G.Binary{{S.{name}{{}}, {self.promoted(n['left'], target, scope)}, "
-                f"{self.promoted(n['right'], target, scope)}}}")
+        left = self.promoted(n["left"], target, scope)
+        # A callee parameter or other expression can hold compact bits.
+        # Sign extension preserves comparison with -2^k in either form.
+        if bound and op == ">=" and not self.entry_parameter(row(nodes, n["left"])):
+            m = self.low_magnitude(n["right"])
+            if m & (m - 1) == 0:
+                return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{left}}}, G.Boundary{{True{{}}, {m.bit_length() - 1}n}}}}"
+        right = self.low_literal(n["right"]) if bound else self.promoted(n["right"], target, scope)
+        return f"G.Binary{{S.{name}{{}}, {left}, {right}}}"
 
     def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None, compact=False):
         nodes, bindings = self.nodes, self.bindings
@@ -14056,22 +14069,6 @@ class Projection(KnownCalls, GeneralLoops):
             op = t["text"]
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
-            if op in ("==", "!=") and n["aux"] == left == 4 and right == 5:
-                # The checker compares at i32 but leaves the negated
-                # literal at i64. Keep its low word as a bit pattern.
-                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == (37 if op == "==" else 38),
-                        "expected a signed equality")
-                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
-            if op == ">=" and n["aux"] == left == 4 and right == 5:
-                # The checker leaves a negated i32 literal at type i64.
-                # Compare the sign-extended left operand at that width.
-                neg = row(nodes, n["right"])
-                magnitude = row(nodes, neg["left"])
-                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == 42
-                        and neg["kind"] == 18 and neg["integer"] == 22
-                        and magnitude["kind"] == 12 and 0 < magnitude["integer"] <= 1 << 31,
-                        "expected an in-range i32 lower bound")
-                return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{term(n['left'])}}}, {term(n['right'])}}}"
             if left in (10, 11) or right in (10, 11):
                 comparisons = ("==", "!=", "<", ">", "<=", ">=")
                 require(ty == 1 and left == right == n["aux"]

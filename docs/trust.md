@@ -839,17 +839,31 @@ capture with the decoded Wasm using the concrete flag.
 ### Negative constants in i32 comparisons
 
 The checker compares an i32 with a negated literal at width i32 but
-leaves the literal itself typed i64. For `==` and `!=`, both captures
-use the comparison width from the checked operation and keep the low
-32 bits of the constant as a bit pattern. The Wasm rule for
+leaves the literal itself typed i64. For each of the six comparisons
+with an i32 entry parameter both captures take the low word of the literal.
+The magnitude must be between 1 and 2^31 inclusive. The Wasm rule for
 `i32.wrap_i64` keeps the same low word. Three
-[examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
-i32. Their checks reject a changed constant and the opposite comparison.
-A zero-extended operand compared as i64 is outside the Wasm rules, so
-that proof fails too. The orderings `<`, `>` and `<=` compare the signed
-i32 operand with the same constant. For `>=`, the capture sign extends
-both sides to i64 instead, so the automatic Wasm proof does not close and
-the function needs its own.
+[equality examples](../examples/word_ops/words.goose) cover -3, -1 and
+the lowest i32. Their checks reject a changed constant and the opposite
+comparison. A zero-extended operand compared as i64 is outside the Wasm
+rules, so that proof fails too. The [ordering examples](../examples/integers/integers.goose)
+compare signed i32 values. The [result contracts](../examples/integers/plan.json)
+for `>=` cover -5 and -1. At the lowest i32, the [law](../examples/integers/at_least_lowest/LAWS.bend)
+requires `true` for every input.
+
+Other operands can hold a compact bit pattern, including a global
+constant, a local initialized by `(x as! u32) as! i32`, or a parameter
+of a called function. When comparing such operands with `>=` against
+a negative power of two, both captures sign extend the left operand
+and keep the power symbolic. This lets the [writer](../examples/emission/const32/PROOF.bend)
+check `v >= -64` even when its caller supplies a packed constant.
+The [scalar law](../examples/integers/at_least_minus_64/LAWS.bend)
+proves that the direct i32 comparison agrees with the writer's lower
+bound for every wrapped input. A negative value passes exactly when
+bits 6 through 31 are all ones. The [general proof](../src/SignedThreshold.bend)
+shows that sign extension preserves this test. Nonnegative values
+always pass.
+
 An i32 function can also return a negated literal, with the same low word.
 
 ### Narrow and mixed-width integers

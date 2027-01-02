@@ -2004,6 +2004,12 @@ def narrow_integers():
     import integers
     directory = ROOT / "examples/integers"
     integers.refused_shifts(GOOSEW)
+    integers.checked_bounds(GOOSEW)
+    # Wasm folds this to true. The captured global still holds packed bits.
+    with tempfile.TemporaryDirectory() as work:
+        packed = Path(work) / "packed.goose"
+        packed.write_text("let V: i32 = -5;\nfn lower(x: i32) -> bool { return V >= -64; }\n")
+        verify(packed, "lower", "--returns", "true", "--wasm", "-O2")
     folders = batch(directory / "integers.goose", directory / "plan.json")
     integers.conditions(folders["or_i32"])
     for folder in folders.values():
