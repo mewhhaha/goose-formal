@@ -59,3 +59,9 @@ fn at_least_lowest(a: i32) -> bool { return a >= -2147483648; }
 // The low word is 4. It must survive the checked change of signedness.
 let WIDE_FOUR: i64 = 4294967300;
 fn packed_u32(a: u32) -> bool { return ((WIDE_FOUR as! i32) as u32) == a; }
+
+// The low five input bits survive this negative i32 count.
+let NEGATIVE_COUNT: i32 = -5;
+fn packed_shift_u8(a: u8) -> u8 { return a << NEGATIVE_COUNT; }
+fn packed_shift_u32(a: u32) -> u32 { return a << (NEGATIVE_COUNT as! u32); }
+fn packed_shift_i64(a: i64) -> i64 { return a << NEGATIVE_COUNT; }

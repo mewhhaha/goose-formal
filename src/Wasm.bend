@@ -3155,6 +3155,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Available64{n, spare}, s}, state}
     case Gt64{} Push{Available64{n, spare}, Push{Long{by}, s}}:
       Fork{Nat.is_le(Nat.add(n, by), spare), Run{ls, Push{Flag{False{}}, s}, state}, Trap{}}
+    # Only the low six bits affect the integer result. Keep this
+    # separate from Shifted64, whose packed pointer consumers need
+    # the original count.
+    case Shl64{} Push{Pattern{+bits}, Push{Long{x}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(bits),64n),
+        Long{B.low(64n,B.shift(B.value(B.truncate(6n,bits)),x))},Unknown{}),ls,s,state)
     case Shl64{} Push{Long{n}, Push{x, s}}:
       push(shl64(x,n),ls,s,state)
     case Shr64{} Push{Long{n}, Push{x, s}}:
@@ -3464,6 +3470,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Add32{} Push{Flag{True{}}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.sum(32n,a,1n)}, s}, state}
+    case Shl32{} Push{Pattern{+bits}, Push{Full32{x}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(bits),32n),
+        Full32{B.low(32n,B.shift(B.value(B.truncate(5n,bits)),x))},Unknown{}),ls,s,state)
+    case Shl32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(31n,x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -3582,6 +3593,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(or32(or_operand(a),or_operand(b)), ls, s, state)
     case ExtendS32{} Push{Signed16{x}, s}:
       Run{ls, Push{Long{B.extend(31n, 32n, B.extend(15n, 16n, x))}, s}, state}
+    case ExtendS32{} Push{Pattern{+bits}, s}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(bits),32n),
+        Pattern{B.signed32(bits)},Unknown{}),ls,s,state)
+    case ExtendS32{} Push{AllOnes32{}, s}:
+      Run{ls, Push{Pattern{B.ones(64n)}, s}, state}
     case ExtendS32{} Push{Full32{x}, s}:
       Run{ls, Push{Long{B.extend(31n, 32n, x)}, s}, state}
     case ExtendS32{} Push{Offset{x}, s}:
@@ -3939,6 +3955,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
     case Xor32{} Push{AllOnes32{}, Push{Half{x}, s}}:
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case And32{} Push{Mask{}, Push{AllOnes32{}, s}}:
+      Run{ls, Push{Small{255n}, s}, state}
     case And32{} Push{Mask{}, Push{Pattern{bits}, s}}:
       Run{ls, Push{Small{B.value(B.truncate(8n,bits))}, s}, state}
     case And32{} Push{LowMask{}, Push{Pattern{bits}, s}}:

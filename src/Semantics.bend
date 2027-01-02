@@ -238,6 +238,11 @@ def compact_narrow(value: Atom, width: Atom) -> Value:
     case Limit{sign,k} Word{32n}: truncate32(B.endpoint(sign,k))
     case Power{k} Word{32n}: truncate32(B.unit64(k))
     case Flags{bits} Word{32n}: truncate32(bits)
+    # Shift counts keep just the low three, five or six bits. Decode
+    # after truncation, even for a sign-extended negative constant.
+    case Flags{bits} Word{3n}: word(B.value(B.truncate(3n,bits)))
+    case Flags{bits} Word{5n}: word(B.value(B.truncate(5n,bits)))
+    case Flags{bits} Word{6n}: word(B.value(B.truncate(6n,bits)))
     case _ _: Fault{}
 
 def narrow_or(a: Maybe<&2,Nat>,width: Atom,value: Atom) -> Value:

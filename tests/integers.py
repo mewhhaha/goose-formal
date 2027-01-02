@@ -25,6 +25,12 @@ CASES = {
                     ("shift right", "41077174", "41077176"),
                     ("keep a ninth result bit", "7441ff0171", "7441ff0371")],
     "shift_u8_4": [("shift by five", "4204a7", "4205a7")],
+    "packed_shift_u8": [("change the count", "417b41ff01", "417a41ff01"),
+                        ("shift right", "41077174", "41077176")],
+    "packed_shift_u32": [("change the count", "417b74", "417a74"),
+                         ("shift right", "417b74", "417b76")],
+    "packed_shift_i64": [("change the count", "417bac86", "417aac86"),
+                         ("shift right", "417bac86", "417bac88")],
     "shift_i64_32": [("shift right", "ac86", "ac87"), ("add", "ac86", "ac7c")],
     "to_i8": [("extend 16 bits", "a7c0", "a7c1"), ("return zero", "2000a7c0", "4200a7c0")],
     "to_i16": [("extend eight bits", "a7c1", "a7c0"), ("return zero", "2000a7c1", "4200a7c1")],
@@ -316,6 +322,15 @@ def check(folder):
             # Each changed flag describes a different source program.
             reject_stale_source(folder, ir, root, original,
                                 [(cast, "flags", cast["flags"] ^ 512) for cast in (wrapped, checked)], reading=original.reading)
+        if name.startswith("packed_shift_"):
+            literal, = [n for n in nodes.values() if n["kind"] == 12]
+            changes.extend([(literal, "integer", 6), (literal, "type_id", 1), (node, "integer", 44),
+                            (nodes[node["right"]], "type_id", 1), (nodes[node["right"]], "coerced_type", 5)])
+            if name == "packed_shift_u32":
+                # Changing as! to as would fault on the negative constant.
+                cast, = [n for n in nodes.values() if n["kind"] == 45]
+                reject_stale_source(folder, ir, root, original,
+                                    [(cast, "flags", cast["flags"] ^ 512)], reading=original.reading)
         if name == "at_least_minus":
             neg = nodes[node["right"]]
             literal = nodes[neg["left"]]
