@@ -262,6 +262,15 @@ Bend and BendTT check every proof there, and a failure opens an issue. The
 fast checker has no budget of steps, so a true proof that BendTT can't finish
 also shows up only at night.
 
+The same goes for a comparison that the official Bend can't finish, since the
+patch leaves it out. Two causes are known. Bend follows every use of a
+definition again, so results that hold earlier results cost a multiple for
+each step; [proof_sharing.py](../proof_sharing.py) binds each one to a variable
+instead. And it writes out `2^63` in successors when two spellings of a term
+with such a limit differ; state the step for a variable and use it at the
+value. Try a new proof with many calls, or one written by hand, once with the
+official programs.
+
 Their verdicts have keys of their own, which also cover the sources of both
 programs. Nothing that looks for an official verdict can read them.
 [tests/ci_fast.py](../tests/ci_fast.py) compares them with the official tools:

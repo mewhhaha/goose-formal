@@ -1,10 +1,12 @@
 """Replacement and substitution on shared proof terms."""
 from pathlib import Path
+import re
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from proof_paths import Search, argument_flags, replace
+from proof_sharing import DEFINITION, MANY, USE, Definitions, binders, shared
 from proof_terms import FUNCTION, Book, Term, Unsupported, rebuilt, substitute
 
 
@@ -433,6 +435,69 @@ class TermRewrites(unittest.TestCase):
         self.assertEqual(seen, [pair, add, zero])
         self.assertIs(left, right)
         self.assertEqual(left, Term("Nat.add", (x, x)))
+
+    def test_answers_are_written_once(self):
+        """A chain of calls that each read three fields of the record before them."""
+        def chain(calls):
+            rows = "+p0: S.Atom, +p1: List<&2, List<&2, Nat>>"
+            text = "def part0(+p0: S.Atom) -> S.Atom:\n  S.Field{0n, S.Word{1n}, p0}\n\n"
+            for n in range(1, 2 * calls, 2):
+                given = "part0(p0)" if n == 1 else f"part{n - 1}(p0, p1)"
+                text += f"def part{n}({rows}) -> S.Atom:\n  S.recall(p0, {given})\n\n"
+                for k in range(3):
+                    text += f"def read{n}{k}({rows}) -> S.Atom:\n  S.part_at(part{n}(p0, p1), {k}n)\n\n"
+                read = ", ".join(f"read{n}{k}(p0, p1)" for k in range(3))
+                text += f"def part{n + 1}({rows}) -> S.Atom:\n  S.Field{{{n}n, {read}, p1}}\n\n"
+            last = f"part{2 * calls}"
+            return text + (f"def law(+q: S.Atom, +p0: S.Atom, +p1: List<&2, List<&2, Nat>>) ->\n"
+                           f"  {{{last}(p0, p1) == S.Field{{9n, S.recall(q, {last}(p0, p1)), S.recall(q, {last}(p0, p1))}} : S.Atom}}:\n"
+                           f"  %step({last}(q, p1)) : {{S.Field{{_, {last}(p0, p1), {last}(p0, p1)}} == p0 : S.Atom}}\n  {{==}}\n")
+
+        def values(text):
+            """What the definitions stand for, with a number for each different term."""
+            bodies = {m[1]: (list(binders(m[2])), m[3]) for m in re.finditer(
+                r"^def (\w+)\((.*?)\) -> S\.Atom:\n((?:  [^\n]*\n)+)", text, re.M)}
+            known = {}
+
+            def value(term, scope):
+                def called(use):
+                    args = [value(x.strip(), scope) for x in use[2].split(",")]
+                    if use[1] not in bodies:
+                        return known.setdefault((use[1], *args), f"t{len(known)}")
+                    if (use[1], *args) in known:
+                        return known[use[1], *args]
+                    params, body = bodies[use[1]]
+                    inner = dict(zip(params, args, strict=True))
+                    *lets, result = body.splitlines()
+                    for line in lets:
+                        name, _, given = line.strip().partition(" = ")
+                        inner[name.removeprefix("+")] = value(given, inner)
+                    return known.setdefault((use[1], *args), value(result.strip(), inner))
+
+                while (found := USE.search(term)):
+                    term = term[:found.start()] + called(found) + term[found.end():]
+                term = re.sub(r"\b[a-z]\w*\b", lambda m: scope.get(m[0], m[0]), term)
+                return known.setdefault(term, f"t{len(known)}") if not re.fullmatch(r"t\d+", term) else term
+
+            return lambda terms: [value(t, {"p0": "P", "p1": "Q", "q": "R"}) for t in terms]
+
+        small, large = chain(2), chain(10)
+        self.assertLess(Definitions(small).paths(), MANY)
+        self.assertEqual(shared(small), small)
+        self.assertGreater(Definitions(large).paths(), MANY)
+        once = shared(large)
+        self.assertLess(Definitions(once).paths(), 100)
+        # The statement uses the first names, and a call with other arguments stays as it was.
+        self.assertIn("  {part20(p0, p1) == answered", once)
+        self.assertIn("  %step(part20(q, p1)) : {S.Field{_, part20(p0, p1), part20(p0, p1)} == p0", once)
+        self.assertEqual(len(DEFINITION.findall(large)), 51)
+        record, = re.findall(r"== (answered\d+\([^()]*\)) :", once)
+        # Put both texts in one table, so that equal numbers mean equal terms.
+        renamed = re.sub(r"\bpart(?=\d)", "old", large[:large.index("def law(")])
+        both = values((once + "\n" + renamed).replace("S.recall", "recall"))
+        self.assertEqual(*both(["part20(p0, p1)", "old20(p0, p1)"]))
+        self.assertEqual(*both([record, "S.Field{9n, recall(q, old20(p0, p1)), recall(q, old20(p0, p1))}"]))
+        self.assertNotEqual(*both(["part20(p0, p1)", "old18(p0, p1)"]))
 
     def test_unmatched_number_stays_a_leaf(self):
         one = Term("#", (1,))
