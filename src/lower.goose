@@ -2043,7 +2043,8 @@ recursive fn emit_compared(c: Context, id: i64, target: i64, work: Work&, out: u
 }
 
 // Integer operations at the narrow widths, mixed operands and the casts
-// between them. Each result is exact, and any overflow is a fault.
+// between them. Checked operations fault on overflow. Wrapping casts
+// explicitly take the low bits.
 recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     let n = ir.nodes[id];
@@ -2095,9 +2096,28 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
             emit_promoted(c, n.left, I64, work, out);
             return true;
         }
-        if (n.ty == I8 || n.ty == I16) && a == I64 && !wraps {
+        if (n.ty == I8 || n.ty == I16) && (a == I32 || (a == I64 && !wraps)) {
+            if a == I32 {
+                if n.right < 0 { reject(ir, n, "missing signed cast destination"); }
+                let label = ir.nodes[n.right];
+                // Only a wrapping cast has a token between `as` and the type.
+                let dest = if wraps { n.token + 2 } else { n.token + 1 };
+                if n.token < 0 || label.token != dest || label.kind != N_TYPE_NAME || label.ty != n.ty ||
+                   label.coerced >= 0 || label.captures >= 0 || label.symbol >= 0 || label.first >= 0 ||
+                   label.left >= 0 || label.right >= 0 || label.third >= 0 || label.aux >= 0 ||
+                   n.captures >= 0 || n.first >= 0 || n.third >= 0 || n.aux >= 0 {
+                    reject(ir, n, "expected an explicit i32 cast to i8 or i16");
+                }
+                if wraps {
+                    let width = integer_width(n.ty);
+                    out.append(str("S.wrap_i", width, "(S.apply(~S.narrow, S.word(", width, "n), "));
+                    expr(c, n.left, work, out); out.append("))");
+                    return true;
+                }
+            }
+            // The signed range check compares 64-bit representations.
             out.append(str("S.cast_int(S.Exact{}, ", integer_width(n.ty) - 1, "n, "));
-            expr(c, n.left, work, out); out.push(')');
+            emit_promoted(c, n.left, I64, work, out); out.push(')');
             return true;
         }
         return false;

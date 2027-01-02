@@ -13614,8 +13614,8 @@ class Projection(KnownCalls, GeneralLoops):
     def integer_term(self, n, t, scope):
         """Integer operations at narrow widths, mixed operands and the casts between them.
 
-        Every result is exact. An overflow or a value outside the target
-        type is a fault. Returns None for the forms handled elsewhere.
+        Checked operations fault on overflow. Wrapping casts explicitly
+        take the low bits. Returns None for the forms handled elsewhere.
         """
         nodes, k, ty = self.nodes, n["kind"], n["type_id"]
         if k not in (18, 19, 45) or n["left"] < 0:
@@ -13637,6 +13637,21 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Binary{{S.BitXor{{{width}n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << width) - 1)}}}}}"
         if k == 45:
             wraps = bool(n["flags"] & 512)
+            if a == 4 and ty in (2, 3):
+                label = row(nodes, n["right"])
+                token = self.record(label)
+                width = TYPES[ty][3]
+                require(n["symbol"] == n["first"] == n["third"] == n["aux"] == -1
+                        and t["kind"] == 84 and t["text"] == "as" and label["token"] == n["token"] + (2 if wraps else 1)
+                        and label["kind"] == 38 and label["type_id"] == ty
+                        and token["kind"] == {2: 91, 3: 92}[ty] and token["text"] == TYPES[ty][0]
+                        and all(label[key] == -1 for key in ("coerced_type", "captures", "symbol", "first", "left", "right", "third", "aux")),
+                        "expected an explicit i32 cast to i8 or i16")
+                if wraps:
+                    bang = row(self.tokens, n["token"] + 1)
+                    require(bang["kind"] == 47 and bang["text"] == "!", "expected ! in wrapping i32 cast")
+                    return f"G.WrapI{width}{{G.Narrow{{{width}n, {term(n['left'])}}}}}"
+                return f"G.CastInt{{{width - 1}n, {self.promoted(n['left'], 5, scope)}}}"
             form = {(4, 4, False): "{0}", (5, 5, False): "{0}",
                     (4, 9, True): "G.Widen32{{{0}}}",
                     (4, 9, False): "G.Widen32{{G.CheckedSigned{{31n, {0}}}}}",

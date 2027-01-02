@@ -12,6 +12,10 @@ fn shift_u8_4(a: u8) -> u8 { return a << 4; }
 fn shift_i64_32(a: i64, n: i32) -> i64 { return a << n; }
 fn to_i8(a: i64) -> i8 { return a as i8; }
 fn to_i16(a: i64) -> i16 { return a as i16; }
+fn i32_to_i8(a: i32) -> i8 { return a as i8; }
+fn i32_to_i16(a: i32) -> i16 { return a as i16; }
+fn i32_wrap_i8(a: i32) -> i8 { return a as! i8; }
+fn i32_wrap_i16(a: i32) -> i16 { return a as! i16; }
 fn or_i32(a: i32, b: i32) -> i32 { return a | b; }
 fn xor_i32(a: i32, b: i32) -> i32 { return a ^ b; }
 fn xor_i64(a: i64, b: i64) -> i64 { return a ^ b; }

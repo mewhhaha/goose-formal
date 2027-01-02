@@ -252,3 +252,13 @@ def low_fill(sign: Bool, +width: Nat, +extra: Nat, +x: Nat) ->
       low_offset(width,Z.mask(extra),x)
     case False{}:
       {==}
+
+# Any low part of a word survives an extension above that word.
+def low_part(+n: Nat,+k: Nat,+extra: Nat,+sign: Bool,+x: Nat) ->
+  {B.low(n,B.fill(sign,Nat.add(n,k),extra,x)) == B.low(n,x) : Nat}:
+  +w = Nat.add(n,k)
+  +v = B.fill(sign,w,extra,x)
+  %lower(n,k,v) : {_ == B.low(n,x) : Nat}
+  %lower(n,k,x) : {B.low(n,B.low(w,v)) == _ : Nat}
+  %low_fill(sign,w,extra,x) : {B.low(n,B.low(w,v)) == B.low(n,_) : Nat}
+  {==}

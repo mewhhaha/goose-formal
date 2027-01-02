@@ -28,6 +28,10 @@ CASES = {
     "shift_i64_32": [("shift right", "ac86", "ac87"), ("add", "ac86", "ac7c")],
     "to_i8": [("extend 16 bits", "a7c0", "a7c1"), ("return zero", "2000a7c0", "4200a7c0")],
     "to_i16": [("extend eight bits", "a7c1", "a7c0"), ("return zero", "2000a7c1", "4200a7c1")],
+    "i32_to_i8": [("test for zero", "2000c0", "200045"), ("return zero", "2000c0", "4100c0")],
+    "i32_to_i16": [("extend eight bits", "2000c1", "2000c0"), ("return zero", "2000c1", "4100c1")],
+    "i32_wrap_i8": [("extend 16 bits", "2000c0", "2000c1"), ("return zero", "2000c0", "4100c0")],
+    "i32_wrap_i16": [("extend eight bits", "2000c1", "2000c0"), ("return zero", "2000c1", "4100c1")],
     "or_i32": [("AND", "2000200172", "2000200171")],
     "xor_i32": [("OR", "2000200173", "2000200172")],
     "xor_i64": [("OR", "2000200185", "2000200184")],
@@ -92,7 +96,37 @@ VALUES = [
 ]
 
 # The source text of a cast decides whether it is checked.
-CASTS = {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+NARROW32 = {"i32_to_i8", "i32_to_i16", "i32_wrap_i8", "i32_wrap_i16"}
+CASTS = NARROW32 | {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+
+
+def narrowing_flags(goosew, source):
+    """These casts share release instructions. Changing only the flag must fail in both readers."""
+    dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
+    ir = json.loads(dump)
+    roots = {ir["tokens"][n["token"]]["text"]: n for n in ir["nodes"] if n["kind"] == 3}
+    for name in sorted(NARROW32):
+        fn = roots[name]
+        root = fn["id"]
+        ret = ir["nodes"][ir["nodes"][fn["right"]]["first"]]
+        cast = ir["nodes"][ret["first"]]
+        wraps = "wrap" in name
+        assert cast["kind"] == 45 and bool(cast["flags"] & 512) == wraps
+        reading = capture.capture_root(ir, root).modules()["Capture.bend"]
+        model = shaped_model(dump, name, root)
+        assert ("G.Narrow{" if wraps else "G.CastInt{") in reading
+        assert model.returncode == 0 and (b"~S.narrow" if wraps else b"S.cast_int(") in model.stdout
+        cast["flags"] ^= 512
+        try:
+            capture.capture_root(ir, root)
+        except ValueError as exc:
+            assert "expected an explicit i32 cast" in str(exc), exc
+        else:
+            raise AssertionError(f"captured {name} with a stale wrapping flag")
+        model = shaped_model(json.dumps(ir).encode(), name, root)
+        assert model.returncode and b"expected an explicit i32 cast" in model.stderr, model
+        cast["flags"] ^= 512
+    print("Both readers rejected", len(NARROW32), "stale narrowing flags")
 
 
 def refused_shifts(goosew):
@@ -177,8 +211,18 @@ def check(folder):
     if name in CASTS:
         cast, = [n for n in nodes.values() if n["kind"] == 45]
         changes = [(cast, "type_id", 1), (cast, "symbol", other), (nodes[cast["left"]], "type_id", 1)]
-        if name in ("to_i8", "to_i16"):
+        if name in ("to_i8", "to_i16") or name in NARROW32:
             changes.extend([(cast, "flags", cast["flags"] ^ 512), (nodes[cast["left"]], "coerced_type", 4)])
+        if name in NARROW32:
+            label = nodes[cast["right"]]
+            changes.extend([(cast, "coerced_type", 5), (cast, "third", cast["left"]), (cast, "right", -1),
+                            (cast, "aux", 4), (label, "kind", 17), (label, "type_id", 4),
+                            (label, "coerced_type", 4), (label, "symbol", other), (label, "left", cast["left"]),
+                            (ir["tokens"][cast["token"]], "text", "is"), (ir["tokens"][cast["token"]], "kind", 47),
+                            (ir["tokens"][label["token"]], "text", "i32"), (ir["tokens"][label["token"]], "kind", 93)])
+            if cast["flags"] & 512:
+                bang = ir["tokens"][cast["token"] + 1]
+                changes.extend([(bang, "kind", 84), (bang, "text", "~")])
     else:
         binary = [n for n in nodes.values() if n["kind"] == 19]
         if binary:
