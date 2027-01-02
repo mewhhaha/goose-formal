@@ -13503,8 +13503,8 @@ class Projection(KnownCalls, GeneralLoops):
                     break
         return value
 
-    def low_literal(self, i):
-        """Keep the low word of a negated i32 literal that the checker leaves at i64."""
+    def low_magnitude(self, i):
+        """Validate a negated i32 literal that the checker leaves at i64."""
         neg = row(self.nodes, i)
         magnitude = row(self.nodes, neg["left"])
         token = self.record(neg)
@@ -13514,7 +13514,10 @@ class Projection(KnownCalls, GeneralLoops):
                 and magnitude["kind"] == 12 and magnitude["type_id"] == 5
                 and all(n["symbol"] == n["coerced_type"] == n["captures"] == -1 for n in (neg, magnitude))
                 and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
-        return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
+        return magnitude["integer"]
+
+    def low_literal(self, i):
+        return f"G.Literal32{{{payloads((1 << 32) - self.low_magnitude(i))}}}"
 
     def argument_uses(self, fn, symbol):
         """Calls reading a name directly, or None when anything else reads it."""
@@ -13569,21 +13572,32 @@ class Projection(KnownCalls, GeneralLoops):
                 return False
         return True
 
+    def wrapped_name(self, binding):
+        """The name x in a binding initialized with (x as! u32) as! i32."""
+        if binding["kind"] != 10 or binding["right"] < 0:
+            return None
+        value = row(self.nodes, binding["right"])
+        for ty in (4, 8):
+            if value["kind"] != 45 or value["type_id"] != ty or not value["flags"] & 512:
+                return None
+            value = row(self.nodes, value["left"])
+        return value if value["kind"] == 17 else None
+
+    def wrapped_local(self, value):
+        if value["kind"] != 17 or value["symbol"] not in self.bindings:
+            return False
+        binding = row(self.nodes, self.bindings[value["symbol"]]["node"])
+        arg = self.wrapped_name(binding)
+        return not binding["flags"] & 1 and arg is not None and arg["type_id"] == 5
+
     def wrapped_input(self, fn, pos):
         """Keep a literal in bits when the leading binding wraps and reinterprets it."""
         head = row(self.nodes, fn["right"])["first"]
         if head < 0:
             return False
-        binding = row(self.nodes, head)
-        if binding["kind"] != 10 or binding["right"] < 0:
-            return False
-        value = row(self.nodes, binding["right"])
-        for ty in (4, 8):
-            if value["kind"] != 45 or value["type_id"] != ty or not value["flags"] & 512:
-                return False
-            value = row(self.nodes, value["left"])
+        value = self.wrapped_name(row(self.nodes, head))
         params = list(chain(self.nodes, fn["first"]))
-        return value["kind"] == 17 and pos < len(params) and value["symbol"] == params[pos]["symbol"]
+        return value is not None and pos < len(params) and value["symbol"] == params[pos]["symbol"]
 
     def promoted(self, i, target, scope):
         """Convert an operand to the wider type at which the checker compares or adds it."""
@@ -13682,7 +13696,12 @@ class Projection(KnownCalls, GeneralLoops):
         signed = op not in ("==", "!=") and target != 7
         name = ("Signed" if signed else "") + OPS[op] + ("32" if signed and target == 4 else "")
         left = self.promoted(n["left"], target, scope)
-        # All six i32 comparisons use the low word of a negated i64 literal.
+        # A wrapped operand can be a compact bit pattern. Sign extension
+        # preserves its comparison against -2^k without decoding it.
+        if bound and op == ">=" and self.wrapped_local(row(nodes, n["left"])):
+            m = self.low_magnitude(n["right"])
+            if m & (m - 1) == 0:
+                return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{left}}}, G.Boundary{{True{{}}, {m.bit_length() - 1}n}}}}"
         right = self.low_literal(n["right"]) if bound else self.promoted(n["right"], target, scope)
         return f"G.Binary{{S.{name}{{}}, {left}, {right}}}"
 

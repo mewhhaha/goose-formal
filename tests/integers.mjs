@@ -73,6 +73,7 @@ const functions = {
   under_minus_one: [[i32], bool, a => a < -1n],
   at_least_minus: [[i32], bool, a => a >= -5n],
   at_least_minus_one: [[i32], bool, a => a >= -1n],
+  at_least_minus_64: [[i32], bool, a => a >= -64n],
   at_least_lowest: [[i32], bool, a => a >= -2147483648n],
 };
 
@@ -88,6 +89,7 @@ if (name === "shift_u8_32") {
   for (let n = 0n; n < 8n; n++) interesting.push(i32.low + n, i32.high - n);
 }
 if (name === "at_least_minus") interesting.push(-6n, -5n, -4n);
+if (name === "at_least_minus_64") interesting.push(-65n, -64n, -63n);
 if (name === "shift_i64_32")
   for (let x = 63n; x <= 65n; x++) interesting.push(x, -x);
 if (name === "mul_i32") {

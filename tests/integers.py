@@ -62,6 +62,7 @@ CASES = {
         ("unsigned order", "427ba74e", "427ba74f"),
     ],
     "at_least_minus_one": [("compare with -2", "427fa74e", "427ea74e")],
+    "at_least_minus_64": [("exclude -64", "a74e", "a74a"), ("compare with -32", "4240a74e", "4260a74e")],
     "at_least_lowest": [("exclude the minimum", "a74e", "a74a")],
 }
 
@@ -124,27 +125,39 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
     print("Both readers rejected", len(roots), "unsupported shifts")
 
 
-def rejected_bounds(goosew):
-    """Keep literal spellings consistent so both readers reach the i32 range check."""
+def checked_bounds(goosew):
+    """Check both representations, including a power of two outside the range."""
+    cases = ("fn lower(a: i32) -> bool { return a >= -8; }",
+             "fn lower(a: i64) -> bool { let v = (a as! u32) as! i32; return v >= -8; }")
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "bound.goose"
-        source.write_text("fn lower(a: i32) -> bool { return a >= -5; }\n")
-        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
-    root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3]
-    neg, = [n for n in ir["nodes"] if n["kind"] == 18]
-    literal = ir["nodes"][neg["left"]]
-    for magnitude in (0, (1 << 31) + 1):
-        literal["integer"] = magnitude
-        ir["tokens"][literal["token"]]["text"] = str(magnitude)
-        try:
-            capture.capture_root(ir, root)
-        except ValueError as exc:
-            assert "expected a negated i32 literal" in str(exc), exc
-        else:
-            raise AssertionError(f"captured the bound -{magnitude}")
-        model = shaped_model(json.dumps(ir).encode(), "lower", root)
-        assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
-    print("Both readers rejected zero and a magnitude above 2^31")
+        for wrapped, code in enumerate(cases):
+            source.write_text(code + "\n")
+            ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+            root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3]
+            neg, = [n for n in ir["nodes"] if n["kind"] == 18]
+            literal = ir["nodes"][neg["left"]]
+            for magnitude in (8, 5, 0, (1 << 31) + 1, 1 << 32):
+                # Keep the spelling and node consistent so both readers reach the range check.
+                literal["integer"] = magnitude
+                ir["tokens"][literal["token"]]["text"] = str(magnitude)
+                model = shaped_model(json.dumps(ir).encode(), "lower", root)
+                if magnitude in (8, 5):
+                    tree = capture.capture_root(ir, root).modules()["Capture.bend"]
+                    assert model.returncode == 0, model
+                    if wrapped and magnitude == 8:
+                        assert "G.Boundary{True{}, 3n}" in tree and b"S.boundary(True{}, 3n)" in model.stdout
+                    else:
+                        assert "S.SignedGe32{}" in tree and b"S.SignedGe32{}" in model.stdout
+                    continue
+                try:
+                    capture.capture_root(ir, root)
+                except ValueError as exc:
+                    assert "expected a negated i32 literal" in str(exc), exc
+                else:
+                    raise AssertionError(f"captured the bound -{magnitude}")
+                assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
+    print("Both readers checked ordinary and wrapped i32 lower bounds")
 
 
 def check(folder):

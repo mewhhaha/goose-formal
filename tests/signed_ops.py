@@ -102,6 +102,7 @@ def constant(folder, record, ir, root):
     short_frame(folder, record)
     cases = [
         ("short opcode", "41c100210a", "41c200210a"),
+        ("exclude -64", "4240a7480d00", "4240a74c0d00"),
         ("upper branch", "41c0004e0d00", "41c0004a0d00"),
         ("sign extension", "2004ac10d613", "2004ad10d613"),
         ("long opcode", "41c1002004ac", "41c2002004ac"),
