@@ -44,3 +44,6 @@ fn above_minus(a: i32) -> bool { return a > -70000; }
 fn over_minus_one(a: i32) -> bool { return a > -1; }
 fn to_minus_one(a: i32) -> bool { return a <= -1; }
 fn under_minus_one(a: i32) -> bool { return a < -1; }
+fn at_least_minus(a: i32) -> bool { return a >= -5; }
+fn at_least_minus_one(a: i32) -> bool { return a >= -1; }
+fn at_least_lowest(a: i32) -> bool { return a >= -2147483648; }

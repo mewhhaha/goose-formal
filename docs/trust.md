@@ -839,17 +839,29 @@ capture with the decoded Wasm using the concrete flag.
 ### Negative constants in i32 comparisons
 
 The checker compares an i32 with a negated literal at width i32 but
-leaves the literal itself typed i64. For `==` and `!=`, both captures
-use the comparison width from the checked operation and keep the low
-32 bits of the constant as a bit pattern. The Wasm rule for
-`i32.wrap_i64` keeps the same low word. Three
-[examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
-i32. Their checks reject a changed constant and the opposite comparison.
-A zero-extended operand compared as i64 is outside the Wasm rules, so
-that proof fails too. The orderings `<`, `>` and `<=` compare the signed
-i32 operand with the same constant. For `>=`, the capture sign extends
-both sides to i64 instead, so the automatic Wasm proof does not close and
-the function needs its own.
+leaves the literal itself typed i64. For all six comparisons, both
+captures use the comparison width from the checked operation and keep
+the low 32 bits of the constant as a bit pattern. The magnitude must
+be between 1 and 2^31 inclusive. The Wasm rule for `i32.wrap_i64`
+keeps the same low word. Three
+[equality examples](../examples/word_ops/words.goose) cover -3, -1 and
+the lowest i32. Their checks reject a changed constant and the opposite
+comparison. A zero-extended operand compared as i64 is outside the Wasm
+rules, so that proof fails too. The [ordering examples](../examples/integers/integers.goose)
+compare signed i32 values. The [result contracts](../examples/integers/plan.json)
+for `>=` cover -5 and -1. At the lowest i32, the [law](../examples/integers/at_least_lowest/LAWS.bend)
+requires `true` for every input.
+
+In the compiler, `wb_i32` checks whether the wrapped word is at least
+-64 before emitting a one-byte immediate. Its [proof](../examples/emission/const32/PROOF.bend)
+uses a [bit comparison lemma](../src/SignedThreshold.bend) to recover
+the same lower bound on the sign-extended value. Nonnegative values
+always pass. A negative value passes exactly when bits 6 through 31
+are all ones. Sign extension preserves this test by filling the upper
+32 bits with ones. The writer proof covers the optimized body with
+a 56-byte scratch reservation. The unoptimized body reserves 48 bytes
+and is outside the current writer rule.
+
 An i32 function can also return a negated literal, with the same low word.
 
 ### Narrow and mixed-width integers

@@ -56,6 +56,13 @@ CASES = {
     "over_minus_one": [("include equality", "a74a", "a74e")],
     "to_minus_one": [("strict order", "a74c", "a748")],
     "under_minus_one": [("compare with -2", "427fa748", "427ea748")],
+    "at_least_minus": [
+        ("compare with -6", "427ba74e", "427aa74e"),
+        ("exclude equality", "427ba74e", "427ba74a"),
+        ("unsigned order", "427ba74e", "427ba74f"),
+    ],
+    "at_least_minus_one": [("compare with -2", "427fa74e", "427ea74e")],
+    "at_least_lowest": [("exclude the minimum", "a74e", "a74a")],
 }
 
 # Conditions on a = b = 3 and c = 9 with their values. Bend counts a natural
@@ -117,6 +124,29 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
     print("Both readers rejected", len(roots), "unsupported shifts")
 
 
+def rejected_bounds(goosew):
+    """Keep literal spellings consistent so both readers reach the i32 range check."""
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "bound.goose"
+        source.write_text("fn lower(a: i32) -> bool { return a >= -5; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3]
+    neg, = [n for n in ir["nodes"] if n["kind"] == 18]
+    literal = ir["nodes"][neg["left"]]
+    for magnitude in (0, (1 << 31) + 1):
+        literal["integer"] = magnitude
+        ir["tokens"][literal["token"]]["text"] = str(magnitude)
+        try:
+            capture.capture_root(ir, root)
+        except ValueError as exc:
+            assert "expected a negated i32 literal" in str(exc), exc
+        else:
+            raise AssertionError(f"captured the bound -{magnitude}")
+        model = shaped_model(json.dumps(ir).encode(), "lower", root)
+        assert model.returncode and b"expected a negated i32 literal" in model.stderr, model
+    print("Both readers rejected zero and a magnitude above 2^31")
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
@@ -136,6 +166,13 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        if name == "at_least_minus":
+            neg = nodes[node["right"]]
+            literal = nodes[neg["left"]]
+            changes.extend([(node, "integer", 40), (node, "aux", 8),
+                            (neg, "integer", 48), (neg, "type_id", 4), (neg, "coerced_type", 4),
+                            (neg, "symbol", other), (neg, "aux", 5), (literal, "integer", 6),
+                            (literal, "type_id", 4), (literal, "coerced_type", 4)])
         if name in ("shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
             changes.append((nodes[node["right"]], "type_id", 10))
         if name == "shift_u8_32":

@@ -13509,7 +13509,8 @@ class Projection(KnownCalls, GeneralLoops):
         magnitude = row(self.nodes, neg["left"])
         token = self.record(neg)
         self.record(magnitude)
-        require(neg["kind"] == 18 and neg["integer"] == token["kind"] == 22 and neg["type_id"] == 5
+        require(neg["kind"] == 18 and neg["integer"] == token["kind"] == 22 and token["text"] == "-" and neg["type_id"] == 5
+                and all(neg[key] == -1 for key in ("first", "right", "third", "aux"))
                 and magnitude["kind"] == 12 and magnitude["type_id"] == 5
                 and all(n["symbol"] == n["coerced_type"] == n["captures"] == -1 for n in (neg, magnitude))
                 and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
@@ -13671,20 +13672,19 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Narrow{{32n, G.SignedShr{{G.Widen32{{{term(n['left'])}}}, {count}}}}}"
         if op not in OPS or op in ("&&", "||") or ty != 1:
             return None
-        bound = aux == a == 4 and b == 5 and op in ("<", ">", "<=")
+        bound = aux == a == 4 and b == 5
         mixed = aux == 5 and {a, b} <= {3, 4, 5, 7} and (a, b) != (5, 5) and (4 not in (a, b) or 5 in (a, b))
         if not (bound or mixed or a == b == aux and aux in (2, 3, 7)):
             return None
         require(built_in and n["integer"] == 37 + ("==", "!=", "<", ">", "<=", ">=").index(op),
                 "expected a built-in integer comparison")
-        if bound:
-            # The negated literal keeps its i64 type. Compare its low word.
-            return f"G.Binary{{S.Signed{OPS[op]}32{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
-        target = 7 if aux == 7 else 4 if aux in (2, 3) else 5
+        target = 4 if aux in (2, 3, 4) else aux
         signed = op not in ("==", "!=") and target != 7
         name = ("Signed" if signed else "") + OPS[op] + ("32" if signed and target == 4 else "")
-        return (f"G.Binary{{S.{name}{{}}, {self.promoted(n['left'], target, scope)}, "
-                f"{self.promoted(n['right'], target, scope)}}}")
+        left = self.promoted(n["left"], target, scope)
+        # All six i32 comparisons use the low word of a negated i64 literal.
+        right = self.low_literal(n["right"]) if bound else self.promoted(n["right"], target, scope)
+        return f"G.Binary{{S.{name}{{}}, {left}, {right}}}"
 
     def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None, compact=False):
         nodes, bindings = self.nodes, self.bindings
@@ -14056,22 +14056,6 @@ class Projection(KnownCalls, GeneralLoops):
             op = t["text"]
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
-            if op in ("==", "!=") and n["aux"] == left == 4 and right == 5:
-                # The checker compares at i32 but leaves the negated
-                # literal at i64. Keep its low word as a bit pattern.
-                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == (37 if op == "==" else 38),
-                        "expected a signed equality")
-                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
-            if op == ">=" and n["aux"] == left == 4 and right == 5:
-                # The checker leaves a negated i32 literal at type i64.
-                # Compare the sign-extended left operand at that width.
-                neg = row(nodes, n["right"])
-                magnitude = row(nodes, neg["left"])
-                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == 42
-                        and neg["kind"] == 18 and neg["integer"] == 22
-                        and magnitude["kind"] == 12 and 0 < magnitude["integer"] <= 1 << 31,
-                        "expected an in-range i32 lower bound")
-                return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{term(n['left'])}}}, {term(n['right'])}}}"
             if left in (10, 11) or right in (10, 11):
                 comparisons = ("==", "!=", "<", ">", "<=", ">=")
                 require(ty == 1 and left == right == n["aux"]

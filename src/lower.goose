@@ -1724,12 +1724,16 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
 // Emit its low word as a bit pattern.
 fn emit_low(ir: IR, neg: Node, out: u8[>..]&) {
     if neg.kind != N_UNARY || neg.integer != 22 || neg.left < 0 || neg.ty != I64 || neg.coerced >= 0 ||
-       ir.nodes[neg.left].kind != N_INTEGER || ir.nodes[neg.left].ty != I64 || ir.nodes[neg.left].coerced >= 0 ||
-       ir.nodes[neg.left].integer <= 0 || ir.nodes[neg.left].integer > 2147483648 {
+       neg.symbol >= 0 || neg.captures >= 0 || neg.first >= 0 || neg.right >= 0 || neg.third >= 0 || neg.aux >= 0 {
+        reject(ir, neg, "expected a negated i32 literal");
+    }
+    let magnitude = ir.nodes[neg.left];
+    if magnitude.kind != N_INTEGER || magnitude.ty != I64 || magnitude.coerced >= 0 ||
+       magnitude.symbol >= 0 || magnitude.captures >= 0 || magnitude.integer <= 0 || magnitude.integer > 2147483648 {
         reject(ir, neg, "expected a negated i32 literal");
     }
     out.append("S.literal32([");
-    var rest = 4294967296 - ir.nodes[neg.left].integer;
+    var rest = 4294967296 - magnitude.integer;
     while rest > 0 {
         out.append(str(rest & 127, "n"));
         rest = rest >> 7;
@@ -2132,16 +2136,10 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
     }
     if n.integer < 37 || n.integer > 42 || n.ty != BOOL { return false; }
     let order = n.integer - 37;
-    if n.aux == I32 && a == I32 && b == I64 && order >= 2 && order < 5 {
-        // The negated literal keeps its i64 type. Compare its low word.
-        out.append(if order == 2 { "S.binary(S.SignedLt32{}" } else if order == 3 { "S.binary(S.SignedGt32{}" }
-                   else { "S.binary(S.SignedLe32{}" });
-        out.append(", S.Exact{}, ");
-        expr(c, n.left, work, out); out.append(", ");
-        emit_low(ir, ir.nodes[n.right], out); out.push(')');
-        return true;
-    }
-    if n.aux == I8 || n.aux == I16 {
+    if n.aux == I32 {
+        // For this case the checker leaves a negated literal at i64.
+        if a != I32 || b != I64 { return false; }
+    } else if n.aux == I8 || n.aux == I16 {
         if a != n.aux || b != n.aux { return false; }
     } else if n.aux == I64 {
         let left = a == I64 || a == I16 || a == U16;
@@ -2157,13 +2155,15 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
         out.append(if order == 0 { "S.binary(S.Eq" } else if order == 1 { "S.binary(S.Ne" }
                    else if order == 2 { "S.binary(S.SignedLt" } else if order == 3 { "S.binary(S.SignedGt" }
                    else if order == 4 { "S.binary(S.SignedLe" } else { "S.binary(S.SignedGe" });
-        // Narrow fields compare as i32, everything else here as i64.
-        out.append(if order >= 2 && n.aux < I32 { "32{}" } else { "{}" });
+        // Narrow signed fields and i32 bounds both compare at width 32.
+        out.append(if order >= 2 && n.aux <= I32 { "32{}" } else { "{}" });
     }
     out.append(", S.Exact{}, ");
-    let at = if n.aux == U16 { U16 } else if n.aux < I32 { I32 } else { I64 };
+    let at = if n.aux == U16 { U16 } else if n.aux <= I32 { I32 } else { I64 };
     emit_compared(c, n.left, at, work, out); out.append(", ");
-    emit_compared(c, n.right, at, work, out); out.push(')');
+    if n.aux == I32 { emit_low(ir, ir.nodes[n.right], out); }
+    else { emit_compared(c, n.right, at, work, out); }
+    out.push(')');
     return true;
 }
 
@@ -2742,23 +2742,6 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.binary(S.WrapAdd{64n}, S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", S.widen_unsigned(");
         expr(c, n.right, work, out); out.append("))");
-    } else if n.kind == N_BINARY && (n.integer == 37 || n.integer == 38) && n.ty == BOOL && n.symbol < 0 &&
-              n.aux == I32 && ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I64 {
-        // The comparison has width i32 but the negated literal keeps its
-        // i64 type. Emit the low word of that literal as a bit pattern.
-        out.append(if n.integer == 37 { "S.binary(S.Eq{}, S.Exact{}, " } else { "S.binary(S.Ne{}, S.Exact{}, " });
-        expr(c, n.left, work, out); out.append(", ");
-        emit_low(ir, ir.nodes[n.right], out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 42 && n.ty == BOOL && n.symbol < 0 &&
-              n.aux == I32 && ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I64 {
-        // A negated literal in the i32 range keeps its i64 type in checked IR.
-        let neg = ir.nodes[n.right];
-        if neg.kind != N_UNARY || neg.integer != 22 || neg.left < 0 ||
-           ir.nodes[neg.left].kind != N_INTEGER || ir.nodes[neg.left].integer <= 0 ||
-           ir.nodes[neg.left].integer > 2147483648 { reject(ir, neg, "expected an i32 lower bound"); }
-        out.append("S.binary(S.SignedGe{}, S.Exact{}, S.widen32(");
-        expr(c, n.left, work, out); out.append("), ");
-        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n, shift_count)); out.append(", S.Exact{}, ");
         let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;
