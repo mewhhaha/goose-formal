@@ -21,6 +21,7 @@ import proof_builders
 import proof_callees
 import proof_digits
 import proof_search
+import proof_sharing
 from proof_export import exported
 from proof_stages import BlockRuns, Named, Sections, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, rebuilt, variables, wrap
@@ -2539,7 +2540,8 @@ import ./Assume.bend as U
                         stride=32 if many_calls else 1) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     source = "\n\n".join(dict.fromkeys(script)) + "\n"
-    return (named_numbers(source, None) if pushing else source), backend
+    source = named_numbers(source, None) if pushing else source
+    return proof_sharing.shared(source), proof_sharing.shared(backend) if backend else backend
 
 
 def naturals(numbers):
