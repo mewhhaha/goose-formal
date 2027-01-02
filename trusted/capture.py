@@ -14012,7 +14012,7 @@ class Projection(KnownCalls, GeneralLoops):
                     and n["integer"] == t["kind"] == code, "expected a u32 flag operation")
             return f"G.Binary{{S.{op}{{32n}}, {term(n['left'])}, {self.flag_mask(row(nodes, n['right']))}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
-            require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
+            require(sym == -1 and n["integer"] == t["kind"] == 50, "expected built-in bitwise OR")
             if not self.separate and self.gathered(n):
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]

@@ -344,6 +344,13 @@ def check(folder):
         if name in ("or_u16", "xor_u16"):
             token = ir["tokens"][node["token"]]
             changes.extend([(node, "aux", 6), (node, "integer", 49), (token, "kind", 49), (token, "text", "&")])
+            # Matching node and token codes must still agree with the spelling.
+            assert node["integer"] == token["kind"] == (50 if name == "or_u16" else 51)
+            for wrong in (49, 50, 51):
+                if wrong != node["integer"]:
+                    token["kind"] = wrong
+                    reject_ir(ir, root, [(node, "integer", wrong)])
+                    token["kind"] = node["integer"]
             for side in ("left", "right"):
                 operand = nodes[node[side]]
                 changes.extend([(operand, "type_id", 6), (operand, "coerced_type", 4)])
