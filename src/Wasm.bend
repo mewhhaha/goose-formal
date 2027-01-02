@@ -3762,6 +3762,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Flag{B.matches(B.expand([127n,127n,127n,127n,15n],32n),x)},s},state}
     case Ne32{} Push{AllOnes32{},Push{Full32{x},s}}:
       Run{ls,Push{Flag{Bool.not(B.matches(B.expand([127n,127n,127n,127n,15n],32n),x))},s},state}
+    # Comparing a zero-extended u16 against a folded i32 constant
+    # still compares all 32 bits, including the constant's upper half.
+    case Eq32{} Push{Pattern{+bits},Push{Half{x},s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(bits),32n),
+        Flag{B.matches(bits,x)},Unknown{}),ls,s,state)
     case Eq32{} Push{Pattern{bits},Push{Full32{x},s}}:
       Run{ls,Push{Flag{B.matches(B.truncate(32n,bits),x)},s},state}
     case Ne32{} Push{Pattern{bits},Push{Full32{x},s}}:

@@ -163,11 +163,13 @@ def narrow_word(+w: Nat, a: Maybe<&2,Nat>) ->
     case None{}:
       Unit{}
 
-def narrow_value(+w: Nat,+a: Maybe<&2,Nat>,v: S.Atom) ->
-  Refines(S.narrowed(False{},S.Word{w},a),S.narrow_or(a,S.Word{w},v)):
+def narrow_value(+w: Nat,+a: Maybe<&2,Nat>,+v: S.Atom) ->
+  Refines(S.checked_or(a,S.Word{w},v),S.narrow_or(a,S.Word{w},v)):
   match a:
     case Some{x}: narrow_word(w,Some{x})
-    case None{}: Unit{}
+    case None{}:
+      +low = S.compact_narrow(v,S.Word{w})
+      filtered(S.subword_fits(S.Word{w},v),low,low,refl(low))
 
 law wrapping_cast:
   for +wrap: Bool

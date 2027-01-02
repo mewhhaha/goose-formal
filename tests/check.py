@@ -2020,6 +2020,17 @@ def narrow_integers():
                               "fn checked_u(x: u32) -> bool { return ((V as! i32) as u32) == 0; }\n")
             failure = "Location: L.defined" if low == 1 << 31 else None
             verify(packed, "checked_u", "--returns", "false", "--wasm", "-O2", failure=failure)
+        # The last in-range word and the first wrapping one both
+        # compare unequal to 1 in release. Check the source fault
+        # separately, before a failed target claim can obscure it.
+        for width in (8, 16):
+            for low in ((1 << width) - 1, 1 << width):
+                packed.write_text(f"let V: i64 = {(1 << 32) + low};\n"
+                                  f"export fn checked_u(x: u{width}) -> bool {{ return ((V as! i32) as u{width}) == 1; }}\n")
+                if low == 1 << width:
+                    verify(packed, "checked_u", "--returns", "false", failure="Location: L.defined")
+                else:
+                    verify(packed, "checked_u", "--returns", "false", "--wasm", "-O2")
     # A range one bit wider admits 128 or 32768. The release code
     # still wraps, but the checked source would fault.
     with tempfile.TemporaryDirectory() as work:

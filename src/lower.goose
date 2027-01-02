@@ -2086,7 +2086,7 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
         }
         return false;
     }
-    if n.kind == N_CAST && ((a == I32 && (n.ty == I8 || n.ty == I16 || n.ty == U32)) ||
+    if n.kind == N_CAST && ((a == I32 && (n.ty == I8 || n.ty == I16 || n.ty == U8 || n.ty == U16 || n.ty == U32)) ||
                            (a == U32 && n.ty == I32)) {
         let wraps = (n.flags & F_WRAPPING_CAST) != 0;
         check_word_cast(ir, n, wraps);

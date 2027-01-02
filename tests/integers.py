@@ -65,6 +65,12 @@ CASES = {
     "same_i8": [("check inequality", "2004200546", "2004200547"), ("extend 16 bits", "2001c021", "2001c121")],
     "packed_u32": [("keep a different low word", "41042000", "41052000"),
                    ("check inequality", "20004621", "20004721")],
+    "packed_u8": [("keep a different byte", "410446", "410546"),
+                  ("check inequality", "410446", "410447")],
+    "packed_u16": [("keep a different halfword", "410446", "410546"),
+                   ("check inequality", "410446", "410447")],
+    "packed_high_u16": [("lose the low bit", "4181800246", "4180800246"),
+                        ("check inequality", "4181800246", "4181800247")],
     "is_two": [("compare with three", "41024621", "41034621")],
     "below_i16": [("unsigned order", "2004200548", "2004200549"), ("extend eight bits", "2001c121", "2001c021")],
     "reach_i16": [("strict order", "200420054e", "200420054a")],
@@ -138,17 +144,22 @@ def cast_flags(goosew, source):
     dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n for n in ir["nodes"] if n["kind"] == 3}
-    for name in sorted(EXPLICIT32):
+    packed = {"packed_u8", "packed_u16", "packed_high_u16"}
+    for name in sorted(EXPLICIT32 | packed):
         fn = roots[name]
         root = fn["id"]
         ret = ir["nodes"][ir["nodes"][fn["right"]]["first"]]
         cast = ir["nodes"][ret["first"]]
+        if name in packed:
+            cast = ir["nodes"][cast["right"]]
         wraps = "wrap" in name or name.startswith("bits_")
         assert cast["kind"] == 45 and bool(cast["flags"] & 512) == wraps
         reading = capture.capture_root(ir, root).modules()["Capture.bend"]
         model = shaped_model(dump, name, root)
         assert model.returncode == 0, model
-        if name in SIGN32:
+        if name in packed:
+            assert "G.CheckedNarrow{" in reading and b"~S.checked_narrow" in model.stdout
+        elif name in SIGN32:
             assert ("G.Reinterpret{32n," if wraps else "G.CheckedSigned{31n,") in reading
             assert (b"S.seq(v0, v0)" if wraps else b"S.checked_signed(") in model.stdout
         else:
@@ -172,10 +183,13 @@ def cast_flags(goosew, source):
                 prior = node[key]
                 assert prior != wrong
                 node[key] = wrong
-                bad = shaped_model(json.dumps(ir).encode(), name, root)
-                assert bad.returncode and b"expected an explicit i32 cast" in bad.stderr, bad
+                if name in packed:
+                    reject_cast(ir, name, root, "expected an explicit i32 cast")
+                else:
+                    bad = shaped_model(json.dumps(ir).encode(), name, root)
+                    assert bad.returncode and b"expected an explicit i32 cast" in bad.stderr, bad
                 node[key] = prior
-    print("Rejected", len(EXPLICIT32), "stale cast flags and mismatched destination nodes")
+    print("Rejected", len(EXPLICIT32 | packed), "stale cast flags and mismatched destination nodes")
 
 
 def narrowing_operands(goosew):
@@ -354,8 +368,8 @@ def check(folder):
             for side in ("left", "right"):
                 operand = nodes[node[side]]
                 changes.extend([(operand, "type_id", 6), (operand, "coerced_type", 4)])
-        if name == "packed_u32":
-            checked = nodes[node["left"]]
+        if name in ("packed_u8", "packed_u16", "packed_high_u16", "packed_u32"):
+            checked = nodes[node["left" if name == "packed_u32" else "right"]]
             wrapped = nodes[checked["left"]]
             literal, = [n for n in nodes.values() if n["kind"] == 12]
             changes.extend([(node, "aux", 4), (node, "aux", -1),
@@ -363,9 +377,22 @@ def check(folder):
                             (wrapped, "type_id", 1)])
             for cast in (wrapped, checked):
                 changes.extend([(cast, "symbol", other), (cast, "coerced_type", 5), (cast, "captures", 0)])
-            # Each changed flag describes a different source program.
+            # Flipping the inner flag describes a different source
+            # program. Wrapping the outer subword cast is unsupported.
+            casts = [wrapped, checked]
+            if name != "packed_u32":
+                changes.extend([(checked, "flags", checked["flags"] ^ 512), (checked, "first", checked["left"]),
+                                (checked, "aux", 4), (checked, "third", checked["left"]), (checked, "right", -1),
+                                (ir["tokens"][checked["token"]], "text", "is"),
+                                (ir["tokens"][checked["token"]], "kind", 47)])
+                label = nodes[checked["right"]]
+                token = ir["tokens"][label["token"]]
+                changes.extend([(label, "left", checked["left"]), (label, "aux", 4),
+                                (label, "symbol", other), (label, "coerced_type", 4),
+                                (token, "text", "i32"), (token, "kind", 93)])
+                casts = [wrapped]
             reject_stale_source(folder, ir, root, original,
-                                [(cast, "flags", cast["flags"] ^ 512) for cast in (wrapped, checked)], reading=original.reading)
+                                [(cast, "flags", cast["flags"] ^ 512) for cast in casts], reading=original.reading)
         if name.startswith("packed_shift_"):
             literal, = [n for n in nodes.values() if n["kind"] == 12]
             changes.extend([(literal, "integer", 6), (literal, "type_id", 1), (node, "integer", 44),

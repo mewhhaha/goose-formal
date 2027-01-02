@@ -65,6 +65,9 @@ const functions = {
   bits_u32: [[i32], u32, a => a],
   bits_i32: [[u32], i32, a => a],
   packed_u32: [[u32], bool, a => a === 4n],
+  packed_u8: [[u8], bool, a => a === 4n],
+  packed_u16: [[u16], bool, a => a === 4n],
+  packed_high_u16: [[u16], bool, a => a === 32769n],
   packed_shift_u8: [[u8], u8, a => a << (-5n & 7n)],
   packed_shift_u32: [[u32], u32, a => a << (-5n & 31n)],
   packed_shift_i64: [[i64], i64, a => a << (-5n & 63n)],
@@ -111,7 +114,9 @@ if (name === "shift_u8_32") {
   for (let x = 0n; x <= 255n; x++) interesting.push(x, -x);
   for (let n = 0n; n < 8n; n++) interesting.push(i32.low + n, i32.high - n);
 }
-if (name === "packed_u32") interesting.push(3n, 4n, 5n);
+if (name === "packed_high_u16")
+  for (let x = 0n; x <= u16.high; x++) interesting.push(x);
+if (["packed_u8", "packed_u16", "packed_u32"].includes(name)) interesting.push(3n, 4n, 5n);
 if (["and_u16", "or_u16", "xor_u16"].includes(name)) {
   interesting.push(0x5555n, 0xaaaan);
   for (let i = 0n; i < 16n; ++i) interesting.push(1n << i, 65535n - (1n << i));
