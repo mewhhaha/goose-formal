@@ -76,9 +76,14 @@ def publish(folder, stem, data):
     """Write a file named by its digest, so a reader can detect a partial copy."""
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{stem}{digest(data)}.tar"
-    with tempfile.NamedTemporaryFile(dir=folder, prefix=".", delete=False) as out:
-        out.write(data)
-    os.replace(out.name, folder / name)
+    out = tempfile.NamedTemporaryFile(dir=folder, prefix=".", delete=False)
+    try:
+        with out:
+            out.write(data)
+        os.replace(out.name, folder / name)
+    except BaseException:
+        Path(out.name).unlink(missing_ok=True)
+        raise
     return name
 
 
@@ -236,6 +241,7 @@ class Gate:
         self.lock, self.pulling = threading.Lock(), threading.Lock()
         self.token, self.settle = f"{os.getpid()}-{os.urandom(4).hex()}", 5
         self.running, self.stopped = set(), False
+        self.unshared = set()
 
     def stop(self, *_):
         """End the workers of every stage. Each stage then shares its verdicts and gives up."""
@@ -338,7 +344,11 @@ class Gate:
                 self.results.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
         except OSError as error:
-            print(f"Couldn't share the result of {shard}: {error}", flush=True)
+            # Without a result or a failure log, this machine would take the
+            # same shard again as soon as it gave up the claim.
+            with self.lock:
+                self.unshared.add(shard)
+            print(f"Couldn't share the result of {shard}: {error}. Retry with --shards {shard}", flush=True)
             passed = False
         shutil.rmtree(temp)
         return passed
@@ -377,8 +387,11 @@ class Gate:
     def next(self):
         """Claim the next shard, or say whether to wait for another machine."""
         with self.lock:
-            missing, failed = set(self.missing()), self.failures()
-            open_shards = [shard for shard in order(self.lanes) if shard in missing - failed]
+            failed = self.failures() | self.unshared
+            if self.args.stop and failed:
+                return None, False
+            available = set(self.missing()) - failed
+            open_shards = [shard for shard in order(self.lanes) if shard in available]
             # These prove the same functions. Afterwards the examples only look them up.
             blocked = any(shard in open_shards for shard in self.lanes["compiler"])
             for shard in open_shards:
@@ -391,8 +404,6 @@ class Gate:
         while True:
             if self.stopped:
                 raise SystemExit("Stopped")
-            if self.args.stop and self.failures():
-                return
             shard, more = self.next()
             if shard is None:
                 if not more:
@@ -445,6 +456,8 @@ class Gate:
                  f"- Main at `{self.args.base}`" + (", **not contained in this commit, so merge main and rerun**" if behind else "")]
         if self.others:
             lines.append(f"- {self.others} shards finished earlier or on other machines")
+        if self.unshared:
+            lines.append(f"- Could not share results for {', '.join(sorted(self.unshared))}")
         lines += [f"- Here: {sum(r[2] for r in self.rows)} proof verdicts checked, {sum(r[3] for r in self.rows)} reused, "
                   f"{len(self.rows)} stages in {total // 60:.0f} min {total % 60:.0f} s"]
         failed = [r[0] for r in self.rows if not r[1]]

@@ -76,6 +76,15 @@ class SharedVerdicts(unittest.TestCase):
 
 
 class Results(unittest.TestCase):
+    def test_failed_publication_leaves_only_the_previous_result(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            old = local_gate.publish(folder, "compiler-1.", b"result")
+            with patch.object(os, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                local_gate.publish(folder, "compiler-1.", b"retry")
+            self.assertEqual(list(folder.iterdir()), [folder / old])
+            self.assertEqual(list(local_gate.find(folder, "compiler-1.")), [b"result"])
+
     def test_results_need_a_complete_copy(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "results"
@@ -93,12 +102,15 @@ class Machines(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.results = Path(temp.name)
 
-    def machine(self, token, stop=False):
-        gate = object.__new__(local_gate.Gate)
-        gate.args, gate.results, gate.token = SimpleNamespace(stop=stop, jobs=1), self.results, token
-        gate.settle, gate.here, gate.lock = 0, 0, threading.Lock()
-        gate.running, gate.stopped = set(), False
+    def scheduler(self, token, stop=False):
+        args = SimpleNamespace(stop=stop, jobs=1, cache=self.results, shared=self.results, logs=self.results)
+        gate = local_gate.Gate(args, {}, "commit", "tree")
+        gate.results, gate.token, gate.settle, gate.binding = self.results, token, 0, {}
         gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": ["regression-core", "regression-examples-1"]}
+        return gate
+
+    def machine(self, token, stop=False):
+        gate = self.scheduler(token, stop)
         gate.done = []
 
         def shard(name):
@@ -178,6 +190,34 @@ class Machines(unittest.TestCase):
         self.assertFalse(gate.share_work())
         self.assertNotIn("compiler-1", gate.done)
         self.assertIn("regression-examples-1", gate.done)
+
+    def test_unpublished_result_or_failure_is_not_run_again_by_this_machine(self):
+        for passed in (True, False):
+            for stop in (True, False):
+                with self.subTest(passed=passed, stop=stop):
+                    gate = self.scheduler("a", stop)
+                    gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": []}
+                    attempts = []
+
+                    def run(name, command, env):
+                        self.assertNotIn(name, attempts)
+                        attempts.append(name)
+                        (self.results / f"{name}.log").write_text("stage log")
+                        (Path(env["RUNNER_TEMP"]) / "outgoing" / f"1-1-{name}").mkdir(parents=True)
+                        Path(env["GITHUB_OUTPUT"]).write_text("output")
+                        return passed
+
+                    gate.run = run
+                    with patch.object(local_gate, "WORK", self.results), \
+                            patch.object(local_gate, "publish", side_effect=OSError("disk full")), \
+                            patch.object(shutil, "copyfile", side_effect=OSError("disk full")):
+                        self.assertFalse(gate.share_work())
+                    self.assertEqual(attempts, ["compiler-1"] if stop else gate.lanes["compiler"])
+                    self.assertEqual(gate.missing(), gate.lanes["compiler"])
+                    self.assertEqual(list((self.results / "claims").iterdir()), [])
+                    peer = self.scheduler("b")
+                    self.assertTrue(peer.claim("compiler-1"))
+                    (self.results / "claims/compiler-1.b").unlink()
 
     def test_stopping_ends_every_worker_and_releases_the_claim(self):
         gate, marker = self.machine("a"), self.results / "worker"
