@@ -14019,9 +14019,11 @@ class Projection(KnownCalls, GeneralLoops):
                         "expected an in-range constant shift")
             else:
                 require((ty in (5, 8, 9) and (count_ty == ty or (ty, count_ty) == (9, 5)))
-                        or (shl and (ty, count_ty) in ((6, 6), (5, 4))),
+                        or (shl and (ty, count_ty) in ((6, 6), (6, 4), (5, 4))),
                         "unsupported shift count type")
-                if count_ty == 4:
+                # A byte shift selects three bits of the original count.
+                # Only an i64 shift needs the sign-extended i32 operand.
+                if (ty, count_ty) == (5, 4):
                     count = f"G.Widen32{{{count}}}"
                 if count_ty == 5:
                     count = f"G.CheckedSigned{{6n, {count}}}"

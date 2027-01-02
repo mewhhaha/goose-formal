@@ -20,6 +20,10 @@ CASES = {
     "shift_i32": [("shift by five", "4204a774", "4205a774")],
     "shift_u8": [("lose a count bit", "41077174", "41067174"), ("shift right", "41077174", "41077176"),
                  ("drop a result bit", "7441ff0171", "7441fe0171")],
+    "shift_u8_32": [("truncate to an even count", "200141ff0171", "200141fe0171"),
+                    ("keep four count bits", "41077174", "410f7174"),
+                    ("shift right", "41077174", "41077176"),
+                    ("keep a ninth result bit", "7441ff0171", "7441ff0371")],
     "shift_u8_4": [("shift by five", "4204a7", "4205a7")],
     "shift_i64_32": [("shift right", "ac86", "ac87"), ("add", "ac86", "ac7c")],
     "to_i8": [("extend 16 bits", "a7c0", "a7c1"), ("return zero", "2000a7c0", "4200a7c0")],
@@ -87,7 +91,10 @@ def refused_shifts(goosew):
     """Both readers must reject other widths and directions accepted by Goose."""
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "shifts.goose"
-        source.write_text("""fn byte_wide(a: u8, n: i32) -> u8 { return a << n; }
+        source.write_text("""fn byte_half(a: u8, n: i16) -> u8 { return a << n; }
+fn byte_word(a: u8, n: u32) -> u8 { return a << n; }
+fn byte_long(a: u8, n: i64) -> u8 { return a << n; }
+fn byte_right_wide(a: u8, n: i32) -> u8 { return a >> n; }
 fn byte_right(a: u8, n: u8) -> u8 { return a >> n; }
 fn half_left(a: u16, n: u16) -> u16 { return a << n; }
 fn signed_right(a: i64, n: i32) -> i64 { return a >> n; }
@@ -97,7 +104,7 @@ fn large_literal(a: u8) -> u8 { return a << 8; }
     ir = json.loads(dump)
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    assert len(roots) == 5
+    assert len(roots) == 8
     for name, root in roots.items():
         try:
             capture.capture_root(ir, root)
@@ -129,11 +136,13 @@ def check(folder):
         else:
             node, = [n for n in nodes.values() if n["kind"] == 18]
             changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
-        if name in ("shift_u8", "shift_i64_32", "shift_u8_4"):
+        if name in ("shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
             changes.append((nodes[node["right"]], "type_id", 10))
+        if name == "shift_u8_32":
+            changes.extend([(node, "integer", 44), (nodes[node["right"]], "type_id", 8)])
         if name == "shift_u8_4":
             changes.extend((nodes[node["right"]], "integer", n) for n in (-1, 8))
-        if name in ("mul_i32", "shift_u8", "shift_i64_32", "shift_u8_4"):
+        if name in ("mul_i32", "shift_u8", "shift_u8_32", "shift_i64_32", "shift_u8_4"):
             changes.extend((nodes[node[side]], "coerced_type", 5) for side in ("left", "right"))
         changes.extend([(node, "symbol", other), (node, "type_id", 10)])
     reject_ir(ir, root, changes)
