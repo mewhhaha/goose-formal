@@ -233,6 +233,17 @@ def narrowed(unchecked: Bool, width: Atom, value: Maybe<&2,Nat>) -> Value:
 def truncate32(bits: List<&2,Bool>) -> Value:
   Good{Flags{B.truncate(32n,bits)}}
 
+# Byte-sized results use the same scalar representation as a byte cast.
+# A larger halfword stays compact, zero-extended to the Wasm slot width.
+def half_result(small: Bool,low: List<&2,Bool>) -> Value:
+  match small:
+    case True{}: word(B.value(low))
+    case False{}: truncate32(low)
+
+def half_pattern(bits: List<&2,Bool>) -> Value:
+  +low = B.truncate(16n,bits)
+  half_result(B.matches(B.skip(8n,low),0n),low)
+
 def compact_narrow(value: Atom, width: Atom) -> Value:
   match value width:
     case Limit{sign,k} Word{32n}: truncate32(B.endpoint(sign,k))
@@ -243,6 +254,8 @@ def compact_narrow(value: Atom, width: Atom) -> Value:
     case Flags{bits} Word{3n}: word(B.value(B.truncate(3n,bits)))
     case Flags{bits} Word{5n}: word(B.value(B.truncate(5n,bits)))
     case Flags{bits} Word{6n}: word(B.value(B.truncate(6n,bits)))
+    case Flags{bits} Word{8n}: word(B.value(B.truncate(8n,bits)))
+    case Flags{bits} Word{16n}: half_pattern(bits)
     case _ _: Fault{}
 
 def narrow_or(a: Maybe<&2,Nat>,width: Atom,value: Atom) -> Value:
@@ -762,10 +775,34 @@ def fetch(data: List<&2, Nat>, i: Nat) -> Value:
     case h <> t 1n+j:
       fetch(t, j)
 
+def unsigned_fits(k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{x}}:
+      Bool.not(Z.high(k,x))
+    case Good{Flags{bits}}:
+      # A compact pattern fits exactly when every bit at or above k is zero.
+      B.matches(B.skip(k,bits),0n)
+    case _:
+      False{}
+
+# A compact i32 can be a wrapped i64 constant. Check the original
+# bits before truncation. A negative input has set bits above the target.
+def subword_fits(width: Atom, v: Atom) -> Bool:
+  match width:
+    case Word{8n}: unsigned_fits(8n,Good{v})
+    case Word{16n}: unsigned_fits(16n,Good{v})
+    case _: False{}
+
+def checked_or(a: Maybe<&2,Nat>, +width: Atom, +v: Atom) -> Value:
+  match a:
+    case Some{x}: narrowed(False{},width,Some{x})
+    case None{}: within(subword_fits(width,v),compact_narrow(v,width))
+
 # A checked conversion to an unsigned width requires its input bit
 # pattern to fit. This also excludes negative i64 inputs when narrowing.
 def checked_narrow(width: Atom, value: Atom) -> Value:
-  narrowed(False{},width,scalar(value))
+  +value = value
+  checked_or(scalar(value),width,value)
 
 def column(tab: Atom, address: Atom) -> Value:
   match tab address:
@@ -826,16 +863,6 @@ def convert_unsigned(wrap: Bool, p: Policy, w: Nat, v: Value) -> Value:
 
 # A same-width unsigned-to-signed conversion needs a clear sign
 # bit under checked evaluation. Wrapping leaves the pattern alone.
-def unsigned_fits(k: Nat, v: Value) -> Bool:
-  match v:
-    case Good{Word{x}}:
-      Bool.not(Z.high(k,x))
-    case Good{Flags{bits}}:
-      # A compact pattern fits exactly when every bit at or above k is zero.
-      B.matches(B.skip(k,bits),0n)
-    case _:
-      False{}
-
 def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
   match policy:
     case Exact{}:

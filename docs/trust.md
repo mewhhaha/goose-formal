@@ -892,6 +892,7 @@ unsigned forms described elsewhere.
 | Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
 | Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
 | `as`, `as!` | i32 and u32, either direction | Preserve all 32 bits. A checked cast requires the high bit to be clear |
+| `as` | i32 to u8 or u16 | Require every bit above the result width to be zero |
 | `as` | i32 to u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64, i32 or i64 to i8 or i16 | The value, or a fault when the target cannot hold it |
 | `as!` | i32 to i8, i16 or u64, i64 to i32 | Keep the low bits on narrowing and sign extend on widening |
 
@@ -959,7 +960,7 @@ recorded cast with the source, including the type and the presence of `!`.
 
 A checked change from i32 to u32 accepts the low word of a wrapped
 i64 only when that word is nonnegative. Large constants can remain
-as lists of bits after the wrap. The [range proof](../examples/integers/packed_u32/PROOF.bend)
+as lists of bits after the wrap. The [range proof](../src/CompactUnsigned.bend)
 shows that testing whether all bits from position `k` up are zero
 gives the same decision as comparing the decoded value with 2^k,
 for every list and every `k`. At `k = 31`, the low word of 4294967300
@@ -968,6 +969,23 @@ and fails. The proof uses no bound on the length of the list.
 Both readers check the operation type on the following comparison.
 For example, the checked IR for two u32 operands must record u32
 even though Wasm uses the same equality instruction for i32.
+
+Checked narrowing to [u8](../examples/integers/packed_u8/LAWS.bend) or
+[u16](../examples/integers/packed_u16/LAWS.bend) also tests the original
+bits before truncating. For any bit list, the compact check gives the
+same value or fault as the check on its decoded magnitude. The low word
+4 fits both targets. The words 256 and 65536 fault when narrowed to u8
+and u16 respectively, even though the emitted mask would leave zero.
+A byte-sized result uses the scalar representation. A larger halfword
+keeps its [zero-extended bit pattern](../examples/integers/packed_high_u16/LAWS.bend).
+Decoding this representation preserves the value and the range check.
+Wasm `i32.eq` compares all 32 bits against a zero-extended halfword.
+The upper half therefore distinguishes 65536 from zero.
+Both readers check the destination node and its position on the inner
+`as! i32` and the outer `as u8` or `as u16`. The capture reader also
+checks the type spelling and the `!` token. The compiler converts to the
+requested type before converting to the expression result type. A stale
+inner destination of u8 would turn 32769 into 1 before the u16 check.
 
 For both `as` and `as!` from i32 to i8 or i16, the operand must be a
 direct parameter of the entry function. The narrowing rules operate

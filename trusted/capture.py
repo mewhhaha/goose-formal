@@ -13611,16 +13611,20 @@ class Projection(KnownCalls, GeneralLoops):
             value = f"G.Widen{TYPES[ty][3]}{{{value}}}"
         return f"G.Widen32{{{value}}}" if target == 5 else value
 
-    def signed_destination(self, n, t, wraps):
+    def word_destination(self, n, t, wraps):
         ty = n["type_id"]
         label = row(self.nodes, n["right"])
         token = self.record(label)
         require(n["symbol"] == n["first"] == n["third"] == n["aux"] == -1
                 and t["kind"] == 84 and t["text"] == "as" and label["token"] == n["token"] + (2 if wraps else 1)
                 and label["kind"] == 38 and label["type_id"] == ty
-                and token["kind"] == {2: 91, 3: 92, 4: 93}[ty] and token["text"] == TYPES[ty][0]
+                and token["kind"] == {2: 91, 3: 92, 4: 93, 6: 95, 7: 96}[ty]
+                and token["text"] == TYPES[ty][0]
                 and all(label[key] == -1 for key in ("coerced_type", "captures", "symbol", "first", "left", "right", "third", "aux")),
                 "expected an explicit i32 cast with a matching destination")
+        if wraps:
+            bang = row(self.tokens, n["token"] + 1)
+            require(bang["kind"] == 47 and bang["text"] == "!", "expected ! in wrapping i32 cast")
 
     def integer_term(self, n, t, scope):
         """Integer operations at narrow widths, mixed operands and the casts between them.
@@ -13648,34 +13652,36 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Binary{{S.BitXor{{{width}n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << width) - 1)}}}}}"
         if k == 45:
             wraps = bool(n["flags"] & 512)
-            if (a, ty) in ((4, 8), (8, 4)):
+            if (a, ty) in ((4, 6), (4, 7), (4, 8), (8, 4)):
                 # Source comparison checks the destination spelling and
                 # the presence of ! against this cast's type and flag.
                 require(n["captures"] == n["symbol"] == n["first"] == n["third"] == n["aux"] == -1
                         and n["right"] >= 0 and t["kind"] == 84 and t["text"] == "as",
-                        "expected a built-in cast between i32 and u32")
-                if a == 8 and not wraps:
-                    # The new checked form must have an i32 label
-                    # immediately after as. Clearing the flag on an
-                    # existing as! must fail even on projected IR.
-                    self.signed_destination(n, t, wraps)
-                prefix = "G.Reinterpret{32n, " if wraps else "G.CheckedSigned{31n, "
-                return prefix + term(n["left"]) + "}"
+                        "expected a built-in cast between i32 and an unsigned integer")
+                if (a == 4 and ty in (6, 7)) or (a == 8 and not wraps):
+                    # Check the destination node even when the source
+                    # spelling and the cast's result type still agree.
+                    self.word_destination(n, t, wraps)
+                if ty in (4, 8):
+                    prefix = "G.Reinterpret{32n, " if wraps else "G.CheckedSigned{31n, "
+                    return prefix + term(n["left"]) + "}"
+            if a == 5 and ty == 4 and wraps:
+                # The requested destination determines which bits survive
+                # before the result is converted to the expression type.
+                self.word_destination(n, t, wraps)
+                return f"G.Narrow{{32n, {term(n['left'])}}}"
             if a == 4 and ty in (2, 3):
                 # Narrow casts consume words. A callee argument, local or
                 # expression may carry a compact bit pattern instead.
                 require(self.entry_parameter(row(nodes, n["left"])), "signed narrowing requires an i32 entry parameter")
-                self.signed_destination(n, t, wraps)
+                self.word_destination(n, t, wraps)
                 width = TYPES[ty][3]
                 if wraps:
-                    bang = row(self.tokens, n["token"] + 1)
-                    require(bang["kind"] == 47 and bang["text"] == "!", "expected ! in wrapping i32 cast")
                     return f"G.WrapI{width}{{G.Narrow{{{width}n, {term(n['left'])}}}}}"
                 return f"G.CastInt{{{width - 1}n, {self.promoted(n['left'], 5, scope)}}}"
             form = {(4, 4, False): "{0}", (5, 5, False): "{0}",
                     (4, 9, True): "G.Widen32{{{0}}}",
                     (4, 9, False): "G.Widen32{{G.CheckedSigned{{31n, {0}}}}}",
-                    (5, 4, True): "G.Narrow{{32n, {0}}}",
                     (9, 4, False): "G.Narrow{{32n, G.CheckedSigned{{31n, {0}}}}}",
                     (6, 4, False): "G.WidenUnsigned{{8n, 32n, {0}}}",
                     (7, 4, False): "G.WidenUnsigned{{16n, 32n, {0}}}",
