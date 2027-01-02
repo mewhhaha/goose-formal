@@ -2173,13 +2173,22 @@ instructions, such as 64-bit addition, 64-bit shifts to the left and
 division. At -O2, 73 of the planned compiler functions pass so far, and
 10 of them have loops.
 
-[The test](../tests/byte_machine.py) runs random programs on the byte
-machine and in Node's engine and compares results, traps and the stack
-pointer, including loops and calls. Programs with numbers from 2^48 are
-skipped, which is more than half of them, so wrapping subtraction and negative i64 numbers are not compared
-there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
-halving, the lowest bit, subtraction and the length of memory. It also
-breaks definitions and proves seven receipts on bytes. Five are functions
+[The test](../tests/byte_machine.py) compares 3,000 seeded programs on the
+byte machine and in Node's Wasm engine, including loops and calls. It
+checks traps and, on returns, the operand stack, stack pointer and that
+the machine kept the same memory list. A test copy of the compiled model
+uses [BigInt arithmetic](../tests/wasm_rules.py) so the comparison includes
+wrapping subtraction and negative i64 results. It compares all 64 bits
+even when a JavaScript Number would lose the low bits.
+
+The test also runs the original evaluator on the same inputs. Bend's
+compiled Nats stop at 2^48 − 1, so this second comparison covers only
+the programs that fit. It checks sign extension at smaller widths too.
+Both evaluators use shortcuts for halving, the lowest bit, subtraction
+and the length of memory. These finite engine comparisons leave the
+general correspondence to standard Wasm open.
+
+The test also breaks definitions and proves seven receipts on bytes. Five are functions
 of the compiler (`SELFHOST` must be set), and three of those have loops.
 For one receipt it also gives a concrete memory that meets all premises and
 derives the returned number.

@@ -1,11 +1,12 @@
 // Compare src/ByteMachine.bend, compiled to JavaScript, with this engine
 // on random programs. The instruction bytes come from src/Encode.bend.
-// Numbers stay below 2^48, a limit of the output. A program that exceeds
-// it is skipped and counted.
+// Run the full corpus with BigInt and keep the original comparisons
+// wherever Bend's compiled Nat representation can run the program.
 import assert from "node:assert";
 import { pathToFileURL } from "node:url";
 
 const model = (await import(pathToFileURL(process.argv[2]))).default;
+const { default: wide, reset } = await import(pathToFileURL(process.argv[3]));
 const list = xs => { let out = { $: "Nil" }; for (let i = xs.length; i--;) out = { $: "Con", head: xs[i], tail: out }; return out; };
 const array = xs => { const out = []; for (; xs.$ === "Con"; xs = xs.tail) out.push(xs.head); return out; };
 let seed = 7;
@@ -23,7 +24,8 @@ const groups = n => ({ $: "Groups", low: n % 128, high: Math.floor(n / 128) });
 const TYPES = [I32, I32, I64, I64, I64, I64];
 const COMPARE = ["Eq64", "Ne64", "LtS64", "GtS64", "LeS64", "GeS64", "Lt64", "Le64", "Ge64"];
 const COMPARE32 = ["Eq32", "Ne32", "LtS32", "GtS32", "LeS32", "GeS32", "Lt32", "Gt32", "Le32", "Ge32"];
-const counts = { returned: 0, traps: 0, skipped: 0, below: 0 };
+const counts = { returned: 0, traps: 0, large: 0, below: 0 };
+let returned = 0, traps = 0, inexact = 0;
 const used = new Map();
 const note = name => used.set(name, (used.get(name) ?? 0) + 1);
 
@@ -132,12 +134,31 @@ function compile(routines) {
   ]));
 }
 
+// Code and environments contain numbers, tags and booleans. Build the
+// page separately, since it is too long for a recursive walk.
+function exact(x) {
+  if (typeof x === "number") return BigInt(x);
+  if (x === null || typeof x !== "object") return x;
+  return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, exact(v)]));
+}
+
+function compare(want, main, got, memory, pointer, nat) {
+  assert.strictEqual(want.$, got ? "Returned" : "Failed", JSON.stringify(main.body));
+  if (!got) return;
+  const [value] = got;
+  if (main.result === NONE) assert.strictEqual(want.stack.$, "Empty");
+  else assert.deepStrictEqual(want.stack, { $: "Push", rest: { $: "Empty" }, top: main.result === I32
+    ? { $: "I32", bits: nat(value >>> 0) } : { $: "I64", bits: nat(BigInt.asUintN(64, value)) } });
+  assert.strictEqual(want.pointer, nat(pointer >>> 0));
+  assert(want.memory === memory, "read-only code changed the memory list");
+}
+
 const PAGE = 65536;
 for (let round = 0; round < 60; round++) {
   const bytes = new Uint8Array(PAGE);
   // Every eighth byte or so, so that most i64 loads are below 2^48.
   for (let i = 0; i < PAGE; i++) if (!random(6)) bytes[i] = random(3) ? random(4) : random(256);
-  const memory = list([...bytes]);
+  const memory = list([...bytes]), page = list([...bytes].map(BigInt));
   for (let turn = 0; turn < 50; turn++) {
     const callee = routine(pick([NONE, I32, I64])), main = routine(pick([NONE, I32, I64]), callee);
     const address = () => pick([random(200), PAGE - 1 - random(400), random(PAGE), 0xffffffff - random(300)]);
@@ -146,26 +167,32 @@ for (let round = 0; round < 60; round++) {
     new Uint8Array(exports.m.buffer).set(bytes);
     exports.s.value = pointer;
     const env = values.reduce((prev, bits, index) => ({ $: "Bind", index, value: { $: TYPES[index] === I32 ? "I32" : "I64", bits }, prev }), { $: "Base" });
-    let want;
-    try { want = model.main(main.body, 40, { $: "Run", env, stack: { $: "Empty" }, memory, pointer }); }
-    catch (error) { assert.match(String(error), /^bend: a Nat past/); counts.skipped++; continue; }
     let got = null;
     try { got = [exports.f(...values.map((v, i) => TYPES[i] === I32 ? v | 0 : BigInt(v)))]; }
     catch (error) { assert(error instanceof WebAssembly.RuntimeError); }
+
+    reset(2e7);
+    const full = wide.main(exact(main.body), 40, { $: "Run", env: exact(env), stack: { $: "Empty" }, memory: page, pointer: BigInt(pointer) });
+    compare(full, main, got, page, exports.s.value, BigInt);
+    if (got) {
+      returned++;
+      if (main.result === I64) {
+        const bits = BigInt.asUintN(64, got[0]);
+        if (BigInt(Number(bits)) !== bits) inexact++;
+      }
+    } else traps++;
+
+    // Only the bounded evaluator may hit its Nat limit. Keep its own
+    // instruction and outcome coverage checks on the same cases as before.
+    let want;
+    try { want = model.main(main.body, 40, { $: "Run", env, stack: { $: "Empty" }, memory, pointer }); }
+    catch (error) { assert.match(String(error), /^bend: a Nat past/); counts.large++; continue; }
+    compare(want, main, got, memory, exports.s.value, Number);
     [main.body, callee.body].forEach(visit);
-    assert.equal(want.$, got ? "Returned" : "Failed", JSON.stringify(main.body));
-    if (!got) { counts.traps++; continue; }
-    counts.returned++;
-    const [value] = got;
-    if (main.result === NONE) assert.equal(want.stack.$, "Empty");
-    else assert.deepEqual(want.stack, { $: "Push", rest: { $: "Empty" }, top: main.result === I32
-      ? { $: "I32", bits: value >>> 0 } : { $: "I64", bits: Number(BigInt.asUintN(64, value)) } });
-    assert.equal(want.pointer, exports.s.value >>> 0);
-    assert.equal(want.memory, memory);
+    if (got) counts.returned++; else counts.traps++;
   }
 }
-// Sign extension of a negative i32 passes 2^48, so compare the same
-// function at smaller widths.
+// Also check the bounded sign extension helper at smaller widths.
 for (const [top, extra] of [[0, 1], [3, 4], [7, 24], [15, 32]]) {
   const width = top + 1, limit = 2 ** width;
   for (let i = 0; i < Math.min(limit, 500); i++) {
@@ -186,4 +213,8 @@ const expected = ["Get", "Set", "Tee", "Drop", "ReadSP", "WriteSP", "ReadAliases
   ...COMPARE32, "Add32", "And32", "Mul32", "Shl32", "Wrap64", "ExtendS32", "Shr64", "Count64", "RestoreAliases", "Block", "Loop", "IfVoid", "IfElse", "If32", "If64", "Call"];
 assert.deepEqual(expected.filter(name => !(used.get(name) > 20)), []);
 assert(counts.below > 100 && counts.returned > 300 && counts.traps > 100, JSON.stringify(counts));
-console.log(`Compared ${counts.returned + counts.traps} programs with the engine, ${counts.traps} of them traps, and skipped ${counts.skipped} with large numbers.`);
+assert.strictEqual(returned + traps, 3000);
+assert.strictEqual(counts.returned + counts.traps + counts.large, returned + traps);
+assert(inexact > 0, "no i64 results that lose precision as Number");
+console.log(`Compared ${returned + traps} programs with the engine using BigInt, including ${traps} traps and ${inexact} i64 results inexact as Number.`);
+console.log(`Also compared ${counts.returned + counts.traps} programs using bounded Nats, including ${counts.traps} traps. ${counts.large} exceeded the Nat limit.`);

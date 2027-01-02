@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 
+import wasm_rules
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
@@ -154,16 +156,25 @@ def engine(folder):
     # These recurse once per bit pair, unit or byte, which is too deep or
     # slow for large numbers and a whole page of memory.
     compiled = (folder / "machine.mjs").read_text()
+    count = "function $Semantics_count(_data_0) {"
+    loop = 'let n = 0; for (; _data_0.$ === "Con"; _data_0 = _data_0.tail) n++;'
+
+    # Keep the bounded evaluator too. Only the test copy uses BigInts.
+    # The exported fuel argument still goes through Bend's host check.
+    wide = wasm_rules.unbounded(compiled)
+    wide = wasm_rules.replace(wide, r"nat_in\(a\d+\)", r"BigInt(\g<0>)")
+    wide = wasm_rules.replace(wide, re.escape(count), r"\g<0> " + loop + " return BigInt(n);")
+    (folder / "wide.mjs").write_text(wide)
+
     for head, body in (("function $Bits_half(_x_0) {", "return Math.floor(_x_0 / 2);"),
                        ("function $Bits_odd($0) {", "return $0 % 2 === 1;"),
                        ("function $Semantics_difference($0, $1, $2) {",
                         "return nat_chk($1 < $2 ? 2 ** $0 + $1 - $2 : $1 - $2);"),
-                       ("function $Semantics_count(_data_0) {",
-                        "let n = 0; for (; _data_0.$ === \"Con\"; _data_0 = _data_0.tail) n++; return n;")):
+                       (count, loop + " return n;")):
         assert compiled.count(head) == 1, head
         compiled = compiled.replace(head, f"{head}\n  {body}")
     (folder / "machine.mjs").write_text(compiled)
-    subprocess.run(["node", HERE / "byte_machine.mjs", folder / "machine.mjs"], check=True)
+    subprocess.run(["node", HERE / "byte_machine.mjs", folder / "machine.mjs", folder / "wide.mjs"], check=True)
 
 
 def receipts():
