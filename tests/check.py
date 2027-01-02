@@ -3037,12 +3037,26 @@ def signed_products(work):
 
 
 def signed_math(work):
+    import signed_sums
+    signed_sums.result_width(GOOSEW, work)
     fixture = ROOT / "examples/arithmetic"
     source = fixture / "arithmetic.goose"
     folders = batch(source, fixture / "plan.json")
-    for folder in folders.values():
+    words = batch(fixture / "i32.goose", fixture / "i32.json", options=("--complete",))
+    mixed = batch(fixture / "mixed.goose", fixture / "mixed.json", options=("--complete",))
+    for folder in (*folders.values(), *words.values(), *mixed.values()):
+        signed_sums.check(folder)
         run("node", ROOT / "tests/wasm.mjs", folder)
         run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
+    # INT32_MAX - 1 fits, but INT32_MAX + 1 does not.
+    wrong = work / "wrong_guard.json"
+    wrong.write_text('[{"function":"add_i32","requires":["defined",["i32.sub","a","b"]]}]')
+    verify(fixture / "i32.goose", "add_i32", fixture / "add_i32", "--library", "--contracts", wrong,
+           failure="Location: L.value")
+    # 0 - INT64_MIN overflows even though INT64_MIN - 0 fits.
+    wrong.write_text('[{"function":"sub_narrow_left","requires":["sub-safe","b",["widen","a"]]}]')
+    verify(fixture / "mixed.goose", "sub_narrow_left", "--returns", '["i64.sub",["widen","a"],"b"]',
+           "--library", "--contracts", wrong, failure="Safety.total: could not prove")
     # Omitting the premise must leave an overflow branch with no result.
     # An adequate guard for subtraction cannot justify an addition result.
     post = '["i64.add","a","b"]'

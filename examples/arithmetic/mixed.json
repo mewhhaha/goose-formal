@@ -1,0 +1,6 @@
+[
+  {"function": "add_narrow_right", "contracts": "add_narrow_right.json", "returns": ["i64.add", "a", ["widen", "b"]]},
+  {"function": "add_narrow_left", "contracts": "add_narrow_left.json", "returns": ["i64.add", ["widen", "a"], "b"]},
+  {"function": "sub_narrow_right", "contracts": "sub_narrow_right.json", "returns": ["i64.sub", "a", ["widen", "b"]]},
+  {"function": "sub_narrow_left", "contracts": "sub_narrow_left.json", "returns": ["i64.sub", ["widen", "a"], "b"]}
+]

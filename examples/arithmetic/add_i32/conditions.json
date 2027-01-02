@@ -1,0 +1,1 @@
+[{"function": "add_i32", "requires": ["defined", ["i32.add", "a", "b"]]}]

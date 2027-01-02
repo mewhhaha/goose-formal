@@ -13894,19 +13894,20 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.WrapI8{{G.Integer{{{n['integer']}n}}}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
-        if k == 19 and t["text"] in ("+", "-") and ty == 4:
-            require(n["aux"] == 4 and sym == -1 and n["integer"] == t["kind"]
-                    and all(row(nodes, n[side])["type_id"] == 4 for side in ("left", "right")),
-                    "expected built-in i32 addition or subtraction")
-            op = "Plus" if t["text"] == "+" else "Minus"
-            return f"G.Compute32{{S.{op}{{}}, {term(n['left'])}, {term(n['right'])}}}"
-        if k == 19 and t["text"] in ("+", "-") and ty == 5:
-            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"],
-                    "expected built-in i64 addition or subtraction")
+        if k == 19 and t["text"] in ("+", "-") and ty in (4, 5):
+            plus = t["text"] == "+"
+            require(n["aux"] == ty and sym == -1 and n["integer"] == t["kind"] == (21 if plus else 22),
+                    "expected built-in signed addition or subtraction")
+            op = "Plus" if plus else "Minus"
             types = [row(nodes, n[side])["type_id"] for side in ("left", "right")]
+            if ty == 4:
+                require(types == [4, 4], "expected two i32 operands")
+                return f"G.Compute32{{S.{op}{{}}, {term(n['left'])}, {term(n['right'])}}}"
+            # An i64 return type can widen the result, never both operands.
+            require(5 in types, "expected an i64 operand for i64 addition or subtraction")
             require(all(tid in (4, 5, 6) for tid in types), "expected i32, i64 or u8 operands")
             owners = {self.bindings[s]["owner"] for s in scope}
-            if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
+            if plus and types == [5, 5] and len(owners) == 1:
                 # An inlined array helper is not a separate function.
                 fn = self.functions.get(owners.pop())
                 if fn and fn["params"][:1] == [12] and fn["root"] not in self.signed_ranges:
@@ -13914,7 +13915,6 @@ class Projection(KnownCalls, GeneralLoops):
                     total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
                     return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
             self.arithmetic = True
-            op = "Plus" if t["text"] == "+" else "Minus"
             values = [term(n[side]) for side in ("left", "right")]
             a, b = [f"G.Widen32{{{v}}}" if t == 4 else f"G.WidenUnsigned{{8n, 64n, {v}}}" if t == 6 else v
                     for t, v in zip(types, values)]

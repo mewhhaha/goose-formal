@@ -1878,6 +1878,30 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
   assert(exact);
   assert.equal(wrapping > 0, name !== "unit_stride" && name !== "zero_stride");
   console.log(name, exact, "in range and", wrapping, "wrapping cases");
+} else if (["add_i32", "sub_i32", "add_narrow_left", "add_narrow_right",
+            "sub_narrow_left", "sub_narrow_right"].includes(name)) {
+  const add = name.startsWith("add"), left = !name.endsWith("right");
+  const width = name.endsWith("i32") ? 32 : 64;
+  const low = -(1n << BigInt(width - 1)), high = -low - 1n;
+  const edges = [low - 1n, low, low + 1n, high - 1n, high, high + 1n];
+  const seen = new Set();
+  const min = -(1n << 31n), max = -min - 1n;
+  const words = [min, min + 1n, -2n, -1n, 0n, 1n, 2n, max - 1n, max];
+  for (const x of words) {
+    // Solve for y at and just across each output boundary, in both operand orders.
+    const near = edges.map(z => add ? z - x : left ? x - z : z + x);
+    for (const y of new Set([...words, low, high, ...near])) {
+      if (y < low || y > high) continue;
+      const [a, b] = left ? [x, y] : [y, x];
+      const result = add ? a + b : a - b;
+      const wide = width === 32 ? Number(y) : y;
+      const actual = left ? call(Number(x), wide) : call(wide, Number(x));
+      // The exact proof stops at overflow. Release Wasm wraps there.
+      assert.equal(BigInt(actual), BigInt.asIntN(width, result));
+      seen.add(result);
+    }
+  }
+  for (const z of edges) assert(seen.has(z));
 } else if (["add", "subtract", "cg_binding_result_type", "cg_align"].includes(name)) {
   const high = (1n << 63n) - 1n, low = -high - 1n;
   const inputs = [low, low + 1n, low + 2n, -256n, -2n, -1n, 0n, 1n, 2n, 3n,
