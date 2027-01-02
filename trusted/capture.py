@@ -13622,6 +13622,9 @@ class Projection(KnownCalls, GeneralLoops):
                 and token["text"] == TYPES[ty][0]
                 and all(label[key] == -1 for key in ("coerced_type", "captures", "symbol", "first", "left", "right", "third", "aux")),
                 "expected an explicit i32 cast with a matching destination")
+        if wraps:
+            bang = row(self.tokens, n["token"] + 1)
+            require(bang["kind"] == 47 and bang["text"] == "!", "expected ! in wrapping i32 cast")
 
     def integer_term(self, n, t, scope):
         """Integer operations at narrow widths, mixed operands and the casts between them.
@@ -13662,6 +13665,11 @@ class Projection(KnownCalls, GeneralLoops):
                 if ty in (4, 8):
                     prefix = "G.Reinterpret{32n, " if wraps else "G.CheckedSigned{31n, "
                     return prefix + term(n["left"]) + "}"
+            if a == 5 and ty == 4 and wraps:
+                # The requested destination determines which bits survive
+                # before the result is converted to the expression type.
+                self.word_destination(n, t, wraps)
+                return f"G.Narrow{{32n, {term(n['left'])}}}"
             if a == 4 and ty in (2, 3):
                 # Narrow casts consume words. A callee argument, local or
                 # expression may carry a compact bit pattern instead.
@@ -13669,14 +13677,11 @@ class Projection(KnownCalls, GeneralLoops):
                 self.word_destination(n, t, wraps)
                 width = TYPES[ty][3]
                 if wraps:
-                    bang = row(self.tokens, n["token"] + 1)
-                    require(bang["kind"] == 47 and bang["text"] == "!", "expected ! in wrapping i32 cast")
                     return f"G.WrapI{width}{{G.Narrow{{{width}n, {term(n['left'])}}}}}"
                 return f"G.CastInt{{{width - 1}n, {self.promoted(n['left'], 5, scope)}}}"
             form = {(4, 4, False): "{0}", (5, 5, False): "{0}",
                     (4, 9, True): "G.Widen32{{{0}}}",
                     (4, 9, False): "G.Widen32{{G.CheckedSigned{{31n, {0}}}}}",
-                    (5, 4, True): "G.Narrow{{32n, {0}}}",
                     (9, 4, False): "G.Narrow{{32n, G.CheckedSigned{{31n, {0}}}}}",
                     (6, 4, False): "G.WidenUnsigned{{8n, 32n, {0}}}",
                     (7, 4, False): "G.WidenUnsigned{{16n, 32n, {0}}}",

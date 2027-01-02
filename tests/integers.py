@@ -125,6 +125,7 @@ VALUES = [
 NARROW32 = {"i32_to_i8", "i32_to_i16", "i32_wrap_i8", "i32_wrap_i16"}
 SIGN32 = {"to_u32", "from_u32", "bits_u32", "bits_i32"}
 EXPLICIT32 = NARROW32 | SIGN32
+PACKED32 = {"packed_u8", "packed_u16", "packed_high_u16", "packed_u32"}
 CASTS = EXPLICIT32 | {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64"}
 
 
@@ -139,25 +140,48 @@ def reject_cast(ir, name, root, reason):
     assert model.returncode and reason.encode() in model.stderr, model
 
 
+def wrapping_label(ir, cast):
+    """Exercise the saved destination and the tokens of a wrapping i64 to i32 cast."""
+    label = ir["nodes"][cast["right"]]
+    token = ir["tokens"][label["token"]]
+    bang = ir["tokens"][cast["token"] + 1]
+    assert cast["flags"] & 512 and label["type_id"] == cast["type_id"] == 4
+    return [(label, "type_id", 6), (label, "kind", 17), (label, "token", cast["token"] + 1),
+            (label, "left", cast["left"]), (label, "coerced_type", 6),
+            (token, "text", "u8"), (token, "kind", 95), (bang, "text", "~"), (bang, "kind", 84)]
+
+
 def cast_flags(goosew, source):
     """The extractor must distinguish two policies with identical release instructions."""
     dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n for n in ir["nodes"] if n["kind"] == 3}
-    packed = {"packed_u8", "packed_u16", "packed_high_u16"}
-    for name in sorted(EXPLICIT32 | packed):
+    names = EXPLICIT32 | PACKED32 | {"wrap_i32"}
+    for name in sorted(names):
         fn = roots[name]
         root = fn["id"]
         ret = ir["nodes"][ir["nodes"][fn["right"]]["first"]]
         cast = ir["nodes"][ret["first"]]
-        if name in packed:
-            cast = ir["nodes"][cast["right"]]
+        if name in PACKED32:
+            cast = ir["nodes"][cast["left" if name == "packed_u32" else "right"]]
         wraps = "wrap" in name or name.startswith("bits_")
         assert cast["kind"] == 45 and bool(cast["flags"] & 512) == wraps
         reading = capture.capture_root(ir, root).modules()["Capture.bend"]
         model = shaped_model(dump, name, root)
         assert model.returncode == 0, model
-        if name in packed:
+        if name in PACKED32 or name == "wrap_i32":
+            wrapped = ir["nodes"][cast["left"]] if name in PACKED32 else cast
+            assert "G.Narrow{32n," in reading and b"~S.narrow, S.word(32n)" in model.stdout
+            # Keep the expression type, spelling and flag. A stale u8
+            # destination would change the low word 32769 into 1.
+            target = ir["nodes"][wrapped["right"]]
+            assert wrapped["flags"] & 512 and target["type_id"] == wrapped["type_id"] == 4
+            target["type_id"] = 6
+            reject_cast(ir, name, root, "expected an explicit i32 cast")
+            target["type_id"] = 4
+            if name in ("packed_u32", "wrap_i32"):
+                continue
+        if name in PACKED32:
             assert "G.CheckedNarrow{" in reading and b"~S.checked_narrow" in model.stdout
         elif name in SIGN32:
             assert ("G.Reinterpret{32n," if wraps else "G.CheckedSigned{31n,") in reading
@@ -183,13 +207,13 @@ def cast_flags(goosew, source):
                 prior = node[key]
                 assert prior != wrong
                 node[key] = wrong
-                if name in packed:
+                if name in PACKED32:
                     reject_cast(ir, name, root, "expected an explicit i32 cast")
                 else:
                     bad = shaped_model(json.dumps(ir).encode(), name, root)
                     assert bad.returncode and b"expected an explicit i32 cast" in bad.stderr, bad
                 node[key] = prior
-    print("Rejected", len(EXPLICIT32 | packed), "stale cast flags and mismatched destination nodes")
+    print("Rejected stale flags or mismatched destination nodes in", len(names), "cast examples")
 
 
 def narrowing_operands(goosew):
@@ -320,6 +344,8 @@ def check(folder):
     if name in CASTS:
         cast, = [n for n in nodes.values() if n["kind"] == 45]
         changes = [(cast, "type_id", 1), (cast, "symbol", other), (nodes[cast["left"]], "type_id", 1)]
+        if name == "wrap_i32":
+            changes.extend(wrapping_label(ir, cast))
         if name in ("to_i8", "to_i16") or name in NARROW32:
             changes.extend([(cast, "flags", cast["flags"] ^ 512), (nodes[cast["left"]], "coerced_type", 4)])
         if name in NARROW32:
@@ -368,9 +394,10 @@ def check(folder):
             for side in ("left", "right"):
                 operand = nodes[node[side]]
                 changes.extend([(operand, "type_id", 6), (operand, "coerced_type", 4)])
-        if name in ("packed_u8", "packed_u16", "packed_high_u16", "packed_u32"):
+        if name in PACKED32:
             checked = nodes[node["left" if name == "packed_u32" else "right"]]
             wrapped = nodes[checked["left"]]
+            changes.extend(wrapping_label(ir, wrapped))
             literal, = [n for n in nodes.values() if n["kind"] == 12]
             changes.extend([(node, "aux", 4), (node, "aux", -1),
                             (literal, "integer", (1 << 32) + 5), (literal, "type_id", 4), (literal, "coerced_type", 4),

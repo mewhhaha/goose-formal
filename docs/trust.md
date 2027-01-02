@@ -981,8 +981,11 @@ keeps its [zero-extended bit pattern](../examples/integers/packed_high_u16/LAWS.
 Decoding this representation preserves the value and the range check.
 Wasm `i32.eq` compares all 32 bits against a zero-extended halfword.
 The upper half therefore distinguishes 65536 from zero.
-For these i32 casts both readers check the destination node and its
-position after `as`. The capture reader also checks the type spelling.
+Both readers check the destination node and its position on the inner
+`as! i32` and the outer `as u8` or `as u16`. The capture reader also
+checks the type spelling and the `!` token. The compiler converts to the
+requested type before converting to the expression result type. A stale
+inner destination of u8 would turn 32769 into 1 before the u16 check.
 
 For both `as` and `as!` from i32 to i8 or i16, the operand must be a
 direct parameter of the entry function. The narrowing rules operate
