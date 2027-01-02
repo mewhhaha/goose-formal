@@ -907,6 +907,11 @@ the low three bits even for negative counts. For example, shifting
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
 forms require no range condition.
 
+For both `as` and `as!` from i32 to i8 or i16, the operand must be a
+direct parameter of the entry function. The narrowing rules operate
+on words. A global, local alias, callee argument or computed expression
+can carry compact bits, so both readers reject those operands.
+
 The [signed narrowing proof](../src/NarrowCast.bend) shows that the
 source accepts a checked cast exactly when sign extending the low 8 or 16 bits
 restores the original signed value. The contracts check this with a left

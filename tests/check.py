@@ -2005,6 +2005,7 @@ def narrow_integers():
     directory = ROOT / "examples/integers"
     source = directory / "integers.goose"
     integers.narrowing_flags(GOOSEW, source)
+    integers.narrowing_operands(GOOSEW)
     integers.refused_shifts(GOOSEW)
     integers.checked_bounds(GOOSEW)
     # Wasm folds this to true. The captured global still holds packed bits.

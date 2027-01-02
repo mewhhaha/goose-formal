@@ -2042,6 +2042,12 @@ recursive fn emit_compared(c: Context, id: i64, target: i64, work: Work&, out: u
     } else { emit_promoted(c, id, target, work, out); }
 }
 
+// Only entry parameters are guaranteed to be ordinary words. Callee
+// arguments, locals and expressions may carry compact bit patterns.
+fn entry_parameter(c: Context, id: i64, work: const Work&) -> bool {
+    return work.ordinal == 0 && work.back < 0 && is_parameter(c.ir, c.function, c.ir.nodes[id]);
+}
+
 // Integer operations at the narrow widths, mixed operands and the casts
 // between them. Checked operations fault on overflow. Wrapping casts
 // explicitly take the low bits.
@@ -2098,6 +2104,7 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
         }
         if (n.ty == I8 || n.ty == I16) && (a == I32 || (a == I64 && !wraps)) {
             if a == I32 {
+                if !entry_parameter(c, n.left, work) { reject(ir, n, "signed narrowing requires an i32 entry parameter"); }
                 if n.right < 0 { reject(ir, n, "missing signed cast destination"); }
                 let label = ir.nodes[n.right];
                 // Only a wrapping cast has a token between `as` and the type.
@@ -2166,7 +2173,7 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
         // An entry parameter is a word. Other operands, including
         // callee parameters, can hold compact bits. Preserve those
         // by sign extension when the bound is a negative power of two.
-        if order == 5 && (work.ordinal != 0 || work.back >= 0 || !is_parameter(ir, c.function, ir.nodes[n.left])) {
+        if order == 5 && !entry_parameter(c, n.left, work) {
             let m = low_magnitude(ir, ir.nodes[n.right]);
             if (m & (m - 1)) == 0 {
                 out.append("S.binary(S.SignedGe{}, S.Exact{}, S.widen32(");

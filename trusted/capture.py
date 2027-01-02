@@ -13638,6 +13638,9 @@ class Projection(KnownCalls, GeneralLoops):
         if k == 45:
             wraps = bool(n["flags"] & 512)
             if a == 4 and ty in (2, 3):
+                # Narrow casts consume words. A callee argument, local or
+                # expression may carry a compact bit pattern instead.
+                require(self.entry_parameter(row(nodes, n["left"])), "signed narrowing requires an i32 entry parameter")
                 label = row(nodes, n["right"])
                 token = self.record(label)
                 width = TYPES[ty][3]

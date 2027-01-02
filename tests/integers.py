@@ -100,6 +100,17 @@ NARROW32 = {"i32_to_i8", "i32_to_i16", "i32_wrap_i8", "i32_wrap_i16"}
 CASTS = NARROW32 | {"to_i8", "to_i16", "wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
 
 
+def reject_narrowing(ir, name, root, reason):
+    try:
+        capture.capture_root(ir, root)
+    except ValueError as exc:
+        assert reason in str(exc), exc
+    else:
+        raise AssertionError(f"captured {name} despite {reason}")
+    model = shaped_model(json.dumps(ir).encode(), name, root)
+    assert model.returncode and reason.encode() in model.stderr, model
+
+
 def narrowing_flags(goosew, source):
     """These casts share release instructions. Changing only the flag must fail in both readers."""
     dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
@@ -117,16 +128,32 @@ def narrowing_flags(goosew, source):
         assert ("G.Narrow{" if wraps else "G.CastInt{") in reading
         assert model.returncode == 0 and (b"~S.narrow" if wraps else b"S.cast_int(") in model.stdout
         cast["flags"] ^= 512
-        try:
-            capture.capture_root(ir, root)
-        except ValueError as exc:
-            assert "expected an explicit i32 cast" in str(exc), exc
-        else:
-            raise AssertionError(f"captured {name} with a stale wrapping flag")
-        model = shaped_model(json.dumps(ir).encode(), name, root)
-        assert model.returncode and b"expected an explicit i32 cast" in model.stderr, model
+        reject_narrowing(ir, name, root, "expected an explicit i32 cast")
         cast["flags"] ^= 512
     print("Both readers rejected", len(NARROW32), "stale narrowing flags")
+
+
+def narrowing_operands(goosew):
+    """A packed -5 fits both signed destinations but the word rules would fault."""
+    lines = ["let V: i32 = -5;"]
+    refused = []
+    for name in sorted(NARROW32):
+        target = name.split("_")[-1]
+        cast = ("as! " if "wrap" in name else "as ") + target
+        lines.append(f"fn {name}(x: i32) -> {target} {{ return x {cast}; }}")
+        for suffix, body in (("global", f"return V {cast};"), ("alias", f"let v = V; return v {cast};"),
+                             ("complement", f"return (~x) {cast};"), ("callee", f"return {name}(V);")):
+            probe = f"{name}_{suffix}"
+            lines.append(f"fn {probe}(x: i32) -> {target} {{ {body} }}")
+            refused.append(probe)
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "narrow.goose"
+        source.write_text("\n".join(lines) + "\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    for name in refused:
+        reject_narrowing(ir, name, roots[name], "signed narrowing requires an i32 entry parameter")
+    print("Both readers rejected", len(refused), "unsupported signed narrowing operands")
 
 
 def refused_shifts(goosew):
