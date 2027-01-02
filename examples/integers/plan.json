@@ -12,6 +12,7 @@
   {"function": "sign_i32", "auto": true},
   {"function": "shift_i32", "auto": true},
   {"function": "shift_u8", "proofs": "shift_u8"},
+  {"function": "shift_u8_32", "proofs": "shift_u8_32"},
   {"function": "shift_u8_4", "proofs": "shift_u8_4"},
   {"function": "shift_i64_32", "proofs": "shift_i64_32"},
   {"function": "to_i8", "proofs": "to_i8", "contracts": "to_i8/conditions.json"},

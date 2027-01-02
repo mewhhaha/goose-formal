@@ -34,6 +34,7 @@ const functions = {
   sign_i32: [[i32], i32, a => (a < 0n ? -1n : 0n)],
   shift_i32: [[i32], i32, a => a * 16n],
   shift_u8: [[u8, u8], u8, (a, n) => a << (n % 8n)],
+  shift_u8_32: [[u8, i32], u8, (a, n) => a << ((n % 8n + 8n) % 8n)],
   shift_u8_4: [[u8], u8, a => a * 16n],
   shift_i64_32: [[i64, i32], i64, (a, n) => a << BigInt.asUintN(6, n)],
   to_i8: [[i64], i8, a => a, "checked"],
@@ -78,6 +79,11 @@ for (const at of [0n, 2n, 32n, 1n << 7n, 1n << 8n, 1n << 15n, 1n << 16n, 1n << 3
   for (const near of [-2n, -1n, 0n, 1n]) interesting.push(at + near, -at + near);
 if (name === "shift_u8" || name === "shift_u8_4" || name === "to_i8" || name === "to_i16")
   for (let x = result.low; x <= result.high; x++) interesting.push(x);
+if (name === "shift_u8_32") {
+  // All byte inputs and each residue at both signed endpoints and around zero.
+  for (let x = 0n; x <= 255n; x++) interesting.push(x, -x);
+  for (let n = 0n; n < 8n; n++) interesting.push(i32.low + n, i32.high - n);
+}
 if (name === "shift_i64_32")
   for (let x = 63n; x <= 65n; x++) interesting.push(x, -x);
 if (name === "mul_i32") {

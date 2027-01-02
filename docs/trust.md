@@ -867,7 +867,7 @@ unsigned forms described elsewhere.
 | `~a` | u8, u16, i32 | Complement of the bits of that width |
 | `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
 | `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
-| `a << n` | u8 with a u8 count or a literal from 0 to 7 | Shift by the low three count bits and keep the low byte |
+| `a << n` | u8 with a u8 or i32 count, or a literal from 0 to 7 | Shift by the low three count bits and keep the low byte |
 | `a << n` | i64 with an i32 count | Shift by the low six count bits and keep the low 64 bits |
 | `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
 | Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
@@ -880,7 +880,11 @@ and wraps the result (`selfhost/checker.goose`, `T_SHL`). A shift can
 discard signed high bits without an overflow fault. In the
 [byte shift](../examples/integers/shift_u8/BACKEND.bend), the compiler
 uses `i32.and` with 7 before `i32.shl` and with 255 after it. See
-`cg_numeric` and `cg_normalize` in `selfhost/codegen.goose`. For an
+`cg_numeric` and `cg_normalize` in `selfhost/codegen.goose`. For a
+[byte shifted by an i32](../examples/integers/shift_u8_32/BACKEND.bend),
+the compiler first truncates the count to eight bits. This preserves
+the low three bits even for negative counts. For example, shifting
+`3` by `-1` gives `128`, and shifting it by `-8` gives `3`. For an
 [i32 count on i64](../examples/integers/shift_i64_32/PROOF.bend),
 `i64.extend_i32_s` preserves the low six bits consumed by `i64.shl`.
 Thus −1 shifts by 63, and 64 shifts by zero. These new variable-count
@@ -910,11 +914,12 @@ to the appropriate endpoint for each sign. Under
 
 [The runtime test](../tests/integers.mjs) compares each compiled function
 with exact integers around every type boundary. It checks every pair of
-byte shift operands and every in-range input to the signed casts, including
-the extension bits in the returned i32. [The mutation test](../tests/integers.py)
+u8 operands for the byte shift, every byte with i32 counts around zero
+and both signed endpoints, and every in-range input to the signed casts,
+including the extension bits in the returned i32. [The mutation test](../tests/integers.py)
 changes types and operators in the checked IR and edits the compiled bytes.
 Every edit is valid Wasm and must fail in the execution proof. Forms
-outside the table remain unsupported, such as u8 shifts with an i32
+outside the table remain unsupported, such as u8 left shifts with a u32
 count, i8 negation and i8 or i16 comparisons with a negated literal.
 
 A read from a table can widen an i32 even without an explicit cast.

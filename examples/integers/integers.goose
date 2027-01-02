@@ -7,6 +7,7 @@ fn flip_i32(a: i32) -> i32 { return ~a; }
 fn sign_i32(a: i32) -> i32 { return a >> 31; }
 fn shift_i32(a: i32) -> i32 { return a << 4; }
 fn shift_u8(a: u8, n: u8) -> u8 { return a << n; }
+fn shift_u8_32(a: u8, n: i32) -> u8 { return a << n; }
 fn shift_u8_4(a: u8) -> u8 { return a << 4; }
 fn shift_i64_32(a: i64, n: i32) -> i64 { return a << n; }
 fn to_i8(a: i64) -> i8 { return a as i8; }

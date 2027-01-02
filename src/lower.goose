@@ -2611,7 +2611,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
         let byte_left = left && n.ty == U8;
         let widen_count = left && n.ty == I64 && amount.ty == I32;
-        let matching = amount.ty == n.ty && (byte_left || n.ty == I64 || n.ty >= U32);
+        let matching = (byte_left && (amount.ty == U8 || amount.ty == I32)) ||
+                       (amount.ty == n.ty && (n.ty == I64 || n.ty >= U32));
         if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty == U16) ||
            n.first >= 0 || n.third >= 0 ||
            (constant && (amount.ty != I64 || amount.integer < 0 || amount.integer >= width)) ||
