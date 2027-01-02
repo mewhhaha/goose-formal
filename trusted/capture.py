@@ -13703,6 +13703,11 @@ class Projection(KnownCalls, GeneralLoops):
             return f"G.Binary{{S.{name}{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
         if op in ("<<", ">>") and ty == a == 4:
             count = row(nodes, n["right"])
+            if op == "<<" and b == 4:
+                require(built_in and n["integer"] == 43 and aux == 4, "expected an i32 left shift")
+                require(self.entry_parameter(row(nodes, n["left"])) and self.entry_parameter(count),
+                        "variable i32 shift requires entry parameters")
+                return f"G.Binary{{S.ShiftLeft{{32n}}, {term(n['left'])}, G.Narrow{{5n, {term(n['right'])}}}}}"
             self.record(count)
             require(built_in and n["integer"] == (43 if op == "<<" else 44) and aux == 4 and count["kind"] == 12
                     and count["type_id"] == 5 and count["coerced_type"] == count["captures"] == -1
